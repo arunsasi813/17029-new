@@ -12,7 +12,7 @@ import workspace as w
 
 class Workspace(unittest.TestCase):
  def setUp(self):
-  tmp=TemporaryDirectory();self.addCleanup(tmp.cleanup);self.base=Path(tmp.name);self.home=self.base/'local';self.home.mkdir()
+  tmp=TemporaryDirectory();self.addCleanup(tmp.cleanup);self.base=Path(tmp.name).resolve();self.home=self.base/'local';self.home.mkdir()
   self.owner='corp\\owner';self.operator='corp\\reconciler';self.viewer='corp\\viewer'
   with closing(w.connect(self.home,self.owner)):pass
   w.save_group(self.home,self.owner,dict(name='M164 group',level='operator',subs='M164'))
