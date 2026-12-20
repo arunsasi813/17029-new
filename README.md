@@ -1,0 +1,602 @@
+# Group references, Reissue Pool and report menu
+
+- **Offset Pool:** click a reconciliation code to view all member lines. Enter the code plus the shown Group ID, for example `000001/G002`, to view or export only that group. Group IDs are local to the code; existing codes and line IDs stay valid. Old batches get stable group IDs when first accessed. A batch-level Exchange Impact is still one line, not one per group.
+- **Reissue Pool:** browse or search the existing register by original or reissued ticket and optionally filter by coverage month. Upload monthly CSV/XLSX links using the existing template. In **Exception Pool > Recalculate reissues**, select one authorised active subnominal and optionally one accounting month. This writes only the Original Ticket display field for open or pending lines with a document. It uses the current register and clears a stale value if a match becomes ambiguous or cannot be resolved. It does not offset anything. Existing original-document exports and the original-ticket matching basis still resolve against the current register.
+- **Reports:** open Period transactions and files, Reconciliation summary, Monthly by Remarks, Open-item ageing, or Document search separately. Document search and its export are limited to the Exception Pool. 360 View is under development and runs no search or export. Offset history remains available in Offset Pool.
+- **Verification:** 53 automated tests passed, plus the desktop self-test and JavaScript syntax check. Live Windows WebView2 rendering and the compiled EXE were not tested. The included PostgreSQL foundation remains separate, not a shared deployment. Back up the existing local workspace and run `Run_From_Source.cmd` from the extracted app folder.
+
+## Supplied interface update
+
+This release uses the supplied Project 17029 HTML layout and themes with the current desktop JavaScript and Python backend. It keeps the desktop connection guard, 10-character alphanumeric Line IDs and 6-character reconciliation codes; legacy IDs remain valid. CCD conversion uses the matched OF Currency Conv Rate.
+
+On Windows, close the older app, back up the local data folder, extract this package into a new app folder, and start `Run_From_Source.cmd`. Do not open `index.html` directly. This update does not move or change existing data.
+
+The sibling `Shared_Workspace_Staging` folder is the existing PostgreSQL foundation, not connected to this desktop app. Do not point the desktop SQLite workspace at a shared or sync-managed folder. In shared deployment the file archive can be shared; releases, pools, audit history and ID counters must use the central service/database. The deployment gate includes separate-PC tests: release M164, reconcile M692, and view both concurrently; reject a second attempt to clear one line. Windows WebView2 rendering and live PostgreSQL workflows were not tested in this update.
+
+# Short serial IDs
+
+New pool rows receive a ten-character alphanumeric Line ID: L plus nine base-36 characters (for example L000000001, then L000000002). Numeric and older UUID-style IDs already issued remain valid. Existing counters continue without resetting. IDs are stored and exported as text. New posted reconciliations receive one six-character uppercase base-36 code per batch, shared by its member lines and any net impact. Existing IDs and internal traceability records do not change. Existing annotation sheets remain valid subject to the normal revision checks. Enter either a new code or a full legacy code in the detail report.
+
+The registry is a table in exception_pool.sqlite, not a separate file. SQLite serializes writers to the same local database (up to 15 seconds busy wait). Each counter advances in the same transaction as the posted records. A failed transaction does not issue an ID. The all-zero value is reserved for each format. Exhaustion fails safely and does not wrap. These IDs are unique within one workspace, not across independent copies. Do not put the live SQLite database on a network share or synced folder. For multi-machine production, put the single authoritative registry in the same central transactional database as the pool. Treat restored backups as read-only copies unless a controlled cutover preserves the last-issued values; otherwise a restored earlier counter can overlap with IDs issued after the backup.
+
+# Desktop connection hotfix
+
+Launch Run_From_Source.cmd from the extracted folder or rebuild and launch the Windows EXE. Opening index.html directly cannot connect to the Python workspace. The UI now waits briefly for the desktop bridge and shows launch guidance if unavailable. Use the same data folder and close the prior instance before upgrading. If the message persists in the desktop window, note which launcher you used and check desktop.log in the workspace.
+
+# Release, Reports and Workspace update
+
+- **Generate Exceptions:** choose inclusive From and To accounting months. For one month, use the same value in both. After generation, Add to Exception Pool lists the eligible next month for each authorised active subnominal. Choose one, enter the independent OF closing AED, select any allowable variance treatment, explicitly confirm and submit. Recheck each month independently. The existing release gates remain; this posts locally, not to OF.
+- **Opening & Subnominals:** a separate Home and sidebar module for opening template, registration, replacement, deletion, and Active/Inactive status. Existing dependency and role checks remain.
+- **Reports > Period transactions and files:** original accounting month, optional subnominal (blank = all), and current state. View or export all matching pool transactions. Actual offset date is separate. This is a current-state view, not a historical as-of snapshot or a complete raw GL extract. The administrator's Download all period files ZIP includes the transaction workbook, registered native source files for the declared coverage, retained versions, and selected-month generation outputs. The manifest lists scope, status and any missing archived objects. Original multi-period sources are not cut into smaller files. Treat them as confidential.
+- **Offset Pool > Document details by reconciliation code:** enter the six-character code or full legacy code from the Offset Pool. View or export member document lines plus reconciliation metadata. Pool workbooks and document detail include Original Document if resolvable via Original Tickets; the actual Document Number is not replaced.
+- **Settings > Appearance:** System, Light, Dark and High Contrast persist locally. **Settings > Backup:** the administrator can save a workspace ZIP outside the active data folder. Close other app instances and stop writes while backing up. The ZIP is not encrypted. To restore, close the app, extract into a new empty local directory and point Settings at it; never overwrite a live workspace.
+- **Short / Over Collection** joins RAF and LG as an icon-marked placeholder. No upload, processing, or accounting action is enabled there.
+
+# Project 17029: Scoped inputs, manual reconciliation and reports
+
+## Select all proposals
+
+In Reconciliation, enter one active subnominal and use **Select all proposals** under Pending proposals. This previews the count and signed AED difference across every page. Select the residual treatment, enter one approval reason and choose **Accept and move to Offset Pool**. Clear selection to cancel. The app validates permissions, proposal state and member lines before the whole batch commits. A changed queue or a stale proposal blocks the entire batch. Approval uses one MAN reconciliation code, with one net nonzero Exchange Impact line if requested. No live records were changed by this source update. The regression suite passed 42 tests, including a 105-proposal approval and stale queue rejection.
+
+## Start here
+
+1. Close the old app and back up the entire workspace folder. Extract this source kit to a new application folder and run `Run_From_Source.cmd`. In Settings, select your existing local data folder if needed and restart.
+2. **Settings > Subnominals:** enter a code, choose Active or Inactive, and give a reason. A newly defined subnominal still needs an opening pool before its first release. Inactive subnominals remain read-only.
+3. **Input Centre:** select a role, choose coverage and scope, then pick one or more same-role files. For OF and Exchange IT, enter comma-separated periods (e.g. `2026-09,2026-10`) and choose All, Include or Exclude. For example, Exchange IT with Exclude `M164` is skipped for M164 but eligible for other subnominals. OF and Exchange IT generation selects source rows for the requested period and subnominal. CCD is shared: use the native `.dlt`, one official coverage month per file, independent of Process Date. Register each SLP file against one subnominal and one period.
+4. **Remove or replace:** use the file ID and a reason. A file used by exception generation is protected. Removal keeps the archive and audit entry. To replace an unused file, select its ID and upload a valid file of identical role, scope and periods. The old input remains active if validation fails. Byte duplicates and overlapping official versions cannot be forced through. Allow a distinct SLP part only when justified; generation blocks exact repeated rows across those parts.
+5. **Manual Reconciliation:** specify one active, permitted subnominal. Use the column-header filters, select 2 to 500 open lines, preview the signed difference, then enter the reason and confirm. The current absolute manual tolerance is AED 0.01 inclusive, not the AED 10 monthly release limit. A nonzero difference produces one local Exchange Impact line under the MAN code; a zero difference produces none. Nothing posts to OF.
+6. **Reports:** choose standard or detailed calendar ageing. Detailed splits the first three months into up to 1, over 1 to 2, and over 2 to 3 months. Monthly by Remarks groups current open and pending lines by subnominal, accounting period and Remarks; it is included in Excel export and is not a historical snapshot.
+7. **Home** shows all modules; inside one, the narrow sidebar shows related options. **RAF Pool** and **LG Pool** are placeholders only. Their upload and matching functions are not active.
+
+Validation: 40 Python tests passed, along with the desktop source self-test and JavaScript syntax check. This is a local source release; the Windows EXE, live WebView2 layout and production concurrency were not validated.
+
+## Previous operating notes
+
+# Project 17029 | Exception generation desktop
+
+Use the first workflow: **Input Centre > Generate Exceptions > Export to Excel**. The former prepared-query Append page has been removed. Diagnostics are separate sidebar pages, not required steps. The embedded HTML uses Windows WebView2 via pywebview, not Chrome. Window size and rows per page are remembered. No UAT module is included.
+
+## Start on Windows
+
+Extract the ZIP. Install Python 3.12 x64 and ensure Microsoft Edge WebView2 Runtime is available. Double-click `Run_From_Source.cmd`, or use `Build_Windows_EXE.cmd` to build `dist\Project_17029_Desktop.exe`. This ZIP contains source and build scripts, not a compiled Windows executable. The EXE defaults to `%LOCALAPPDATA%\Project17029\data`; the source launcher uses `uat-data` inside the project folder (an existing data-folder name, not a UAT screen). To reuse your uploads, back up the previous data folder and use the same data directory; do not copy only the manifest. Finance data is not bundled.
+
+## Generate from originals
+
+1. In **Input Centre**, select a role, choose its declared accounting coverage month, and store the original file. Upload the monthly files for each selected month. Register historical CCD in its own coverage month, independently of the month to be generated.
+
+   | Role | Original | Coverage and mapping |
+   | --- | --- | --- |
+   | OF | Tab-delimited `.tsv` or `.txt` | GL dump with financial period, `Nominal`, `Sub Nominal`, `Invoice Number`, `Invoice Date`, `Document Seq Name`, `Document Number`, `Reconciliation Code`, `Accounted Value`, and `Entered Value`. Upload a combined 17029 OF extract if running multiple subnominals together. |
+   | SLP | Pipe-delimited SLP3209 `.txt` or `.dlt` | Register each monthly extract. Multiple intended files are combined. Account Code isolates each subnominal. Avoid uploading overlapping SLP extracts. |
+   | CCD | Native pipe-delimited CCD4009 `.dlt` | **Official** for generation; interim never participates. Out-of-month Process Date is audited, not used to reassign coverage. No rename or CSV is required. |
+   | Exchange IT | `.xlsx` | Sheet `Select slpmoptrn`, with `PROTYP`, `DOCNUM`, `EXCAMT`, `ACCCOD`, `FTNDAT`. The draft profile uses exact account and selected `FTNDAT` month, not the historical hard-coded date range. |
+
+2. If a role other than SLP has revised files for a period, choose the intended official version by file ID in the **Registered files** section. Archive copies are retained. The diagnostic pages are separate and do not use this generation-only selection.
+3. Open **Generate Exceptions**. Enter one or more subnominals and months separated by commas, e.g. `M692` and `2026-09, 2026-10`. Each selected subnominal runs separately for each selected month. Run scopes do not update the latest released period. Check **Run Summary**, **Issues** and document detail.
+4. Click **Export to Excel** after generation. The workbook includes all generated rows, not just the preview, plus the OF control and issues. A blocked scope can be exported **for investigation only**. The workbook preserves identifiers as text and splits large result sets into additional sheets rather than truncating at Excel's 1,048,576-row limit. Decimal values are used for the in-app tie-out; Excel amount cells are numeric and subject to Excel precision.
+
+## Shared generation rules
+
+All subnominals use `shared-append-v4`; any old `exception-profiles.json` is ignored. The common procedure derives SLP, CCD, Exchange IT, Manual invoice and Spreadsheet rows, plus a separately preserved OF Receivables branch. Spreadsheet rows are not duplicated in Manual invoice. SLP excludes PGE Invoice and PGE Exchange Rate JV. CCD invoice candidates retain the official CCD lookup order: current, previous, next, then older, and finally any additional registered subsequent months in chronological order. A draft run is blocked on unresolved required inputs, unsafe allocations or OF tie-out differences.
+
+OF Receivables with Document Seq Name beginning RAP are routed to official CCD. CCD Invoice/Credit Note is normalized to the OF Invoice Number format (e.g. 395099/26-27 to 3950992627R); match in the same billing currency and require the signed billed total to tie to OF Entered Value. Other Receivables postings are retained exactly once. The Document Number in generated detail is blank; Invoice Number and OF DOC are separate. Original signed Entered and Accounted Values are preserved. No Receivables workbook is read or required during generation. Rerun older drafts with this version before release.
+
+## Exception Pool: opening and release
+
+Use the Exception Pool sidebar. First register the independently verified opening pool for each subnominal, with its cutover month and OF closing balance. The **Download Excel template** button copies any details already typed in the form into the Setup sheet; unknown values stay blank. Complete the subnominal, cutover month and independent OF closing there. Put one still-open exception per row in Opening Items, keeping identifiers as text. Available columns are Document Number, Invoice Number, OF DOC, Currency, Entered Value, Accounted Value (AED), Branch and optional OF GL Date. Paste values, not formulas. Choose **Upload and preview opening file** to populate the app form and see the row count, total and variance. If anything differs, correct the workbook and upload again. Only **Register opening pool** writes to the local pool; the opening must tie exactly, even though monthly release has a separate AED 10 variance rule. For example, a 2026-08 opening makes 2026-09 the first release period.
+
+The legacy UTF-8 CSV is also accepted with manual setup entry and these exact headers in order:
+
+```csv
+Document Number,Invoice Number,OF DOC,Currency,Entered Value,Accounted Value (AED),Branch
+```
+
+Only a genuinely zero opening can use a header-only CSV. Opening invoice-level Receivables are marked with `Receivables` in Branch and a blank Document Number. To release, use the generated run ID (filled automatically after generation), subnominal and period, and the independent closing balance for that period. Only the next consecutive scope can release and the independent closing check still applies. Exact tie is the default. If the only issue is an OF variance up to AED 10.00 inclusive (local pilot limit), choose to accept with a signed balancing Exchange Impact line or without a line and enter a reason. Both decisions save the run, signed difference, treatment, reason, local account and timestamp. No-line acceptance retains the variance in the pool view; it is not an exact tie. No posting is made to OF. Draft Excel exports remain unchanged by release or splitting.
+
+## Receivables Pending Clearing
+
+Filter released invoice-level lines by subnominal and period. The page shows the invoice/credit note, OF DOC, billing currency, entered and AED values, the source and why the posting remains pending. Choose the breakup workbook and click **Run Receivables Clearing**. Blank filters apply to all released pending lines. The app archives the selected file and attempts the split only when run explicitly.
+
+Use `.xlsx`, first row headers in `Sheet1`, or the active sheet if there is no `Sheet1`: `Invoice/Credit Note`, `Billing Currency`, `Document Number`, `Billed Amount` and, for non-AED invoices, `Accounted Value (AED)`. Use the exact invoice reference (case and surrounding spaces are ignored); preserve identifiers as text. Supply one row per document. Accepted document forms are 10 digits, 13 digits, or 3 digits followed by a hyphen and 10 digits; the pool uses the 10-digit ticket. For AED, signed billed amounts serve as AED when no separate amount is supplied. Do not assume that a grouped list of several documents against one amount is a usable breakup.
+
+An invoice must have one unambiguous pool posting and its signed billed and accounted totals must each match the original exactly. No partial split, guessed sign, assumed FX rate, or pro rata allocation. Unsplit invoices retain the whole original amount. On success the original is superseded (not deleted); the resulting open lines link back to it and to the archived workbook. This changes document detail only, not the pool balance. No offset, Exchange Impact or OF posting is created.
+
+## Verification and limits
+
+Run `python -m unittest -v` and `python desktop.py --self-test` from the project folder. Synthetic tests cover common rules across subnominals, Excel export, unapportioned Receivables release, rejection of partial/combined/missing-AED allocations, exact split and repeat protection. The desktop package is local only; it does not yet implement shared permissions, concurrent multiuser operation or production-scale validation. A real-month OF/Append comparison and a Windows WebView2 run are required before operational use. The supplied ZIP is source plus build scripts, not a compiled EXE.
+
+OF GL Date is carried into draft detail, Excel export and released rows when linked to OF. For CCD with more than one contributing OF GL date, all distinct dates are retained; SLP dates are shown on a unique feeder/date match. No source date is substituted for an unknown OF GL Date.
+
+## CCD conversion and unresolved OF lines
+
+For a complete invoice match, calculate AED as the signed CCD Billed Amount multiplied by OF Currency Conv Rate for that invoice and billing currency. The consolidated rate workbook is no longer required or used. Use Decimal and retain the source precision. Missing or nonpositive foreign rates or conflicting rates across contributing OF rows block the affected invoice; no fallback or averaging. If AED is already the billing currency, an omitted rate is treated as 1, and any supplied non-unit rate is flagged. The generated Excel export separates CCD charge currency from billing currency and shows the rate applied. Posted OF Accounted Value is still the control; rate use does not guarantee a zero difference.
+
+**Generate Exceptions > Unmatched CCD** shows the OF file and line, OF DOC and GL date, invoice, entered/AED amount, raw rate, invoice expected amount, unique signed CCD billed evidence and remaining amount, plus which coverage months were available and checked. Invoice totals repeat for each contributing OF row and should not be summed across repeated rows. The Excel export contains the full list; the in-app preview shows the first 200. Add the original official CCD4009 .dlt under its own coverage month, then rerun the original OF month. Interim CCD is not used. An incomplete invoice is not partially generated or passed through as an exchange difference. Released periods are not silently modified by these reruns.
+
+## Change an existing opening pool
+
+Open **Exception Pool > Manage existing opening**, enter the subnominal and check the registered opening. **Edit opening in Excel** downloads the saved opening rows and loads the replacement form. Edit the workbook, upload and preview it, enter a reason, then choose **Replace opening pool**. It replaces the complete opening, not just changed rows; the subnominal must remain the same and the signed rows must tie exactly to the independent OF closing balance.
+
+**Delete opening** requires a reason and the subnominal typed exactly. It removes the active local opening so you can register it again. Before either action, the app checks for downstream monthly releases, reconciliation activity, or an inactive scope. The database retains the previous opening rows and records the reason, local OS account and timestamp. This is an audit record, not an in-app restore control. No OF posting or upstream input is altered. Back up the existing data folder before upgrading.
+
+## Reconciliation and Offset Pool
+
+1. Back up and reuse the same complete data directory when upgrading. In **Exception Pool**, select the subnominal and/or period, then select **Download Exception Pool (.xlsx)**. Blank filters export all matching open and pending lines. Export includes separate tabs for monthly no-line variances (by period) and offset no-line differences (by subnominal and actual offset date, not source period). Original references retain their leading zeros. Exports include all matches, not just the current screen page.
+2. In **Reconciliation**, enter one active subnominal, an absolute AED tolerance (default AED 0.01, inclusive), and an automatic residual treatment. The run automatically offsets eligible groups within one document and one subnominal: Sale with Sale or Refund with Refund. The rule uses the signed sum of Accounted AED and requires both a positive and a negative row. It looks at complete same-type groups, not a combinatorial subset, and does not match a Sale to a Refund. Blank document references, pending Receivables and unclassified records do not auto-offset. This tolerance is separate from the monthly release variance of AED 10.
+3. After same-type groups are handled, the app lists qualifying same-document Sale-or-Refund groups involving Others, Spreadsheet, Receivables or Manual. It keeps these lines open until acceptance; it does not choose between competing Sale and Refund components. Review the member lines and signed difference, choose a treatment, enter the reason, and select **Accept and move to Offset Pool**. A rerun replaces the pending list; completed groups remain. If the members are no longer open, approval is blocked. This update does not introduce a cross-document manual workflow.
+4. In **Offset Pool**, view the reconciliation ID, original signed residual, actual local offset date, tolerance, treatment and unrepresented amount. `AUTO-` IDs identify automatic groups; `MAN-` IDs identify accepted proposals. Download the workbook for both the group and original item details. Nothing posts to OF.
+
+### Residual example
+
+If the group contains +AED 100.00 and -AED 99.99, the signed difference is +AED 0.01. **With Exchange Impact** leaves a linked +AED 0.01 line in the Exception Pool so the balance is preserved. **Without Exchange Impact** records +AED 0.01 not represented in the pool; the visible open pool decreases by AED 0.01. An exact-zero offset creates no Exchange Impact line. The monthly OF control and opening exact-tie rule are unchanged.
+
+New monthly releases retain the source Sale / Refund tag. For existing releases the app recovers a tag only from an exact, unambiguous match in the retained generation detail. Older opening workbooks remain valid; the new workbook has a Sale / Refund column for future opening loads or edits. Do not infer the tag from the sign of a posting. If no reliable tag exists, the row stays open for review. Shared user-group authorization and production concurrency/load testing are not part of this local update.
+
+## Line annotations and Reports
+
+Upgrade with the existing complete local data directory after taking a backup. The first pool access adds permanent Line IDs to existing rows; new lines get IDs on insert. Moving a row to the Offset Pool preserves its ID and annotations. A replacement or split that creates new rows assigns new IDs; old annotations are not copied automatically to new rows.
+
+**Exception Pool > Comments, remarks and notes:** Click a Line ID, or paste it into the lookup field, and save the three text fields. Or filter the pool, download the Excel template, use the Line Reference tab to identify rows, and edit the Annotations tab. Leave Line ID and Revision unchanged. Blank cells leave values unchanged; use `[CLEAR]` to remove text. Preview and then apply. Invalid, duplicate (among changed rows), stale or non-editable lines block the complete upload. Closed/offset records and inactive subnominals are read-only. The app stores before/after annotations, the local account and timestamp. Template export is limited to one Excel worksheet; narrow the filters if it exceeds Excel's data row limit.
+
+**Reports:** View counts, signed open AED, recorded OF closing balance, cleared lines/groups, known no-line differences and the remaining unexplained balance. Monthly and offset no-line amounts are shown with an OF-minus-pool sign. Ageing uses a valid single OF GL date or explicitly flagged accounting period-end, measured in calendar months against the local current date. Exact 3, 6 and 12 month boundaries are assigned to the younger bucket. Future and unavailable dates are separate. Ageing includes currently open and pending lines, not closed rows. Download the summary, ageing and complete open-item detail for the chosen subnominal (or all). This is a current snapshot, not a historical as-of reconstruction.
+
+**Reports > Scan document across subnominals:** Enter the exact document including any leading zeros. Results list each matching open, pending and offset line, with the source pool, subnominal and any reconciliation ID and offset date. A matching document is shown in different colours by subnominal when more than one is present. Download the complete result with the same grouping colours. Unsplit invoice-only rows have no document to match, so use Receivables Pending Clearing for those.
+
+The update is a local source build. No data is included in the package. Windows build/UI runtime and production concurrent volume were not executed here.
+
+
+## Settings: Windows users, levels, and data folder
+
+Before upgrading, shut down all instances and back up the complete current Project 17029 data folder. Run the updated app first under the Windows account intended to administer the workspace. On a fresh or legacy workspace with no user registry, the first account to initialize it is enrolled as Administrator. The app uses the Windows process identity (shown in Settings, in `DOMAIN\username` or `COMPUTER\username` form); it does not create Windows accounts or passwords. Enter a colleague's exact Windows account, assign a group, and enable it. To revoke app access, reload the account and clear **Enabled**. The current admin cannot revoke their own administrator access through Settings. User and group changes are recorded in the local access audit.
+
+| Access level | Access in the application |
+|---|---|
+| Viewer | View and export across subnominals; no financial or annotation changes. |
+| Operator | View across subnominals; generate, annotate, reconcile and clear Receivables only for assigned subnominals. Select an assigned subnominal to download a bulk edit template. |
+| Reviewer | Work across active subnominals. Workspace-wide input upload/activation is an optional group permission. |
+| Administrator | Full application permissions, including opening-pool management, administration and data-folder controls. |
+
+**Allow monthly release** is independent of reconciliation and is off for newly configured Operator/Reviewer groups unless enabled. Administrators have release permission. Existing financial gates remain in place; inactive scopes cannot be generated, released, offset or edited. Official source files can span many subnominals, so archive upload/activation is controlled at workspace level, not by an Operator's posting scope. Permissions are checked by the Python desktop bridge, and bulk row scope is checked inside the write transaction.
+
+### Switch or open the workspace folder
+
+**Settings > Data folder** shows the current path. Use **Open in File Explorer** to access it or **Browse for folder** to select a different fixed local folder. Choose **Use an existing Project 17029 workspace** if it contains your data, or **Set up a new workspace in an empty folder** to begin separately. Save and restart. Files are not copied, moved, merged or overwritten by switching. Selecting the current folder again cancels a pending switch. To move your data, close every application instance and copy the entire backed-up workspace folder yourself, including the access registry, databases, input archives and generation outputs, before selecting that copied folder as an existing workspace. Do not copy only the uploads or database. If the new source ZIP was extracted into a different project directory, point Settings at the original complete `uat-data` directory to retain prior work.
+
+The saved selection is per Windows profile, shared by the normal source launcher and EXE. The existing default is still `uat-data` for the source launcher and `%LOCALAPPDATA%\Project17029\data` for the EXE, until a folder is chosen. An explicit `--data-dir` launch overrides that preference and disables folder switching in that session. A saved but missing path does not silently create a blank workspace. To recover, restore the selected path or reset the per-profile `workspace-location.json` while the app is closed and start from a known valid workspace.
+
+This is the **local SQLite build**, not shared production access control. Do not place its live databases in a network share, OneDrive, or another synced folder. Windows file permissions must protect the workspace separately; direct filesystem or database access is outside these in-app controls. A centrally hosted service/database and managed identity are needed for production multiuser access. Local backend tests cover group permissions, cross-subnominal safeguards, account disabling and non-destructive folder switching. The Windows picker/Explorer and compiled EXE have not been run here.
+
+## Original tickets and batch offsets
+
+See [Original tickets and batch reconciliation](docs/ORIGINAL_TICKETS_AND_OFFSETS.md). The `docs/Original_Tickets_Template.csv` file contains the required import headers.
+
+
+### Related files and Next Month Tagging
+- Home > Related files contains Paid Seat, Reissue, RAF, LG, Short / Over Collection and EMD. The last four are placeholders. Paid Seat is upload/search only; register an XLSX containing one worksheet with `Tickets` and `Paid Seat (FC)` headers and a coverage month. Use literal amounts and preserve leading zeros as text. Original bytes and row numbers are retained. No currency is inferred and no amounts flow to accounting pools. Duplicate workbook bytes are rejected across months; distinct rows are kept as supplied.
+- Register interim CCD as shared (All) and interim SLP with Include and exactly one subnominal for the intended next coverage month. Then use **Exception Pool > Next Month Tagging**, enter that active subnominal and month and select **Run Next Month Tagging**. Both feeds are required; for either feed use registered official data instead of interim when available. Rerun to refresh after a source change; existing tags reflect the last successful run, not a live file query. Official exception generation remains separate.
+- A document in CCD, SLP or both gives `Next month = Yes` on earlier open/pending lines only. An unmatched line is blank. Evidence includes source, coverage and file IDs; the latest run replaces tags in that scope atomically and preserves amounts, posting state and reconciliation history. A newer coverage run cannot be overwritten by an older one. Export the Exception Pool to include Next month, coverage and source.
+- In Reports > Ageing select **Use Next month for tagged lines** if you want those lines in their own report bucket rather than the GL date/period-end buckets. This includes the Excel ageing summary and detail. The setting is report-only.
+- Shared grid details expand beneath the row in full-width sections. Windows WebView2 rendering and production concurrency are not yet verified. This is a local source update; use a backup of the existing local workspace and do not place live SQLite databases on a network share.
+
+## Opening controls and custom reports
+
+- In Opening & Subnominals, refresh the opening register for controls, exact differences, editable rows and cleared group counts. Download the editable workbook and use Comment, Remarks and Notes. Retain existing Line IDs; leave new IDs blank. Omitted editable lines are retired. Cleared and split opening rows remain protected. After release, amend only an equal-total breakup.
+- To reverse a group containing opening lines, enter the full code (e.g. 000001/G002), preview and confirm with a reason. This reopens all selected group members, not its siblings, and records the history and any compensating Exchange Impact. Download a fresh amendment workbook after reversal.
+- Reports > Custom reports: choose a base table and optionally one approved many-to-one lookup; use Rows, Values and Filters. For example: Opening breakup, Rows = Subnominal / Remarks, Values = Sum(Accounted AED), Filter = Subnominal Equals M164. Use `aed / 1000` as a calculated measure if needed. Save your layout or export to Excel. Opening history contains multiple versions, so use Opening breakup for current-line totals.
+- Reports > Relationships explains source lineage. Administrators can edit approved report lookup keys and transformations, not posting rules. Raw OF, SLP and Exchange IT are catalogued but not queryable as detail tables here.
+- Reissue upload uses ORIGINAL TICKET and Document, formatted as text. Legacy REISSUED TICKET files are still accepted.
+
+Use a backup of a local workspace. Do not put the live SQLite database on the shared folder.
+# Opening import update
+
+Opening Currency cells may be blank. Entered Value may also be blank when not known. Accounted Value (AED) is required, and the signed opening total must tie exactly to the Independent OF Closing (AED). Do not fill a guessed currency. Use the editable opening amendment workbook to complete uncleared lines later. Currency-dependent Receivables splits still require verified currency and Entered Value.
+
+The opening importer accepts up to 16 decimal places and 20 digits after redundant fractional zeros are removed, without rounding. The row-level error identifies the amount column. If workbook formulas contain precision residue, reconcile the actual values to the independent control; formatting the cells alone does not change stored values. Enter particularly precise amounts as text to preserve their exact digits. Existing OF feed precision and accounting controls are unchanged.
+# Project 17029 | Full functional and technical specification
+
+**Deliverable:** Implementation reference for the Python reconciliation module and HTML application. No application was created.  
+**Baseline:** Finance requirements provided in this project and the M692 Power Query export.  
+**Rule hierarchy:** Confirmed Finance decisions take precedence over legacy query behavior. Legacy rules apply only to their approved subnominal and source profile. Proposed interfaces and design controls below are not accounting approvals. Never silently activate a rule marked open.  
+**Suggested readers:** Finance owners: Parts I, II and IV. Developers: Parts II and III. QA and deployment: Parts III and IV.
+
+## Contents
+
+- [Part I — Functional baseline](#part-i--functional-baseline)
+- [Part II — Processing and source contracts](#part-ii--processing-and-source-contracts)
+- [Part III — Application and data contracts](#part-iii--application-and-data-contracts)
+- [Part IV — Verification and rollout](#part-iv--verification-and-rollout)
+
+## Part I — Functional baseline
+
+
+**Status:** Design baseline for Finance review. No application, database, or live process has been built.  
+**First business validation:** Subnominal M692, using the supplied Power Query export as the legacy reference.  
+**Labels used below:** **Confirmed** = stated business rule; **Proposed** = implementable design for review; **Open** = decision required before the affected rule is enabled.
+
+## 1. Objective and scope
+
+Build a shared Python application with an HTML interface for nominal **17029**, with drill-down by **subnominal → source file or business batch → document → source line**. Users upload required monthly inputs, compute document-level exceptions, tie the result to OF, and release the result for reconciliation. The system must support **millions of source rows each month** and **multiple concurrent users**, including users working in the same subnominal.
+
+| Dimension | Design |
+|---|---|
+| Subnominal type | **Exception** or **Credit**, independently of activation status. This specification defines the Exception workflow. Credit calculation, clearing and reporting rules are not yet defined; do not route Credit through the Exception engine by default. |
+| Activation | **Active** can be processed subject to permissions. **Inactive** is read-only: no uploads for that subnominal and no clearing, including by reviewers. Preserve existing history and reports. |
+| Generation vs reconciliation | Generating a document-level list explains the OF movement. Clearing and tagging are separate operations. Finding a document in supporting data does not by itself clear it. |
+| Evidence baseline | M692 Power Query `Append` defines the legacy document-list preparation. The supplied M164 samples illustrate source structure; do not treat them as a same-period M692 test pack. |
+
+## 2. Monthly operating cycle and financial controls
+
+1. **Establish opening position.** Import opening items in Exception Pool format with a cutover period per subnominal. Reconcile opening AED total to the agreed OF closing control at cutover. Keep that baseline and the original rows. Proposed opening columns: subnominal, cutover period, document ID or exception reference, signed AED balance, transaction class, source, OF reference where available, original period/date, and optional RC, currency and notes. Define required columns with Finance before import.
+2. **Create a monthly run.** Select the OF financial period and active Exception subnominal(s). Supply the required official monthly inputs; each selected subnominal gets its own validation and release state. Record the file coverage period separately from upload time, OF posting period, billing month and processing date.
+3. **Enforce sequential periods.** If M692 is released through July, August must be released before September. A bulk request may queue August, September and October in order, but a failed August stops subsequent releases for M692, not for unrelated subnominals. A failed or draft run does not advance the release watermark.
+4. **Compute a draft.** Build the document list using the applicable, versioned subnominal rules. Keep unsupported amounts and ambiguous joins visible; do not fabricate tickets, silently discard them, or make unexplained differences disappear.
+5. **Tie out to OF.** For each subnominal and period, compare the signed AED total of the generated list **before offsetting** with the selected month's net OF `Accounted Value`. Show the contribution of each source, the raw and reportable variance, and unresolved breakdown. The AED 0.01 offset rule is **not** a permission to release an OF generation variance. Do not assume a separate release tolerance without approval.
+6. **Release the tied batch.** An authorised group member releases it. On successful release, commit eligible automatic offsets, their Exchange Impact, and the remaining open lines. Proposed approval-needed candidates should appear in the work queue as open and unposted until approval. A repeat release must be idempotent. Reserve a single active release per subnominal and period and preserve version history for corrected runs.
+7. **Check the running balance.** Opening balance plus released net OF movements should explain the current book position. Open Exception Pool amounts, including open Exchange Impact carry lines, should tie to the latest released OF closing balance. Show any variance against the independent closing control; its precise source and import format are open. Do not use a computed roll-forward as the only evidence that it agrees to OF.
+
+**Control equations**
+
+- Monthly generation variance = net OF `Accounted Value` − signed AED generated detail.
+- Running expected position = agreed opening AED balance + cumulative net OF movement of released periods.
+- For each committed offset: change in open balance = −signed sum of cleared lines + signed Exchange Impact. When the full signed residual is retained, that change is zero.
+- Closing variance = latest independent OF closing balance − signed open pool balance, including open impact entries.
+
+## 3. Inputs and relationship map
+
+All applicable official inputs are collected for the monthly run. A file may cover a different date window from the OF period if the rule explicitly calls for it. Use **source header/content and declared coverage**, not the filename alone, for validation. Preserve the file hash, original name, source type, uploader, upload time, coverage, version, and row lineage. Stage files with both upload batch and business batch identifiers where available.
+
+| Input | Format and key fields | Role and checks |
+|---|---|---|
+| **OF dump** (`OF.tsv` sample) | Tab-delimited ledger export. Nominal, Sub Nominal, Financial Period/Year, GL Date, Invoice Number, Invoice Date, Book/Document Number, Document Seq Name, Feeder Ref No., Category, Batch Source, Cost Center, Reconciliation Code, Currency, Entered Value, Accounted Value. `Book/Document Number` here refers to the OF field named `Document Number`. | Financial control and source of OF-derived manual and spreadsheet lines. Trim headers, preserve identifiers and leading zeros, read signed amounts as decimals, retain original rows. OF `Document Number` and feeder reference are not unique line IDs. |
+| **Official SLP3209** (`SLP3209_31621336.TXT` sample) | One or more pipe-delimited audit trail files under the SLP3209 input. Report header identifies account and coverage. Fields include `Reference No`, `Fin. Year`, `JV Source`, `Other Reference`, `Account Code`, `Cost Centre`, `Reco. Code`, `Currency Code`, `Amount`, `Amount in Default Currency`. | For legacy M692, the middle segment of `Other Reference` supplies the document number; preserve carrier and original reference. For PAX Level2, positive default-currency values are Sale and negative values Refund; other rows are Others. Exclude `PGE Exchange Rate JV` and `PGE Invoice` from the legacy Append. OF feeder-to-SLP reference joins are evidenced in M164 examples, but are not an explicit join in the M692 Append. |
+| **Official CCD4009** (`CCD4009_OCT26.csv` sample) | Pipe-delimited despite `.csv` extension. Carrier, document number, payment reference, order reference, payment method, transaction date, Sale/Refund, charge currency/amount, billing currency/amount, internal File Name, Process Date, Acquirer Account, Invoice/Credit Note. | Consolidated, indexed archive of official files. Allows historical backfills outside the current run period. Separate invoice-level entered-currency control and AED valuation; see §4. Keep physical filename and internal business file name. |
+| **IT exchange details** (`exchange.xlsx` sample; legacy `exch doc details-IT.xlsx`) | Excel. `CARNUMCOD`, `PROTYP`, `DOCNUM`, `EXCFTNNUM`, `EXCFINYER`, `EXCAMT`, `ACCCOD`, `FTNNUM`, `FINYER`, `FTNDAT`, `FILSEQNUM`. | Append document adjustments as a distinct source. Legacy M692 negates `EXCAMT` for `PROTYP = R`, leaves other signs unchanged and labels S/R Sale/Refund. Keep both reference pairs and file sequence for audit. Replace legacy hard-coded Jan–Sep 2026 window and substring account filter with configured coverage and an exact account mapping. Do not require an IT-to-CCD join for legacy generation. |
+| **Consolidated FX rates** (legacy `Consolidated exch rate data.xlsx`) | Excel reference input containing Currency, Month, Helper, Rate. Separate from IT exchange details. | Join CCD on billing currency and billing month derived from the matched OF `Invoice Date`. Required rate keys must be unique; missing or ambiguous rates are exceptions in computation, not zero or guessed rates. Preserve applied rate and source version. |
+| **Manual Invoice** (OF-derived in legacy M692) | OF subset with `Document Seq Name` not RAPPSC or RAPPSI and `Batch Source` not RAPID, per pasted query. | Keeps OF amounts, invoice reference, and `OF DOC`. Ticket allocation is not supplied by this legacy query. Treat unallocated amounts explicitly; do not infer a ticket. Check overlap with Spreadsheet before adopting totals. |
+| **Spreadsheet** (OF-derived in legacy M692) | OF rows with `Batch Source = Spreadsheet`; document candidate from `Reconciliation Code`, original OF `Document Number` retained as `OF DOC`. | Preserve RC as raw text; validate whether it is a usable document identifier. Do not create both a Manual Invoice and Spreadsheet contribution for the same OF amount unless a documented rule justifies it. Test overlap before release. |
+| **Receivables** (`receivables.xlsx` sample) | Excel. Acquirer Account, Billing Currency, Invoice/Credit Note, Document Number, Billed Amount, Invoice/Credit Note Amount and Month; may list multiple tickets or no tickets. | Not referenced in the supplied M692 Append. Candidate link is OF Invoice Number ↔ Invoice/Credit Note with billing currency/acquirer context. Enable only after scope, signs, and allocation are validated. A single amount covering multiple tickets must not be repeated on every ticket. |
+| **Opening data and closing control** | Proposed structured imports in pool format and a period/subnominal AED control respectively. | Establish and verify the running position, not substitutes for monthly OF movement. Exact closing source and opening template require Finance confirmation. |
+| **Half-month SLP and CCD** | Current-dated reports with explicit coverage and lookup target month. | Tagging only. Interim SLP is temporary and does not create permanent source transaction records. Interim CCD, if retained, stays in a separate provisional data pool. Neither is eligible for monthly generation or normal Exception Pool ingestion. |
+
+**Legacy handling:** Preserve both the original `Sale/Refund` value and a normalized offset classification. The legacy Append overloads `Sale/Refund` with source labels for some OF-derived items. Keep normalized class, source type and raw label as separate fields. An IT exchange row mapped to Sale/Refund is not the same as an unclassified Manual, Spreadsheet or Receivables row. Rule routing must preserve this distinction and never auto-clear approval-required source classes.
+
+## 4. CCD invoice-level matching
+
+1. Normalize the CCD reference as in the legacy query: `395099/26-27` → `3950992627R`; join to the OF `Invoice Number`. Retain the raw reference and validate the shape rather than broadly stripping characters from all invoice IDs.
+2. For CCD Sale, negate charge and billed amounts per the legacy rule; otherwise retain the reported sign unless Finance approves a source-specific exception. Use signed **Billed Amount**, not Charge Amount, versus OF **Entered Value** in the same currency for the invoice check.
+3. Index the official archive by normalized invoice reference, billing currency and source month. Check **current month → immediate previous month → immediate next month → older official files**. Search unresolved invoice keys only; stop when an invoice ties. Older-month precedence is proposed newest-to-oldest. If a relevant official file is not available, show which coverage is missing rather than substituting a half-month file.
+4. Where current CCD is partial, allow verified non-duplicate lines across periods under the working interpretation of the CCD decision. For example, EUR 60 current plus a distinct EUR 40 previous may explain EUR 100 in OF. Log accepted lines and source months. Do not use amount-only matching, sum repeated snapshots, or choose arbitrarily between ambiguous sets. Define and test the source transaction identity used for deduplication before enabling this path.
+5. Prevent OF join fan-out. The legacy group/expand uses invoice number alone and can repeat CCD rows when multiple OF rows match. Build a controlled invoice lookup by eligible subnominal/period and currency, retain parent OF IDs, and block conflicting invoice date, currency or mapping. Never count one source amount twice.
+6. Calculate document AED as signed CCD billed amount × the consolidated rate for **billing currency and OF invoice month**. Preserve the raw amount and source precision. Confirm rounding and at which level to apply it. A foreign-currency invoice tie does not replace the monthly OF AED tie-out.
+7. A historical official CCD backfill should make unresolved draft invoices eligible for targeted recompute, not silently alter a released month. A release correction needs an authorised, auditable workflow.
+
+## 5. Offset rules, approval and Exchange Impact
+
+**Confirmed auto scope:** Same document and same subnominal. Sale cannot auto-offset Refund. Auto-clearing is possible within Sale or within Refund. Do not carry over a mandatory same-RC or same-currency filter from a different reconciliation process; this control is on signed AED amounts. Preserve RC and currency for review and reporting.
+
+| Lines in proposed group | Handling |
+|---|---|
+| Sale + Sale (or more Sale lines), same document and subnominal | System may commit without showing for approval once the AED rule passes and signed lines truly offset. |
+| Refund + Refund (or more Refund lines), same document and subnominal | Same, within Refund only. |
+| Sale + Refund | Never auto-clear, even when residual is exactly zero. Whether manual clearing is allowed for this combination should be explicit in the manual policy. |
+| Others, Spreadsheet, Receivables, Manual involved | Show a proposal for authorised approval before moving any rows. Display document, subnominal, class, sources, signed amounts, residue, reason and applied limit. If not approved, leave rows open. No mixed group can bypass approval or clear automatically. Whether an approval-route group may include both Sale and Refund is an open Finance policy. |
+| Different documents | No system auto-clear. An authorised user can manually reconcile them within the same subnominal, subject to the effective manual limit and a recorded reason. No cross-subnominal offset rule is defined. |
+
+- **Open threshold detail:** AED 0.01 is the stated generation offset level. Proposed interpretation is `abs(sum of signed AED lines) <= 0.01`, inclusive of zero, calculated at the agreed precision per group. Confirm inclusive vs exactly one cent and rounding before auto-clear. Proposed eligibility includes both positive and negative lines; do not clear a lone small balance merely because it falls inside tolerance.
+- **Manual threshold:** Use the defined limit effective at the time of clearing; store value, currency and version on the reconciliation event. Manual limit amounts, who administers them, and any additional approval tiers are open.
+- **Identifiers:** Distinct starts for system and manual IDs, for example `AUTO-` and `MAN-`. Proposed convention: system-generated but human-approved proposals get `MAN-` plus a `System proposal` origin flag; confirm whether Finance wants a third prefix or reports them with system offsets.
+- **Offset Pool:** Store original lines, group membership, amount, rule, actual timestamp, actor and approval event. One amount-bearing line cannot be cleared in two active groups. An offset moves the line out of the open view without deleting its history.
+- **Exchange Impact:** Sum signed residual contributions by **subnominal and actual offset date**, not OF month-end. Keep per-group contributions and reconciliation IDs beneath that daily figure, with offset origin available as a report filter. Use the local business date with the timestamp retained; proposed timezone `Asia/Dubai`. No impact is recorded for a pending proposal. Proposed: a zero-group contribution remains auditable without a separate financial line, and a daily net zero does not require a nonzero carry item. Keep open nonzero impacts represented in the Exception Pool so removing the offset lines does not change the OF position; confirm later clearance and GL-posting policy. No automatic GL posting is in scope.
+- **Atomic commit:** Lock or version-check the selected items, revalidate eligibility and permissions, then commit the group, offset lines and impact together. If another reviewer cleared a line first, reject the stale selection and show the reason. At scale, avoid unbounded subset search. Test unambiguous groups first and route conflicting candidates to review rather than reusing rows or choosing arbitrarily.
+
+**Worked offset:** Two Sale lines for the same document and subnominal, AED +100.00 and −99.99, leave +0.01. If the inclusive rule is approved, the lines move to the Offset Pool and +0.01 remains open as Exchange Impact on the actual offset date. The same numbers with Sale and Refund labels do not auto-clear. Two accepted residuals of +0.01 and +0.01 create +0.02 of daily impact for that subnominal, not zero.
+
+## 6. Next month tagging
+
+- User selects the current lookup month and one active subnominal or all eligible active subnominals. **Presence of the document in either relevant half-month CCD or SLP is sufficient.** The tag is evidence only; it changes no amount, no offset status and no monthly release watermark.
+- Replace the `Next month` tag for the selected scope on each successful run. Calculate into staging first, then publish the replacement atomically so a failed run cannot leave half the tags blank. Items outside the scope retain their existing tags. A June open item found in July but not in December's half-month data must lose its old tag when the December lookup is run.
+- Display the lookup month in or alongside `Next month` as proposed; store source hit(s), coverage, lookup batch and timestamp for audit. Canonical document identity and any carrier disambiguation must be tested. Do not populate the tag using a stale month or by default for every carried-forward item.
+- Official monthly CCD supersedes the matching interim CCD for coverage and future lookups. Do not union provisional and official CCD into the official archive. Keep interim CCD clearly marked as superseded and exclude it from active lookup; apply the approved retention schedule. Interim SLP is temporary, with audit metadata retained rather than durable imported source rows.
+
+## 7. HTML application layout
+
+| Screen | Main controls and states |
+|---|---|
+| **Home / Portfolio** | Active/inactive and Exception/Credit filters; last released month, next eligible month, OF closing control, open balance, variance, and pending approvals by subnominal. Show stale or failed runs without blocking navigation. |
+| **Input Centre** | Monthly run selector, file-role upload slots, multiple SLP inputs, file coverage, duplicates, header checks, missing inputs and import status. Separate tabs for Official Monthly, Official CCD Archive/Backfill, and Interim Tagging. |
+| **Compute & Tie-out** | Per-subnominal period selection, queue progress and stage results. Show OF period net and source contributions, invoice matches by CCD priority, missing inputs and unmatched references, AED difference, auto-offset preview and approval-required totals. No release button when a blocking control fails. |
+| **Release Review** | Input and rule versions, opening/latest close reference, period sequence, pre-offset generated total, estimated auto-offset residual, retained total, and sign-off. Only groups with release access can commit. Handle retries without duplicate releases. |
+| **Exception Pool** | Filter by subnominal, period, document, class, source, amount, RC, currency, status and `Next month`; server-side pagination. Show signed AED, charge/billed currencies, OF link, source rows, notes and user actions. Allow eligible users to select manual matches and view real-time group net and limit. |
+| **Approval Queue** | System-proposed groups involving approval-required items, evidence, final net, justification and approve/reject. Recalculate and check row versions at commit. |
+| **Offset Pool** | Reconciliation ID, system/manual origin, actual offset date, subnominal, group lines, approver, signed residual and linked impact. Read-only history except separately authorised corrections. |
+| **Next Month Lookup** | Lookup month, scoped selection, interim-file validation, source hits, refreshed or removed tags and run history. No generation or release actions here. |
+| **Reports / Exports** | Monthly OF tie-out, closing roll-forward, unreconciled ageing, FX/Exchange Impact, offset audit, missing or ambiguous CCD links, input quality and tagging history. Queue bulk exports; restrict their access to the same permissions as the screen. |
+| **Administration** | Subnominal mapping and activation, user groups and members, release toggle, rule and threshold versions, opening load controls, job and audit logs. Credit configuration is separate and not executable until defined. |
+
+## 8. Permissions and operating safeguards
+
+- **Read access:** Users may view other subnominals under authorised app access without gaining the right to clear them. Keep access checks on the server for direct links, API calls, downloads and exports.
+- **Assigned groups:** Assign users through reusable groups mapped to subnominals, including shared assignments. Clearing and approval require effective permissions for that active subnominal. Reviewers can work and review across active subnominals. Do not infer release rights merely from reviewer status; make **Release Monthly Batch** independently toggled by group. Proposed separate capabilities: View, Upload, Compute, Reconcile, Approve Proposed Offset, Release, Run Tagging, Manage Configuration.
+- **Inactive:** No upload for that subnominal, clear or generation/release. Proposed: exclude inactive items from tag refresh as part of read-only enforcement. Shared global CCD ingestion may continue for active use but cannot be used to change an inactive subnominal. Confirm whether wider read access should omit sensitive columns.
+- Record who uploaded, computed, released, tagged, approved, cleared or changed a rule. Do not expose server paths, credentials, or raw customer/payment data in error messages. Use approved corporate identity and storage in deployment; preserve file permissions and retention requirements.
+
+## 9. Data layout and performance design
+
+**Proposed:** Python web application serving HTML templates (for example Flask/Jinja), separate Python job workers, and **PostgreSQL** for shared workflow and concurrent edits. Store immutable raw files plus partitioned Parquet in a controlled data location; DuckDB may be used inside batch workers, not as the shared write store. A shared folder is for files, not row locking or workflow state.
+
+- `data/raw/official/<source>/<coverage-period>/` for preserved uploads. `data/raw/interim/ccd/<coverage>/` for provisional CCD only; stage interim SLP separately with expiry. Keep processed files and exports in separate protected locations; store paths and hashes in the file manifest. Use equivalent storage prefixes when hosted rather than assuming a particular server path.
+- Primary records: `subnominal`, `user_group`, `group_permission`, `source_file`, `source_row_ref`, `processing_run`, `period_release`, `of_posting`, `ccd_archive_index`, `invoice_match`, `document_line`, `offset_proposal`, `reconciliation`, `reconciliation_line`, `exchange_impact_contribution`, `tag_run`, `document_tag`, and `audit_event`. Link financial output to source file ID, sheet/line, run ID and rule version. Keep data hashes and business identifiers distinct.
+- Partition large data by source coverage or accounting period as appropriate; index official CCD invoice keys and open items by active status, subnominal and document. Avoid loading entire files or whole result sets into memory. Validate schemas and grouping in batches, retain detailed materialized rows as needed, and provide server-side filters plus stable pagination. Export asynchronously.
+- Allow parallel compute across independent subnominals and keep reviewers working throughout. Serialize competing releases for the same subnominal, and protect offset writes at line level. Use fixed-point decimal amounts with original precision retained; never use binary floating point for accounting decisions.
+- Make input, compute, tie-out, release, tag refresh and offset commits reproducible. Recompute into a versioned draft. For an already released month, surface an authorised correction proposal with deltas and affected reconciliations; do not overwrite completed work. Maintain backup/restore and recoverable job checkpoints. Measure ingestion throughput, query latency, concurrent updates and report timings on representative production-shaped data before setting service targets.
+
+## 10. Validation and acceptance
+
+| Scenario | Expected result |
+|---|---|
+| M692 source-by-source replay | Compare OF, SLP, CCD, IT Exchange, Manual and Spreadsheet against the known legacy month, explaining differences rather than assuming legacy totals are correct. |
+| July cutover; request September first | September cannot release until August releases. If August fails, September stays blocked for M692. |
+| Duplicate OF invoice lookup record, repeated CCD import, or Manual/Spreadsheet overlap | Detect and surface potential multiplication; no duplicate amount is silently released. |
+| Invoice found in current CCD | Exact same-currency billed tie stops fallback. Previous/next/older input is not consumed for that invoice. |
+| Partial invoice across official months | Only verified distinct lines can complete the tie; ambiguity stays unresolved. A provisional file never fills a monthly gap. |
+| FX rate missing or nonunique | Do not derive eligible AED from a guessed rate. Show impact on OF tie-out. |
+| Same-document Sale/Sale and Refund/Refund | Test residuals at zero, +0.01, −0.01 and ±0.02 at approved precision. Only eligible groups clear under the approved threshold. |
+| Sale/Refund or special source | Sale/Refund never auto-clears; Others/Spreadsheet/Receivables/Manual proposals remain open until approved. |
+| Manual cross-document offset | Enforce same subnominal, effective manual limit, note and permissions; verify manual identifier and actual offset date. |
+| Daily impact and closing tie | Multiple offset residuals retain signed lineage, sum by subnominal/date, and do not change the aggregate open position. |
+| Two concurrent clear attempts or repeated release | Only one commit consumes the same line or releases a given run. Second caller receives a conflict or existing result. |
+| Tag refresh across months | An old July hit disappears after a December lookup if absent in both new inputs; outside scope and previous tags after a failed run remain unchanged. |
+| Inactive subnominal | Visible in history, blocked for uploads and clearing, including reviewer attempts. |
+| Volume/concurrency | Use production-shaped, approved data at millions of rows per month, while users filter, approve, offset and export concurrently. Measure correctness, throughput, latency, recovery and memory before rollout. |
+
+## 11. Decisions to close before implementation
+
+1. Confirm the inclusive AED 0.01 interpretation, rounding mode and whether to round per detail line, group or control total. Approve separate monthly tie-out tolerance only if one is required.
+2. Confirm whether release may proceed when the AED total ties but some ticket detail is unresolved; define blockers versus warnings. Identify the independent OF closing balance source and supply the opening pool template and a signed-off M692 month.
+3. Confirm CCD stable line identity, multi-month partial matching policy and precedence for older files, including multiple official corrections covering the same month.
+4. Confirm special-source proposal approvals, manual Sale/Refund policy, system-proposed/manual-approved ID convention, manual limits and impact carry-line clearance policy.
+5. Confirm the tagging field display, official replacement behaviour, interim retention and whether lookup runs should exclude opening rows with no ticket ID.
+6. Define default user-group release settings and correction/reopen authority; define Credit separately. Confirm data hosting, retention, deployment and load-test targets.
+
+**Build sequence:** First prove the M692 monthly source map, duplicate checks and OF tie-out from a period-aligned pack. Then validate offsets and Exchange Impact against worked accounting examples. Next build the shared release and Exception Pool workflow with concurrency tests, then interim tagging and reports. Keep Credit out of processing until its rules are approved.
+
+## Source basis
+
+- Project 17029 requirements and decisions supplied in this conversation.
+- User-supplied `PQ-Nov.xlsx` Power Query export, including `SLP3209`, `OF dump`, `CCD4009-master`, `Exch docs-IT`, consolidated rates, `Manual invoice`, `Spreadsheet`, and final `Append` query. The supplied export is a generation reference, not proof of release or clearing policy.
+- Base examples: `OF.tsv`, `SLP3209_31621336.TXT`, `CCD4009_OCT26.csv`, `exchange.xlsx`, `receivables.xlsx`. The inspected base samples are not a complete same-period M692 validation pack; no production run or capacity test has been performed.
+
+
+## Part II — Processing and source contracts
+
+### 12. Rule register and scope boundaries
+
+| ID | Status | Rule | Enforcement |
+|---|---|---|---|
+| GEN-01 | Confirmed | Nominal 17029, selected active Exception subnominal and OF financial period. | Scope from approved mapping; refuse out-of-scope compute and release. |
+| GEN-02 | Confirmed | First unreleased period only; opening data sets baseline. | Check next period inside the release transaction, not just in the UI. |
+| GEN-03 | Confirmed | Compare generated AED detail to signed **net OF Accounted Value** for that period. | Freeze source totals and difference with release evidence. Keep the closing balance check independent. |
+| GEN-04 | Confirmed | When a batch is tied and released, add its transactions once. | Unique released subnominal/period record; new jobs cannot overwrite that release. |
+| CCD-01 | Confirmed | Current, previous, next, then older official CCD; unresolved invoices only. | Record lookup stages and freeze the official archive versions used. |
+| CCD-02 | Confirmed | Signed CCD billed amount compared to same-currency OF entered value. | Never compare charge amount to entered amount or sum mixed currencies. |
+| CCD-03 | Working interpretation | Combine distinct official rows across months if the complete invoice ties. | Confirm stable transaction identity and selection rules before automatic cross-month acceptance. |
+| OFF-01 | Confirmed | System matching uses same document and subnominal. Same-class Sale or Refund can auto-clear; Sale and Refund cannot auto-clear each other. | Partition before candidate selection. Keep source classifications intact. |
+| OFF-02 | Confirmed | Others, Spreadsheet, Receivables and Manual require preview and approval before system-proposed clearing. | Approver permission and fresh row-version check at commit. |
+| OFF-03 | Confirmed with open detail | AED 0.01 is the generation offset level; manual uses the effective defined limit. | Do not enable automatic clearing until boundary and precision are approved. |
+| FXI-01 | Confirmed | Signed Exchange Impact by subnominal and actual offset date with source reconciliation identifiers. | Offset and residual commit together; retain origin and principal links. |
+| TAG-01 | Confirmed | Tag presence in either target-month interim CCD or SLP; replace old tags in selected scope. | Publish complete replacement, not incremental append of hits. |
+| SEC-01 | Confirmed | Users may view other subnominals; assigned groups can work their scope; reviewers can work across active subnominals. Release controlled by group option. | Server applies scope and action permission to every request. Inactive cannot be uploaded to or cleared. |
+| CRD-01 | Confirmed boundary | Credit is a distinct type, rules not yet supplied. | List and configure only; no implicit Exception calculation or auto-offset. |
+
+### 13. File intake and source-specific parser contracts
+
+**Common intake contract.** Input registration takes `source_type`, declared coverage start/end and timezone where relevant, original filename, input generation (`Official` or `Interim`), optional target subnominal, and uploader. Validate the role before parsing. Stream the input, calculate SHA-256, retain row/sheet positions, and distinguish an identical upload from a new version for the same period. Duplicate content should not create duplicate financial rows. Different content for the same coverage may be a correction, replacement, or additional business batch; never decide from the filename alone. Capture declared and observed row counts, clean rows, rejects, file checksum and traceable validation errors. Keep missing distinct from zero and do not guess locale, period, or account.
+
+**Parsing controls.** OF uses tab; SLP and CCD use pipe. Detect the canonical header after supported blank/preamble lines instead of blindly promoting the first two records. Capture preamble date/account metadata and compare it with declared scope. Use schema profiles, preserve raw strings, and parse identifiers as text. Map identifiers such as carrier, account suffix, reconciliation code and financial reference without converting them to floats. Parse date-only fields under explicit format rules; keep posting, invoice, transaction, CCD process, extract coverage, and upload dates distinct. Convert amount text to fixed-point decimal using a validated source format; mixed or malformed numbers get a rejection reason. Do not classify a missing numeric value as zero. Treat unknown additional columns as warnings only when all required fields are intact; duplicate canonical headers and unreadable extraction formats block the affected file.
+
+| Parser | Required business fields for initial profile | Normalized record and validation |
+|---|---|---|
+| OF | `Nominal`, `Sub Nominal`, `Financial Period`, `Financial Year`, `Accounted Value`, `Entered Value`, `Currency`, `Source Module`, `Category`, `Batch Source`, `Document Number`; invoice fields when applicable | `of_line_id`, `nominal`, `subnominal_id`, `period_id`, `entered_amount`, `entered_currency`, `accounted_aed`, `invoice_id_raw`, `invoice_date`, `journal_doc`, `seq_name`, `feeder_ref`, `rc`, `cost_centre`, `source_file_id`, `source_row`. Validate on posting period, not invoice date. Preserve pre-group OF rows for control. |
+| SLP3209 | `Reference No`, `Fin. Year`, `JV Source`, `Other Reference`, `Account Code`, `Cost Centre`, `Reco. Code`, `Currency Code`, `Amount`, `Amount in Default Currency` | `slp_line_id`, `jv_ref`, `fiscal_year_raw`, `jv_source_raw`, `other_ref_raw`, `carrier`, `document`, `account_raw`, `transaction_currency`, `charged_amount`, `default_amount`, `rc`. An invalid or blank middle segment gets a reason rather than a made-up ticket. Extract coverage from header where available. Do not turn a blank RC into a different business code. |
+| CCD4009 | `Carrier Numeric Code`, `Document Number`, `Invoice/Credit Note`, `Billing Currency`, `Billed Amount`, `Sale/Refund`, `Process Date`, `File Name`; preserve payment, order and charge fields | `ccd_line_id`, `carrier`, `document`, `invoice_ref_raw`, `invoice_ref_of_format`, `billing_currency`, `billed_raw`, `billed_signed`, `charge_raw`, `charge_signed`, `charge_currency`, `sale_refund_raw`, `process_date`, `coverage_month`, `payment_ref`, `order_ref`, `business_file`, `acquirer_account`. Separate file-level duplicate detection from business-row identity. Validate coverage and version eligibility before putting a file in the official index. |
+| IT Exchange | `CARNUMCOD`, `PROTYP`, `DOCNUM`, `EXCAMT`, `ACCCOD`, `FTNDAT`; preserve `EXCFTNNUM`, `EXCFINYER`, `FTNNUM`, `FINYER`, `FILSEQNUM` | `carrier`, `document`, `procedure_type`, `exchange_raw`, `exchange_signed`, `account_raw`, `ftn_date`, `exchange_ref`, `origin_ref`, `file_seq`. Legacy M692 sheet is `Select slpmoptrn`; sample workbook sheet differs. Use configured or validated sheet mapping, not arbitrary first-sheet selection. |
+| Monthly FX rate reference | Currency, Month, Rate; preserve `Helper` if provided | `rate_currency`, `rate_month`, `rate_to_aed`, `rate_record_id`. Unique active currency/month for frozen input set; positive rates required. No unapproved latest-rate fallback or silent rate assumption. |
+| Receivables | `Invoice/Credit Note`, `Invoice/Credit Note - Amount`, `Invoice/Credit Note - Month`, `Document Number`, `Billing Currency`, `Acquirer Account`, `Billed Amount` | `invoice_ref`, `source_record_id`, `ticket_candidates`, `billed_amount`, `invoice_amount`, `acquirer_account`, `currency`, `reason`. Preserve a separate relation for candidate tickets so the row's money stays on one row pending supported allocation. Not enabled just because the workbook was uploaded. |
+| Opening pool | Proposed: subnominal, cutover financial period, document or external open-item ID, original period/date, signed AED, class, source | Store original amount and outstanding balance as separate fields if opening carries partially cleared items. Detect duplicate open IDs and reject ambiguous cutover values. Record opening audit and signature against the cutover control. |
+| Closing balance control | Proposed: nominal, subnominal, financial period, signed closing AED, source reference/version | Distinguish explicitly reported zero from no control record. Use an independently supplied OF close; roll-forward is not a substitute. |
+
+**Legacy query conversion checklist.** Group OF for lookup as in `OF dump` only after keeping raw rows; preserve `Invoice Date`, `Sub Nominal`, `Financial Period`, `Batch Source`, `Category`, `Document Number`, `Document Seq Name`, `Currency`, and summed amounts. Concatenate files for `SLP3209 (2)` and `CCD4009-master (3)` by role/coverage rather than hard-coded network paths; use per-file row provenance. Rebuild `SLP3209`, `CCD4009-master` and `Exch docs-IT` as explicit branches; do not copy duplicate connection-only queries or workbook credential paths. `Append` excludes `PGE Invoice` and `PGE Exchange Rate JV` in its SLP branch, labels branches (`SLP`, `CCD`, `Exch docs-IT`), and then adds OF-derived Manual Invoice and Spreadsheet. Keep the legacy projection (`Document Number`, `Charged amount-final`, `Amount in Default Currency`, `Sale/Refund`, `Type`) available for side-by-side validation, but never discard original financial keys in the production model. Manual Invoice lacks a ticket allocation in the supplied M; Spreadsheet substitutes RC as a candidate document. Do not count overlapping contributions while trying to reproduce the legacy totals. Report parity differences and get sign-off.
+
+### 14. Detailed compute sequence and accounting gates
+
+| Stage | Inputs → outputs | Failure behavior |
+|---|---|---|
+| 1. Freeze | Subnominal + period + versioned rule profile + source manifest → immutable computation snapshot. | Block missing required inputs, revoked permissions, inactive status or unsupported Credit profile. |
+| 2. Validate and stage | Parse, normalize accounts and monetary fields, emit eligible and rejected rows with counters. | Flag invalid amount or unknown account mapping; retain raw evidence and block where financial integrity cannot be guaranteed. |
+| 3. Establish OF control | Sum eligible OF period postings before joining anything. Create unique run/control anchor. | No OF rows is not proof of a zero month. A true zero-movement month's release evidence needs approved policy. |
+| 4. Build source contributions | SLP eligible detail, CCD billed lines valued in AED, IT adjustments, OF-derived Manual/Spreadsheet, and separately approved sources. | Preserve rejected/unallocated amounts and non-value links separately. Do not create artificial balancing lines. |
+| 5. Check coverage and duplicates | Compare source amounts, OF linkage status, repeated rows, currency and key ambiguity. | Identify both unmatched OF-side and unsupported/source-side records. No join fan-out or collateral subnominal leakage. |
+| 6. Independent control | Generate exact-decimal signed AED sums, raw and presented differences, and qualifying blocks/warnings. | `TieOutFailed` if a required control fails. No Offset or Exception Pool movements from draft. |
+| 7. Prepare offsets | Derive eligible unambiguous system groups and review proposals without committing. | Leave missing-ticket, ineligible, competing or unsupported items open or blocked according to policy; no financial event on proposal. |
+| 8. Publish | Recheck active status, permission, expected run version, period continuity and valid tie-out; atomically publish run plus system offsets and open items. | Roll back or publish nothing on failure. A retry of the same command returns existing result only if already committed. |
+| 9. Operate | Review proposals, manual offsets, Next month tags, ageing and control reports. | Unrelated users and periods remain available during worker failure or heavy processing. |
+
+**Required separation of measures.** `entered_currency_amount` is comparable only with like-currency `billed_signed` on a CCD invoice. `charged_amount` is preserved as a separate operational attribute and never substituted into that check. `generated_aed` is the signed accounting basis for monthly control. `residual_aed` for an offset is the signed sum of group lines. The manual residual limit does not affect the release control. Store a raw high-precision value and a reportable AED value per approved rounding policy; never round each subtotal just to eliminate variance.
+
+**End-of-period vs actual-date reporting.** A January exception worked in March retains its January origin period. If cleared in March, its reconciliation and Exchange Impact use the March actual offset date. Provide a latest current open view and, as proposed, an as-of view derived from event effective timestamps that can reproduce month-end reports. Later working activity should not rewrite an archived sign-off. If AED +0.01 remained from an offset, represent it once as an open carry impact, not as both a standalone carry amount and an additional summed report contribution.
+
+**Illustrative roll-forward, not sample-file results.** M692 opens at AED +1,000.00 after July. August OF net movement is −200.00 and the August generated pre-offset detail ties at −200.00. An eligible group within that detail nets to +0.01. The remaining August detail is −200.01; the signed +0.01 impact restores the released August component to −200.00. The running open position is +800.00. If the independent OF August close is +800.00, closing variance is zero; if it is +799.95, show −0.05 closing variance separately although the monthly movement tied. If the group was offset on a later date, show that actual date on its impact while keeping its originating lines traceable.
+
+### 15. CCD candidate selection contract
+
+- **Search anchor:** Proposed association uses the selected OF period for the CCD priority sequence, and the OF invoice date for FX billing month. If Finance uses invoice month rather than run period for first lookup, document and configure that explicitly; never conflate the two implicitly.
+- **Candidates:** Eligible official source versions only. Build pools at each priority by normalized invoice reference and billing currency. Retain carrier/acquirer context where it is available and reliable; don't reject or allocate on an unverified mapping.
+- **Acceptance:** Test the current month's eligible group first. For an unresolved invoice, use the next priority only. Permit cross-period accumulation of demonstrably distinct business lines under the approved rule; do not select arbitrary subsets solely because their amounts sum to the invoice. If both an independently complete month and a cross-month set look valid while earlier rows remain unexplained, report the ambiguity rather than using a potentially duplicated set. Require sign/type consistency rules to be established for invoice vs credit notes.
+- **Identity layers:** A file hash flags byte-identical reuploads; file ID plus row number gives lineage; an approved business key distinguishes duplicate versions or mirrored extracts from separate payment rows. A repeated ticket number or repeated amount alone is not a duplicate key. Same invoice plus two genuine tickets or two valid transaction events must not collapse by accident.
+- **Result record:** Include OF invoice fingerprint, expected entered amount/currency, CCD candidate amount, variance, accepted source months, line IDs, chosen strategy, rule version, blocked stage and reason. Preserve alternative candidates for review without allocating their amounts.
+- **Late input:** Upload a delayed next-month official file to the archive without converting provisional CCD into official rows. Flag impacted unresolved drafts by invoice reference, compare run versions, and let a permitted user recompute. If the month has already released, ordinary compute cannot replace that release or re-consume rows.
+
+### 16. Operational exception and approval states
+
+| Entity | Proposed states | Transition safeguards |
+|---|---|---|
+| Source version | Uploaded → Validating → Accepted / Rejected → Superseded | Only approved official versions enter generation. Superseding affects new runs and never rewrites frozen manifests. |
+| Generation run | Draft → Queued → Computing → Tie-out Failed / Ready to Release → Released | Permit corrected version after failure. Serialize final release. `Cancelled` is terminal only if not published. |
+| Reconciliation line | Open → Offset; reversal if authorised creates linked event | Pending proposal is not a cleared line. Prevent reuse in a second committed group. Preserve original signed value. |
+| Offset proposal | Proposed → Approved and Committed / Rejected / Stale | Approval and offset commit must revalidate lines and rules; do not allow approval to succeed while financial commit fails. |
+| Tag run | Queued → Validating → Calculated → Published / Failed | Publish by scope/version. Overlapping runs require ordering or conflict handling so an older lookup cannot overwrite a newer one. |
+
+**Reason codes for UI and reports** (proposed): `FILE_REQUIRED`, `INVALID_SCHEMA`, `INVALID_AMOUNT`, `SCOPE_UNKNOWN`, `PERIOD_GAP`, `DUPLICATE_FILE`, `DUPLICATE_BUSINESS_ROW`, `OF_INVOICE_AMBIGUOUS`, `CCD_NO_MATCH`, `CCD_PARTIAL`, `CCD_AMBIGUOUS`, `NEXT_CCD_NOT_AVAILABLE`, `FX_RATE_MISSING`, `FX_RATE_NONUNIQUE`, `DOCUMENT_MISSING`, `MANUAL_SPREADSHEET_OVERLAP`, `OF_VARIANCE`, `CLOSING_VARIANCE`, `APPROVAL_REQUIRED`, `STALE_LINE`, `INACTIVE_SUBNOMINAL`, `NOT_AUTHORISED`. Store affected file/line or business key, signed exposure where known, status and next action. Severity is configurable with safe defaults: financial-control failures block release; informational tags do not.
+
+## Part III — Application and data contracts
+
+### 17. Page-by-page interaction design
+
+**Navigation:** Portfolio | Inputs | Compute and Release | Exception Pool | Approvals | Offset Pool | Next Month Lookup | Reports | Administration. Global subnominal selection is a filter, not implicit permission. Keep the current period/subnominal visible above financial actions; a reviewer working across all subnominals must explicitly select the scope for release, offsets or tagging.
+
+| Page | Defaults, columns and actions | Required behavior |
+|---|---|---|
+| Portfolio | Subnominal, type, status, latest released period, next expected, period OF movement, open AED, closing OF AED, variance, outstanding approvals. Defaults to active Exception; inactive/Credit accessible by filters. | Missing control displays `Not supplied`, not AED 0.00. Selecting a balance drills to exact filters and keeps a return path. |
+| Inputs | Tab per Official Monthly / Official CCD Archive / Interim Tagging / Opening & Closing Controls. Role, file, coverage, official/provisional, uploader, validation, accepted/rejected rows, version. | Upload action has explicit acknowledgement of scope and data usage. Permit historic official CCD coverage even outside current run. Interim marked in title and badges, unavailable in monthly source selector. |
+| Compute and Release | Period, active subnominals, expected next period, missing files, immutable manifest ID, stage status, source subtotals, entered-currency invoice variances, generated AED, OF AED, residual, blockers. Preview then release by selected subnominal. | Show queued progress with polling or refresh, not a blocked web request. Permission plus tie-out status gates button and server route. Signed-off output remains available after a later import. |
+| Exception Pool | Default open, permitted portfolio view; filters for period, scope, canonical/raw document, invoice, RC, source, class, amount range, age and Next month. Columns also include balance, note indicator, row status, group ID if present and evidence. | Manual selection shows distinct documents, signed amounts, row versions, exact net and effective limit. Never auto-change selection after page refresh. For cross-document clearing request reason before commit. |
+| Approvals | Pending proposals: source mix, group line count, signed values, residual, originating run, conflict indicator. Inspect rows, approve/reject with notes. | Reject does not clear. Stale proposal displays which line is unavailable. Closed proposal is searchable by audit trail. |
+| Offset Pool | Actual offset date, subnominal, ID and prefix, origin, operator/approver, group amount, linked Exchange Impact, full document lines. | Do not allow money edits or erasing history. Reopen/reverse only by an approved correction workflow; until defined, disable. |
+| Next Month Lookup | Target lookup month, selected/all active subnominals, CCD/SLP coverage, prior run, current job, coverage-warning banner, hits, blanks and overlaps. | Confirm scope before writing; prevent older result overriding newer successful version. A matched document carries the target-month tag. No money impact. |
+| Reports | Period & subnominal filters, basis/currency, totals, counts, source/audit drillback, export jobs and result expiry. | Exports use the frozen report criteria and authorised projection; show a consistent as-of boundary. Do not send millions of rows to the browser. |
+| Administration | Subnominal type/status, approved account mapping, group membership and scopes, release toggle, rate/rule versions, thresholds, opening cutover. | Log changes with effective date and actor. A status change while a job is queued must be rechecked before write. Threshold edits do not rewrite past events. |
+
+**Report data sets and columns.** Monthly Tie-out: run, period, subnominal, OF net, source AED totals (SLP/CCD/IT/Manual/Spreadsheet/approved others), detail total, variance, flags, release actor and timestamp. Closing Roll-forward: baseline period/amount, each released movement, signed impact held open, book closing, actual open AED and variance. Unreconciled Items: open identity, originating month, age basis (proposed originating posting period with unknown labelled), signed AED and optional currency/RC, source/journal, Next month, notes and inquiry status. Offset Detail: ID, type, offset timestamp/date, signed original lines and balance transferred. Exchange Impact Daily: signed net per date and subnominal with contributions drill-down by ID; do not sum daily and detail rows together. CCD Exceptions: expected vs candidate billed amount/currency, periods searched, missing archive period, duplicate or ambiguous candidates. Upload and Tag Audit: file role/version, coverage, run scope, replacement counts and exceptions. Report totals must define included statuses; open amounts are not counted using invoice candidate links.
+
+### 18. Persistent entities, keys and integrity
+
+Physical types and exact names below are proposed. Production data should live in an approved shared service, not one copy per reviewer.
+
+| Entity | Minimum fields and key | Integrity |
+|---|---|---|
+| Subnominal & account map | `subnominal_id`; nominal, display code, source account code, type, active flag, effective dates, rule profile. | Unique within nominal. Map values like OF `M692` and support `17029-692` only through explicit mapping. |
+| Access group & grant | `group_id`, identity/provider ID, scope, permission, enabled, effective timestamp. | Apply action grant plus scope; reviewer scope does not automatically grant release. Explicit deny precedence is proposed and must be enforced consistently. |
+| Source file/version | `file_id`, logical source key, coverage, official/provisional, SHA-256, version, state, row counts, object path, uploaded by/at. | Preserve originals; quarantine invalid versions. Byte-identical uploads don't cause a new effective import. |
+| Run & release | `run_id`, nominal, subnominal, period, manifest, status, OF net, generated sum, variance, rule set, created by/at; `release_id`, active release version and publish actor/time. | Unique current release per subnominal and period. Snapshot all financial inputs. Lock scope for final re-check. |
+| Invoice decision & candidate | `invoice_match_id`, OF anchor, reference/currency, expected/matched, search stages, outcome; links to CCD lines and source versions. | A candidate link is not a monetary allocation; accepted links must not duplicate amount-bearing rows. |
+| Exception line | `line_id`, `release_id` or opening ID, `subnominal_id`, origin period, carrier, document ID nullable, source, raw class, normalized class, charge/billed/entered basis where relevant, signed AED, RC, lineage, state/version. | Retain immutable financial fields; mutable status/tag/note recorded as lifecycle data. No orphan operational records. |
+| Offset and membership | `reco_id`, prefix/type, status, actual timestamp/date, policy version, user/approval, residual, `reco_id` + `line_id` membership. | One committed active offset membership per line; transaction locks members in stable ID order. |
+| Exchange Impact | `impact_contribution_id`, `reco_id`, subnominal, actual date, signed contribution, linked open carry record or financial event. | One committed residual contribution per reconciliation; daily total derived from contributions; single financial representation in open balance. |
+| Tag run/result | Run, selected scopes, month, source references, status; scoped line/document hit and source(s), matched month, published version. | Absence is blank in the current view. A scoped snapshot replaces the prior snapshot after validation. |
+| Audit and notes | Event ID, actor/service, action, target, timestamp, result, correlation ID, reason; append-only note versions. | No sensitive payment identifiers in general logs. Define protected evidence access separately from broad viewing. |
+
+**Amount representation:** Proposed PostgreSQL `NUMERIC` and Python `Decimal`; choose precision/scale after profiling real histories and aggregated volumes, preserving all source fractional digits. Use native date values and timestamp with timezone; derive actual business date in configured timezone (proposed `Asia/Dubai`). Explicitly retain currency basis even when an amount field is blank. The identity registry must separate OF journal document from operational ticket; a relationship is evidence, never a silent identity substitution.
+
+### 19. Service boundaries, concurrency and security
+
+| Operation | Request and response contract (proposed) | Commit rule |
+|---|---|---|
+| Register upload | Role, coverage, batch/scope metadata, upload identity → file/version and validation-job ID. | Idempotent for exact repeated content under same source scope; do not infer approval for conflicting archives. |
+| Start compute | Period, selected subnominal IDs, chosen/available version IDs → one job per subnominal and a parent batch. | Freeze version choices before generation; report same-run duplicate attempts distinctly. |
+| Release | Run ID, expected version, idempotency key → release ID, signed totals, counts and warnings. | Lock release scope, validate sequence and current permission, commit once. Retry after timeout using the same key. |
+| Manual reconcile / approve | Subnominal, selected line IDs and versions, action/reason, proposal where applicable → reconciliation ID and signed residual. | Check active scope, callable action grant, policy snapshot and ownership of every line before committing all-or-nothing. |
+| Publish tagging | Requested month, scope, interim source manifest → job result with replaced and cleared tag counters. | Publish new snapshot only for eligible scope and only after successful input validation; no cross-scope deletion. |
+| Request report/export | Report name, authorised filters, as-of time/snapshot and output format → report job ID. | Validate permissions on request and again on download. Use bounded previews and expiring protected download locations. |
+
+Use job-level staging distinct from released data. Queue workers can retry parse/profile steps using checkpoints but should not duplicate side effects; write financial operations in transactions with unique guards. Keep competing operations short, lock rows in stable order to reduce deadlocks, and return a useful conflict when stale conditions change. On worker restart, classify in-progress jobs by committed metadata. Provide dry compute/recompute without pool mutation. Protect uploads against untrusted formats, path traversal, unsafe archives/macros, and oversized or malformed input, with configured limits and isolation. Enforce server-side scope even when a browser submits arbitrary identifiers. Keep encrypted transfers/storage, controlled retention, backups, restricted audit data and corporate identity as deployment requirements to be reviewed with IT. Dev/test data should use approved representative extracts or explicitly approved test fixtures, not unrestricted production copies.
+
+**Performance and diagnostics.** Build CCD invoice lookups on normalized reference/currency/coverage; prune by period before reaching old years. Use bulk staged writes and set-based validation instead of one request per invoice or ticket. Store active open-item search indexes (subnominal/status/document/period) without forcing full history scans. Give worker jobs stage duration, read/write counters, reject counts, retry category and resource usage; log IDs rather than raw financial evidence. Use report snapshots or explicit as-of filters for long exports. Set concurrency targets with Finance and IT from measured peak analysts, row distribution and acceptable response windows, not an invented service commitment.
+
+## Part IV — Verification and rollout
+
+### 20. Detailed acceptance scenarios
+
+Each test should store input fixture IDs/versions, expected numeric results, actual result, rule revision and reviewer. Illustrative numbers below are test cases, not claims about live balances.
+
+| Test | Setup and action | Pass criteria |
+|---|---|---|
+| T01 Opening | Import M692 cutover at July with known signed open rows; try mismatching control. | Accepted baseline ties, unmatched baseline cannot be signed off; original rows remain auditable. |
+| T02 Sequence and scope | Queue September first with July released, then process a failing August; in parallel another subnominal is ready. | M692 September cannot commit; unrelated subnominal release proceeds. |
+| T03 Monthly vs close | August generated −200.00 and OF −200.00; independent close differs by AED 0.05. | Monthly tie is separate from reported closing variance. No artificial balancing line or claim that close agrees. |
+| T04 Missing controls | OF file missing, invalid or entirely no applicable rows; compare with a valid approved zero month. | Values and states distinguish missing from genuine zero. Never publish a fabricated zero. |
+| T05 Fan-out | Single CCD line joins two OF lookup rows with conflicting invoice dates. | Block or explicitly resolve; no doubled billed or AED amount. |
+| T06 Cross-month | OF invoice EUR 100, CCD EUR 60 current and EUR 40 previous, with a duplicate EUR 40 in older data. | Only distinct verified lines count and acceptance logs two months if policy enabled. Ambiguous identity stays open. |
+| T07 Search order | Some invoices tie in current month, one only next month, one only older; defer next official upload then backfill. | Search only unresolved invoices through each stage. Missing-next message until official file exists; archive backfill does not rewrite released results. |
+| T08 FX | CCD billed tie is exact but approved rate missing, duplicated, or differs by billing month; charge currency differs. | Charge not used for billed tie; missing/duplicate rate blocks AED path; the correct OF invoice month is used for approved FX. |
+| T09 Manual/Spreadsheet overlap | OF row satisfies legacy Manual and Spreadsheet filters; another RC cannot parse as a document. | No double contribution. Invalid document flagged; amount not silently discarded. |
+| T10 Class rules | Same document/subnominal with offset candidates from Sale, Refund and special sources. | Same-class only for auto, no Sale–Refund auto-offset, approval for special-source proposal. Different document never auto-clears. |
+| T11 Tolerance | Compare two opposite signed lines leaving −0.02, −0.01, 0.00, +0.01 and +0.02, and lone +0.01. | Verified behavior at every boundary of the approved rounding/tolerance rule; lone line does not clear if opposite-sign safeguard approved. |
+| T12 Approval race | Two reviewers select overlapping items for simultaneous approval/manual offset. | One financial commit per line; stale proposal cannot produce an impact or consume remaining members partially. |
+| T13 Signed daily impact | Two groups +0.01 and +0.01; next subnominal −0.01; compare actual offset date to OF period end. | M692 daily +0.02, other subnominal separate. Evidence links to both groups. No backdating of impact into OF month-end. |
+| T14 Release retry | Kill client after database commit and retry identical release. | Stable existing release ID, no doubled exceptions, Offset Pool lines or impact. |
+| T15 Tags | July interim tags an open June item; December CCD/SLP lack it. Run December in M692 only, then simulate invalid source. | M692 old hit clears after successful replacement, out-of-scope tags unchanged, failed run preserves previous snapshot. Official/import replacement creates no new exception on its own. |
+| T16 Authorization | Unassigned viewer attempts direct manual offset, reviewer attempts inactive action, assigned group lacks release toggle. | View allowed where scoped; all prohibited writes fail at server regardless of UI. |
+| T17 Recovery | Stop worker mid-import/release/export, restart, and restore from approved backup in test. | Unreleased staging stays invisible; release either fully exists or does not; restart resumes or restarts without monetary duplication. |
+| T18 Scale | Run production-shaped monthly millions alongside historical archive, users in same and different subnominals, and reports/exports. | No financial inconsistency, bounded worker/browser memory, acceptable latency and no double-clearing. Record rates and queue pressure against agreed targets. |
+
+### 21. First M692 validation pack and sign-off
+
+Request a complete aligned OF month and latest preceding opening pool reference; official SLP folder for the intended coverage; official CCD current/prior/next plus older lookup examples; separate IT exchange details and consolidated FX rate table; applicable OF-derived manual and spreadsheet examples; and the independent closing figure. Include a known valid invoice in the current file, a confirmed multi-month partial example, one failure with missing data, an approval-required offset, and a manual cross-document offset. Receivables is a separate test if enabled; do not silently pull October 2025 rows into a September 2026 check.
+
+Finance signs off source contribution totals, opening cutover, monthly OF movement, closing check, rounding and grouping policy, and whether unresolved tickets can release. Technical acceptance separately verifies parser contracts, reruns and concurrency; do not interpret Power Query output parity alone as proof of accounting control or performance. Rollout order: read-only data profiling → audited M692 dry runs → restricted pilot release/offset/tagging → measured concurrent use → additional Exception subnominals after mapping approval → independent Credit design.
+
+### 22. Open decision register with safe default
+
+| Decision | Why it matters | Safe design until decided |
+|---|---|---|
+| AED 0.01 inclusive vs exactly AED 0.01; decimal rounding stage and mode | Changes auto-offset eligibility and accumulated impact. | Show proposed candidates; disable production auto-offset until signed off. Never borrow tolerance for OF release. |
+| Can missing-ticket detail release when AED ties? How are zero-activity months proven? | A valid amount alone does not prove document coverage. | Mark unresolved and require explicit Finance approval policy; absence of entries is not a valid close. |
+| OF closing control source and opening schema | Running total needs independent check and initial lineage. | Report missing control distinctly; no claim of close agreement. |
+| CCD priority anchor, stable key, multi-month selection and corrected official version policy | Avoid two months counting the same underlying transaction. | Detect ambiguity; no unsupported automatic combination or silent release replacement. |
+| Auto candidate horizon | Whether a generation run can use open lines from prior released periods or only the new batch was not specified. | Proposed first release auto-clear applies to newly generated lines only; historical open work stays untouched unless a separately approved rule includes it. |
+| Manual limits, manual Sale–Refund policy and approved-proposal ID | Affects access, group restrictions and reporting. | Block unconfigured paths; keep automatic, user-created and system-proposed origins distinct. |
+| Exchange Impact settlement/reversal, correction authority and reviewer segregation | Controls balance preservation and audit trail after sign-off. | No GL posting, correction overwrite or implicit re-clearing; require explicit approval workflow. |
+| Interim retention, overlap and trade-off when one source is absent | Clearing previous tags against incomplete input can erase evidence incorrectly. | Validate required coverage for the requested scope; preserve previous snapshot on input failure. |
+| Production sizing and Credit workflow | Neither capability has been validated. | Measure at realistic volumes before rollout; keep Credit out of Exception processing. |
+# Project 17029 Desktop | Subnominal Append preview
+
+Source and Windows build kit, not a prebuilt executable. Python hosts the bundled HTML in pywebview with a JS/Python bridge, without launching a browser or listening on an HTTP port. On Windows the rendering dependency is Microsoft Edge WebView2 Runtime.
+
+## Build
+
+Extract on Windows x64 with Python 3.12 x64 and the `py` launcher, then double-click `Build_Windows_EXE.cmd`. The target is `dist/Project_17029_Desktop.exe`. Or commit the source (not finance data) with `.github/workflows/build-windows.yml` into an approved GitHub.com repository and choose Actions > Build Project 17029 Windows EXE > Run workflow. Download the successful artifact. The recipient does not need Python, but needs WebView2 Runtime. The EXE is unsigned. This is a local pilot that keeps its diagnostic inventory in `%LOCALAPPDATA%\Project17029\data`; not a shared deployment.
+
+## Subnominal Append preview
+
+Use an official OF TSV and UTF-8 CSV outputs of the named Power Query queries, scoped to the selected period and subnominal. The app validates the OF scope; the prepared query outputs may lack scope columns, so verify their scope before loading. Use a header-only CSV if a branch has zero rows.
+
+| Query | Required CSV columns |
+|---|---|
+| SLP3209 | Document Number, Charged amount-final, Amount in Default Currency, Sale/Refund, JV Source |
+| CCD4009-master | Document Number, Charged amount-final, Amount in Default Currency, Sale/Refund |
+| Exch docs-IT | Document Number, Amount in Default Currency, Sale/Refund, JV Source (exch-IT); Charged amount-final optional |
+| Manual invoice | Charged amount-final, Amount in Default Currency, Sale/Refund, Type, Invoice Number, OF DOC |
+| Spreadsheet | Document Number, Charged amount-final, Amount in Default Currency, Sale/Refund, Type, OF DOC |
+
+The first three branches stack, exclude the two PGE JV types, and derive Type from JV Source. Manual invoice and Spreadsheet are appended afterwards. Preserve all rows and retain OF DOC and invoice as distinct fields. The Spreadsheet query obtains its document key from Reconciliation Code upstream; a blank Document Number in Manual invoice is normal. The preview does not group, deduplicate, offset or release rows. It shows signed AED by branch and the raw difference vs the selected subnominal and month net OF Accounted Value. When opening CSV in Excel, import identifiers as Text rather than double-clicking the file.
+
+## What to verify next
+
+Compare the result with the actual final Append export, including repeated rows, then compare counts and signed AED by source, document and tag. The worksheet with OFFSET statuses is downstream and not the raw oracle. Check whether Spreadsheet postings also pass the Manual invoice query's filters (not RAPPSC/RAPPSI and not RAPID); the legacy filters can overlap. No rows are silently dropped as a fix. The raw-source transformations (SLP parse and tags, CCD invoice join and signed amount tie across periods, FX, IT conversion, manual and spreadsheet extraction) are not ported by this preview. No native Windows launch, packaged build or real M692 parity has been verified here.
+
+## Native CCD4009 .dlt upload
+
+In Input Centre, select CCD and choose the original `.dlt` file. Select Official or Interim as appropriate and enter the source file's declared coverage month. Do not rename or convert the file. The app validates the file by its pipe-delimited CCD header and content, not its extension, and retains the original bytes. The current parser reads UTF-8 (with or without a BOM). Mixed valid Process Dates are reported without changing the file's coverage month. The separate Append preview still takes prepared UTF-8 CSV outputs, not raw CCD4009 files.
+
+## v2 scope and coverage
+
+CCD coverage means the official source-file month you declare. Valid Process Dates may differ and are reported, not rejected. Keep the correct official coverage month: the lookup searches that month, not the row dates. Invalid dates still reject the upload with the row number. An identical official file cannot be registered under two months; older records remain in the database. Interim remains excluded from official lookups. A deliberately consolidated multi-period extract with no single official month still needs its separate official source-month exports for this pilot.
+
+The Append screen now requires a subnominal and explicit profile. Only Legacy five prepared queries ships here. It can be used with another subnominal only if that prepared contract applies. It does not infer or ship different raw source mappings or approval rules for other subnominals. Source verification is still required. Run `python -m unittest -v` to repeat these synthetic tests. The Windows launch and build were not verified in this environment.
+
+CCD rows with blank Sale/Refund retain the supplied Billed Amount sign, matching the legacy Power Query else branch. They are flagged in the upload audit, not relabelled as Refund. Nonblank unrecognized classes still fail validation. This diagnostic does not use rows to auto-offset.
+# Original tickets and batch reconciliation
+
+1. Back up the full data folder. Extract this source package and launch `Run_From_Source.cmd`. Use Settings to retain the existing local workspace. The schema changes are additive and old offsets are not regrouped.
+2. In **Original Tickets**, enter the source coverage month `YYYY-MM` and choose an Excel workbook (`.xlsx`, active sheet) or UTF-8 CSV. Use the first row for `ORIGINAL TICKET` and `REISSUED TICKET`. Format both columns as text; keep leading zeros. Supply a consistent ticket format in source files. Repeating the same pair in a later upload does not add a duplicate. Conflicting mappings or circular links reject the complete upload. One original may have multiple descendants.
+3. In **Exception Pool**, use **Show original ticket**, then refresh the view. The document number remains unchanged. A 10-digit number only links to a prefixed 13-digit number if the register identifies it uniquely. In **Reconciliation**, choose **Match by: Original ticket** to opt in; unmapped or ambiguous items stay open in this mode. Document number remains the default. Reconciliation never crosses subnominals. Only eligible Sale/Sale or Refund/Refund groups auto-clear; mixed-source matches remain proposals.
+4. One automatic run or one approved selection creates one common reconciliation code per subnominal. The batch sums signed residuals using Decimal after validating tolerance separately for each match. If the selected treatment is with impact and the net is nonzero, one linked Exchange Impact line uses the actual offset date. For net zero or without impact, no line is created; the batch still records the signed difference. No changes to OF or monthly release thresholds. The **Offset Pool** gives the batch summary; its Excel export links each match and moved item to the common code.
+5. In **Reports**, search any original or reissued ticket to see related ticket lines from both the Exception Pool and Offset Pool across subnominals. Existing exact document search remains available for unmatched references and exports retain the subnominal colors.
+
+Displayed monetary amounts in the tables use two decimals. This does not alter source amounts or the tolerance calculation. Wide tables show key columns and a Details control; the full identifiers remain in the detail view and exports.
+# Manual Reco selection
+
+Use header filters and select all filtered lines across pages. Selected count, positive and negative Accounted AED, and net difference update above the table. Individual lines can still be deselected. A different subnominal or filter clears the selection. More than 500 matches are not selected; narrow the filters first. Existing Preview, reason, tolerance and confirmation checks still apply.
+# Manual Reco selection
+
+Use header filters and select all filtered lines across pages. Selected count, positive and negative Accounted AED, and net difference update above the table. Individual lines can still be deselected. A different subnominal or filter clears the selection. More than 500 matches are not selected; narrow the filters first. Existing Preview, reason, tolerance and confirmation checks still apply.
