@@ -1,0 +1,77 @@
+import json, getpass
+from pathlib import Path
+from contextlib import closing
+import engine as e
+
+def prepare(c):
+ for sql in (
+ 'CREATE TABLE IF NOT EXISTS intake(file INTEGER PRIMARY KEY, months TEXT, mode TEXT, subs TEXT, removed INTEGER DEFAULT 0)',
+ 'CREATE TABLE IF NOT EXISTS source_use(file INTEGER,run TEXT,PRIMARY KEY(file,run))',
+ 'CREATE TABLE IF NOT EXISTS source_audit(file INTEGER, action TEXT, reason TEXT, actor TEXT, stamped TEXT DEFAULT CURRENT_TIMESTAMP)',
+ 'CREATE TABLE IF NOT EXISTS active_generation_input(role TEXT,period TEXT,file INTEGER REFERENCES files(id),PRIMARY KEY(role,period))'):
+  c.execute(sql)
+
+def config(role,coverage,options):
+ months=sorted({e.period_key(x) for x in coverage.split(',')}); mode=options.get('mode','all');subs=sorted({e.normalize_sub(x) for x in options.get('subs','').split(',') if x.strip()})
+ if not 1<=len(months)<=60:raise ValueError('Select 1 to 60 periods.')
+ if mode not in ('all','include','exclude') or (mode=='all')==bool(subs):raise ValueError('All uses no codes; Include and Exclude require codes.')
+ if role=='CCD' and (mode!='all' or len(months)!=1):raise ValueError('CCD is shared by all subnominals. Register each official coverage month separately; Process Date does not define coverage.')
+ if role=='SLP' and (mode!='include' or len(subs)!=1 or len(months)!=1):raise ValueError('SLP requires one specific subnominal and one coverage month; its feed has no validated row-level period.')
+ return months,mode,subs
+
+def matches(mode,subs,sub):
+ return mode=='all' or (sub in subs if mode=='include' else sub not in subs)
+
+def overlap(a,b):
+ m,x=a;n,y=b;x=set(x);y=set(y)
+ if 'all' in (m,n):return True
+ if m==n:return bool(x&y) if m=='include' else True
+ return bool(x-y) if m=='include' else bool(y-x)
+
+def record(r):
+ return (json.loads(r['months']) if r['months'] else [r['coverage']],r['mode'] or 'all',json.loads(r['subs']) if r['subs'] else [])
+
+def records(c,role=None,kind=None):
+ return c.execute('SELECT f.*,i.months,i.mode,i.subs,coalesce(i.removed,0) AS removed FROM files f LEFT JOIN intake i ON i.file=f.id WHERE (? IS NULL OR f.role=?) AND (? IS NULL OR f.kind=?) ORDER BY f.id',(role,role,kind,kind))
+
+def protected(c,row,home):
+ if c.execute('SELECT 1 FROM source_use WHERE file=? LIMIT 1',(row['id'],)).fetchone():return True
+ return not row['months'] and any(Path(home,'exception-runs').glob('*/summary.json'))
+
+def reason_text(reason):
+ reason=str(reason).strip()
+ if not 1<=len(reason)<=500:raise ValueError('Enter a reason (1 to 500 characters).')
+ return reason
+
+def drop(c,home,row,reason,action):
+ if row['removed']:raise ValueError('This file is already removed.')
+ if protected(c,row,home):raise ValueError('A processed file or legacy file with uncertain run lineage cannot be removed. Historical evidence is retained.')
+ c.execute('INSERT OR IGNORE INTO intake(file,months,mode,subs) VALUES(?,?,?,?)',(row['id'],json.dumps([row['coverage']]),'all','[]'))
+ c.execute('UPDATE intake SET removed=1 WHERE file=?',(row['id'],));c.execute('DELETE FROM active_generation_input WHERE file=?',(row['id'],))
+ c.execute('INSERT INTO source_audit(file,action,reason,actor) VALUES(?,?,?,?)',(row['id'],action,reason_text(reason),getpass.getuser()))
+
+def remove(home,ident,reason):
+ with closing(e.db(home)) as c,c:
+  c.execute('BEGIN IMMEDIATE');row=next((r for r in records(c) if r['id']==ident),None)
+  if row is None:raise ValueError('File ID not found.')
+  drop(c,home,row,reason,'remove')
+ return 'Removed from future input selection. Archive and audit retained.'
+
+def register(c,home,ident,role,kind,sha,spec,options):
+ months,mode,subs=spec;old=[]
+ for row in records(c,role,kind):
+  if row['id']==ident or row['removed']:continue
+  rm,rt,rs=record(row)
+  if row['sha']==sha:raise ValueError(f'Identical bytes already registered as file {row["id"]}; do not register twice.')
+  if set(months)&set(rm) and overlap((mode,subs),(rt,rs)):old.append(row)
+ target=options.get('replace','').strip();override=options.get('override')=='yes'
+ if target:
+  if not target.isdigit():raise ValueError('Enter a numeric replacement file ID.')
+  prior=next((r for r in old if r['id']==int(target)),None)
+  if prior is None or record(prior)!=spec:raise ValueError('Replacement requires the same periods and scope. Remove a different-scope unprocessed file separately.')
+  if len(old)!=1:raise ValueError('Other overlapping files also exist; resolve those before replacement.')
+  drop(c,home,prior,options.get('reason',''),'replace')
+ elif old:
+  if not override or role!='SLP':raise ValueError('Overlapping input scope with file ID(s) '+', '.join(str(r['id']) for r in old)+'. Replace the unprocessed version or choose nonoverlapping coverage.')
+  c.execute('INSERT INTO source_audit(file,action,reason,actor) VALUES(?,?,?,?)',(ident,'distinct SLP split',reason_text(options.get('reason','')),getpass.getuser()))
+ c.execute('INSERT INTO intake VALUES(?,?,?,?,0) ON CONFLICT(file) DO UPDATE SET months=excluded.months,mode=excluded.mode,subs=excluded.subs,removed=0',(ident,json.dumps(months),mode,json.dumps(subs)))

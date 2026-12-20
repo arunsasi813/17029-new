@@ -1,0 +1,43 @@
+"""Build and smoke-test the single-file Windows x64 pilot."""
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import venv
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parent
+NAME = 'Project_17029_Desktop'
+
+
+def main():
+    if sys.platform != 'win32' or platform.machine().lower() not in ('amd64', 'x86_64') or sys.maxsize <= 2**32 or sys.version_info[:2] != (3, 12):
+        raise SystemExit('Build requires Python 3.12 x64 on Windows x64.')
+    with TemporaryDirectory(prefix='project17029-build-') as temp:
+        base = Path(temp)
+        envdir = base / 'venv'
+        venv.EnvBuilder(with_pip=True).create(envdir)
+        python = envdir / 'Scripts' / 'python.exe'
+        subprocess.run([str(python), '-m', 'pip', 'install', 'pyinstaller==6.11.1', 'pywebview==5.4', 'openpyxl==3.1.5'], check=True, cwd=ROOT)
+        subprocess.run([str(python), '-m', 'PyInstaller', '--onefile', '--windowed', '--noupx', '--collect-all', 'webview', '--name', NAME,
+                        '--add-data', 'index.html:.', '--distpath', str(base / 'out'),
+                        '--workpath', str(base / 'build'), '--specpath', str(base / 'spec'), 'desktop.py'],
+                       check=True, cwd=ROOT)
+        built = base / 'out' / (NAME + '.exe')
+        subprocess.run([str(built), '--self-test'], check=True, timeout=90, cwd=base)
+        dist = ROOT / 'dist'
+        dist.mkdir(exist_ok=True)
+        target = dist / built.name
+        staged = dist / (built.name + '.partial')
+        try:
+            shutil.copyfile(built, staged)
+            os.replace(staged, target)
+        finally:
+            staged.unlink(missing_ok=True)
+    print(f'Build verified: {target}')
+
+
+if __name__ == '__main__':
+    main()

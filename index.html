@@ -1,0 +1,1053 @@
+<!doctype html><html lang="en" data-density="compact"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"><title>Project 17029 | Reconciliation</title><style>
+/* ============================================================
+   Project 17029 — Reconciliation desktop
+   Visual system: tokens, layout, components, themes
+   ============================================================ */
+
+/* ---- 1. Design tokens ------------------------------------ */
+:root{
+  color-scheme:light;
+  --bg:#eef2f8;
+  --bg-tint-a:rgba(13,148,136,.13);
+  --bg-tint-b:rgba(99,102,241,.12);
+  --panel:#ffffff;
+  --panel-2:#f7f9fc;
+  --soft:#f2f6fa;
+  --ink:#0d1b2e;
+  --ink-strong:#060f1c;
+  --sub:#5a6b82;
+  --faint:#8695a9;
+  --line:#e2e9f1;
+  --line-strong:#cfd9e6;
+  --accent:#0d9488;
+  --accent-ink:#0b6b62;
+  --accent-soft:#e3f5f1;
+  --accent-2:#6366f1;
+  --selected:#e4f4f0;
+  --sidebar:#0e1b2c;
+  --sidebar-2:#132943;
+  --nav:#d8e3f0;
+  --nav-dim:#9fb3c9;
+  --danger:#c2410c;
+  --focus:#2563eb;
+
+  --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:22px; --r-pill:999px;
+  --sh-1:0 1px 2px rgba(13,27,46,.06), 0 1px 1px rgba(13,27,46,.04);
+  --sh-2:0 1px 2px rgba(13,27,46,.05), 0 8px 20px -10px rgba(13,27,46,.18);
+  --sh-3:0 2px 4px rgba(13,27,46,.05), 0 22px 46px -22px rgba(13,27,46,.35);
+  --sh-inset:inset 0 1px 0 rgba(255,255,255,.7);
+  --ring:0 0 0 3px var(--accent-24);
+
+  --font:"Inter var",Inter,system-ui,-apple-system,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono","SF Mono","Segoe UI Mono",Consolas,monospace;
+  --speed:.17s;
+  --btn-ink:#ffffff;
+  --accent-16:rgba(13,148,136,.16);--accent-22:rgba(13,148,136,.22);--accent-24:rgba(13,148,136,.24);--accent-28:rgba(13,148,136,.28);--accent-38:rgba(13,148,136,.4);--accent-45:#7cc9bf;--accent-60:#55b3a7;--accent-lit:#14b2a3;--accent-dark:#0a6c63;--row-hover:rgba(13,148,136,.055);--danger-lit:#d45418;--danger-dark:#8a2f08;
+}
+
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#080e18;
+  --bg-tint-a:rgba(13,148,136,.2);
+  --bg-tint-b:rgba(99,102,241,.18);
+  --panel:#101b2b;
+  --panel-2:#142133;
+  --soft:#172638;
+  --ink:#e8eff8;
+  --ink-strong:#f7fafd;
+  --sub:#a3b4c8;
+  --faint:#7e90a6;
+  --line:#243448;
+  --line-strong:#32465f;
+  --accent:#2dd4bf;
+  --accent-ink:#7fe8db;
+  --accent-soft:#12302f;
+  --accent-2:#818cf8;
+  --selected:#113833;
+  --sidebar:#070d16;
+  --sidebar-2:#0d1a2a;
+  --nav:#cddbea;
+  --nav-dim:#7f93ab;
+  --danger:#fb923c;
+  --focus:#60a5fa;
+  --btn-ink:#04231f;
+  --sh-1:0 1px 2px rgba(0,0,0,.4);
+  --sh-2:0 1px 2px rgba(0,0,0,.4), 0 10px 24px -14px rgba(0,0,0,.8);
+  --sh-3:0 2px 6px rgba(0,0,0,.45), 0 26px 52px -24px rgba(0,0,0,.9);
+  --sh-inset:inset 0 1px 0 rgba(255,255,255,.05);
+  --accent-16:rgba(45,212,191,.16);--accent-22:rgba(45,212,191,.22);--accent-24:rgba(45,212,191,.26);--accent-28:rgba(45,212,191,.3);--accent-38:rgba(45,212,191,.42);--accent-45:#2a7a73;--accent-60:#2a9e92;--accent-lit:#4ae0cd;--accent-dark:#1b8c7f;--row-hover:rgba(45,212,191,.07);--danger-lit:#fda862;--danger-dark:#b4601f;
+}
+
+@media (prefers-color-scheme:dark){
+  html:not([data-theme]){
+    color-scheme:dark;
+    --bg:#080e18;--panel:#101b2b;--panel-2:#142133;--soft:#172638;
+    --ink:#e8eff8;--ink-strong:#f7fafd;--sub:#a3b4c8;--faint:#7e90a6;
+    --line:#243448;--line-strong:#32465f;--accent:#2dd4bf;--accent-ink:#7fe8db;
+    --accent-soft:#12302f;--accent-2:#818cf8;--selected:#113833;
+    --sidebar:#070d16;--sidebar-2:#0d1a2a;--nav:#cddbea;--nav-dim:#7f93ab;
+    --danger:#fb923c;--focus:#60a5fa;--btn-ink:#04231f;
+    --sh-1:0 1px 2px rgba(0,0,0,.4);
+    --sh-2:0 1px 2px rgba(0,0,0,.4), 0 10px 24px -14px rgba(0,0,0,.8);
+    --sh-3:0 2px 6px rgba(0,0,0,.45), 0 26px 52px -24px rgba(0,0,0,.9);
+    --sh-inset:inset 0 1px 0 rgba(255,255,255,.05);
+    --accent-16:rgba(45,212,191,.16);--accent-22:rgba(45,212,191,.22);--accent-24:rgba(45,212,191,.26);--accent-28:rgba(45,212,191,.3);--accent-38:rgba(45,212,191,.42);--accent-45:#2a7a73;--accent-60:#2a9e92;--accent-lit:#4ae0cd;--accent-dark:#1b8c7f;--row-hover:rgba(45,212,191,.07);--danger-lit:#fda862;--danger-dark:#b4601f;
+  }
+}
+
+html[data-theme="contrast"]{
+  color-scheme:light;
+  --bg:#ffffff;--bg-tint-a:transparent;--bg-tint-b:transparent;
+  --panel:#ffffff;--panel-2:#ffffff;--soft:#f2f2f2;
+  --ink:#000000;--ink-strong:#000000;--sub:#1a1a1a;--faint:#333333;
+  --line:#000000;--line-strong:#000000;
+  --accent:#00316a;--accent-ink:#00316a;--accent-soft:#dde9ff;--accent-2:#00316a;
+  --selected:#d8e6ff;--sidebar:#000000;--sidebar-2:#000000;
+  --nav:#ffffff;--nav-dim:#e6e6e6;--danger:#8a1c00;--focus:#00316a;--btn-ink:#ffffff;
+  --sh-1:none;--sh-2:none;--sh-3:none;--sh-inset:none;
+  --accent-16:#dde9ff;--accent-22:#c7daff;--accent-24:#c7daff;--accent-28:#c7daff;--accent-38:#00316a;--accent-45:#00316a;--accent-60:#00316a;--accent-lit:#00316a;--accent-dark:#000000;--row-hover:#eef4ff;--danger-lit:#8a1c00;--danger-dark:#000000;
+}
+html[data-theme="contrast"] *{box-shadow:none!important}
+html[data-theme="contrast"] .page,
+html[data-theme="contrast"] .close-panel,
+html[data-theme="contrast"] .module-cards button,
+html[data-theme="contrast"] input,
+html[data-theme="contrast"] select,
+html[data-theme="contrast"] textarea{border-width:2px}
+
+/* ---- 2. Base --------------------------------------------- */
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{
+  background:var(--bg);
+  background-image:
+    radial-gradient(1100px 620px at 100% -10%, var(--bg-tint-a), transparent 62%),
+    radial-gradient(900px 540px at -8% 108%, var(--bg-tint-b), transparent 60%);
+  background-attachment:fixed;
+  color:var(--ink);
+  font:400 14px/1.55 var(--font);
+  letter-spacing:-.005em;
+  overflow-wrap:break-word;
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3{letter-spacing:-.022em;color:var(--ink-strong);text-wrap:balance}
+p{margin:4px 0 8px}
+strong{font-weight:650}
+::selection{background:var(--accent-28)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:6px}
+h1:focus,h2:focus{outline:none}
+::-webkit-scrollbar{width:11px;height:11px}
+::-webkit-scrollbar-thumb{background:var(--line-strong);border:3px solid transparent;background-clip:content-box;border-radius:9px}
+::-webkit-scrollbar-thumb:hover{background:var(--faint);background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ---- 3. Shell & sidebar ---------------------------------- */
+.shell{display:grid;grid-template-columns:238px minmax(0,1fr);min-height:100vh}
+aside{
+  min-width:0;position:sticky;top:0;align-self:start;
+  height:100vh;overflow-y:auto;overscroll-behavior:contain;
+  padding:18px 12px 22px;
+  background:
+    linear-gradient(180deg, var(--sidebar-2) 0%, var(--sidebar) 46%, var(--sidebar) 100%);
+  color:var(--nav);
+  border-right:1px solid var(--accent-16);
+}
+.identity{
+  position:relative;margin:0 0 18px;padding:14px 14px 15px 14px;
+  border-bottom:none;border-radius:var(--r-md);
+  background:linear-gradient(140deg, rgba(255,255,255,.1), rgba(255,255,255,.03));
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);
+}
+.identity::before{
+  content:"";position:absolute;left:14px;top:14px;width:30px;height:4px;border-radius:var(--r-pill);
+  background:linear-gradient(90deg,var(--accent),var(--accent-2));
+}
+.identity strong{display:block;margin-top:14px;font-size:18px;font-weight:680;letter-spacing:-.02em;color:#fff}
+.identity span{display:block;margin-top:2px;font-size:11.5px;color:var(--nav-dim);letter-spacing:.01em}
+.nav-label{
+  margin:0 10px 8px;font-size:10px;font-weight:650;
+  letter-spacing:.16em;text-transform:uppercase;color:var(--nav-dim);
+}
+nav{display:grid;gap:2px}
+nav button{
+  position:relative;width:100%;text-align:left;display:flex;align-items:center;
+  background:transparent;color:var(--nav);border:1px solid transparent;
+  padding:9px 11px;border-radius:10px;font-size:13.2px;font-weight:500;
+  letter-spacing:-.008em;line-height:1.3;cursor:pointer;
+  transition:background var(--speed) ease,color var(--speed) ease,transform var(--speed) ease;
+}
+nav button:hover{background:rgba(255,255,255,.07);color:#fff}
+nav button:active{transform:translateX(1px)}
+nav button[aria-current=page]{
+  background:linear-gradient(100deg, var(--accent-24), rgba(255,255,255,.05));
+  color:#fff;font-weight:620;
+  box-shadow:inset 0 0 0 1px var(--accent-38);
+}
+nav button[aria-current=page]{padding-left:18px}
+nav button[aria-current=page]::after{
+  content:"";position:absolute;left:7px;top:50%;translate:0 -50%;
+  width:3px;height:17px;border-radius:3px;background:var(--accent);
+}
+html[data-theme="contrast"] nav button[aria-current=page]{background:#fff;color:#000}
+
+/* ---- 4. Main, toolbar, page ------------------------------ */
+main{min-width:0;max-width:1480px;width:100%;margin:0 auto;padding:clamp(14px,2.4vw,30px)}
+.toolbar{
+  display:flex;gap:12px;justify-content:space-between;align-items:center;
+  flex-wrap:wrap;margin:0 0 16px;padding:0 4px;
+}
+.toolbar>span{
+  font-size:10.5px;font-weight:650;color:var(--faint);
+  text-transform:uppercase;letter-spacing:.17em;
+}
+.toolbar label{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;color:var(--sub)}
+.toolbar select{width:auto;min-width:76px;padding:6px 9px;font-size:12.5px}
+
+.page{
+  min-width:0;background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--r-xl);padding:clamp(16px,2.4vw,30px);
+  box-shadow:var(--sh-2),var(--sh-inset);
+}
+.intro{border-bottom:1px solid var(--line);margin:0 0 20px;padding:0 0 16px}
+.intro h1{
+  margin:0;font-size:clamp(22px,2.6vw,29px);font-weight:680;line-height:1.15;
+}
+.intro p,p.sub,.scope{color:var(--sub);margin:7px 0 0;max-width:80ch;font-size:13.4px}
+.intro p{font-size:14px}
+.page>.sub,.page>p{margin-bottom:14px}
+.page h2{font-size:15.5px;font-weight:650;margin:24px 0 9px;letter-spacing:-.015em}
+.page h3{font-size:13.5px;font-weight:650;margin:16px 0 6px;color:var(--sub);text-transform:uppercase;letter-spacing:.07em}
+.section-heading{
+  font-size:15.5px;margin:26px 0 10px;padding-top:4px;
+}
+.scope{margin-top:20px}
+.pending-pill{
+  display:inline-block;margin:0 0 10px;padding:5px 12px;border-radius:var(--r-pill);
+  background:var(--accent-soft);color:var(--accent-ink);
+  font-size:11.5px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;
+  box-shadow:inset 0 0 0 1px var(--accent-24);
+}
+
+/* ---- 5. Module cards ------------------------------------- */
+.module-grid,.forms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,208px),1fr));gap:12px}
+.module-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,186px),1fr));gap:11px}
+.module-cards button,.module-card{
+  display:grid;gap:3px;align-content:start;text-align:left;min-width:0;min-height:98px;
+  background:linear-gradient(165deg,var(--panel-2),var(--panel));
+  color:var(--ink);border:1px solid var(--line);border-radius:var(--r-lg);
+  padding:14px 14px 13px;font:inherit;cursor:pointer;width:100%;
+  box-shadow:var(--sh-1);
+  transition:transform var(--speed) ease,box-shadow var(--speed) ease,border-color var(--speed) ease;
+}
+.module-cards button:hover,.module-card:hover{
+  transform:translateY(-2px);border-color:var(--accent-45);
+  box-shadow:var(--sh-3);
+}
+.module-cards button:active{transform:translateY(0)}
+.module-cards strong{font-size:13.6px;font-weight:650;letter-spacing:-.012em;line-height:1.25}
+.module-cards small,.module-card span{font-size:12px;color:var(--faint);font-weight:400;line-height:1.35}
+.module-cards .module-icon{
+  width:26px;height:26px;margin:0 0 7px;padding:4px;box-sizing:content-box;
+  color:var(--accent-ink);background:var(--accent-soft);border-radius:9px;
+}
+
+/* ---- 6. Forms -------------------------------------------- */
+form,label{display:grid;gap:6px;min-width:0}
+form{gap:14px}
+#dry,#ccd{max-width:640px}
+label{font-weight:600;font-size:12.6px;color:var(--sub);letter-spacing:.004em}
+input,select,textarea,button{
+  font:inherit;min-width:0;max-width:100%;
+  border-radius:10px;padding:9px 11px;border:1px solid var(--line-strong);
+}
+input,select,textarea{
+  width:100%;background:var(--panel);color:var(--ink);
+  font-size:13.4px;font-weight:450;
+  transition:border-color var(--speed) ease,box-shadow var(--speed) ease,background var(--speed) ease;
+}
+input::placeholder,textarea::placeholder{color:var(--faint);font-weight:400}
+input:hover,select:hover,textarea:hover{border-color:var(--faint)}
+input:focus,select:focus,textarea:focus{
+  outline:none;border-color:var(--accent);box-shadow:var(--ring);
+}
+input[readonly],input:disabled,select:disabled,textarea:disabled{
+  background:var(--soft);color:var(--sub);cursor:not-allowed;border-style:dashed;
+}
+textarea{resize:vertical;line-height:1.5;min-height:62px}
+select{
+  appearance:none;padding-right:30px;cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);
+  background-position:calc(100% - 15px) calc(50% + 1px),calc(100% - 10px) calc(50% + 1px);
+  background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+}
+html[data-theme] select,select{background-color:var(--panel)}
+fieldset{
+  border:1px solid var(--line);border-radius:var(--r-md);
+  padding:14px 16px;margin:0 0 4px;background:var(--soft);display:grid;gap:10px;
+}
+legend{padding:0 7px;font-size:12px;font-weight:650;color:var(--accent-ink);text-transform:uppercase;letter-spacing:.09em}
+
+button{
+  width:fit-content;cursor:pointer;
+  background:linear-gradient(180deg, var(--accent-lit), var(--accent));
+  color:var(--btn-ink);font-size:13.1px;font-weight:620;letter-spacing:-.005em;
+  border:1px solid var(--accent-dark);
+  padding:9px 15px;white-space:normal;
+  box-shadow:0 1px 2px rgba(13,27,46,.14), inset 0 1px 0 rgba(255,255,255,.22);
+  transition:filter var(--speed) ease,transform var(--speed) ease,box-shadow var(--speed) ease;
+}
+button:hover{filter:brightness(1.07)}
+button:active{transform:translateY(1px);box-shadow:0 1px 1px rgba(13,27,46,.2)}
+button:disabled{opacity:.45;cursor:default;filter:none;transform:none;box-shadow:none}
+
+/* secondary / quiet buttons */
+button[type=button][data-slot],
+.pager button[type=button],
+.module-cards button,
+.module-card,
+#manual-clear,#opening-edit-cancel,#proposal-cancel,#reco-refresh,
+button[id$="-export"],button[id$="-xlsx"],button[id$="-download"],button[id$="-template"],
+button[id$="-pack"],button[id$="-backup"],button[id$="-upload"],button[id$="-pick"],
+button[id$="-open"],button[id$="-cancel"],button[id$="-clear"],button[id$="-refresh"]{
+  background:var(--soft);color:var(--ink);
+  border:1px solid var(--line-strong);
+  box-shadow:var(--sh-1);text-shadow:none;
+}
+button[type=button][data-slot]:hover,.pager button[type=button]:hover:not(:disabled),
+button[id$="-export"]:hover,button[id$="-xlsx"]:hover,button[id$="-download"]:hover,
+button[id$="-template"]:hover,button[id$="-pack"]:hover,button[id$="-backup"]:hover,
+button[id$="-upload"]:hover,button[id$="-pick"]:hover,button[id$="-open"]:hover,
+button[id$="-cancel"]:hover,button[id$="-clear"]:hover,button[id$="-refresh"]:hover{
+  filter:none;background:var(--accent-soft);border-color:var(--accent-45);color:var(--accent-ink);
+}
+.pager button{padding:7px 13px;font-size:12.6px;font-weight:600;border-radius:9px}
+#annotation-apply,#opening-preview{background:linear-gradient(180deg,var(--accent-lit),var(--accent));color:var(--btn-ink);border-color:var(--accent-dark)}
+#opening-delete{
+  background:linear-gradient(180deg,var(--danger-lit),var(--danger));
+  border-color:var(--danger-dark);
+}
+
+.settings-check,.inline-switch{display:flex;align-items:center;gap:9px;font-weight:500;color:var(--ink);font-size:13.2px}
+.settings-check input,.inline-switch input{width:auto;min-width:auto}
+input[type=checkbox]{
+  appearance:none;width:17px;height:17px;flex:none;padding:0;border-radius:5px;
+  border:1.5px solid var(--line-strong);background:var(--panel);
+  display:inline-grid;place-content:center;cursor:pointer;
+}
+input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
+input[type=checkbox]:checked::after{
+  content:"";width:9px;height:5px;border:2px solid #fff;border-top:0;border-right:0;
+  rotate:-45deg;translate:0 -1px;
+}
+input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
+
+/* ---- 7. Status, results, metrics ------------------------- */
+[id^=picked-],.status{font-weight:450;color:var(--sub);font-size:12.8px;overflow-wrap:anywhere}
+.status{white-space:pre-wrap}
+.status:empty,.results:empty,#append-out:empty,#settings-status:empty,p:empty{display:none}
+.status:not(:empty){
+  margin-top:2px;padding:9px 12px;border-radius:10px;
+  background:var(--soft);border:1px solid var(--line);
+  border-left:3px solid var(--accent-60);
+}
+[role=status]:not(.status):not(:empty){color:var(--sub);font-size:12.8px;overflow-wrap:anywhere}
+#settings-status:not(:empty){
+  margin:0 0 14px;padding:9px 13px;border-radius:10px;
+  background:var(--accent-soft);color:var(--accent-ink);font-weight:550;
+}
+.results,#append-out{min-width:0;margin:16px 0}
+.metrics{display:flex;flex-wrap:wrap;gap:9px;margin:4px 0 12px}
+.metrics span{
+  border:1px solid var(--line);border-radius:var(--r-md);padding:9px 13px;margin:0;
+  background:linear-gradient(165deg,var(--panel-2),var(--panel));
+  font-size:12.6px;font-weight:550;color:var(--ink);
+  font-variant-numeric:tabular-nums;box-shadow:var(--sh-1);
+}
+
+/* ---- 8. Tables ------------------------------------------- */
+.scroll,.table-wrap{min-width:0;width:100%;max-width:100%}
+.table-wrap{
+  border:1px solid var(--line);border-radius:var(--r-lg);
+  background:var(--panel);box-shadow:var(--sh-1);overflow:hidden;
+}
+.table-wrap>p{margin:0;padding:10px 13px;font-size:12.2px;color:var(--faint);border-top:1px solid var(--line);background:var(--soft)}
+table{border-collapse:collapse;table-layout:fixed;width:100%;max-width:100%;font-size:12.4px}
+th,td{
+  overflow-wrap:anywhere;white-space:normal;text-align:left;vertical-align:top;
+  padding:9px 11px;border-bottom:1px solid var(--line);
+}
+th{
+  background:var(--soft);color:var(--sub);font-size:10.8px;font-weight:680;
+  text-transform:uppercase;letter-spacing:.08em;line-height:1.3;
+  border-bottom:1px solid var(--line-strong);
+}
+tbody tr{transition:background var(--speed) ease}
+tbody tr:hover{background:var(--row-hover)}
+tbody tr:last-child td{border-bottom:0}
+td.amount{text-align:right;font-variant-numeric:tabular-nums;font-feature-settings:"tnum";font-weight:550}
+.table-wrap td{font-size:12.4px}
+.table-wrap th{font-size:10.8px}
+.table-wrap .line-link{padding:2px 5px;min-height:0;font-size:11.6px}
+
+.pager{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:12px 0 14px}
+.pager>span,.pager [role=status]{font-size:12.4px;color:var(--sub);font-variant-numeric:tabular-nums}
+.table-wrap+.pager,.table-wrap .pager{margin:12px 0 0}
+
+.document-highlight td{background:var(--document-color)!important;color:#15212d!important}
+.document-legend-chip{
+  padding:5px 12px;border-radius:var(--r-pill);color:#15212d;
+  border:1px solid rgba(0,0,0,.14);font-size:11.6px;font-weight:650;
+}
+.line-link{
+  display:inline;text-align:left;max-width:100%;overflow-wrap:anywhere;
+  padding:2px 5px;font-family:var(--mono);font-size:11.6px;font-weight:550;
+  background:var(--accent-soft);color:var(--accent-ink);border:1px solid transparent;
+  border-radius:6px;box-shadow:none;width:auto;
+}
+.line-link:hover{filter:none;background:var(--accent-22);text-decoration:underline}
+#page-reports td,#pool-grid td{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* ---- 9. Details, panels ---------------------------------- */
+details{
+  margin:12px 0;border:1px solid var(--line);border-radius:var(--r-lg);
+  background:var(--panel-2);overflow:hidden;
+}
+details>summary{
+  cursor:pointer;padding:12px 15px;font-weight:600;font-size:13.2px;color:var(--ink);
+  list-style:none;display:flex;align-items:center;gap:9px;
+  transition:background var(--speed) ease;
+}
+details>summary:hover{background:var(--soft)}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{
+  content:"";width:6px;height:6px;flex:none;border-right:1.8px solid var(--accent);
+  border-bottom:1.8px solid var(--accent);rotate:-45deg;translate:1px -1px;
+  transition:rotate var(--speed) ease;
+}
+details[open]>summary::before{rotate:45deg;translate:0 -2px}
+details[open]>summary{border-bottom:1px solid var(--line);background:var(--soft)}
+details>*:not(summary){margin-left:15px;margin-right:15px}
+details>*:not(summary):first-of-type{margin-top:14px}
+details>*:not(summary):last-child{margin-bottom:15px}
+details>.table-wrap,details>div[id]{margin-bottom:15px}
+
+.row-detail{margin:0;border:0;background:transparent;overflow:visible}
+.row-detail>summary{padding:2px 0;font-size:12px;font-weight:600;color:var(--accent-ink)}
+.row-detail>summary:hover{background:transparent;text-decoration:underline}
+.row-detail[open]>summary{border-bottom:0;background:transparent}
+.row-detail>*:not(summary){margin:4px 0 0}
+.row-detail dl{display:grid;gap:3px;margin:5px 0}
+.row-detail dt{font-weight:650;font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.05em}
+.row-detail dd{margin:0 0 4px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.2px}
+
+.close-panel{
+  padding:clamp(14px,2vw,20px);margin:16px 0;
+  border:1px solid var(--line);border-radius:var(--r-lg);
+  background:linear-gradient(170deg,var(--panel-2),var(--panel));
+  box-shadow:var(--sh-1);
+}
+.close-panel h2:first-child{margin-top:0}
+.close-panel summary{cursor:pointer}
+details.close-panel{background:linear-gradient(170deg,var(--panel-2),var(--panel));padding:0}
+details.close-panel>summary{padding:14px 18px}
+details.close-panel>*:not(summary){margin-left:18px;margin-right:18px}
+#release-select-label{max-width:460px}
+#settings-admin h2{margin-top:28px}
+
+pre{
+  white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow-y:auto;
+  font:12px/1.55 var(--mono);background:var(--soft);color:var(--sub);
+  border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;margin:8px 0 0;
+}
+
+/* ---- 10. Icons & inline bits ----------------------------- */
+.module-icon{
+  width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex:none;
+  margin-inline-end:9px;
+}
+p .module-icon{margin-inline-end:5px}
+.proposal-select{display:flex;gap:9px;align-items:center;font-size:12.6px;padding:3px 0}
+.proposal-select input{width:auto}
+.proposal-select button{
+  background:transparent;color:var(--accent-ink);border:1px solid transparent;
+  box-shadow:none;padding:4px 8px;font-size:12.6px;font-weight:600;text-align:left;
+}
+.proposal-select button:hover{filter:none;background:var(--accent-soft);border-color:var(--accent-38)}
+#annotation-edit textarea{box-sizing:border-box;width:100%;max-width:100%;resize:vertical}
+
+/* ---- 11. Manual reco grid -------------------------------- */
+.manual-table input:not([type=checkbox]){min-width:0;width:100%;padding:4px 7px;font-size:12px;border-radius:7px}
+.manual-table input[type=checkbox]{width:17px;height:17px;flex:none;margin-top:2px}
+.manual-table thead tr:last-child td{background:var(--panel-2);padding:5px 7px}
+.manual-table td .inline-switch{flex-wrap:nowrap;align-items:flex-start;gap:8px;font-family:var(--mono);font-size:11.5px;font-weight:500}
+.manual-table td .inline-switch span{min-width:0;overflow-wrap:anywhere;line-height:1.45}
+.manual-table p{overflow-wrap:anywhere}
+.manual-table thead th:first-child{width:198px}
+.manual-table tbody td:first-child{font-variant-ligatures:none}
+
+/* ---- 12. Settings grids ---------------------------------- */
+[id^="settings-folder-"]{overflow-wrap:anywhere}
+#settings-folder-current{font-family:var(--mono);font-size:12.4px;color:var(--accent-ink)}
+
+/* ---- 13. Responsive -------------------------------------- */
+@media (max-width:1000px){
+  .shell{grid-template-columns:196px minmax(0,1fr)}
+  aside{padding:14px 9px}
+  nav button{font-size:12.6px;padding:8px 10px}
+}
+@media (max-width:680px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  aside{position:static;height:auto;max-height:none;padding:12px 10px;border-right:0;border-bottom:1px solid var(--line)}
+  .identity{margin-bottom:12px;padding:11px 12px}
+  .identity strong{font-size:16px;margin-top:12px}
+  nav{grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr))}
+  nav button{padding:7px 9px;font-size:12.2px}
+  nav button[aria-current=page]::after{display:none}
+  main{padding:12px}
+  .page{border-radius:var(--r-lg);padding:15px}
+  .manual-table thead{display:table-header-group;position:static;width:auto;height:auto;clip-path:none}
+  .manual-table thead tr{display:table-row;border:0;margin:0}
+  .manual-table thead td,.manual-table thead th{display:table-cell;font-size:10px;padding:3px;overflow-wrap:anywhere}
+  .manual-table thead td::before{content:none}
+}
+@media (max-width:760px){
+  table,tbody{display:block}
+  thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  tr{display:block;border:1px solid var(--line);border-radius:var(--r-md);margin:0 10px 9px;background:var(--panel)}
+  tbody tr:first-child{margin-top:10px}
+  td{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:9px;border-bottom:1px solid var(--line)}
+  td::before{content:attr(data-label);font-weight:650;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--faint)}
+  td.amount{text-align:left}
+  td:last-child{border:0}
+  tbody tr:last-child td{border-bottom:0}
+  .table-wrap{background:var(--soft)}
+}
+@media (max-width:760px){
+  .manual-table thead{display:table-header-group;position:static;width:auto;height:auto;clip-path:none}
+  .manual-table thead tr{display:table-row;border:0;margin:0}
+  .manual-table thead th,.manual-table thead td{display:table-cell;font-size:10px;padding:3px;overflow-wrap:anywhere}
+  .manual-table thead th:first-child{width:auto}
+  .manual-table thead td::before{content:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition-duration:.001ms!important;animation-duration:.001ms!important}
+}
+
+.detail-expansion[hidden]{display:none!important}.detail-expansion>td{padding:12px 16px!important;background:var(--soft);white-space:normal!important}.detail-expansion>td::before{display:none!important}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px;width:100%;text-align:left}.detail-section{min-width:0;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}.detail-section h3{margin:0 0 8px;font-size:13px}.detail-section dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(115px,100%),1fr));gap:10px;margin:0}.detail-field{min-width:0}.detail-field dt{font-size:11px;font-weight:600;color:var(--sub)}.detail-field dd{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.detail-section.detail-notes{grid-column:1/-1}.detail-toggle{white-space:normal;font-size:11px;padding:5px 8px}.related-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:14px}.related-grid button{min-height:68px;text-align:left}.related-grid small{display:block;margin-top:5px}
+</style><style>.report-designer{display:grid;grid-template-columns:minmax(170px,1fr) minmax(0,3fr);gap:12px;margin:12px 0}.report-zones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.report-drop{min-height:100px;max-height:382px;overflow:auto;border:1px dashed currentColor;border-radius:9px;padding:8px}.report-drop button{margin:2px;max-width:100%;overflow-wrap:anywhere}.report-drop input,.report-drop select{min-width:0;width:100%}.report-drop .field-entry{padding:6px 0;border-bottom:1px solid currentColor;overflow-wrap:anywhere}@media(max-width:920px){.report-designer,.report-zones{grid-template-columns:1fr}.report-drop{max-height:180px}}</style><style id="compact-density-rules">
+/* Density changes layout only. Comfortable keeps the supplied interface. */
+.toolbar{flex-wrap:wrap}.toolbar .view-options{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+html[data-density="compact"] main{max-width:none;padding:10px 14px}
+html[data-density="compact"] aside{padding:10px 8px}
+html[data-density="compact"] .identity{margin-bottom:12px;padding-bottom:8px}
+html[data-density="compact"] .identity strong{font-size:15px;margin-top:7px}
+html[data-density="compact"] .nav-label{margin-bottom:4px}
+html[data-density="compact"] nav button{padding-block:5px;min-height:30px;font-size:12px}
+html[data-density="compact"] .toolbar{margin-bottom:6px;padding:4px 7px;min-height:0;gap:4px 10px}
+html[data-density="compact"] .toolbar label{font-size:12px;gap:5px}
+html[data-density="compact"] .toolbar select{min-width:0;padding:3px 22px 3px 7px}
+html[data-density="compact"] .page{padding:12px;border-radius:10px}
+html[data-density="compact"] .intro{margin:0 0 9px;padding:0 0 7px}
+html[data-density="compact"] .intro h1{font-size:20px;line-height:1.2}
+html[data-density="compact"] .intro p,html[data-density="compact"] .page>.sub{font-size:12px;margin:3px 0 5px}
+html[data-density="compact"] .page h2{font-size:16px;margin-block:10px 5px}
+html[data-density="compact"] .page h3{font-size:14px;margin-block:8px 4px}
+html[data-density="compact"] form,html[data-density="compact"] fieldset{gap:6px}
+html[data-density="compact"] fieldset,html[data-density="compact"] .close-panel{padding:7px 9px;margin-block:4px 8px}
+html[data-density="compact"] .page button{min-height:26px;padding:4px 8px;font-size:12px;line-height:1.25;border-radius:6px}
+html[data-density="compact"] :is(input:not([type="checkbox"]):not([type="radio"]),select){min-height:27px;padding-block:3px;line-height:1.35;font-size:12px}
+html[data-density="compact"] textarea{min-height:48px;padding:5px 7px;font-size:12px}
+html[data-density="compact"] .pager{gap:5px;margin:6px 0}
+html[data-density="compact"] .table-wrap>p{padding:4px 7px}
+html[data-density="compact"] :is(th,td){padding:4px 6px;line-height:1.28}
+html[data-density="compact"] td{font-size:12px}
+html[data-density="compact"] td button,html[data-density="compact"] .table-wrap .line-link{min-height:24px;padding:2px 5px}
+html[data-density="compact"] .module-cards{gap:6px;margin-block:6px}
+html[data-density="compact"] .module-cards :is(button,.module-card){min-height:0;padding:8px 9px;gap:3px}
+html[data-density="compact"] .module-cards .module-icon{width:18px;height:18px;margin:0}
+html[data-density="compact"] .module-cards strong{font-size:13px;margin:0}
+html[data-density="compact"] .report-designer{gap:7px;margin-block:7px}
+html[data-density="compact"] .report-drop{min-height:70px}
+html[data-density="compact"] button:focus-visible,html[data-density="compact"] summary:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
+@media(min-width:1000px){html[data-density="compact"] .shell{grid-template-columns:186px minmax(0,1fr)}}
+</style></head><body><div class="shell"><aside><div class="identity"><strong>Project 17029</strong><span>Reconciliation desktop</span></div><p class="nav-label">Modules</p><nav aria-label="Reconciliation modules"><button type="button" data-page="home" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 11l9-7 9 7v9H3z M9 20v-5h6v5"/></svg>Overview</button><button type="button" data-page="inputs"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 15v5h16v-5 M12 16V4m-4 4 4-4 4 4"/></svg>Input Centre</button><button type="button" data-page="append"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 3h9l4 4v14H6z M9 14h7m-3.5-3.5v7"/></svg>Generate Exceptions</button><button type="button" data-page="pool"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 5h18v4H3z M5 9v11h14V9 M9 13h6"/></svg>Exception Pool</button><button type="button" data-page="reco"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 7h16l-3-3m3 3-3 3 M21 17H5l3-3m-3 3 3 3"/></svg>Reconciliation</button><button type="button" data-page="offsets"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 3h12v18H6z M8 13l3 3 5-6"/></svg>Offset Pool</button><button type="button" data-page="reports"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 4v16h16 M8 16v-4m4 4V8m4 8V5"/></svg>Reports</button><button type="button" data-page="related"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 6h7l2 2h9v12H3z M3 8v-3h7l2 2"/></svg>Related files</button><button type="button" data-page="paid">Paid Seat</button><button type="button" data-page="emd">EMD</button><button type="button" data-page="tickets"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4z M14 8v8"/></svg>Reissue Pool</button><button type="button" data-page="settings"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 6h16M4 12h16M4 18h16 M8 4v4m8 2v4m-6 2v4"/></svg>Settings</button><button type="button" data-page="ar"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M12 3a9 9 0 1 0 .01 0 M12 7v6l4 2"/></svg>Receivables Pending Clearing</button><button type="button" data-page="of-slp"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 7h16M4 12h10M4 17h16"/></svg>OF / SLP Diagnostic</button><button type="button" data-page="ccd"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M5 5h14v14H5z M9 9h6v6H9z"/></svg>Official CCD Lookup</button><button type="button" data-page="manual"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M5 4h9m-9 6h5m-5 6h3m4 2 8-8-3-3-8 8-1 4z"/></svg>Manual Reco</button><button type="button" data-page="raf"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 20 20 4m-8 0h8v8"/></svg>RAF Pool</button><button type="button" data-page="lg"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 5h16v14H4z M8 9h8m-8 5h8"/></svg>LG Pool</button><button type="button" data-page="admin"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 20h16V4H4z M8 8h8m-8 4h8m-8 4h4"/></svg>Opening &amp; Subnominals</button><button type="button" data-page="short"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 7h7m-3.5-3.5v7 M13 17h7 M18 5 6 19"/></svg>Short / Over Collection</button></nav></aside><main><div class="toolbar"><span>Reconciliation tools</span><div class="view-options"><label>Density <select id="view-density"><option value="compact">Compact</option><option value="comfortable">Comfortable</option></select></label><label>Rows per page <select id="page-size" disabled><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label></div></div><p id="bridge-status" role="status">Connecting to the desktop workspace…</p><p id="settings-status" role="status"></p><section class="page" id="page-home" aria-labelledby="heading-home"><div class="intro"><h1 id="heading-home" tabindex="-1">Reconciliation workspace</h1><p>Choose a module to continue. RAF, LG and Short / Over Collection are under development.</p></div><div class="module-cards"><button type="button" data-open="inputs"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 15v5h16v-5 M12 16V4m-4 4 4-4 4 4"/></svg><strong>Input Centre</strong><small>Open module</small></button><button type="button" data-open="append"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 3h9l4 4v14H6z M9 14h7m-3.5-3.5v7"/></svg><strong>Generate Exceptions</strong><small>Open module</small></button><button type="button" data-open="pool"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 5h18v4H3z M5 9v11h14V9 M9 13h6"/></svg><strong>Exception Pool</strong><small>Open module</small></button><button type="button" data-open="reco"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 7h16l-3-3m3 3-3 3 M21 17H5l3-3m-3 3 3 3"/></svg><strong>Reconciliation</strong><small>Open module</small></button><button type="button" data-open="manual"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M5 4h9m-9 6h5m-5 6h3m4 2 8-8-3-3-8 8-1 4z"/></svg><strong>Manual Reco</strong><small>Open module</small></button><button type="button" data-open="offsets"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 3h12v18H6z M8 13l3 3 5-6"/></svg><strong>Offset Pool</strong><small>Open module</small></button><button type="button" data-open="ar"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M12 3a9 9 0 1 0 .01 0 M12 7v6l4 2"/></svg><strong>Receivables Pending</strong><small>Open module</small></button><button type="button" data-open="reports"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 4v16h16 M8 16v-4m4 4V8m4 8V5"/></svg><strong>Reports</strong><small>Open module</small></button><button type="button" data-open="related"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 6h7l2 2h9v12H3z M3 8v-3h7l2 2"/></svg><strong>Related files</strong><span>Paid Seat, Reissue, RAF, LG, Short / Over Collection and EMD</span></button><button type="button" data-open="admin"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 20h16V4H4z M8 8h8m-8 4h8m-8 4h4"/></svg><strong>Opening &amp; Subnominals</strong><small>Opening balances and activation</small></button><button type="button" data-open="settings"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 6h16M4 12h16M4 18h16 M8 4v4m8 2v4m-6 2v4"/></svg><strong>Settings</strong><small>Open module</small></button><button type="button" data-open="of-slp"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 7h16M4 12h10M4 17h16"/></svg><strong>OF / SLP Diagnostic</strong><small>Open module</small></button><button type="button" data-open="ccd"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M5 5h14v14H5z M9 9h6v6H9z"/></svg><strong>Official CCD Lookup</strong><small>Open module</small></button></div></section><datalist id="sub-codes"></datalist>
+<section class="page" id="page-manual" hidden><div class="intro"><h1 id="heading-manual" tabindex="-1">Manual reconciliation</h1><p>Filter and select open lines from one active subnominal. Preview first; commit moves only the selected lines and keeps a signed net impact if nonzero.</p></div>
+<form id="manual-find"><label>Subnominal<input name="sub" list="sub-codes" required placeholder="M164"></label><div class="pager"><button>Find open lines</button><button type="button" id="manual-clear">Clear selection</button></div></form><div class="pager" id="manual-selection-bar"><button type="button" id="manual-select-all" disabled>Select all filtered lines</button><span id="manual-count" aria-live="polite"></span></div><div id="manual-grid"></div><div class="pager"><button id="manual-prev" type="button" disabled>Previous</button><button id="manual-next" type="button" disabled>Next</button></div>
+<form id="manual-commit"><label>Reason<input name="reason" required maxlength="500"></label><div class="pager"><button id="manual-preview" type="button">Preview selection</button><button id="manual-apply" disabled>Confirm and move to Offset Pool</button></div><p id="manual-status" role="status"></p></form></section>
+<section class="page" id="page-related" hidden><h1 id="heading-related" tabindex="-1">Related files</h1><p>Reference files are separate from exception generation and posting.</p><div class="related-grid"><button type="button" data-open="raf"><strong>RAF</strong><small>Under development</small></button><button type="button" data-open="lg"><strong>LG</strong><small>Under development</small></button><button type="button" data-open="short"><strong>Short / Over Collection</strong><small>Under development</small></button><button type="button" data-open="paid"><strong>Paid Seat</strong><small>Upload and search reference data</small></button><button type="button" data-open="emd"><strong>EMD</strong><small>Under development</small></button><button type="button" data-open="tickets"><strong>Reissue</strong><small>Upload and search ticket links</small></button></div></section>
+<section class="page" id="page-emd" hidden><h1 id="heading-emd" tabindex="-1">EMD</h1><p class="pending-pill">Under development</p><p>Upload and matching are not enabled.</p></section>
+<section class="page" id="page-paid" hidden><h1 id="heading-paid" tabindex="-1">Paid Seat</h1><p>Search reference amounts as supplied. No conversion, posting or automatic offset is performed.</p><div class="close-panel"><form id="paid-search"><div class="forms"><label>Ticket (optional)<input name="doc" placeholder="Include leading zeros"></label><label>Coverage month (optional)<input name="period" type="month"></label></div><button>Search or browse Paid Seat</button></form><div class="pager"><button id="paid-prev" type="button" disabled>Previous</button><button id="paid-next" type="button" disabled>Next</button><span id="paid-info" role="status"></span></div><div id="paid-grid"></div></div><div class="close-panel"><h2>Register Paid Seat workbook</h2><p>One worksheet with <strong>Tickets</strong> and <strong>Paid Seat (FC)</strong>. Preserve leading zeros in text; paste amount values before uploading.</p><form id="paid-upload"><label>Coverage month<input name="period" type="month" required></label><button>Choose and register XLSX</button><span class="status" role="status"></span></form></div></section>
+<section class="page" id="page-raf" hidden><h1 id="heading-raf" tabindex="-1">↗ RAF Pool</h1><p class="pending-pill">Work pending</p><p>Reserved for monthly, document-level RAF files. Upload and processing are not enabled.</p></section>
+<section class="page" id="page-admin" hidden><div class="intro"><h1 id="heading-admin" tabindex="-1">Opening &amp; Subnominals</h1><p>Set up subnominals and manage cutover opening balances.</p></div><section class="panel"><h2>Registered opening balances</h2><p>Balances, editable lines, cleared lines and distinct cleared groups at cutover.</p><button id="oc-refresh">Refresh opening register</button><p id="oc-register-status" role="status"></p><div id="oc-register"></div></section>
+<section class="panel"><h2>Amend opening breakup</h2><p>Download the current editable rows. Existing cleared rows and split roots are kept. Leave Line ID blank for new rows; omitted editable rows are retired. The revised breakup must tie exactly.</p>
+<div class="forms"><label>Subnominal<input id="oc-sub" placeholder="M164"></label><button id="oc-template">Download editable opening</button><button id="oc-upload">Choose workbook and preview</button></div>
+<label>Amendment reason<input id="oc-reason" maxlength="500"></label><button id="oc-apply" disabled>Confirm and apply amendment</button><p id="oc-status" role="status"></p></section>
+<section class="panel"><h2>Reverse an opening reconciliation group</h2><p>Reopens the whole group, including any non-opening counterpart. Sibling groups stay cleared. Preview before confirming.</p><div class="forms"><label>Reconciliation code and group<input id="oc-key" placeholder="000001/G002"></label><button id="oc-prepare">Preview group reversal</button><label>Reversal reason<input id="oc-reason-rev" maxlength="500"></label><button id="oc-reverse" disabled>Confirm group reversal</button></div><p id="oc-rev-status" role="status"></p><div id="oc-rev-grid"></div></section><details><summary>Subnominal setup and status</summary><div id="sub-status-grid"></div><form id="sub-state"><div class="forms"><label>Subnominal<input name="sub" required list="sub-codes"></label><label>Status<select name="active"><option value="1">Active</option><option value="0">Inactive (read-only)</option></select></label><label>Reason<input name="reason" required maxlength="500"></label></div><button>Save subnominal status</button><p id="sub-state-msg" role="status"></p></form></details><details><summary>Register opening pool (one time per subnominal)</summary><form id="pool-opening"><fieldset id="opening-edit-mode" hidden><legend>Replace existing opening</legend><p>Upload the corrected workbook. It replaces all opening rows for the selected subnominal only after validation.</p><label>Reason for replacement<input name="reason" maxlength="500"></label><button id="opening-edit-cancel" type="button">Cancel replacement</button></fieldset><div class="forms"><label>Subnominal<input name="sub" placeholder="e.g. M164" required></label><label>Cutover month<input name="period" placeholder="YYYY-MM" required></label><label>Independent OF closing (AED)<input name="closing" placeholder="0.00" required></label></div><p class="sub">The opening pool contains the items still open at the last closed month. Download a template with any setup details entered above, fill it, and upload it for preview.</p><div class="pager"><button type="button" id="opening-template">Download Excel template</button><button type="button" id="opening-preview">Upload and preview opening file</button></div><p id="opening-file" role="status">No opening file selected</p><button type="submit" disabled>Register opening pool</button><div class="status" aria-live="polite"></div></form></details><details><summary>Manage existing opening</summary><form id="opening-manage"><div class="forms"><label>Subnominal<input name="sub" required placeholder="e.g. M164"></label></div><button type="submit">Check registered opening</button><p id="opening-managed" role="status"></p><div id="opening-actions" hidden><div class="pager"><button type="button" id="opening-edit">Edit opening in Excel</button></div><div class="forms"><label>Delete reason<input name="reason" maxlength="500"></label><label>Type subnominal to confirm<input name="confirm" autocomplete="off"></label></div><button type="button" id="opening-delete">Delete opening</button></div><div class="status" aria-live="polite"></div></form></details></section><section class="page" id="page-short" hidden><h1 id="heading-short" tabindex="-1">Short / Over Collection</h1><p class="pending-pill">Under development</p><p>Uploads and processing are not enabled.</p></section><section class="page" id="page-lg" hidden><h1 id="heading-lg" tabindex="-1">▤ LG Pool</h1><p class="pending-pill">Work pending</p><p>Reserved for monthly, document-level LG files. Upload and processing are not enabled.</p></section><section class="page" id="page-inputs" aria-labelledby="heading-inputs" hidden><div class="intro"><h1 tabindex="-1" id="heading-inputs">Input Centre</h1><p>Upload source files and review registered coverage.</p></div><p class="sub">Upload OF or SLP for the same selected period. Official CCD can be added for any historical month. Interim CCD is stored separately in the manifest and excluded from the official lookup.</p><form id="upload"><div class="forms"><label>Source role<select name="role"><option>OF</option><option>SLP</option><option value="CCD">CCD4009 (.dlt)</option><option>Exchange IT</option></select></label><label>Source type<select name="kind"><option value="official">Official</option><option value="interim">Interim CCD or SLP</option></select></label><label>Coverage periods<input name="period" placeholder="2026-09, 2026-10" required></label><label>Local file<button type="button" data-slot="upload">Choose files (.dlt for CCD4009)</button><span id="picked-upload">Not selected</span></label></div><div class="forms"><label>Applicable subnominals<select name="scope_mode"><option value="all">All</option><option value="include">Include only</option><option value="exclude">All except</option></select></label><label>Subnominal codes<input name="scope_subs" placeholder="M164, M692" list="sub-codes"></label></div><details><summary>Duplicate and replacement controls</summary><div class="forms"><label>Replace unprocessed file ID<input name="replace" type="number" min="1"></label><label>Reason<input name="reason" maxlength="500"></label></div><label class="inline-switch"><input type="checkbox" name="override" value="yes">Keep a distinct SLP part despite its scope warning</label></details><button>Validate and store input</button><div class="status" aria-live="polite"></div></form><h2 class="section-heading">Registered files</h2><details><summary>Choose the active version when a source was uploaded more than once</summary><form id="activate"><label>Official file ID<input name="id" required type="number" min="1"></label><button>Use this version</button><div class="status" aria-live="polite"></div></form></details><div class="results" id="files"></div><form id="source-remove"><div class="forms"><label>Unprocessed file ID<input name="id" type="number" min="1" required></label><label>Reason<input name="reason" required maxlength="500"></label></div><button>Remove from inputs</button><p id="remove-status" role="status"></p></form></section><section class="page" id="page-of-slp" aria-labelledby="heading-of-slp" hidden><div class="intro"><h1 tabindex="-1" id="heading-of-slp">OF / SLP Diagnostic</h1><p>Check OF controls and inspect the mapped SLP feeder subset.</p></div><p class="sub">M164-style PAX DXB Level 2 diagnostic. Shows the full OF control separately from the diagnostic subset.</p><form id="dry"><label>OF file<select name="of" required></select></label><label>SLP file<select name="slp" required></select></label><label>OF period<input name="period" placeholder="2026-09" required></label><label>Subnominal<input name="sub" placeholder="e.g. M164" required></label><button>Run dry diagnostic</button><div class="status" aria-live="polite"></div></form><div class="results" id="result-dry" aria-live="polite"></div></section><section class="page" id="page-ccd" aria-labelledby="heading-ccd" hidden><div class="intro"><h1 tabindex="-1" id="heading-ccd">Official CCD Lookup</h1><p>Compare the invoice and billing currency against registered official CCD files.</p></div><p class="sub">Compare the given signed OF entered value with each candidate file in priority order. Partial amounts are not combined in this pilot.</p><form id="ccd"><label>OF run month<input name="period" placeholder="2026-09" required></label><label>Invoice / credit note reference<input name="invoice" placeholder="395099/26-27" required></label><label>Billing currency<input name="currency" placeholder="JPY" maxlength="3" required></label><label>Signed OF entered value<input name="expected" placeholder="-5876471" required></label><button>Search official CCD</button><div class="status" aria-live="polite"></div></form><div class="results" id="result-ccd" aria-live="polite"></div></section><section class="page" id="page-append" aria-labelledby="heading-append" hidden>
+<div class="intro"><h1 tabindex="-1" id="heading-append">Generate Exceptions</h1><p>Generate document-level drafts from uploaded originals and compare each scope to OF.</p></div>
+<p>Register the monthly OF, SLP3209 and Exchange IT files in <button type="button" data-open="inputs"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 15v5h16v-5 M12 16V4m-4 4 4-4 4 4"/></svg>Input Centre</button>. Where CCD invoices are present, also upload official CCD4009 <strong>.dlt</strong> when applicable. CCD conversion uses the matched OF Currency Conv Rate. No separate FX workbook or prepared query CSV is needed.</p>
+<form id="append"><div class="forms"><label>Subnominals<input name="subs" placeholder="e.g. M164, M692" required></label><label>From accounting period<input type="month" name="from_period" required></label><label>To accounting period<input type="month" name="to_period" required></label></div><p class="sub">Separate subnominals with commas. The month range is inclusive; use the same month in both fields for one period. All subnominals use the same procedure. The Receivables breakup is not needed for generation.</p><div class="pager"><button type="submit">Generate exceptions</button><button type="button" id="export-xlsx" disabled>Export to Excel</button></div><div class="status" aria-live="polite"></div></form><div id="append-out" aria-live="polite"></div><section id="release-box" class="close-panel" hidden><h2>Add to Exception Pool</h2><p id="release-note" role="status"></p><label id="release-select-label">Next eligible subnominal and period<select id="release-target"></select></label><form id="pool-release"><div class="forms"><label>Subnominal<input readonly name="sub" placeholder="e.g. M164" required></label><label>Period<input readonly name="period" placeholder="YYYY-MM" required></label><label>Independent OF closing (AED)<input name="closing" placeholder="0.00" required></label><input type="hidden" name="run"></div><label>Variance treatment<select name="mode"><option value="exact">Require exact tie</option><option value="exchange">Accept with Exchange Impact line</option><option value="no-line">Accept without exchange line</option></select></label><label>Reason for accepting a variance<input name="reason" maxlength="500" placeholder="Required for either acceptance option"></label><p class="sub">Only an isolated OF tie-out variance of up to AED 10.00 in either direction can be reviewed. Without a line, the difference remains visible in the pool.</p><label class="settings-check"><input type="checkbox" name="confirmed" value="yes" required> Confirm posting to the local Exception Pool</label><button type="submit">Release to local Exception Pool</button><div class="status" aria-live="polite"></div></form></section></section><section class="page" id="page-pool" aria-labelledby="heading-pool" hidden><div class="intro"><h1 id="heading-pool" tabindex="-1">Exception Pool</h1><p>Released items only. Generation and draft Excel export are separate.</p></div><h2 class="section-heading">Open exceptions</h2><details id="next-tag-panel"><summary>Next Month Tagging</summary><p>Register interim CCD (All) and SLP (Include this subnominal) under the next coverage month in Input Centre. Registered official files take precedence for their feed. This refreshes presence for earlier open and pending documents only.</p><form id="next-tag"><div class="forms"><label>Subnominal<input name="sub" required placeholder="M164"></label><label>Next coverage month<input name="period" type="month" required></label></div><button>Run Next Month Tagging</button><span class="status" role="status"></span></form></details><form id="pool-filter"><div class="forms"><label>Subnominal<input name="sub" placeholder="e.g. M164" ></label><label>Period<input name="period" placeholder="YYYY-MM" ></label></div><p class="sub">Leave filters blank to include all released items.</p><button type="submit">Refresh results</button> <button type="button" id="pool-export">Download Exception Pool (.xlsx)</button><p id="pool-export-status" role="status"></p><label class="inline-switch"><input type="checkbox" name="original" value="yes" checked>Show original ticket</label></form><div class="pager"><button id="pool-prev" type="button">Previous</button><span id="pool-info" role="status"></span><button id="pool-next" type="button">Next</button></div><details id="annotation-panel"><summary>Comments, remarks and notes</summary><p>Click a Line ID in the Exception Pool table or paste it below. For bulk updates, the template uses the pool filters above.</p><form id="annotation-lookup"><div class="forms"><label>Line ID<input name="uid" required placeholder="e.g. L000000001" maxlength="34"></label></div><button type="submit">Load line</button></form><p id="annotation-status" role="status"></p><form id="annotation-edit" hidden><p id="annotation-context"></p><div class="forms"><label>Comment<textarea name="comment" maxlength="2000" rows="3"></textarea></label><label>Remarks<textarea name="remarks" maxlength="2000" rows="3"></textarea></label><label>Notes<textarea name="notes" maxlength="2000" rows="3"></textarea></label></div><button type="submit">Save annotations</button></form><h3>Bulk update with Excel</h3><p>Keep Line ID and Revision unchanged. Blank cells leave values unchanged. Use [CLEAR] to remove a value.</p><div class="pager"><button type="button" id="annotation-template">Download Excel template</button><button type="button" id="annotation-upload">Upload and preview</button><button type="button" id="annotation-apply" disabled>Apply bulk updates</button></div><p id="annotation-bulk-status" role="status"></p></details><details><summary>Recalculate reissues</summary><p>Reads the Reissue Pool and saves the Original Ticket for one active subnominal. The document number, amounts and cleared history do not change.</p><form id="ticket-recalculate"><div class="forms"><label>Subnominal<input name="sub" list="sub-codes" required placeholder="M164"></label><label>Accounting period (optional)<input type="month" name="period"></label></div><button>Recalculate reissues</button><p id="ticket-recalculate-status" role="status"></p></form></details><div id="pool-grid"></div></section><section class="page" id="page-reco" hidden aria-labelledby="heading-reco"><div class="intro"><h1 id="heading-reco" tabindex="-1">Reconciliation</h1><p>Match open items for a document within a single subnominal. Same-type Sale or Refund groups move immediately; mixed-source matches wait for your approval.</p></div>
+<form id="reco-form"><label>Match by<select name="basis"><option value="document">Document number</option><option value="original">Original ticket</option></select></label><div class="forms"><label>Subnominal<input name="sub" required placeholder="e.g. M164"></label><label>Absolute tolerance (AED)<input name="tolerance" value="0.01" required inputmode="decimal"></label><label>Automatic offset residual treatment<select name="mode" required><option value="">Choose treatment</option><option value="exchange">Create Exchange Impact line</option><option value="no-line">No line; record the difference</option></select></label></div><button type="submit">Run automatic offsets and generate proposals</button> <button type="button" id="reco-refresh">Show pending proposals</button><p id="reco-status" role="status"></p></form>
+<h2 class="section-heading">Pending proposals</h2><div class="pager"><button id="reco-select-all" type="button">Select all proposals</button><button id="reco-prev" type="button">Previous</button><span id="reco-info" role="status"></span><button id="reco-next" type="button">Next</button></div><div id="reco-grid"></div>
+<form id="reco-review" hidden><h2 id="proposal-review-title">Review proposal</h2><p id="reco-summary" role="status"></p><div id="proposal-detail-pager" class="pager"><button id="detail-prev" type="button">Previous items</button><span id="detail-info"></span><button id="detail-next" type="button">Next items</button></div><div id="detail-grid"></div><div class="forms"><label>Residual treatment<select name="mode" required><option value="">Choose treatment</option><option value="exchange">Create Exchange Impact line</option><option value="no-line">No line; record the difference</option></select></label><label>Reason<input name="reason" maxlength="500" required></label></div><button type="submit">Accept and move to Offset Pool</button> <button id="proposal-cancel" type="button">Clear selection</button><p id="review-status" role="status"></p></form></section>
+<section class="page" id="page-tickets" hidden aria-labelledby="heading-tickets"><div class="intro"><h1 id="heading-tickets" tabindex="-1">Reissue Pool</h1><p>Browse or search the registered ticket links independently of either accounting pool. Repeated links are skipped; conflicting links stop the upload.</p></div><div class="close-panel"><h2>Search reissue register</h2><form id="ticket-search"><div class="forms"><label>Original or reissued ticket<input name="doc" placeholder="Include leading zeros"></label><label>Coverage month (optional)<input type="month" name="period"></label></div><button>Search or browse links</button></form><div class="pager"><button id="tickets-prev" type="button" disabled>Previous</button><button id="tickets-next" type="button" disabled>Next</button><span id="tickets-info" role="status"></span></div><div id="tickets-grid"></div></div><details><summary>Upload ticket links</summary><form id="ticket-upload"><div class="forms"><label>Coverage month<input name="period" placeholder="YYYY-MM" required></label></div><p class="sub">Use CSV or the first active sheet of an Excel workbook. The headers are ORIGINAL TICKET and Document. Keep ticket numbers as text.</p><button type="submit">Choose file and import</button><p id="ticket-status" role="status"></p></form></details></section><section class="page" id="page-offsets" hidden aria-labelledby="heading-offsets"><div class="intro"><h1 id="heading-offsets" tabindex="-1">Offset Pool</h1><p>Completed offsets, signed differences and Exchange Impact treatment. The Excel export contains both groups and their original lines.</p></div><details class="close-panel"><summary>Document details by reconciliation code or group</summary><form id="detail-form"><div class="forms"><label>Reconciliation code<input name="key" required placeholder="000001 or 000001/G002"></label><label>Subnominal<input name="sub" placeholder="All subnominals"></label></div><div class="pager"><button type="submit">View documents</button><button type="button" id="detail-xlsx">Download document details (.xlsx)</button></div></form><p id="detail-status" role="status"></p><div id="detail-rows"></div></details><form id="offset-filter"><div class="forms"><label>Subnominal<input name="sub" placeholder="All subnominals"></label></div><button type="submit">Refresh offsets</button> <button id="offset-export" type="button">Download Offset Pool (.xlsx)</button><p id="offset-export-status" role="status"></p></form><div class="pager"><button id="offsets-prev" type="button">Previous</button><span id="offsets-info" role="status"></span><button id="offsets-next" type="button">Next</button></div><div id="offsets-grid"></div></section><section class="page" id="page-reports" hidden aria-labelledby="heading-reports"><div class="intro"><h1 id="heading-reports" tabindex="-1">Reports</h1><p>Choose a report to open.</p></div><div id="report-menu" class="module-cards"><button type="button" data-report-open="relationships"><strong>Relationships</strong><br>Inspect source rules and edit approved report joins.</button><button type="button" data-report-open="custom"><strong>Custom reports</strong><br>Build a table from fields, filters and measures.</button><button type="button" data-report-open="period"><strong>Period transactions and files</strong><small>View or download by accounting period</small></button><button type="button" data-report-open="summary"><strong>Reconciliation summary</strong><small>Review closing and pool balances</small></button><button type="button" data-report-open="remarks"><strong>Monthly by Remarks</strong><small>Review open items grouped by remarks</small></button><button type="button" data-report-open="ageing"><strong>Open-item ageing</strong><small>Choose standard or detailed buckets</small></button><button type="button" data-report-open="document"><strong>Document search</strong><small>Exception Pool or 360 View</small></button></div><div class="pager" id="report-back-bar" hidden><button type="button" id="report-back">Back to reports</button></div><section data-report-panel="custom" hidden class="panel"><h2>Build a custom report</h2>
+<p>Choose a base table and optionally one approved lookup. Drag a field or select it below and use the Add buttons.</p>
+<div class="forms"><label>Base table<select id="cr-model"></select></label><label>Relationship<select id="cr-link"></select></label><label>Field<select id="cr-field"></select></label></div>
+<div class="forms"><button id="cr-add-rows">Add row field</button><button id="cr-add-values">Add value</button><button id="cr-add-filters">Add filter</button></div>
+<div class="report-designer"><div id="cr-palette" class="report-drop" aria-label="Draggable fields"></div><div class="report-zones"><div id="cr-rows" class="report-drop"></div><div id="cr-values" class="report-drop"></div><div id="cr-filters" class="report-drop"></div></div></div>
+<div class="forms"><label>Optional measure equation<input id="cr-formula" placeholder="e.g. aed / 1000" maxlength="200"></label><label>Report name<input id="cr-name" maxlength="80"></label><label>Saved reports<select id="cr-saved"></select></label></div>
+<div class="forms"><button id="cr-run">Run report</button><button id="cr-export">Export Excel</button><button id="cr-save">Save my layout</button><button id="cr-load">Load layout</button></div><p id="cr-status" role="status"></p><div id="cr-output"></div></section>
+<section data-report-panel="relationships" hidden class="panel"><h2>Relationships and transformations</h2><p>Source and accounting rules below are read-only. Saved relationship changes affect custom reports only.</p><div id="rl-catalog"></div>
+<label>Report relationship<select id="rl-key"></select></label><div class="forms"><label>Base column<select id="rl-left"></select></label><label>Base transformation<select id="rl-lt"></select></label><label>Lookup column<select id="rl-right"></select></label><label>Lookup transformation<select id="rl-rt"></select></label></div><p><code id="rl-equation"></code></p>
+<label>Reason for change<input id="rl-reason" maxlength="500"></label><button id="rl-preview">Validate and preview</button> <button id="rl-save" disabled>Save report relationship</button><p id="rl-status" role="status"></p></section><div class="close-panel" data-report-panel="period" hidden><h2>Period transactions and files</h2><p>View transactions from both pools by original accounting period. Actual offset date is shown separately. Leave Subnominal blank to include all.</p><form id="period-form"><div class="forms"><label>Accounting period<input type="month" name="period" required></label><label>Subnominal<input name="sub" placeholder="All subnominals"></label><label>Pool status<select name="state"><option value="all">All statuses</option><option value="open">Open</option><option value="pending">Pending</option><option value="offset">Offset</option></select></label></div><div class="pager"><button type="submit">View transactions</button><button type="button" id="period-xlsx">Download transactions (.xlsx)</button><button type="button" id="period-pack">Download all period files (.zip, admin)</button></div></form><p id="period-status" role="status"></p><div id="period-rows"></div></div><section data-report-panel="controls" hidden><h2 id="report-title">Report filters</h2><form id="report-filter"><div class="forms"><label>Subnominal<input name="sub" placeholder="All subnominals"></label><label id="report-age-choice">Ageing buckets<select name="age_mode"><option value="standard">Standard: 0–3, 3–6, 6–12, 12+</option><option value="detailed">Detailed: 0–1, 1–2, 2–3, then standard</option></select></label><label>Ageing status<select name="age_status"><option value="calendar">Calendar ageing</option><option value="next-month">Use Next month for tagged lines</option></select></label></div><button type="submit">Refresh summary</button> <button type="button" id="report-download">Download selected report (.xlsx)</button><p id="report-status" role="status"></p><p id="report-export-status" role="status"></p></form></section><section data-report-panel="summary" hidden><div id="report-summary"></div></section><section data-report-panel="remarks" hidden><p>Grouped by original accounting period and Remarks in the current pool.</p><div id="report-monthly"></div></section><section data-report-panel="ageing" hidden><p>Up to 3 months, over 3 to 6 months, over 6 to 12 months, and over 1 year. Uses OF GL Date or flagged accounting period-end. Signed and gross AED are shown separately.</p><div id="report-ageing"></div></section><section data-report-panel="document" hidden><h2>Document search</h2><form id="document-scan"><div class="forms"><label>Exact document number<input name="doc" required maxlength="150" placeholder="Include leading zeros"></label><label>Search in<select name="scope"><option value="exception">Exception Pool</option><option value="360">360 View (under development)</option></select></label></div><button type="submit">Search document</button> <button type="button" id="document-download">Download document lines (.xlsx)</button><p id="document-export-status" role="status"></p></form><div class="pager"><button id="document-prev" type="button" disabled>Previous</button><span id="document-info" role="status"></span><button id="document-next" type="button" disabled>Next</button></div><div class="pager" id="document-legend"></div><div id="document-grid"></div></section></section><section class="page" id="page-settings" hidden aria-labelledby="heading-settings"><div class="intro"><h1 id="heading-settings" tabindex="-1">Settings</h1><p id="settings-account" role="status">Loading workspace access...</p></div><div class="close-panel"><h2>Appearance</h2><label>Theme<select id="app-theme"><option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option><option value="contrast">High contrast</option></select></label><p id="theme-status" role="status"></p></div><div id="settings-admin" hidden><div class="close-panel"><h2>Backup</h2><p>Close other instances before backing up. Save outside the live workspace in an approved location.</p><button id="workspace-backup" type="button">Create workspace backup (.zip)</button><p id="backup-status" role="status"></p></div>
+<h2>User groups and levels</h2><p>All enabled users can view all subnominals. Operators can change their assigned subnominals only. Reviewers can work across active subnominals. Administrators also manage setup and opening data.</p><form id="settings-group"><label>Load an existing group<select id="settings-group-select"><option value="">New group</option></select></label><div class="forms"><label>Group name<input name="name" maxlength="48" required placeholder="e.g. M164 Operators"></label><label>Access level<select name="level"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="reviewer">Reviewer</option><option value="admin">Administrator</option></select></label><label>Assigned subnominals<input name="subs" placeholder="e.g. M164, M692" maxlength="1200"></label></div><label class="settings-check"><input type="checkbox" name="release" value="1"> Allow monthly release</label><label class="settings-check"><input type="checkbox" name="upload" value="1"> Allow workspace-wide source uploads and activation</label><button type="submit">Save group</button><p id="settings-group-status" role="status"></p></form><div id="settings-group-grid"></div>
+<h2>Users</h2><form id="settings-user"><label>Load an existing user<select id="settings-user-select"><option value="">New user</option></select></label><div class="forms"><label>Windows account<input name="account" required maxlength="180" placeholder="DOMAIN\username"></label><label>Group<select name="group_name" required></select></label></div><label class="settings-check"><input type="checkbox" name="enabled" value="1" checked> Enabled</label><button type="submit">Save user</button><p id="settings-user-status" role="status"></p></form><div id="settings-user-grid"></div>
+<h2>Data folder</h2><p><strong>Current:</strong> <span id="settings-folder-current"></span></p><p id="settings-folder-pending" role="status"></p><div class="pager"><button id="settings-folder-open" type="button">Open in File Explorer</button><button id="settings-folder-pick" type="button">Browse for folder</button></div><form id="settings-folder"><label>Selected folder<input name="folder" readonly></label><label>Folder use<select name="new"><option value="0">Use an existing Project 17029 workspace</option><option value="1">Set up a new workspace in an empty folder</option></select></label><p>Restart after saving. This changes the location only; no files are copied, moved or merged. Use a fixed local folder, not a shared or sync-managed folder.</p><button type="submit" disabled>Save folder for next launch</button></form><p id="settings-folder-status" role="status"></p></div></section><section class="page" id="page-ar" aria-labelledby="heading-ar" hidden><div class="intro"><h1 id="heading-ar" tabindex="-1">Receivables Pending Clearing</h1><p>Released invoice-level lines awaiting document breakup.</p></div><form id="ar-clear"><p class="sub">Uses the filters below. Complete breakups replace the original open invoice in this local pool only. No offset or OF posting is created.</p><p><button type="button" data-slot="Receivables breakup">Choose Receivables breakup file</button> <span id="picked-Receivables breakup">Not selected</span></p><button type="submit">Run Receivables Clearing</button><div class="status" aria-live="polite"></div></form><form id="ar-filter"><div class="forms"><label>Subnominal<input name="sub" placeholder="e.g. M164" ></label><label>Period<input name="period" placeholder="YYYY-MM" ></label></div><p class="sub">Leave filters blank to include all released items.</p><button type="submit">Refresh results</button></form><div class="pager"><button id="ar-prev" type="button">Previous</button><span id="ar-info" role="status"></span><button id="ar-next" type="button">Next</button></div><div id="ar-grid"></div></section></main></div><script>
+const el=id=>document.getElementById(id);
+const make=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
+const bridgeUnavailable='Desktop connection unavailable. Close this window and run Run_From_Source.cmd from the extracted app folder, or start the rebuilt Project 17029 EXE. Do not open index.html directly.';
+function bridgeApi(){const api=window.pywebview?.api;return typeof api?.call==='function'&&typeof api?.pick==='function'?api:null;}
+function waitForBridge(timeout=8000){
+ const api=bridgeApi();if(api)return Promise.resolve(api);
+ return new Promise((resolve,reject)=>{
+  let timer,interval;
+  function cleanup(){clearTimeout(timer);clearInterval(interval);window.removeEventListener('pywebviewready',check);}
+  function check(){const ready=bridgeApi();if(ready){cleanup();resolve(ready);}}
+  window.addEventListener('pywebviewready',check);interval=setInterval(check,100);
+  timer=setTimeout(()=>{cleanup();reject(Error(bridgeUnavailable));},timeout);check();
+ });
+}
+async function call(path){const [op,q='']=path.split('?');const api=await waitForBridge();const r=await api.call(op,Object.fromEntries(new URLSearchParams(q)));if(!r.ok)throw Error(r.error);return r.value;}
+
+const sizes=[10,25,50,100];let pageSize=25;
+const amountFmt=new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+function amount(x){return x==null||x===''?'':amountFmt.format(x);}
+function asAmount(h){return /(?:aed|entered value|accounted value|billed amount|difference|residual|parsed total)/i.test(h??'')&&!/treatment|reason|rows|state|code|currency/i.test(h??'');}
+function shortID(x){return typeof x==='string'&&x.length>17?x.slice(0,6)+'\u2026'+x.slice(-5):x;}
+let detailSerial=0;
+function sectionDetails(headers,row,fields){
+ const host=make('div');host.className='detail-grid';const groups=new Map();
+ for(const i of fields){const name=headers[i],v=row[i];if(v==null||v==='')continue;
+  const type=/comment|remarks|notes|reason|description|message/i.test(name)?'Notes and explanations':/next month|source|file|line\(s\)|gl date|process date/i.test(name)?'Source and timing':/currency|amount|aed|rate|billed|charged|variance|difference/i.test(name)?'Financial details':/doc|invoice|ticket|reference|\bid\b|code/i.test(name)?'Identifiers and references':'Status and attributes';
+  if(!groups.has(type))groups.set(type,[]);groups.get(type).push([name,asAmount(name)&&Number.isFinite(Number(v))?amount(v):v]);}
+ for(const type of ['Identifiers and references','Financial details','Source and timing','Status and attributes','Notes and explanations']){if(!groups.has(type))continue;const card=make('section');card.className='detail-section'+(type.startsWith('Notes')?' detail-notes':'');const dl=make('dl');card.append(make('h3',type),dl);for(const [k,v] of groups.get(type)){const fld=make('div');fld.className='detail-field';fld.append(make('dt',k),make('dd',v));dl.append(fld);}host.append(card);}
+ if(!groups.size)host.append(make('p','No additional details for this line.'));return host;
+}
+function expansion(headers,row,fields,colspan,label='View details'){
+ const button=make('button',label),tr=make('tr'),cell=make('td');button.type='button';button.className='detail-toggle';tr.className='detail-expansion';tr.hidden=true;tr.id='line-detail-'+(++detailSerial);cell.colSpan=colspan;tr.append(cell);button.setAttribute('aria-controls',tr.id);button.setAttribute('aria-expanded','false');
+ button.onclick=()=>{tr.hidden=!tr.hidden;button.setAttribute('aria-expanded',String(!tr.hidden));button.textContent=tr.hidden?label:'Hide details';if(!tr.hidden&&!cell.firstChild)cell.append(sectionDetails(headers,row,fields));};return [button,tr];
+}
+function table(headers,rows,options={}){
+ const compact=headers.length>=11;
+ const primary=new Set(compact?headers.map((h,i)=>[h,i]).filter(([h])=>/^(pool|line id|subnominal|period|document(?: number)?|original ticket|group id|branch|accounted aed|accounted value(?: \(aed\))?|reconciliation id|exchange impact aed|signed difference aed|actual offset date|next month|state)$/i.test(h)).map(([,i])=>i):headers.map((_,i)=>i));
+ if(compact&&primary.size<3)headers.slice(0,6).forEach((_,i)=>primary.add(i));
+ const hidden=compact?headers.map((_,i)=>i).filter(i=>!primary.has(i)):[];
+
+ const host=make('div');host.className='table-wrap';let page=0;
+ if(!rows.length){host.append(make('p','No records to display.'));return host;}
+ const t=make('table'),h=make('thead'),tr=make('tr'),b=make('tbody');
+ for(const [i,x] of [...headers,...(hidden.length?['Details']:[])].entries()){if(i<headers.length&&!primary.has(i))continue;const th=make('th',x);th.scope='col';tr.append(th);}h.append(tr);t.append(h,b);
+ const controls=make('div');controls.className='pager';const prev=make('button','Previous'),next=make('button','Next'),info=make('span');prev.type=next.type='button';info.setAttribute('aria-live','polite');controls.append(prev,info,next);host.append(t,controls);
+ function draw(){const pages=Math.ceil(rows.length/pageSize);page=Math.min(page,pages-1);b.replaceChildren();const first=page*pageSize,last=Math.min(first+pageSize,rows.length);for(const row of rows.slice(first,last)){const l=make('tr');if(options.rowColor){const c=options.rowColor(row);if(c)l.classList.add('document-highlight'),l.style.setProperty('--document-color',c);}row.forEach((x,i)=>{if(!primary.has(i))return;const monetary=asAmount(headers[i])&&x!==null&&x!==''&&Number.isFinite(Number(x));const ident=/^(?:line id|reconciliation id|proposal id|group id|id)$/i.test(headers[i]);const td=make('td',monetary?amount(x):ident?shortID(x):x??'—');if(monetary)td.className='amount';if(ident)td.title=x??'';td.dataset.label=headers[i];if(options.onID && headers[i]==='Line ID' && x){const edit=make('button',shortID(x));edit.title=x;edit.setAttribute('aria-label','Edit '+x);edit.type='button';edit.className='line-link';edit.addEventListener('click',()=>options.onID(x));td.replaceChildren(edit);}if(options.onReco&&headers[i]==='Reconciliation ID'&&x){const link=make('button',shortID(x));link.type='button';link.title=x;link.className='line-link';link.onclick=()=>options.onReco(row);td.replaceChildren(link);}l.append(td);});if(hidden.length){const td=make('td');td.dataset.label='Details';const [btn,details]=expansion(headers,row,[...hidden,...[...primary].filter(i=>/^(line id|reconciliation id|document(?: number)?|accounted aed|state)$/i.test(headers[i]))],primary.size+1);td.append(btn);l.append(td);b.append(l,details);}else b.append(l);}info.textContent=`${first+1}–${last} of ${rows.length}`;prev.disabled=page===0;next.disabled=page===pages-1;controls.hidden=pages===1;}
+ prev.addEventListener('click',()=>{if(!prev.disabled){page--;draw();}});next.addEventListener('click',()=>{if(!next.disabled){page++;draw();}});host.addEventListener('page-size',()=>{page=0;draw();});draw();return host;
+}
+function ccdAudit(a){if(!a)return ''; const m=Object.entries(a.process_months).map(([k,v])=>k+': '+v).join(', ');return a.outside+' outside coverage | Process months: '+m+(a.blank_sale_refund?' | Blank Sale/Refund: '+a.blank_sale_refund+' (lines '+a.blank_sale_refund_lines.join(', ')+')':'')+(a.examples.length?' | '+a.examples.map(i=>'line '+i.line+' ('+i.process_date+')').join(', '):'');}
+async function refresh(){const items=await call('files');el('files').replaceChildren(table(['ID','Role','Type','Coverage','File','Scope','Rows','State','CCD process-date audit'],items.map(x=>[x.id,x.role,x.kind,x.months?JSON.parse(x.months).join(', '):x.coverage,x.name,x.mode&&x.mode!=='all'?x.mode+' '+JSON.parse(x.subs).join(', '):'All',x.row_count,x.removed?'Removed':x.used?'Protected':'Unprocessed',ccdAudit(x.ccd_audit)])));for(const [key,role] of [['of','OF'],['slp','SLP']]){const select=el('dry').elements[key],prev=select.value;select.replaceChildren(new Option('Select '+role,''));for(const f of items.filter(x=>!x.removed&&x.kind==='official'&&x.role===role))select.add(new Option(f.coverage+' · '+f.name,f.id));if([...select.options].some(x=>x.value===prev)&&prev)select.value=prev;else if(select.options.length===2)select.selectedIndex=1;}}
+function summarize(d,source){const out=el('result-'+source);out.replaceChildren();if(d.preview){out.append(make('p',d.mode));const m=make('div');m.className='metrics';for(const a of ['OF rows: '+d.of_rows,'Net OF AED: '+d.net_of_aed,'PAX rows checked: '+d.diagnostic_of_rows,'Outside PAX subset AED: '+d.out_of_diagnostic_aed])m.append(make('span',a));out.append(m,make('p',Object.entries(d.statuses).map(([k,v])=>k+': '+v).join(' · ')||'No eligible feeder postings'));const sc=make('div');sc.className='scroll';sc.append(table(['OF line','Feeder','RC','CCY','OF AED','SLP lines','Entered delta','Raw AED delta','Status'],d.preview.map(x=>[x.of_line,x.feeder,x.rc,x.currency,x.of_aed,x.slp_count,x.entered_delta,x.raw_aed_delta,x.status])));out.append(sc);}else{out.append(make('p',d.status+' · '+d.invoice+' · '+d.currency+' '+d.expected));out.append(table(['Month','Official files','Candidate file','Billed total','Variance'],d.attempts.flatMap(a=>a.candidates.length?a.candidates.map(c=>[a.month,a.registered_official_files,c.file_id,c.amount,c.variance]):[[a.month,a.registered_official_files,null,null,null]])));}const fold=make('details');fold.append(make('summary','View raw diagnostic and source-line examples'),make('pre',JSON.stringify(d,null,2)));out.append(fold);}
+for(const id of ['upload','dry','ccd'])el(id).addEventListener('submit',async ev=>{ev.preventDefault();const f=ev.currentTarget,b=f.querySelector('button:not([type=button])'),status=f.querySelector('.status'),fd=new FormData(f);const q=new URLSearchParams(fd);if(id==='upload')q.set('scope_mode',f.elements.scope_mode.value);b.disabled=true;status.textContent=id==='upload'?'Validating upload…':'Submitting diagnostic…';try{const d=await call(id+'?'+q);if(id==='upload'){const u=await poll(d.id,status);status.textContent=u.map(x=>x.name+': '+(x.error||(x.duplicate?'Already registered as ':'Stored as ')+x.id+' ('+x.row_count+' rows)'+(x.ccd_audit?' | '+ccdAudit(x.ccd_audit):''))).join('\n');await refresh();}else{let done=false;for(let i=0;i<600;i++){const j=await call('job?id='+d.id);if(j.state==='done'){summarize(j.result,id);status.textContent='Diagnostic complete. See results below.';done=true;break;}status.textContent='Diagnostic '+j.state+'…';await new Promise(r=>setTimeout(r,700));}if(!done)status.textContent='The polling window ended. The job may still be running.';}}catch(e){status.textContent=e.message;}finally{b.disabled=false;}});
+async function poll(id,status){for(let i=0;i<1200;i++){const j=await call('job?id='+id);if(j.state==='done')return j.result;status.textContent='Working…';await new Promise(r=>setTimeout(r,700));}throw Error('Still running; check the output after completion.');}
+function initDesktop(){document.querySelectorAll('[data-slot]').forEach(b=>b.addEventListener('click',async()=>{const s=el('picked-'+b.dataset.slot);try{const api=await waitForBridge();const r=await api.pick(b.dataset.slot==='upload'?el('upload').elements.role.value:b.dataset.slot);if(!r.ok)throw Error(r.error);if(r.value)s.textContent=r.value;}catch(e){s.textContent=e.message;}}));loadSettings();initPreferences();refresh().catch(e=>el('files').textContent=e.message);}
+
+let latestRun=null;
+const uploadRole=el('upload').elements.role;
+function describePicker(){const names={'OF':'Choose OF (.tsv or .txt)','SLP':'Choose SLP3209 (.txt or .dlt)','CCD':'Choose CCD4009 (.dlt)','Exchange IT':'Choose Exchange IT (.xlsx)'};document.querySelector('[data-slot=upload]').textContent=names[uploadRole.value];el('picked-upload').textContent='Not selected for this selection';const kind=el('upload').elements.kind;const allowInterim=['CCD','SLP'].includes(uploadRole.value);if(!allowInterim)kind.value='official';kind.options[1].disabled=!allowInterim;}
+uploadRole.addEventListener('change',describePicker);describePicker();
+el('activate').addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,s=f.querySelector('.status');try{s.textContent=await call('activate?'+new URLSearchParams(new FormData(f)));}catch(err){s.textContent=err.message;}});
+el('append').addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,s=f.querySelector('.status'),b=f.querySelector('[type=submit]'),out=el('append-out'),x=el('export-xlsx');b.disabled=true;x.disabled=true;latestRun=null;el('release-box').hidden=true;out.replaceChildren();try{const j=await call('generate?'+new URLSearchParams(new FormData(f)));const r=await poll(j.id,s);latestRun=r.run;void syncRelease(r.run);s.textContent='Generation finished. Review any variance or blockers before release.';out.append(make('h2','Run summary'),table(['Subnominal','Period','Status','OF rows','Detail rows','Net OF AED','Generated AED','Difference AED','Issues','Profile'],r.summary));if(r.unmatched.length)out.append(make('h2','Unmatched CCD (first 200 OF lines)'),make('p','Amounts under Invoice expected, CCD billed found and Still required are invoice totals, repeated for each contributing OF line. Export to Excel for the full report.'),table(r.unmatched_headers,r.unmatched));if(r.issues.length)out.append(make('h2','Issues (first 200)'),table(['Subnominal','Period','Issue','Reference','Description'],r.issues));out.append(make('h2','Exception detail (first 200)'),table(['Subnominal','Period','Type','Branch','Document','OF DOC','Invoice','Sale/Refund','Currency','Charged','Billed','AED','Source file','Source month','Source line(s)','OF GL Date','CCD Billing Currency','OF Currency Conv Rate'],r.detail));x.disabled=false;}catch(err){s.textContent=err.message;}finally{b.disabled=false;}});
+el('export-xlsx').addEventListener('click',async()=>{const b=el('export-xlsx'),f=el('append'),s=f.querySelector('.status'),g=f.querySelector('[type=submit]');b.disabled=true;g.disabled=true;try{const j=await call('export?'+new URLSearchParams({run:latestRun}));if(j){const r=await poll(j.id,s);s.textContent='Saved '+r.name+'. The workbook identifies any blocked scopes.';}}catch(err){s.textContent=err.message;}finally{b.disabled=false;g.disabled=false;}});
+
+
+const localPages={pool:0,ar:0};
+const poolHeaders=['ID','Subnominal','Period','Branch','Document number','Invoice number','OF DOC','Currency','Entered value','Accounted AED','Status','Sale / Refund','Line ID','Comment','Remarks','Notes','OF GL Date'];
+const arHeaders=['ID','Subnominal','Period','Invoice / Credit Note','OF DOC','Currency','Entered value','Accounted AED','Pending reason','Source file','Source lines','OF GL Date'];
+async function loadLocal(key,page=0){const info=el(key+'-info'),p=new URLSearchParams(new FormData(el(key+'-filter')));p.set('page',page);p.set('size',pageSize);try{const r=await call((key==='ar'?'ar-pending':'pool-list')+'?'+p);localPages[key]=r.page;info.textContent=r.total?(r.page*pageSize+1)+'–'+Math.min((r.page+1)*pageSize,r.total)+' of '+r.total:'No matching items';if(r.accepted_gap && Number(r.accepted_gap)!==0)info.textContent+=' | Accepted no-line variance (pool minus OF): '+amount(r.accepted_gap)+' AED';el(key+'-prev').disabled=r.page===0;el(key+'-next').disabled=(r.page+1)*pageSize>=r.total;el(key+'-grid').replaceChildren(table(key==='ar'?arHeaders:[...poolHeaders,...(p.get('original')==='yes'?['Original ticket']:[]),'Next month','Next month coverage','Next month source'],r.rows,key==='pool'?{onID:loadAnnotation}:{}));}catch(err){info.textContent=err.message;}}
+for(const key of ['pool','ar']){el(key+'-filter').addEventListener('submit',e=>{e.preventDefault();loadLocal(key);});for(const [x,d] of [['prev',-1],['next',1]])el(key+'-'+x).addEventListener('click',()=>loadLocal(key,localPages[key]+d));}
+const openingForm=el('pool-opening');
+const openingFields=['sub','period','closing'];
+const openingRegister=openingForm.querySelector('button[type=submit]');
+let openingPreview=null, openingEdit=null, managedOpening=null;
+const manageForm=el('opening-manage'), manageStatus=manageForm.querySelector('.status');
+function setOpeningEdit(info){
+ openingEdit=info;openingPreview=null;openingForm.reset();
+ for(const k of openingFields){openingForm.elements[k].readOnly=false;if(info)openingForm.elements[k].value=info[k];}
+ el('opening-edit-mode').hidden=!info;openingForm.elements.reason.required=!!info;
+ openingRegister.textContent=info?'Replace opening pool':'Register opening pool';
+ el('opening-file').textContent='No opening file selected';openingForm.querySelector('.status').textContent='';checkOpening();
+}
+el('opening-edit-cancel').onclick=()=>setOpeningEdit(null);
+manageForm.elements.sub.addEventListener('input',()=>{managedOpening=null;el('opening-actions').hidden=true;el('opening-managed').textContent='';});
+manageForm.addEventListener('submit',async ev=>{
+ ev.preventDefault();managedOpening=null;el('opening-actions').hidden=true;el('opening-managed').textContent='';manageStatus.textContent='';
+ const sub=manageForm.elements.sub.value;
+ try{const info=await call('opening-status?'+new URLSearchParams({sub}));if(sub!==manageForm.elements.sub.value)return;managedOpening=info;
+ el('opening-managed').textContent=info.reason||`${info.sub} / ${info.period}: ${info.rows} opening item(s), AED ${info.closing}.`;
+ el('opening-actions').hidden=!!info.reason;}catch(err){manageStatus.textContent=err.message;}
+});
+el('opening-edit').onclick=async()=>{
+ const info=managedOpening,b=el('opening-edit');if(!info)return;b.disabled=true;
+ try{const job=await call('opening-current?'+new URLSearchParams(info));if(!job)return;const name=await poll(job.id,manageStatus);setOpeningEdit(info);
+ openingForm.closest('details').open=true;el('opening-preview').focus();
+ openingForm.querySelector('.status').textContent=`Saved ${name}. Edit and upload it below.`;
+ manageStatus.textContent=`Saved ${name}. Use the replacement form above.`;}catch(err){manageStatus.textContent=err.message;}finally{b.disabled=false;}
+};
+el('opening-delete').onclick=async()=>{
+ const info=managedOpening,b=el('opening-delete');if(!info)return;
+ const reason=manageForm.elements.reason.value.trim(),confirm=manageForm.elements.confirm.value.trim();
+ if(!reason||confirm!==info.sub){manageStatus.textContent=`Enter a reason and type ${info.sub} to confirm.`;return;}
+ b.disabled=true;
+ try{const job=await call('opening-delete?'+new URLSearchParams({sub:info.sub,revision:info.revision,reason,confirm}));
+ manageStatus.textContent=await poll(job.id,manageStatus);if(openingEdit?.sub===info.sub)setOpeningEdit(null);
+ managedOpening=null;el('opening-actions').hidden=true;el('opening-managed').textContent='';manageForm.reset();await loadLocal('pool');
+ }catch(err){manageStatus.textContent=err.message;}finally{b.disabled=false;}
+};
+function checkOpening(){
+ const p=openingPreview;
+ const enabled=!!p && (p.difference===null || Number(p.difference)===0) && openingFields.every(k=>openingForm.elements[k].value.trim() && (!p.setup[k] || p.setup[k]===openingForm.elements[k].value));
+ openingRegister.disabled=!enabled || (!!openingEdit && (openingForm.elements.sub.value.trim().toUpperCase()!==openingEdit.sub || !openingForm.elements.reason.value.trim()));
+}
+openingForm.addEventListener('input',checkOpening);
+el('opening-template').addEventListener('click',async()=>{
+ const b=el('opening-template'),status=openingForm.querySelector('.status');b.disabled=true;
+ try{const f=await call('opening-template?'+new URLSearchParams(new FormData(openingForm)));if(f)status.textContent='Saved '+f+'. Fill Setup and Opening Items, then upload it.';}catch(err){status.textContent=err.message;}finally{b.disabled=false;}
+});
+el('opening-preview').addEventListener('click',async()=>{
+ const b=el('opening-preview'),status=openingForm.querySelector('.status'),info=el('opening-file');b.disabled=true;openingPreview=null;checkOpening();info.textContent='No opening file selected';status.textContent='';
+ for(const k of openingFields)openingForm.elements[k].readOnly=false;
+ try{const job=await call('opening-preview');if(!job)return;const p=await poll(job.id,status);openingPreview=p;
+ for(const k of openingFields)if(p.setup[k]){openingForm.elements[k].value=p.setup[k];openingForm.elements[k].readOnly=true;}
+ info.textContent=`${p.filename} | ${p.rows} open item(s) | AED ${p.total}`+(p.difference===null?' | Enter the independent closing above.':` | Difference AED ${p.difference}`);
+ status.textContent=p.difference!==null && Number(p.difference)!==0?'Correct the workbook and upload it again. No items registered.':'Review the setup and totals before registering. No items registered.';
+ }catch(err){status.textContent=err.message;}finally{b.disabled=false;checkOpening();}
+});
+for(const key of ['pool-opening','pool-release','ar-clear'])el(key).addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,s=f.querySelector('.status'),b=f.querySelector('[type=submit]'),p=new URLSearchParams(new FormData(key==='ar-clear'?el('ar-filter'):f));if(key==='pool-opening' && openingEdit){p.set('revision',openingEdit.revision);p.set('edit_sub',openingEdit.sub);}b.disabled=true;try{const j=await call(key+'?'+p);const r=await poll(j.id,s);s.textContent=key==='ar-clear'?`Split ${r.split} invoice line(s) into ${r.document_rows} document lines. ${r.pending} remain pending; ${r.inactive} skipped as inactive.`:r;if(key==='pool-opening'){setOpeningEdit(null);s.textContent=r;managedOpening=null;el('opening-actions').hidden=true;el('opening-managed').textContent='';}if(key==='pool-release'){el('release-note').textContent=r;await syncRelease(latestRun,r);}else await loadLocal(key==='ar-clear'?'ar':'pool');}catch(err){s.textContent=err.message;}finally{if(key==='pool-opening')checkOpening();else b.disabled=false;}});
+
+const recoForm=el('reco-form'), reviewForm=el('reco-review'), offsetFilter=el('offset-filter');
+const proposalHeaders=['Proposal','Subnominal','Document','Signed difference AED','Tolerance AED'];
+const groupHeaders=['Reconciliation ID','Subnominal','Document','Actual offset date','Treatment','Signed difference AED','Exchange Impact AED','Unrepresented AED','Tolerance AED','Reason','Local account'];
+const itemHeaders=['Item ID','Subnominal','Period','Document','Sale / Refund','Branch','OF DOC','Invoice','Currency','Entered Value','Accounted AED','OF GL Date','State','Source file','Source line'];
+const recoPages={reco:0,offsets:0,detail:0};let selectedProposal='', selectedAll=null, reviewRequest=0;
+const route=(id,params)=>call(id+'?'+new URLSearchParams(params));
+const formValues=f=>Object.fromEntries(new FormData(f));
+function updateRecoPage(key,r){recoPages[key]=r.page;el(key+'-info').textContent=r.total?`${r.page*pageSize+1} to ${Math.min((r.page+1)*pageSize,r.total)} of ${r.total}`:'No matching records';el(key+'-prev').disabled=r.page===0;el(key+'-next').disabled=(r.page+1)*pageSize>=r.total;}
+function closeReview(){reviewRequest++;selectedProposal='';selectedAll=null;reviewForm.hidden=true;reviewForm.reset();el('reco-summary').textContent='';el('review-status').textContent='';el('detail-grid').replaceChildren();el('proposal-review-title').textContent='Review proposal';el('proposal-detail-pager').hidden=false;}
+function showBatch(text){reviewForm.hidden=false;el('proposal-review-title').textContent='Review selected proposals';el('proposal-detail-pager').hidden=true;el('reco-summary').textContent=text;reviewForm.elements.mode.focus();}
+el('proposal-cancel').onclick=closeReview;
+el('reco-select-all').onclick=async()=>{
+ const sub=recoForm.elements.sub.value.trim(),button=el('reco-select-all'),status=el('reco-status');
+ if(!sub){status.textContent='Enter one subnominal before selecting all proposals.';recoForm.elements.sub.focus();return;}
+ closeReview();const request=reviewRequest;button.disabled=true;
+ try{const j=await route('reco-all-preview',{sub});const r=await poll(j.id,status);if(request!==reviewRequest)return;
+  selectedAll=r;status.textContent='';showBatch(`${r.count} proposals across all pages for ${r.sub}. Signed difference AED ${amount(r.difference)}. Review the proposals before accepting.`);
+ }catch(err){if(request===reviewRequest)status.textContent=err.message;}finally{button.disabled=false;}
+};
+async function getReco(key,page=0){
+ const isReview=key==='reco',sub=(isReview?recoForm:offsetFilter).elements.sub.value;
+ const box=el(key+'-grid');box.replaceChildren();
+ try{const r=await route(isReview?'reco-proposals':'reco-offsets',{sub,page,size:pageSize});updateRecoPage(key,r);
+  if(!isReview){box.replaceChildren(table(groupHeaders,r.rows,{onReco:row=>{const f=el('detail-form');f.elements.key.value=row[0];f.elements.sub.value=row[1];f.closest('details').open=true;f.requestSubmit();f.elements.key.focus();}}));return;}
+  const grid=table(proposalHeaders,r.rows);box.replaceChildren(grid);
+  if(r.rows.length){const pane=make('details'),list=make('div');pane.className='row-detail';pane.append(make('summary','Review or select proposals on this page'));pane.append(list);box.append(pane);
+   const boxes=[];for(const row of r.rows){const wrap=make('div');wrap.className='proposal-select';const pick=make('input');pick.type='checkbox';pick.value=row[0];pick.setAttribute('aria-label','Select proposal for '+row[2]);boxes.push(pick);const open=make('button','Review '+row[2]+' ('+amount(row[3])+' AED)');open.type='button';open.onclick=()=>{closeReview();selectedProposal=row[0];loadProposal();};wrap.append(pick,open);list.append(wrap);}
+   const bulk=make('button','Approve selected as one reconciliation');bulk.type='button';bulk.onclick=()=>{const keys=boxes.filter(x=>x.checked).map(x=>x.value);if(!keys.length){el('reco-info').textContent='Select at least one proposal.';return;}closeReview();selectedProposal=keys;showBatch(keys.length+' proposals on this page selected. Review each before accepting the batch.');};pane.append(bulk);
+  }
+ }catch(err){el(key+'-info').textContent=err.message;}
+}
+async function loadProposal(page=0){
+ const key=selectedProposal;if(!key||Array.isArray(key))return;
+ try{const r=await route('reco-detail',{key,page,size:pageSize});if(key!==selectedProposal)return;
+ reviewForm.hidden=false;el('review-status').textContent='';el('reco-summary').textContent=`${r.key} | ${r.sub} | Document ${r.doc} | Signed difference AED ${amount(r.difference)} | Tolerance AED ${amount(r.tolerance)}`;updateRecoPage('detail',r);el('detail-grid').replaceChildren(table(itemHeaders,r.rows));
+ }catch(err){closeReview();el('reco-status').textContent=err.message;}
+}
+recoForm.addEventListener('submit',async ev=>{
+ ev.preventDefault();const data=formValues(recoForm), b=recoForm.querySelector('[type=submit]'),status=el('reco-status');
+ closeReview();b.disabled=true;
+ try{const j=await route('reco-generate',data),r=await poll(j.id,status);status.textContent=`Moved ${r.moved} items in ${r.auto} automatic groups. ${r.proposed} proposal(s) await approval. Signed difference AED ${amount(r.difference)}; not represented by a line AED ${amount(r.unrepresented)}.${r.code?' Code: '+r.code+'.':''} ${r.unclassified} unclassified document rows left open.`;await getReco('reco');}catch(err){status.textContent=err.message;}finally{b.disabled=false;}
+});
+reviewForm.addEventListener('submit',async ev=>{
+ ev.preventDefault();const key=selectedProposal,all=selectedAll;if(!key&&!all)return;const b=reviewForm.querySelector('[type=submit]'),status=el('review-status');b.disabled=true;
+ try{const values=formValues(reviewForm);const j=await (all?route('reco-all-approve',{...values,sub:all.sub,proof:all.proof}):route('reco-approve',{...values,key}));const msg=await poll(j.id,status);closeReview();el('reco-status').textContent=msg;await getReco('reco');}catch(err){status.textContent=err.message;}finally{b.disabled=false;}
+});
+recoForm.elements.sub.addEventListener('input',()=>{closeReview();el('reco-grid').replaceChildren();el('reco-info').textContent='';});
+el('reco-refresh').onclick=()=>{closeReview();getReco('reco');};
+offsetFilter.addEventListener('submit',ev=>{ev.preventDefault();getReco('offsets');});
+for(const key of ['reco','offsets','detail'])for(const [action,change] of [['prev',-1],['next',1]])el(key+'-'+action).onclick=()=>key==='detail'?loadProposal(recoPages[key]+change):getReco(key,recoPages[key]+change);
+for(const [kind,prefix,form] of [['pool','pool',el('pool-filter')],['offsets','offset',offsetFilter]])el(prefix+'-export').onclick=async()=>{
+ const b=el(prefix+'-export'),status=el(prefix+'-export-status');b.disabled=true;
+ try{const j=await route('export-'+kind,formValues(form));if(j)status.textContent='Saved '+await poll(j.id,status);}catch(err){status.textContent=err.message;}finally{b.disabled=false;}
+};
+
+
+const annLookup=el('annotation-lookup'),annEdit=el('annotation-edit'),annStatus=el('annotation-status'),bulkStatus=el('annotation-bulk-status');
+const annotationKeys=['comment','remarks','notes'];let lineEdit=null,bulkSha='';
+async function loadAnnotation(uid){
+ el('annotation-panel').open=true;annLookup.elements.uid.value=uid;annEdit.hidden=true;lineEdit=null;annStatus.textContent='Loading line…';
+ try{const d=await route('annotation-read',{uid});if(annLookup.elements.uid.value.trim()!==uid)return;lineEdit=d;
+ for(const k of annotationKeys)annEdit.elements[k].value=d[k];el('annotation-context').textContent=d.sub+' | '+(d.doc||'No document number')+' | '+d.line_uid;
+ annStatus.textContent='';annEdit.hidden=false;annEdit.elements.comment.focus();}catch(err){annStatus.textContent=err.message;}
+}
+annLookup.addEventListener('submit',ev=>{ev.preventDefault();loadAnnotation(annLookup.elements.uid.value.trim());});
+annLookup.elements.uid.addEventListener('input',()=>{annEdit.hidden=true;lineEdit=null;});
+annEdit.addEventListener('submit',async ev=>{
+ ev.preventDefault();if(!lineEdit)return;const b=annEdit.querySelector('[type=submit]'),id=lineEdit.line_uid;b.disabled=true;
+ try{const j=await route('annotation-save',{...formValues(annEdit),uid:id,version:lineEdit.annotation_version});const msg=await poll(j.id,annStatus);await loadLocal('pool',localPages.pool);if(annLookup.elements.uid.value.trim()===id){await loadAnnotation(id);annStatus.textContent=msg;}}catch(err){annStatus.textContent=err.message;}finally{b.disabled=false;}
+});
+async function reportDownload(b,status,options){
+ b.disabled=true;try{const j=await route('report-export',options);if(j)status.textContent='Saved '+await poll(j.id,status);}catch(err){status.textContent=err.message;}finally{b.disabled=false;}
+}
+el('annotation-template').onclick=()=>reportDownload(el('annotation-template'),bulkStatus,{...formValues(el('pool-filter')),kind:'template'});
+el('annotation-upload').onclick=async()=>{
+ const b=el('annotation-upload');b.disabled=true;bulkSha='';el('annotation-apply').disabled=true;bulkStatus.textContent='';
+ try{const j=await call('annotation-preview');if(!j)return;const r=await poll(j.id,bulkStatus);bulkSha=r.sha;bulkStatus.textContent=`${r.filename}: ${r.rows} line(s) checked, ${r.changed} would change. Nothing saved yet.`;el('annotation-apply').disabled=r.changed===0;}catch(err){bulkStatus.textContent=err.message;}finally{b.disabled=false;}
+};
+el('annotation-apply').onclick=async()=>{
+ if(!bulkSha)return;el('annotation-apply').disabled=true;el('annotation-upload').disabled=true;
+ try{const j=await route('annotation-apply',{sha:bulkSha}),r=await poll(j.id,bulkStatus);bulkStatus.textContent=`Saved changes to ${r.changed} line(s).`;lineEdit=null;annEdit.hidden=true;await loadLocal('pool',localPages.pool);}catch(err){bulkStatus.textContent=err.message;}finally{bulkSha='';el('annotation-upload').disabled=false;}
+};
+const reportFilter=el('report-filter'),scanForm=el('document-scan');
+const summaryHead=['Subnominal','OF closing AED','Open lines','Open pool AED','Offset lines','Offset groups','Monthly no-line AED','Offset no-line AED','Unexplained AED'];
+const ageHead=['Subnominal','Ageing bucket','Open lines','Signed open AED','Gross open AED','Period fallback lines'];
+const docHead=['Pool','Subnominal','Line ID','Document','Period','Sale / Refund','Branch','OF DOC','Invoice','Currency','Entered Value','Accounted AED','OF GL Date','Reconciliation ID','Offset date','Comment','Remarks','Notes'];
+let scanPage=0,scanSeq=0;
+async function loadReport(){
+ const b=reportFilter.querySelector('[type=submit]'),status=el('report-status');if(b.disabled)return;b.disabled=true;
+ try{const j=await route('report-summary',formValues(reportFilter)),r=await poll(j.id,status);status.textContent='Current snapshot | Ageing date '+r.day+' | No-line amounts explain part of OF minus pool.';el('report-summary').replaceChildren(table(summaryHead,r.summary));el('report-ageing').replaceChildren(table(ageHead,r.ageing));el('report-monthly').replaceChildren(table(['Subnominal','Accounting period','Remarks','Open lines','Signed AED','Gross AED'],r.monthly));}catch(err){status.textContent=err.message;}finally{b.disabled=false;}
+}
+function clearDocument(){scanSeq++;scanPage=0;el('document-grid').replaceChildren();el('document-legend').replaceChildren();el('document-info').textContent='';el('document-prev').disabled=el('document-next').disabled=true;}
+async function scanDocument(page=0){
+ const doc=scanForm.elements.doc.value.trim(),seq=++scanSeq,info=el('document-info');
+ try{const r=await route('report-scan',{doc,page,size:pageSize,scope:scanForm.elements.scope.value});if(seq!==scanSeq)return;
+ scanPage=r.page;const colors=new Map(r.subnominals.map((s,i)=>[s,`hsl(${i*137.507764%360} 53% 91%)`]));const legend=el('document-legend');legend.replaceChildren();
+ if(colors.size>1)for(const [s,c] of colors){const chip=make('span',s);chip.className='document-legend-chip';chip.style.background=c;legend.append(chip);}
+ el('document-grid').replaceChildren(table(docHead,r.rows,{rowColor:row=>colors.size>1?colors.get(row[1]):null}));
+ info.textContent=r.total?`${r.page*pageSize+1} to ${Math.min((r.page+1)*pageSize,r.total)} of ${r.total} lines across ${r.subnominals.length} subnominal(s)`:'No matching lines in the Exception Pool.';
+ if(r.original)info.textContent+=' | Original ticket: '+r.original;
+ el('document-prev').disabled=r.page===0;el('document-next').disabled=(r.page+1)*pageSize>=r.total;
+ }catch(err){if(seq===scanSeq){clearDocument();info.textContent=err.message;}}
+}
+reportFilter.addEventListener('submit',ev=>{ev.preventDefault();loadReport();});
+scanForm.addEventListener('submit',ev=>{ev.preventDefault();scanDocument();});scanForm.elements.doc.addEventListener('input',clearDocument);scanForm.elements.scope.onchange=()=>{clearDocument();const pending=scanForm.elements.scope.value==='360';scanForm.elements.doc.disabled=pending;scanForm.querySelector('button:not([type=button])').disabled=pending;el('document-download').disabled=pending;el('document-info').textContent=pending?'360 View is under development.':'';};
+el('document-prev').onclick=()=>scanDocument(scanPage-1);el('document-next').onclick=()=>scanDocument(scanPage+1);
+el('report-download').onclick=()=>reportDownload(el('report-download'),el('report-export-status'),{...formValues(reportFilter),kind:'report',view:reportView});
+el('document-download').onclick=()=>{if(scanForm.reportValidity())reportDownload(el('document-download'),el('document-export-status'),{...formValues(scanForm),kind:'document'});};
+
+
+const settingsGroup=el('settings-group'),settingsUser=el('settings-user'),settingsFolder=el('settings-folder');
+const groupPick=el('settings-group-select'), userPick=el('settings-user-select');let settingsData={groups:[],users:[]};
+const roleLabels={viewer:'Viewer',operator:'Operator',reviewer:'Reviewer',admin:'Administrator',denied:'Not enabled'};
+function listOptions(node,rows,placeholder,value,label){node.replaceChildren();if(placeholder){const blank=make('option',placeholder);blank.value='';node.append(blank);}for(const r of rows){const op=make('option',r[label]);op.value=r[value];node.append(op);}}
+function updateGroupControls(){const f=settingsGroup.elements,level=f.level.value;f.subs.disabled=level!=='operator';f.subs.required=level==='operator';f.release.disabled=!['operator','reviewer'].includes(level);f.upload.disabled=level!=='reviewer';if(f.release.disabled)f.release.checked=level==='admin';if(f.upload.disabled)f.upload.checked=level==='admin';}
+async function loadSettings(){
+ const status=el('settings-account');
+ try{const d=await call('settings-status');status.textContent=d.account+' | '+roleLabels[d.level]+(d.group?' | '+d.group:'')+(d.subs&&d.subs!=='*'?' | Assigned: '+d.subs:'');
+ if(d.level==='denied'){status.textContent+=' | Ask your workspace administrator to enable this account.';for(const b of pageButtons)b.hidden=b.dataset.page!=='settings';if(el('page-settings').hidden)navigate('settings');return;}
+ el('settings-admin').hidden=d.level!=='admin';if(d.level!=='admin')return;
+ el('settings-folder-current').textContent=d.folder;el('settings-folder-pending').textContent=d.pending?'Next launch: '+d.pending:(!d.can_switch?'Folder selection is overridden by this launch command.':'');el('settings-folder-pick').disabled=!d.can_switch;
+ settingsData=await call('settings-users');
+ listOptions(groupPick,settingsData.groups,'New group','name','name');listOptions(userPick,settingsData.users,'New user','account','account');listOptions(settingsUser.elements.group_name,settingsData.groups,'Choose a group','name','name');
+ el('settings-group-grid').replaceChildren(table(['Group','Level','Write scope','Release','Source uploads'],settingsData.groups.map(g=>[g.name,roleLabels[g.level],g.subs==='*'?'All active':g.subs||'None',g.release?'Yes':'No',g.upload?'Yes':'No'])));
+ el('settings-user-grid').replaceChildren(table(['Windows account','Group','Enabled'],settingsData.users.map(u=>[u.account,u.group_name,u.enabled?'Yes':'No'])));updateGroupControls();
+ }catch(err){status.textContent=err.message;}
+}
+groupPick.onchange=()=>{const d=settingsData.groups.find(g=>g.name===groupPick.value),f=settingsGroup.elements;if(!d){settingsGroup.reset();updateGroupControls();return;}f.name.value=d.name;f.level.value=d.level;f.subs.value=d.subs==='*'?'':d.subs;f.release.checked=!!d.release;f.upload.checked=!!d.upload;updateGroupControls();};
+settingsGroup.elements.level.onchange=updateGroupControls;
+userPick.onchange=()=>{const d=settingsData.users.find(u=>u.account===userPick.value),f=settingsUser.elements;if(!d){settingsUser.reset();return;}f.account.value=d.account;f.group_name.value=d.group_name;f.enabled.checked=!!d.enabled;};
+for(const [form,op,status] of [[settingsGroup,'settings-group-save',el('settings-group-status')],[settingsUser,'settings-user-save',el('settings-user-status')],[settingsFolder,'settings-folder-save',el('settings-folder-status')]])form.addEventListener('submit',async ev=>{
+ ev.preventDefault();const b=form.querySelector('[type=submit]');b.disabled=true;
+ try{status.textContent=await route(op,formValues(form));form.reset();await loadSettings();}catch(err){status.textContent=err.message;}finally{b.disabled=form===settingsFolder&&!form.elements.folder.value;}
+});
+el('settings-folder-open').onclick=async()=>{try{el('settings-folder-status').textContent=await call('settings-folder-open');}catch(err){el('settings-folder-status').textContent=err.message;}};
+el('settings-folder-pick').onclick=async()=>{const b=el('settings-folder-pick');b.disabled=true;try{settingsFolder.elements.folder.value=await call('settings-folder-pick');el('settings-folder-status').textContent='';}catch(err){settingsFolder.elements.folder.value='';el('settings-folder-status').textContent=err.message;}finally{b.disabled=false;settingsFolder.querySelector('[type=submit]').disabled=!settingsFolder.elements.folder.value;}};
+
+const pageButtons=[...document.querySelectorAll('[data-page]')];
+const navGroups=[['inputs','append','of-slp','ccd'],['pool','reco','manual','offsets','ar'],['related','tickets','paid','raf','lg','short','emd'],['reports'],['settings','admin']];
+function contextNav(id){const group=navGroups.find(a=>a.includes(id))||[];for(const b of pageButtons)b.hidden=b.dataset.page!=='home'&&!group.includes(b.dataset.page);}
+function navigate(id){contextNav(id);if(!el('page-'+id))return;for(const page of document.querySelectorAll('.page'))page.hidden=page.id!=='page-'+id;for(const b of pageButtons){if(b.dataset.page===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}if(id in localPages)loadLocal(id);if(id==='reco'||id==='offsets')getReco(id);if(id==='reports')openReport('');if(id==='tickets')loadTickets();if(id==='settings')loadSettings();if(['inputs','manual','settings','append','admin','pool'].includes(id))loadSubCodes();window.scrollTo(0,0);el('heading-'+id).focus({preventScroll:true});}
+for(const b of pageButtons)b.addEventListener('click',()=>navigate(b.dataset.page));
+for(const b of document.querySelectorAll('[data-open]'))b.addEventListener('click',()=>navigate(b.dataset.open));
+const sizeSelect=el('page-size'),settingsStatus=el('settings-status');
+function applySize(n){pageSize=sizes.includes(n)?n:25;sizeSelect.value=String(pageSize);for(const t of document.querySelectorAll('.table-wrap'))t.dispatchEvent(new Event('page-size'));for(const key of ['pool','ar'])if(!el('page-'+key).hidden)loadLocal(key);for(const key of ['reco','offsets'])if(!el('page-'+key).hidden)getReco(key);if(!reviewForm.hidden)loadProposal();if(!el('page-paid').hidden)void browsePaid(0);if(!el('page-reports').hidden && reportView==='document' && scanForm.elements.scope.value==='exception' && scanForm.elements.doc.value.trim())scanDocument();if(!el('page-tickets').hidden)loadTickets();}
+async function initPreferences(){try{const p=await call('preferences');applySize(p.page_size);el('app-theme').value=p.theme||'system';applyTheme(el('app-theme').value);}catch{settingsStatus.textContent='Could not load saved display preferences.';}finally{sizeSelect.disabled=false;}}
+sizeSelect.addEventListener('change',async()=>{applySize(Number(sizeSelect.value));sizeSelect.disabled=true;try{await call('save-preferences?size='+pageSize);settingsStatus.textContent='';}catch{settingsStatus.textContent='Rows per page changed, but could not be saved.';}finally{sizeSelect.disabled=false;}});
+
+el('ticket-upload').addEventListener('submit',async ev=>{ev.preventDefault();const f=ev.currentTarget,b=f.querySelector('button'),status=el('ticket-status');b.disabled=true;try{const j=await route('ticket-upload',formValues(f));if(j){const r=await poll(j.id,status);status.textContent=`${r.added} links added, ${r.duplicates} duplicates skipped. ${r.total} links in the register.`;await loadTickets();}}catch(err){status.textContent=err.message;}finally{b.disabled=false;}});
+
+contextNav('home');
+const sourceForm=el('upload');
+function sourceRole(){const f=sourceForm.elements;const c=f.role.value==='CCD',s=f.role.value==='SLP';if(c){f.scope_mode.value='all';f.scope_subs.value='';}else if(s)f.scope_mode.value='include';f.scope_mode.disabled=c||s;f.scope_subs.disabled=c||f.scope_mode.value==='all';if(f.scope_subs.disabled)f.scope_subs.value='';}
+sourceForm.elements.role.addEventListener('change',sourceRole);sourceForm.elements.scope_mode.addEventListener('change',sourceRole);sourceRole();
+
+async function simpleJob(form,op,status,onSuccess){const b=form.querySelector('button[type=submit],button:not([type])');b.disabled=true;try{const j=await route(op,formValues(form));const text=await poll(j.id,status);status.textContent=text;await onSuccess();}catch(e){status.textContent=e.message;}finally{b.disabled=false;}}
+el('source-remove').addEventListener('submit',e=>{e.preventDefault();simpleJob(e.currentTarget,'source-remove',el('remove-status'),refresh);});
+async function loadSubCodes(){try{const r=await route('subnominals',{});const l=el('sub-codes');l.replaceChildren(...r.filter(x=>x[1]).map(x=>new Option(x[0])));el('sub-status-grid').replaceChildren(table(['Subnominal','Status','Last period'],r.map(x=>[x[0],x[1]?'Active':'Inactive',x[2]])));const access=await route('settings-status',{});el('sub-state').hidden=access.level!=='admin';}catch(e){el('sub-state-msg').textContent=e.message;}}
+el('sub-state').addEventListener('submit',e=>{e.preventDefault();simpleJob(e.currentTarget,'subnominal-save',el('sub-state-msg'),loadSubCodes);});
+const mf=el('manual-find'), mstatus=el('manual-status'),mapply=el('manual-apply');
+const mkeys=['','period','doc','tag','branch','ofdoc','inv','ccy','remarks',''];let mfilt={}, mpage=0,mseq=0,mproof=null,mselected=new Map();
+let mtotal=null,mrevision=0,mbulk=false,mbusy=false;
+function mDecimal(value){
+ const m=/^([+-]?)([0-9]+)(?:[.]([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/.exec(String(value));
+ if(!m)throw new Error('Selected row has an invalid AED amount.');
+ const frac=m[3]||'', scale=frac.length-Number(m[4]||0);
+ if(!Number.isSafeInteger(scale)||Math.abs(scale)>100)throw new Error('Selected row has unsupported AED precision.');
+ return [BigInt(m[1]+m[2]+frac),scale];
+}
+function mMoney(value,scale){
+ const neg=value<0n;let abs=neg?-value:value;
+ if(scale>2){const d=10n**BigInt(scale-2);abs=(abs+d/2n)/d;}else abs*=10n**BigInt(2-scale);
+ if(abs===0n&&value!==0n)return neg?'-<0.01':'+<0.01';
+ return (neg?'-':'')+(abs/100n).toLocaleString('en-US')+'.'+String(abs%100n).padStart(2,'0');
+}
+function mSummary(){
+ const all=el('manual-select-all');all.disabled=mbulk||mbusy||!mtotal;
+ all.textContent=mtotal?`Select all ${mtotal.toLocaleString()} filtered lines`:'Select all filtered lines';
+ el('manual-preview').disabled=mbulk||mbusy||mselected.size<2;
+ el('manual-clear').disabled=!mselected.size&&!mbulk;
+ const badge=el('manual-count');
+ try{
+  const values=[...mselected.values()].map(r=>mDecimal(r[9]));const scale=Math.max(2,...values.map(x=>x[1]));
+  let pos=0n,neg=0n;
+  for(const [u,s] of values){const v=u*10n**BigInt(scale-s);if(v>0n)pos+=v;else neg+=v;}
+  badge.textContent=`${mselected.size.toLocaleString()} selected${mtotal===null?'':` of ${mtotal.toLocaleString()} matching`} | Positive AED ${mMoney(pos,scale)} | Negative AED ${mMoney(neg,scale)} | Net AED ${mMoney(pos+neg,scale)}`;
+ }catch(e){badge.textContent=e.message;el('manual-preview').disabled=true;}
+}
+function mInvalidate(){mrevision++;mproof=null;mapply.disabled=true;mSummary();}
+function mReset(){mselected.clear();mtotal=null;mInvalidate();}
+function mFilter(key,value){if((mfilt[key]||'')===value.trim())return;mfilt[key]=value.trim();mReset();mstatus.textContent='';mLoad();}
+async function mSelectFiltered(){
+ if(!mtotal||mbusy||mbulk)return;
+ if(mtotal>500){mstatus.textContent=`${mtotal.toLocaleString()} lines match. Narrow the filters to 500 or fewer; no lines added to the selection.`;return;}
+ const scope=mf.elements.sub.value, filters={...mfilt}, seq=mseq;
+ mbulk=true;mInvalidate();const requestRev=mrevision;
+ try{
+  const result=await route('manual-search',{sub:scope,...filters,selection:'all-filtered'});
+  if(seq!==mseq||requestRev!==mrevision||scope!==mf.elements.sub.value)return;
+  if(result.total!==mtotal){mReset();await mLoad();mstatus.textContent='Matching lines changed. Review the refreshed grid and select again.';return;}
+  mselected=new Map(result.rows.map(row=>[row[0],row]));mInvalidate();
+  for(const cb of el('manual-grid').querySelectorAll('input[data-manual-line]'))cb.checked=mselected.has(cb.dataset.manualLine);
+  mstatus.textContent='';
+ }catch(e){if(seq===mseq&&requestRev===mrevision)mstatus.textContent=e.message;}
+ finally{mbulk=false;mSummary();}
+}
+async function mLoad(page=0){const v=++mseq;mbusy=true;el('manual-grid').querySelectorAll('[data-manual-line]').forEach(cb=>cb.disabled=true);mSummary();try{const r=await route('manual-search',{sub:mf.elements.sub.value,...mfilt,page,size:pageSize});if(v!==mseq)return;mpage=r.page;mtotal=r.total;
+ const tb=make('table'),head=make('thead'),body=make('tbody'),titles=make('tr'),filters=make('tr');
+ const compact=[0,1,2,3,4,7,8,9];
+ for(const i of compact){const h=r.headers[i],key=mkeys[i];titles.append(make('th',i===0?'Select / Line ID':h));const td=make('td');if(key){const input=make('input');input.setAttribute('aria-label','Filter '+h);input.value=mfilt[key]||'';input.addEventListener('change',()=>{mFilter(key,input.value);});input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();mFilter(key,input.value);}});td.append(input);}filters.append(td);}
+ head.append(titles,filters);tb.append(head,body);
+ for(const row of r.rows){const tr=make('tr');const [btn,details]=expansion(r.headers,row,r.headers.map((_,i)=>i),compact.length);for(const i of compact){const td=make('td');td.dataset.label=r.headers[i];if(i===0){const cb=make('input');cb.type='checkbox';cb.checked=mselected.has(row[0]);cb.dataset.manualLine=row[0];cb.setAttribute('aria-label','Select '+row[0]);cb.addEventListener('change',()=>{if(mbusy||mbulk){cb.checked=mselected.has(row[0]);return;}if(cb.checked){if(mselected.size>=500){cb.checked=false;return;}mselected.set(row[0],row);}else mselected.delete(row[0]);mInvalidate();mstatus.textContent='';});const label=make('label');label.className='inline-switch';label.append(cb,make('span',shortID(row[0])));label.title=row[0];td.append(label);}else if(i===2){td.append(make('span',row[i]||'—'));td.append(btn);}else td.textContent=i===9?amount(row[i]):row[i];tr.append(td);}body.append(tr,details);}
+ const box=make('div');box.className='table-wrap manual-table';box.append(tb,make('p',`${r.total} matching lines. Header filters use exact matches.`));el('manual-grid').replaceChildren(box);el('manual-prev').disabled=r.page===0;el('manual-next').disabled=(r.page+1)*pageSize>=r.total;
+ }catch(e){if(v===mseq){el('manual-grid').replaceChildren();mtotal=null;mInvalidate();mstatus.textContent=e.message;}}finally{if(v===mseq){mbusy=false;mSummary();}}}
+mf.addEventListener('submit',e=>{e.preventDefault();mfilt={};mReset();mstatus.textContent='';mLoad();});mf.elements.sub.addEventListener('input',()=>{mseq++;mbusy=false;mReset();mstatus.textContent='';el('manual-grid').replaceChildren();el('manual-prev').disabled=true;el('manual-next').disabled=true;});
+el('manual-select-all').onclick=mSelectFiltered;mSummary();
+el('manual-clear').onclick=()=>{mselected.clear();mInvalidate();mstatus.textContent='';for(const cb of el('manual-grid').querySelectorAll('input[data-manual-line]'))cb.checked=false;};el('manual-prev').onclick=()=>mLoad(Math.max(0,mpage-1));el('manual-next').onclick=()=>mLoad(mpage+1);
+el('manual-preview').onclick=async()=>{if(!mf.reportValidity())return;const ids=[...mselected.keys()],sub=mf.elements.sub.value,rev=mrevision;try{const r=await route('manual-preview',{sub,ids});if(rev!==mrevision||sub!==mf.elements.sub.value||JSON.stringify(ids)!==JSON.stringify([...mselected.keys()]))return;mproof={sub,ids,proof:r.proof};mapply.disabled=false;mstatus.textContent=`${r.count} lines | Signed AED ${amount(r.net)} | ${Number(r.net)===0?'No impact line':'One Exchange Impact line'} | limit AED ${amount(r.limit)}`;}catch(e){if(rev===mrevision){mInvalidate();mstatus.textContent=e.message;}}};
+el('manual-commit').addEventListener('submit',async e=>{e.preventDefault();if(!mproof)return;const req={...mproof,reason:e.currentTarget.elements.reason.value};mInvalidate();try{const j=await route('manual-commit',req),r=await poll(j.id,mstatus);mselected.clear();mInvalidate();mstatus.textContent=`${r.code}: ${r.count} lines moved | Exchange Impact AED ${amount(r.net)}`;await mLoad();}catch(e){mstatus.textContent=e.message;}});
+
+const themeMedia=matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(v){document.documentElement.dataset.theme=v==='system'?(themeMedia.matches?'dark':'light'):v;}
+themeMedia.addEventListener('change',()=>applyTheme(el('app-theme').value));
+el('app-theme').onchange=async()=>{const b=el('app-theme'),msg=el('theme-status');try{applyTheme(b.value);await call('save-theme?'+new URLSearchParams({theme:b.value}));msg.textContent='Theme saved.';}catch(e){msg.textContent=e.message;}};
+function setReleaseTarget(){const f=el('pool-release'),v=el('release-target').value;const [sub='',period='']=v.split('|');f.elements.sub.value=sub;f.elements.period.value=period;f.elements.closing.value='';f.elements.mode.value='exact';f.elements.reason.value='';f.elements.confirmed.checked=false;}
+el('release-target').onchange=setReleaseTarget;
+async function syncRelease(run,message=''){
+ const note=el('release-note'),box=el('release-box'),f=el('pool-release'),select=el('release-target'),label=el('release-select-label');
+ box.hidden=false;f.hidden=true;label.hidden=true;
+ try{const rows=await call('release-options?'+new URLSearchParams({run}));if(run!==latestRun)return;select.replaceChildren(...rows.map(([sub,p,state])=>new Option(`${sub} · ${p} · ${state}`,`${sub}|${p}`)));f.elements.run.value=run;setReleaseTarget();f.hidden=!rows.length;label.hidden=!rows.length;note.textContent=[message,rows.length?'Select a scope and confirm its independent closing balance.':'No eligible next month for this draft. Check the opening, sequence, blockers, and your release permission.'].filter(Boolean).join(' ');}catch(e){if(run===latestRun)note.textContent=[message,e.message].filter(Boolean).join(' ');}
+}
+function wireCloseRows(prefix,read,write){
+ const f=el(prefix+'-form'),out=el(prefix+'-rows'),status=el(prefix+'-status');
+ async function load(page=0,params=new URLSearchParams(new FormData(f))){
+  status.textContent='Loading…';try{const size=Number(el('page-size').value)||25;const q=new URLSearchParams(params);q.set('size',size);q.set('page',page);const r=await call(read+'?'+q);out.replaceChildren();status.textContent=`${r.total.toLocaleString()} matching line(s).`;if(!r.rows.length)return;out.append(table(r.headers,r.rows));const bar=make('div');bar.className='pager';for(const [text,to,disabled] of [['Previous',r.page-1,r.page<=0],['Next',r.page+1,(r.page+1)*size>=r.total]]){const b=make('button',text);b.type='button';b.disabled=disabled;b.onclick=()=>load(to,params);bar.append(b);}out.prepend(bar);}catch(e){status.textContent=e.message;out.replaceChildren();}
+ }
+ f.onsubmit=e=>{e.preventDefault();load();};
+ el(prefix+'-xlsx').onclick=()=>{if(f.reportValidity())closeJob(write,new URLSearchParams(new FormData(f)),status,el(prefix+'-xlsx'));};
+}
+async function closeJob(op,params,status,b){b.disabled=true;try{const job=await call(op+'?'+params);if(!job){status.textContent='Save cancelled.';return;}const result=await poll(job.id,status);status.textContent=typeof result==='string'?result:('Saved. '+(result?.path||''));}catch(e){status.textContent=e.message;}finally{b.disabled=false;}}
+wireCloseRows('period','period-transactions','period-export');
+wireCloseRows('detail','reconciled-detail','reconciled-export');
+el('period-pack').onclick=()=>{const f=el('period-form');if(f.reportValidity())closeJob('period-pack',new URLSearchParams({period:f.elements.period.value}),el('period-status'),el('period-pack'));};
+el('workspace-backup').onclick=()=>closeJob('workspace-backup',new URLSearchParams(),el('backup-status'),el('workspace-backup'));
+
+let reportView='',ticketPage=0,ticketQuery={},ticketSeq=0;
+const reportNames={summary:'Reconciliation summary',ageing:'Open-item ageing',remarks:'Monthly by Remarks'};
+function openReport(key){reportView=key;const local=Object.hasOwn(reportNames,key);el('report-menu').hidden=!!key;el('report-back-bar').hidden=!key;for(const p of document.querySelectorAll('[data-report-panel]'))p.hidden=p.dataset.reportPanel!==key && !(local&&p.dataset.reportPanel==='controls');el('report-title').textContent=reportNames[key]||'Report filters';el('report-age-choice').hidden=key!=='ageing';if(local)loadReport();}
+for(const b of document.querySelectorAll('[data-report-open]'))b.onclick=()=>{openReport(b.dataset.reportOpen);el('report-back').focus();};
+el('report-back').onclick=()=>{openReport('');el('report-menu').querySelector('button').focus();};
+async function loadTickets(page=0){const seq=++ticketSeq;try{const r=await route('ticket-search',{...ticketQuery,page,size:pageSize});if(seq!==ticketSeq)return;ticketPage=r.page;el('tickets-info').textContent=`${r.total.toLocaleString()} link(s)`+(r.original?' | Root original: '+r.original:'');el('tickets-prev').disabled=r.page===0;el('tickets-next').disabled=(r.page+1)*pageSize>=r.total;el('tickets-grid').replaceChildren(table(r.headers,r.rows));}catch(e){if(seq!==ticketSeq)return;el('tickets-info').textContent=e.message;el('tickets-grid').replaceChildren();el('tickets-prev').disabled=el('tickets-next').disabled=true;}}
+el('ticket-search').onsubmit=e=>{e.preventDefault();ticketQuery=formValues(e.currentTarget);loadTickets();};
+el('tickets-prev').onclick=()=>loadTickets(ticketPage-1);el('tickets-next').onclick=()=>loadTickets(ticketPage+1);
+el('ticket-recalculate').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,b=f.querySelector('button'),s=el('ticket-recalculate-status');b.disabled=true;try{const j=await route('ticket-recalculate',formValues(f));const r=await poll(j.id,s);s.textContent=`${r.sub}: ${r.checked} checked, ${r.matched} matched, ${r.changed} updated.`;el('pool-filter').elements.sub.value=r.sub;el('pool-filter').elements.period.value=r.period;el('pool-filter').elements.original.checked=true;await loadLocal('pool');}catch(err){s.textContent=err.message;}finally{b.disabled=false;}};
+
+waitForBridge().then(()=>{el('bridge-status').hidden=true;initDesktop();}).catch(err=>{el('bridge-status').textContent=err.message;});
+
+let paidQuery={},paidPage=0;
+async function browsePaid(page){const info=el('paid-info');try{const r=await route('paid-search',{...paidQuery,page,size:pageSize});paidPage=r.page;el('paid-prev').disabled=paidPage===0;el('paid-next').disabled=(paidPage+1)*pageSize>=r.total;info.textContent=r.total?`${paidPage*pageSize+1} to ${paidPage*pageSize+r.rows.length} of ${r.total}`:'No matching rows';el('paid-grid').replaceChildren(table(['Coverage month','Ticket','Paid Seat (FC)','Source workbook','Source row'],r.rows.map(row=>[row[0],row[1],amount(row[2]),...row.slice(3)])));}catch(e){info.textContent=e.message;}}
+el('paid-search').onsubmit=e=>{e.preventDefault();paidQuery=formValues(e.currentTarget);void browsePaid(0);};
+el('paid-prev').onclick=()=>browsePaid(paidPage-1);el('paid-next').onclick=()=>browsePaid(paidPage+1);
+for(const id of ['paid-upload','next-tag'])el(id).onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,status=f.querySelector('.status'),btn=f.querySelector('button');btn.disabled=true;try{const j=await route(id,formValues(f));if(!j)return;const r=await poll(j.id,status);if(id==='paid-upload'){status.textContent=`Registered ${r.rows} rows for ${r.month}.`;await browsePaid(0);}else{status.textContent=`${r.sub} / ${r.period}: tagged ${r.matched} of ${r.checked} lines. Run ${r.run}. CCD ${r.sources.CCD.join(', ')}; SLP ${r.sources.SLP.join(', ')}.`;await loadLocal('pool');}}catch(err){status.textContent=err.message;}finally{btn.disabled=false;}};
+;(() => {
+const $=id=>document.getElementById(id);
+const enc=(op,q={})=>call(op+'?'+new URLSearchParams(q));
+const val=id=>$(id).value;
+const msg=(id,t)=>{$(id).textContent=t;};
+const job=async(op,q,status)=>{const j=await enc(op,q);return j?await poll(j.id,$(status)):null;};
+const bind=(id,status,fn)=>{$(id).onclick=async()=>{const b=$(id);b.disabled=true;try{await fn();}catch(e){msg(status,e.message);}finally{b.disabled=(id==='oc-apply'&&!amend)||(id==='oc-reverse'&&!reverse)||(id==='rl-save'&&!approved);}};};
+const render=(id,heads,rows)=>{const target=$(id);target.replaceChildren();const scroll=document.createElement('div');scroll.style.overflow='auto';const t=document.createElement('table');const hd=t.createTHead().insertRow();for(const c of heads){const h=document.createElement('th');h.scope='col';h.textContent=c;hd.append(h);}const body=t.createTBody();for(const row of rows){const r=body.insertRow();row.forEach(x=>r.insertCell().textContent=x??'');}scroll.append(t);target.append(scroll);};
+let amend=null,reverse=null,model=null,approved=null,saved=[];
+const opening=async()=>{const rows=await job('opening-dashboard',{},'oc-register-status');render('oc-register',['Subnominal','Cutover','Control AED','Breakup difference AED','Opening lines','Editable','Cleared lines','Cleared groups','Status'],rows.map(r=>[r.sub,r.period,amount(r.closing),amount(r.difference),r.rows,r.editable,r.cleared,r.cleared_cases,r.error||(r.active?'Active':'Inactive')]));msg('oc-register-status',rows.length?'Current opening register':'No opening registered.');};
+bind('oc-refresh','oc-register-status',opening);
+bind('oc-template','oc-status',async()=>{if(!val('oc-sub').trim())throw Error('Enter the subnominal.');const r=await job('opening-amend-template',{sub:val('oc-sub')},'oc-status');msg('oc-status',r?'Amendment workbook saved.':'Download cancelled.');});
+bind('oc-upload','oc-status',async()=>{amend=null;$('oc-apply').disabled=true;const r=await job('opening-amend-preview',{},'oc-status');if(!r){msg('oc-status','Upload cancelled.');return;}const exact=/^[+-]?0(?:\.0+)?(?:e[+-]?\d+)?$/i.test(r.difference);msg('oc-status',`${r.sub}: ${r.updated} retained/revised, ${r.added} new, ${r.retired} to retire, ${r.protected} protected (AED ${amount(r.protected_aed)}). Exact difference AED ${r.difference}.`);if(exact){amend=r;$('oc-apply').disabled=false;}});
+bind('oc-apply','oc-status',async()=>{if(!amend||!val('oc-reason').trim())throw Error('Preview the amendment and enter a reason.');if(!confirm(`Apply the opening amendment for ${amend.sub}?`))return;await job('opening-amend',{reason:val('oc-reason'),confirm:'1'},'oc-status');amend=null;msg('oc-status','Opening amendment recorded.');await opening();});
+$('oc-key').oninput=()=>{reverse=null;$('oc-reverse').disabled=true;};
+bind('oc-prepare','oc-rev-status',async()=>{reverse=null;$('oc-reverse').disabled=true;$('oc-rev-grid').replaceChildren();const r=await job('opening-reverse-preview',{key:val('oc-key')},'oc-rev-status');render('oc-rev-grid',r.headers,r.rows);msg('oc-rev-status',`${r.group}: ${r.lines} lines will reopen. Reversal Exchange Impact: AED ${r.impact}. Showing up to 100 lines.`);reverse=r;$('oc-reverse').disabled=false;});
+bind('oc-reverse','oc-rev-status',async()=>{if(!reverse||!val('oc-reason-rev').trim())throw Error('Preview the group and enter a reason.');if(!confirm(`Reverse ${reverse.group} and reopen all its member lines?`))return;const r=await job('opening-reverse',{key:reverse.group,reason:val('oc-reason-rev'),proof:reverse.proof,confirm:'1'},'oc-rev-status');reverse=null;msg('oc-rev-status',`${r.group} reversed. ${r.lines} lines reopened. Download a fresh amendment workbook.`);await opening();});
+const opts=(id,pairs,v)=>{$(id).replaceChildren(...pairs.map(([k,text])=>new Option(text,k)));if(v!==undefined)$(id).value=v;};
+const keyLabel=k=>k==='_rows'?'Row count':k==='_formula'?'Calculated measure':k.startsWith('ref.')?'Lookup: '+keyLabel(k.slice(4)):((model.labels||{})[k]||k);
+let board={rows:[],values:[],filters:[]};
+const fields=()=>{const a=model.models[val('cr-model')],r=model.relationships[val('cr-link')];return [...a.fields,...(r?model.models[r.target].fields.map(f=>'ref.'+f):[])];};
+const num=k=>model.models[val('cr-model')].numeric.includes(k)||(k.startsWith('ref.')&&model.relationships[val('cr-link')]&&model.models[model.relationships[val('cr-link')].target].numeric.includes(k.slice(4)))||k==='_formula';
+function showZones(){for(const [zone,title] of Object.entries({rows:'Rows / group by',values:'Values / aggregate',filters:'Filters'})){const box=$('cr-'+zone);box.replaceChildren();const h=document.createElement('strong');h.textContent=title;box.append(h);for(const [i,item] of board[zone].entries()){const k=zone==='rows'?item:item.field;const row=document.createElement('div');row.className='field-entry';row.append(document.createTextNode(keyLabel(k)+' '));const x=document.createElement('button');x.textContent='Remove';x.setAttribute('aria-label','Remove '+keyLabel(k)+' from '+title);x.onclick=()=>{board[zone].splice(i,1);showZones();};row.append(x);if(zone!=='rows'){const select=document.createElement('select');select.setAttribute('aria-label',keyLabel(k)+' operation');const choices=zone==='values'?(num(k)?[['sum','Sum'],['abs_sum','Gross sum'],['count','Count']]:[['count','Count']]):[['equals','Equals'],['contains','Contains'],['from','From'],['to','To'],['blank','Is blank']];for(const [v,l] of choices)select.add(new Option(l,v));select.value=item.op;select.onchange=()=>item.op=select.value;row.append(select);}if(zone==='filters'){const input=document.createElement('input');input.setAttribute('aria-label',keyLabel(k)+' filter value');input.value=item.value;input.oninput=()=>item.value=input.value;row.append(input);}box.append(row);}}}
+function showFields(){const fs=[...fields(),'_rows','_formula'];opts('cr-field',fs.map(f=>[f,keyLabel(f)]));$('cr-palette').replaceChildren(...fs.map(k=>{const b=document.createElement('button');b.textContent=keyLabel(k);b.draggable=true;b.ondragstart=e=>e.dataTransfer.setData('text/plain',k);b.onclick=()=>{$('cr-field').value=k;};return b;}));showZones();}
+function add(zone,k){if(!fields().includes(k)&&!(zone==='values'&&['_rows','_formula'].includes(k)))throw Error('Select a field valid for this area.');if(board[zone].length>=({rows:12,values:8,filters:12})[zone])throw Error('This area has reached its field limit.');if(zone==='rows'&&board.rows.includes(k))return;board[zone].push(zone==='rows'?k:{field:k,op:zone==='filters'?'equals':num(k)?'sum':'count',...(zone==='filters'?{value:''}:{})});showZones();}
+for(const z of ['rows','values','filters']){bind('cr-add-'+z,'cr-status',()=>add(z,val('cr-field')));$('cr-'+z).ondragover=e=>e.preventDefault();$('cr-'+z).ondrop=e=>{e.preventDefault();try{add(z,e.dataTransfer.getData('text/plain'));}catch(err){msg('cr-status',err.message);}};}
+function showLinks(link=''){opts('cr-link',[['','No relationship'],...Object.entries(model.relationships).filter(([,x])=>x.base===val('cr-model')).map(([k,x])=>[k,model.models[x.target].label])],link);}
+$('cr-model').onchange=()=>{board={rows:[],values:[],filters:[]};$('cr-formula').value='';showLinks();showFields();};
+$('cr-link').onchange=()=>{board.rows=board.rows.filter(k=>!k.startsWith('ref.'));for(const z of ['values','filters'])board[z]=board[z].filter(f=>!f.field.startsWith('ref.'));showFields();};
+const definition=()=>JSON.stringify({model:val('cr-model'),relationship:val('cr-link'),formula:val('cr-formula').trim(),...board});
+async function getSaved(){saved=await enc('custom-list');opts('cr-saved',[['','Select a layout'],...saved.map(([name],i)=>[String(i),name])]);}
+bind('cr-run','cr-status',async()=>{const r=await job('custom-run',{definition:definition()},'cr-status');render('cr-output',r.headers,r.rows);msg('cr-status',r.truncated?'Preview limited to 200 rows. Use Export Excel for full results within export limits.':`${r.rows.length} result rows.`);});
+bind('cr-export','cr-status',async()=>{const r=await job('custom-export',{definition:definition()},'cr-status');msg('cr-status',r?'Report exported.':'Export cancelled.');});
+bind('cr-save','cr-status',async()=>{if(!val('cr-name').trim())throw Error('Enter a report name.');if(saved.some(([n])=>n===val('cr-name').trim())&&!confirm('Replace your saved layout with the same name?'))return;await enc('custom-save',{name:val('cr-name'),definition:definition()});await getSaved();msg('cr-status','Layout saved under your account.');});
+bind('cr-load','cr-status',()=>{if(val('cr-saved')==='')throw Error('Select a saved layout.');const [name,r]=saved[Number(val('cr-saved'))];$('cr-name').value=name;$('cr-model').value=r.model;showLinks(r.relationship||'');$('cr-formula').value=r.formula||'';board=JSON.parse(JSON.stringify({rows:r.rows,values:r.values,filters:r.filters}));showFields();msg('cr-status','Layout loaded. Select Run report.');});
+const parts=['left','right','left_transform','right_transform'];
+const change=()=>Object.fromEntries(parts.map((k,i)=>[k,val(['rl-left','rl-right','rl-lt','rl-rt'][i])]));
+const previous=()=>Object.fromEntries(parts.map(k=>[k,model.relationships[val('rl-key')][k]]));
+const invalidate=()=>{approved=null;$('rl-save').disabled=true;const c=change();msg('rl-equation',`${c.left_transform}(${c.left}) = ${c.right_transform}(${c.right})`);};
+function showRelation(){const r=model.relationships[val('rl-key')];if(!r)return;opts('rl-left',model.models[r.base].fields.map(k=>[k,keyLabel(k)]),r.left);opts('rl-right',model.models[r.target].fields.map(k=>[k,keyLabel(k)]),r.right);const tx=Object.entries(model.transforms);opts('rl-lt',tx,r.left_transform);opts('rl-rt',tx,r.right_transform);invalidate();}
+$('rl-key').onchange=showRelation;for(const id of ['rl-left','rl-right','rl-lt','rl-rt'])$(id).onchange=invalidate;
+bind('rl-preview','rl-status',async()=>{invalidate();const key=val('rl-key'),c=JSON.stringify(change()),p=JSON.stringify(previous());const r=await job('relation-preview',{key,change:c},'rl-status');msg('rl-status',`${r.matched} matched, ${r.unmatched} unmatched of ${r.rows} rows. Lookup keys are unique.`);if(key===val('rl-key')&&c===JSON.stringify(change())){approved={key,change:c,previous:p};const u=await enc('settings-status');$('rl-save').disabled=!approved||u.level!=='admin';}});
+bind('rl-save','rl-status',async()=>{if(!approved||!val('rl-reason').trim())throw Error('Preview the relationship and enter a reason.');await job('relation-save',{...approved,reason:val('rl-reason')},'rl-status');approved=null;model=await enc('custom-catalog');showRelation();msg('rl-status','Report-only change saved and recorded.');});
+for(const name of ['custom','relationships']){document.querySelector(`[data-report-open="${name}"]`).addEventListener('click',async()=>{const status=name==='custom'?'cr-status':'rl-status';try{const fresh=await enc('custom-catalog');if(!model){model=fresh;opts('cr-model',Object.entries(model.models).map(([k,m])=>[k,m.label]));showLinks();showFields();}else model=fresh;if(name==='custom'){await getSaved();}else{render('rl-catalog',['From / to','Rule or equation','Mode'],model.lineage);opts('rl-key',Object.entries(model.relationships).map(([k,r])=>[k,`${model.models[r.base].label} to ${model.models[r.target].label}`]));showRelation();}}catch(e){msg(status,e.message);}});}
+})();
+
+</script><script>(()=>{
+ const control=document.getElementById('view-density');
+ const key='project17029-view-density';
+ let mode='compact';
+ try{if(localStorage.getItem(key)==='comfortable')mode='comfortable';}catch{}
+ function apply(value){document.documentElement.dataset.density=value;control.value=value;}
+ apply(mode);
+ control.addEventListener('change',()=>{apply(control.value);try{localStorage.setItem(key,control.value);}catch{}});
+})();</script></body></html>

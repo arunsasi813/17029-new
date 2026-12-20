@@ -1,0 +1,329 @@
+"""Local monthly pool with exact controls and transactional Receivables allocation."""
+import csv, getpass, json, re, sqlite3, hashlib, os, tempfile
+from contextlib import closing, contextmanager
+from collections import defaultdict
+from pathlib import Path
+from decimal import Decimal
+from uuid import uuid4
+import engine as e
+import generation as g
+import opening_workbook as ow
+
+FIELDS=('Invoice/Credit Note','Billing Currency','Document Number','Billed Amount')
+AED='Accounted Value (AED)'
+PENDING=('ID','Subnominal','Period','Invoice / Credit Note','OF DOC','Currency','Entered Value','Accounted Value (AED)','Reason','Source file','Source line(s)')
+OPEN=('Document Number','Invoice Number','OF DOC','Currency','Entered Value','Accounted Value (AED)','Branch')
+
+def db(home):
+ Path(home).mkdir(parents=True,exist_ok=True)
+ c=sqlite3.connect(Path(home)/'exception_pool.sqlite',timeout=15);c.row_factory=sqlite3.Row
+ c.execute('PRAGMA foreign_keys=ON');c.execute('PRAGMA journal_mode=WAL')
+ c.executescript('''CREATE TABLE IF NOT EXISTS scope(sub TEXT PRIMARY KEY,last TEXT NOT NULL,active INTEGER NOT NULL,balance TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS release(sub TEXT,period TEXT,run TEXT,net TEXT,closing TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(sub,period));
+ CREATE TABLE IF NOT EXISTS item(id INTEGER PRIMARY KEY,sub TEXT REFERENCES scope(sub),period TEXT,branch TEXT,doc TEXT,ofdoc TEXT,inv TEXT,ccy TEXT,fc TEXT,aed TEXT,filename TEXT,line TEXT,state TEXT,reason TEXT,parent INTEGER REFERENCES item(id),split TEXT);
+ CREATE INDEX IF NOT EXISTS item_state ON item(state,sub,period,id);
+ CREATE INDEX IF NOT EXISTS item_invoice ON item(inv,state);
+ CREATE TABLE IF NOT EXISTS allocation(id TEXT PRIMARY KEY,parent INTEGER UNIQUE REFERENCES item(id),sha TEXT,filename TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);
+ CREATE TABLE IF NOT EXISTS input_used(sha TEXT,line INTEGER,split TEXT REFERENCES allocation(id),PRIMARY KEY(sha,line));''')
+ if 'gl_date' not in {r[1] for r in c.execute('PRAGMA table_info(item)')}:
+  c.execute("ALTER TABLE item ADD COLUMN gl_date TEXT NOT NULL DEFAULT ''")
+ for col in ('tag','row_token','reco_group','original_ticket'):
+  if col not in {r[1] for r in c.execute('PRAGMA table_info(item)')}:
+   c.execute(f"ALTER TABLE item ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+ c.execute("CREATE TABLE IF NOT EXISTS variance_release(sub TEXT, period TEXT, run TEXT, mode TEXT, residual TEXT, reason TEXT, actor TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(sub,period))")
+ c.executescript("""CREATE TABLE IF NOT EXISTS opening_history(id INTEGER PRIMARY KEY,sub TEXT,action TEXT,period TEXT,balance TEXT,reason TEXT,actor TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);
+ CREATE TABLE IF NOT EXISTS opening_history_item(event INTEGER REFERENCES opening_history(id),payload TEXT NOT NULL);""")
+ if 'line_uid' not in {r[1] for r in c.execute('PRAGMA table_info(item)')}:
+  with c:
+   c.execute('BEGIN IMMEDIATE')
+   if 'line_uid' not in {r[1] for r in c.execute('PRAGMA table_info(item)')}:
+    for name in ('line_uid','comment','remarks','notes'):
+     c.execute(f"ALTER TABLE item ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+    c.execute('ALTER TABLE item ADD COLUMN annotation_version INTEGER NOT NULL DEFAULT 0')
+    c.execute("UPDATE item SET line_uid='L-'||hex(randomblob(16))")
+    c.execute("CREATE UNIQUE INDEX item_uid ON item(line_uid)")
+    c.execute("CREATE TRIGGER item_new_uid AFTER INSERT ON item WHEN NEW.line_uid='' BEGIN UPDATE item SET line_uid='L-'||hex(randomblob(16)) WHERE id=NEW.id; END")
+    c.execute('CREATE INDEX item_doc_lookup ON item(doc,sub,period,id)')
+    c.execute('CREATE TABLE annotation_audit(id INTEGER PRIMARY KEY,line_uid TEXT,actor TEXT,source TEXT,before_json TEXT,after_json TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP)')
+ # Install once, within the same database and transaction as the pool.
+ if not c.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='item_serial_uid_v2'").fetchone():
+  with c:
+   c.execute('BEGIN IMMEDIATE')
+   if not c.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='item_serial_uid_v2'").fetchone():
+    c.execute("CREATE TABLE IF NOT EXISTS id_registry(kind TEXT PRIMARY KEY,last INTEGER NOT NULL CHECK(last>=0))")
+    c.executemany("INSERT OR IGNORE INTO id_registry VALUES(?,0)", [('line',),('reco',)])
+    c.execute('DROP TRIGGER IF EXISTS item_new_uid')
+    c.execute('DROP TRIGGER IF EXISTS item_serial_uid_v1')
+    serial=' || '.join(f"substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', (last / {36**power}) % 36 + 1, 1)" for power in range(8,-1,-1))
+    c.execute(f"""CREATE TRIGGER item_serial_uid_v2 AFTER INSERT ON item WHEN NEW.line_uid='' BEGIN
+      UPDATE id_registry SET last=last+1 WHERE kind='line' AND last<{36**9-1};
+      SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Line ID registry missing or exhausted.') END;
+      UPDATE item SET line_uid=(SELECT 'L' || {serial} FROM id_registry WHERE kind='line') WHERE id=NEW.id;
+    END""")
+ from operations import prepare
+ from related import prepare_tags
+ from opening_control import prepare as prepare_opening_control
+ prepare(c)
+ prepare_tags(c)
+ prepare_opening_control(c)
+ return c
+
+def next_month(p):
+ y,m=map(int,p.split('-'));return f'{y+(m==12):04d}-{m%12+1:02d}'
+
+def insert(c,sub,p,branch,doc,ofdoc,inv,ccy,fc,aed,name,line,state,reason='',parent=None,split=None,gl_date='',tag='',reco_group=''):
+ return c.execute('INSERT INTO item(sub,period,branch,doc,ofdoc,inv,ccy,fc,aed,filename,line,state,reason,parent,split,gl_date,tag,reco_group) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(sub,p,branch,doc,ofdoc,inv.upper(),ccy.upper(),None if fc is None else str(fc),str(aed),name,str(line),state,reason,parent,split,gl_date,tag,reco_group)).lastrowid
+
+@contextmanager
+def opening_source(path):
+ if path.suffix.lower()=='.xlsx':
+  with ow.read(path) as result:yield result
+ elif path.suffix.lower()=='.csv':
+  with path.open(encoding='utf-8-sig',newline='') as f:
+   reader=csv.DictReader(f,strict=True)
+   if tuple(reader.fieldnames or ())!=OPEN: raise ValueError('Opening CSV headers must match the README, in order.')
+   def records():
+    for n,r in enumerate(reader,2):
+     if None in r or None in r.values():raise ValueError(f'Invalid opening line {n}.')
+     yield n,tuple(r[k].strip() for k in OPEN)+('',)
+   yield {},records()
+ else:raise ValueError('Choose an opening pool .xlsx workbook or legacy .csv file.')
+
+
+def opening_row(n,row):
+ doc,inv,ofdoc,ccy,fc,amount,branch,gl,*tags=row
+ tag=tags[0].strip().title() if tags else ''
+ if tag not in ('','Sale','Refund','Others'):raise ValueError(f'Opening row {n}: use Sale, Refund, Others or blank in Sale / Refund.')
+ pending=branch.casefold()=='receivables' and not doc
+ if not branch or (not doc and not pending) or (pending and not (inv or ofdoc)):raise ValueError(f'Opening row {n}: invalid reference or branch.')
+ if ccy and not re.fullmatch('[A-Za-z]{3}',ccy):raise ValueError(f'Opening row {n}: Currency must be blank or a three-letter code.')
+ try:entered=ow.opening_amount(fc) if fc else None
+ except ValueError as err:raise ValueError(f'Opening row {n}, Entered Value: {err}') from err
+ try:aed=ow.opening_amount(amount)
+ except ValueError as err:raise ValueError(f'Opening row {n}, Accounted Value (AED): {err}') from err
+ return doc,inv,ofdoc,ccy,entered,aed,'Receivables' if pending else branch,gl,pending,tag
+
+
+def opening_annotations(n,row):
+ values=tuple((list(row)+['']*13)[9:12]);
+ if any(len(x)>4000 for x in values):raise ValueError(f'Opening row {n}: each annotation is limited to 4,000 characters.')
+ return values
+
+
+def preview_opening(path):
+ sha=ow.digest(path);total=e.ZERO;count=0
+ with opening_source(path) as (q,rows):
+  for n,row in rows:total+=opening_row(n,row)[5];opening_annotations(n,row);count+=1
+ if ow.digest(path)!=sha:raise ValueError('Opening file changed while it was being read. Choose it again.')
+ delta=total-ow.opening_amount(q['closing']) if q else None
+ return dict(setup=q,rows=count,total=str(total),difference=str(delta) if delta is not None else None,sha=sha)
+
+
+def opening_management(c,sub):
+ scope=c.execute('SELECT * FROM scope WHERE sub=?',(sub,)).fetchone()
+ if not scope:raise ValueError('No opening pool registered for this subnominal.')
+ latest=c.execute('SELECT max(id) FROM opening_history WHERE sub=?',(sub,)).fetchone()[0]
+ reason=''
+ if not scope['active']:reason='Inactive subnominal is read-only.'
+ elif c.execute('SELECT 1 FROM release WHERE sub=? UNION ALL SELECT 1 FROM variance_release WHERE sub=? LIMIT 1',(sub,sub)).fetchone():reason='A monthly release already depends on this opening pool.'
+ elif c.execute("""SELECT 1 FROM item i WHERE i.sub=? AND (i.period IS NOT ? OR i.state IS NULL OR i.state NOT IN ('open','pending') OR i.parent IS NOT NULL OR i.split IS NOT NULL OR EXISTS(SELECT 1 FROM allocation a WHERE a.parent=i.id)) LIMIT 1""",(sub,scope['last'])).fetchone():reason='Reconciliation activity already depends on this opening pool.'
+ return dict(sub=sub,period=scope['last'],closing=scope['balance'],reason=reason,revision=str(latest or 0),rows=c.execute('SELECT count(*) FROM item WHERE sub=?',(sub,)).fetchone()[0])
+
+
+def opening_status(home,sub):
+ with closing(db(home)) as c,c:
+  c.execute('BEGIN')
+  return opening_management(c,e.normalize_sub(sub))
+
+
+def opening_change(c,sub,revision,reason,action):
+ status=opening_management(c,sub)
+ if status['reason']:raise ValueError(status['reason'])
+ if revision!=status['revision']:raise ValueError('Opening pool changed. Check the registered opening again.')
+ if not 1<=len(reason.strip())<=500:raise ValueError('Enter a reason (1 to 500 characters).')
+ event=c.execute('INSERT INTO opening_history(sub,action,period,balance,reason,actor) VALUES(?,?,?,?,?,?)',(sub,action,status['period'],status['closing'],reason.strip(),getpass.getuser())).lastrowid
+ c.executemany('INSERT INTO opening_history_item(event,payload) VALUES(?,?)',((event,json.dumps(dict(r),ensure_ascii=False)) for r in c.execute('SELECT * FROM item WHERE sub=?',(sub,))))
+ c.execute('DELETE FROM item WHERE sub=?',(sub,))
+ return status
+
+
+def delete_opening(home,sub,revision,reason,confirm):
+ sub=e.normalize_sub(sub)
+ if confirm!=sub:raise ValueError('Type the selected subnominal exactly to confirm deletion.')
+ with closing(db(home)) as c,c:
+  c.execute('BEGIN IMMEDIATE')
+  status=opening_change(c,sub,revision,reason,'delete')
+  c.execute('DELETE FROM scope WHERE sub=?',(sub,))
+ return f"{sub}: removed {status['rows']} opening item(s) from the active pool. Prior data retained in local history."
+
+
+def export_opening(home,sub,revision,path):
+ sub=e.normalize_sub(sub)
+ with closing(db(home)) as c,c:
+  c.execute('BEGIN')
+  status=opening_management(c,sub)
+  if status['reason']:raise ValueError(status['reason'])
+  if revision!=status['revision']:raise ValueError('Opening pool changed. Check the registered opening again.')
+  if status['rows']>1048575:raise ValueError('Opening rows exceed the Excel limit. Use a prepared opening CSV for replacement.')
+  rows=c.execute('SELECT doc,inv,ofdoc,ccy,fc,aed,branch,gl_date,tag,comment,remarks,notes FROM item WHERE sub=? ORDER BY id',(sub,))
+  return ow.save(path,status,rows)
+
+
+def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason=''):
+ sub=e.normalize_sub(sub);p=e.period_key(p);control=ow.opening_amount(control);total=e.ZERO;count=0
+ with closing(db(home)) as c,c,opening_source(path) as (q,rows):
+  if path.suffix.lower()=='.xlsx' and not expected_sha:raise ValueError('Preview the opening workbook before registering it.')
+  if expected_sha and ow.digest(path)!=expected_sha:raise ValueError('The opening file changed. Choose and preview it again.')
+  if q and (q['sub']!=sub or q['period']!=p or ow.opening_amount(q['closing'])!=control):raise ValueError('Setup no longer matches the selected workbook. Edit the workbook and choose it again.')
+  c.execute('BEGIN IMMEDIATE')
+  if revision is not None:
+   opening_change(c,sub,revision,reason,'replace')
+   c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
+   c.execute("INSERT INTO opening_history(sub,action,period,balance,reason,actor) VALUES (?,'replace-result',?,?,?,?)",(sub,p,str(control),reason.strip(),getpass.getuser()))
+  else:
+   if c.execute('SELECT 1 FROM scope WHERE sub=?',(sub,)).fetchone():raise ValueError('Opening already registered for this subnominal.')
+   from operations import enabled
+   if not enabled(c,sub):raise ValueError('Inactive subnominal is read-only.')
+   c.execute('INSERT INTO scope VALUES(?,?,1,?)',(sub,p,str(control)))
+   c.execute('INSERT INTO opening_history(sub,action,period,balance,reason,actor) VALUES(?,?,?,?,?,?)',(sub,'register',p,str(control),'Initial opening',getpass.getuser()))
+  for n,row in rows:
+   annotations=opening_annotations(n,row)
+   doc,inv,ofdoc,ccy,fc,av,branch,gl,pending,tag=opening_row(n,row);total+=av;count+=1
+   item_id=insert(c,sub,p,branch,doc,ofdoc,inv,ccy,fc,av,path.name,n,'pending' if pending else 'open','Awaiting breakup' if pending else '',gl_date=gl,tag=tag)
+   c.execute('UPDATE item SET comment=?,remarks=?,notes=? WHERE id=?',(*annotations,item_id))
+  if total!=control:raise ValueError(f'Opening lines total {total}; independent OF closing is {control}.')
+  if expected_sha and ow.digest(path)!=expected_sha:raise ValueError('The opening file changed during registration. No rows were committed.')
+ return f"{sub} opening {'replaced' if revision is not None else 'registered'} through {p}. {count} open item(s); AED {total}."
+
+def release(home,run,sub,p,control,mode='exact',reason=''):
+ if not re.fullmatch('[a-f0-9]{32}',run): raise ValueError('Invalid generation run.')
+ sub=e.normalize_sub(sub);p=e.period_key(p);control=e.val(control);folder=Path(home)/'exception-runs'/run
+ if not (folder/'summary.json').is_file(): raise ValueError('Run not available.')
+ rr=[r for r in json.loads((folder/'summary.json').read_text(encoding='utf-8')) if r[:2]==[sub,p]]
+ if len(rr)!=1 or rr[0][9]!=g.PROFILE: raise ValueError('Regenerate this scope with the current rules before release.')
+ summary=rr[0];net=Decimal(summary[5]) if summary[5] is not None else None
+ if net is None: raise ValueError('No valid OF control.')
+ generated=Decimal(summary[6]); residual=net-generated; total=e.ZERO;count=0
+ if residual:
+  if summary[2]!='VARIANCE REVIEW' or summary[8]!=1 or abs(residual)>g.REVIEW_LIMIT: raise ValueError('Only an isolated OF tie-out difference of up to AED 10.00 (inclusive, either direction) may be accepted. Resolve other blockers first.')
+  with (folder/'issues.jsonl').open(encoding='utf-8') as f:
+   problems=[r for line in f if (r:=json.loads(line))[:2]==[sub,p]]
+  if len(problems)!=1 or problems[0][2]!='OF_TIE_OUT': raise ValueError('Other blocking issues must be resolved first.')
+  if mode not in ('exchange','no-line') or not 1<=len(reason.strip())<=500: raise ValueError('Select a variance treatment and provide a reason (1 to 500 characters).')
+ elif summary[2]!='TIED TO OF (draft)' or summary[8] or mode!='exact': raise ValueError('Use exact release for a tied scope without blockers.')
+ with closing(db(home)) as c,c:
+  c.execute('BEGIN IMMEDIATE'); scope=c.execute('SELECT * FROM scope WHERE sub=?',(sub,)).fetchone()
+  if not scope: raise ValueError('Register the opening pool first.')
+  if not scope['active']: raise ValueError('Inactive subnominal is read-only.')
+  if p!=next_month(scope['last']): raise ValueError('Release only the next consecutive month: '+next_month(scope['last']))
+  if Decimal(scope['balance'])+net!=control: raise ValueError('Opening/previous pool plus monthly OF movement does not tie to the independent closing balance.')
+  with (folder/'detail.jsonl').open(encoding='utf-8') as f:
+   for line in f:
+    r=json.loads(line)
+    if r[:2]!=[sub,p]: continue
+    count+=1;total+=Decimal(r[11]);pending=r[3]=='Receivables' and not r[4]
+    insert(c,sub,p,r[3],r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else '',gl_date=r[15],tag=r[7])
+  if total!=generated or count!=summary[4]: raise ValueError('Stored detail does not tie to the run summary.')
+  if residual:
+   c.execute('INSERT INTO variance_release(sub,period,run,mode,residual,reason,actor) VALUES(?,?,?,?,?,?,?)',(sub,p,run,mode,str(residual),reason.strip(),getpass.getuser()))
+   if mode=='exchange': insert(c,sub,p,'Exchange Impact','','','','AED',None,residual,'Monthly variance '+run,'','open')
+  c.execute('INSERT INTO release(sub,period,run,net,closing) VALUES(?,?,?,?,?)',(sub,p,run,str(net),str(control)))
+  c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
+ return f'{sub} / {p} released locally. {count} source rows.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
+
+def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False):
+ page=max(0,int(page));size=int(size)
+ if size not in (10,25,50,100): raise ValueError('Invalid page size.')
+ sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
+ sql="state='pending'" if pending else "state IN ('pending','open')";args=[]
+ if sub: sql+=' AND sub=?';args.append(sub)
+ if p: sql+=' AND period=?';args.append(p)
+ with closing(db(home)) as c:
+  total=c.execute('SELECT COUNT(*) FROM item WHERE '+sql,args).fetchone()[0];page=min(page,max(0,(total-1)//size))
+  rr=c.execute('SELECT * FROM item WHERE '+sql+' ORDER BY id LIMIT ? OFFSET ?',(*args,size,page*size))
+  keys=('id','sub','period','inv','ofdoc','ccy','fc','aed','reason','filename','line','gl_date') if pending else ('id','sub','period','branch','doc','inv','ofdoc','ccy','fc','aed','state','tag','line_uid','comment','remarks','notes','gl_date')
+  rows=[[r[k] for k in keys]+([r['original_ticket']] if include_original and not pending else [])+(['Yes' if r['next_source'] else '',r['next_period'],r['next_source']] if include_next and not pending else []) for r in rr]
+  out=dict(rows=rows,total=total,page=page)
+  if not pending:
+   q="SELECT residual FROM variance_release WHERE mode='no-line'"; bind=[]
+   if sub: q+=' AND sub=?';bind.append(sub)
+   if p: q+=' AND period=?';bind.append(p)
+   out['accepted_gap']=str(-sum((Decimal(r[0]) for r in c.execute(q,bind)),e.ZERO))
+  return out
+
+def store(home,path):
+ from openpyxl import load_workbook
+ if path.suffix.lower()!='.xlsx': raise ValueError('Choose a Receivables .xlsx file.')
+ if not 0<path.stat().st_size<=e.MAX_BYTES: raise ValueError('Receivables file exceeds the local file limit.')
+ folder=Path(home)/'receivables-input';folder.mkdir(parents=True,exist_ok=True);h=hashlib.sha256();temp=None
+ try:
+  with tempfile.NamedTemporaryFile(dir=folder,delete=False) as out,path.open('rb') as src:
+   temp=Path(out.name)
+   while block:=src.read(1024*1024):h.update(block);out.write(block)
+  with temp.open('rb') as f:
+   b=load_workbook(f,read_only=True,data_only=True)
+   try:
+    ws=b['Sheet1'] if 'Sheet1' in b.sheetnames else b.active
+    it=ws.iter_rows(values_only=True); head=[str(x or '').strip() for x in next(it,())]
+    if any(head.count(k)!=1 for k in FIELDS) or head.count(AED)>1: raise ValueError('Expected one column for each of: '+', '.join(FIELDS))
+    idx={k:head.index(k) for k in (*FIELDS,AED) if k in head};groups=defaultdict(list)
+    for n,row in enumerate(it,2):
+     if not any(v is not None for v in row):continue
+     vs={k:row[j] for k,j in idx.items()};inv=str(vs[FIELDS[0]] or '').strip().upper()
+     if not inv: raise ValueError(f'Invoice/Credit Note is missing on row {n}.')
+     groups[inv].append((n,vs))
+   finally:b.close()
+  sha=h.hexdigest();os.replace(temp,folder/(sha+'.xlsx'))
+  return sha,groups
+ finally:
+  if temp:temp.unlink(missing_ok=True)
+
+def breakup(parent,rows):
+ if not parent['inv']:raise ValueError('Missing OF invoice reference')
+ if not rows:raise ValueError('No invoice breakup in selected file')
+ if parent['fc'] is None: raise ValueError('Missing OF Entered Value')
+ children=[]; seen=set()
+ for n,r in rows:
+  if str(r[FIELDS[1]] or '').strip().upper()!=parent['ccy']: raise ValueError('Billing currency mismatch or mixed currencies')
+  doc=str(r[FIELDS[2]] or '').strip()
+  if not re.fullmatch(r'(?:\d{10}|\d{13}|\d{3}-\d{10})',doc): raise ValueError('Missing document or multiple documents without individual amounts')
+  doc=doc[-10:]
+  if doc in seen:raise ValueError('Repeated document in invoice breakup; consolidate and verify')
+  seen.add(doc);fc=g.money(r[FIELDS[3]])
+  if r.get(AED) is not None: av=g.money(r[AED])
+  elif parent['ccy']=='AED': av=fc
+  else:raise ValueError('Missing per-document Accounted Value (AED)')
+  children.append((n,doc,fc,av))
+ if sum((x[2] for x in children),e.ZERO)!=Decimal(parent['fc']):raise ValueError('Signed billed total does not match OF Entered Value')
+ if sum((x[3] for x in children),e.ZERO)!=Decimal(parent['aed']):raise ValueError('Document AED total does not match OF Accounted Value')
+ return children
+
+def clear(home,path,sub='',p=''):
+ sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
+ sha,groups=store(home,path); result={'split':0,'document_rows':0,'pending':0,'inactive':0}
+ with closing(db(home)) as c,c:
+  c.execute('BEGIN IMMEDIATE');sql="SELECT i.*,s.active FROM item i JOIN scope s ON s.sub=i.sub WHERE i.state='pending'";args=[]
+  if sub:sql+=' AND i.sub=?';args.append(sub)
+  if p:sql+=' AND i.period=?';args.append(p)
+  # Keyset traversal is stable even as parents change state and new children are inserted.
+  last=0
+  while True:
+   parents=c.execute(sql+' AND i.id>? ORDER BY i.id LIMIT 1000',(*args,last)).fetchall()
+   if not parents:break
+   last=parents[-1]['id']
+   for parent in parents:
+    id=parent['id']
+    if not parent['active']:result['inactive']+=1;continue
+    rows=groups.get(parent['inv'],[])
+    try:
+     if rows and c.execute("SELECT COUNT(*) FROM item WHERE inv=? AND state IN ('pending','superseded')",(parent['inv'],)).fetchone()[0]!=1:raise ValueError('Invoice belongs to multiple pool postings; allocation is ambiguous')
+     children=breakup(parent,rows)
+     if any(c.execute('SELECT 1 FROM input_used WHERE sha=? AND line=?',(sha,n)).fetchone() for n,*_ in children):raise ValueError('Breakup source line already used')
+    except ValueError as err:
+     c.execute('UPDATE item SET reason=? WHERE id=?',(str(err),id));result['pending']+=1;continue
+    key='AR-SPLIT-'+uuid4().hex;c.execute('INSERT INTO allocation(id,parent,sha,filename) VALUES(?,?,?,?)',(key,id,sha,path.name))
+    for n,doc,fc,av in children:
+     insert(c,parent['sub'],parent['period'],'Receivables',doc,parent['ofdoc'],parent['inv'],parent['ccy'],fc,av,path.name,n,'open',parent=id,split=key,gl_date=parent['gl_date'])
+     c.execute('INSERT INTO input_used VALUES(?,?,?)',(sha,n,key))
+    c.execute("UPDATE item SET state='superseded',reason='',split=? WHERE id=?",(key,id));result['split']+=1;result['document_rows']+=len(children)
+ return result

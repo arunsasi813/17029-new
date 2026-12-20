@@ -1,0 +1,416 @@
+import argparse, json, logging, os, sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
+from uuid import uuid4
+import engine
+import related
+import generation as gen
+import pool
+import opening_workbook as ow
+import offsets
+import tickets
+import reports
+import workspace
+import json
+import opening_control as oc
+import report_builder as rb
+import intake, operations, close_tools
+from contextlib import closing
+
+def valid_size(width,height):
+    if type(width) is int and type(height) is int and 420<=width<=7680 and 360<=height<=4320:
+        return width,height
+    return None
+
+
+def read_preferences(path):
+    try: data=json.loads(path.read_text(encoding='utf-8'))
+    except (OSError,ValueError): data={}
+    if not isinstance(data,dict): data={}
+    w,h=valid_size(data.get('width'),data.get('height')) or (1180,780)
+    size=data.get('page_size')
+    return dict(width=w,height=h,theme=data.get('theme') if data.get('theme') in ('light','dark','contrast','system') else 'system',page_size=size if type(size) is int and size in (10,25,50,100) else 25)
+
+
+class Bridge:
+    def __init__(self, data, profile=None):
+        self._actor=workspace.account();self._profile=profile;self._selected_folder=None
+        data.mkdir(parents=True,exist_ok=True)
+        with closing(workspace.connect(data,self._actor)):pass
+        self._data=data; self._window=None; self._files={}; self._jobs={}
+        self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
+        self._prefs=read_preferences(self._prefs_path)
+        self._lock=Lock(); self._pool=ThreadPoolExecutor(max_workers=1)
+
+    def _write_preferences(self, **changes):
+        with self._prefs_lock:
+            value=self._prefs|changes
+            if value==self._prefs and self._prefs_path.exists(): return
+            self._prefs_path.parent.mkdir(parents=True,exist_ok=True)
+            tmp=None
+            try:
+                with NamedTemporaryFile(mode='w',encoding='utf-8',dir=self._prefs_path.parent,delete=False) as f:
+                    tmp=Path(f.name); json.dump(value,f)
+                os.replace(tmp,self._prefs_path)
+                self._prefs=value
+            finally:
+                if tmp: tmp.unlink(missing_ok=True)
+
+    def _save_size_on_close(self):
+        try:
+            size=valid_size(self._window.width,self._window.height)
+            if size: self._write_preferences(width=size[0],height=size[1])
+        except Exception:
+            logging.exception('Could not save window size')
+
+    def _guard(self, fn, *args):
+        try: return {'ok':True,'value':fn(*args)}
+        except (ValueError, UnicodeError) as e: return {'ok':False,'error':str(e)}
+        except Exception:
+            logging.exception('Desktop operation failed')
+            return {'ok':False,'error':'Could not complete this operation. Check the files and desktop.log.'}
+
+    def _dialog(self, save=False, slot=None, filename=None, multiple=False):
+        import webview
+        filters={
+            'Paid Seat':('Excel workbooks (*.xlsx)',),
+            'Original tickets':('Ticket lists (*.xlsx;*.csv)',),
+            'Annotations':('Excel workbooks (*.xlsx)',),
+            'Opening pool':('Opening pool files (*.xlsx;*.csv)',),
+            'Receivables breakup':('Receivables workbook (*.xlsx)',),
+            'CCD':('CCD4009 files (*.dlt)',),
+            'OF':('OF data files (*.tsv;*.txt)',),
+            'SLP':('SLP3209 text files (*.txt;*.dlt)',),
+            'Exchange IT':('Excel workbooks (*.xlsx)',),
+            'FX rates':('Excel workbooks (*.xlsx)',),
+        }
+        values=self._window.create_file_dialog(webview.SAVE_DIALOG if save else webview.OPEN_DIALOG,
+              save_filename=(filename or '17029_Exception_Run.xlsx') if save else '',
+              file_types=(('ZIP archives (*.zip)',) if (filename or '').endswith('.zip') else ('Excel workbooks (*.xlsx)',)) if save else filters[slot], allow_multiple=multiple)
+        if multiple:return [Path(x) for x in ([values] if isinstance(values,str) else values or ())]
+        return Path(values if isinstance(values,str) else values[0]) if values else None
+
+    def pick(self, slot):
+        def do():
+            perms=workspace.permissions(self._data,self._actor)
+            if slot=='Receivables breakup':workspace.authorize(perms,'annotation-preview',{})
+            elif slot=='Opening pool':workspace.authorize(perms,'opening-preview',{})
+            else:workspace.authorize(perms,'upload',{})
+            if slot not in (*engine.SPECS,*gen.AUX,'Opening pool','Receivables breakup'): raise ValueError('Invalid source role.')
+            path=self._dialog(slot=slot,multiple=slot in (*engine.SPECS,*gen.AUX))
+            if path:
+                with self._lock: self._files[slot]=path
+                return ", ".join(x.name for x in path) if isinstance(path,list) else path.name
+        return self._guard(do)
+
+    def _start(self, fn, *args):
+        with self._lock:
+            if any(not j.done() for j in self._jobs.values()): raise ValueError('Another job is running.')
+            if len(self._jobs)>=10: self._jobs.pop(next(iter(self._jobs)))
+            ident=uuid4().hex; self._jobs[ident]=self._pool.submit(fn,*args)
+        return {'id':ident}
+
+    @staticmethod
+    def _xlsx_path(path,add=True):
+        if add and not path.suffix:path=path.with_suffix('.xlsx')
+        if path.suffix.lower()!='.xlsx':raise ValueError('Use an .xlsx workbook.')
+        return path
+
+    def _preview_amend(self,path):
+        result=oc.amend(self._data,path,self._actor)
+        with self._lock:self._files['opening amendment']=(path,result.pop('sha'))
+        return dict(result,filename=path.name)
+
+    def _preview_opening(self,path):
+        result=pool.preview_opening(path)
+        with self._lock:self._files['Opening pool']=(path,result.pop('sha'))
+        return dict(result,filename=path.name)
+
+    def _preview_annotations(self,path,allowed):
+        result=reports.bulk(self._data,path,allowed=allowed)
+        with self._lock:self._files['Annotations preview']=(path,result['sha'])
+        return dict(result,filename=path.name)
+
+    def _upload(self,path,q):
+        paths=path if isinstance(path,list) else [path]
+        opts={'mode':q.get('scope_mode','all'),'subs':q.get('scope_subs',''),'replace':q.get('replace',''),'override':q.get('override',''),'reason':q.get('reason','')}
+        if len(paths)>1 and opts['replace']:raise ValueError('Replace one old file with one new file at a time.')
+        _,_,subs=intake.config(q['role'],q['period'],opts)
+        if opts['mode']=='include':
+            with closing(pool.db(self._data)) as c:
+                if any(not operations.enabled(c,sub) for sub in subs):raise ValueError('An included subnominal is inactive.')
+        result=[]
+        for path in paths:
+            try:
+                with path.open('rb') as f:
+                    result.append(dict(engine.upload(self._data,q['role'],q['kind'],q['period'],path.name,f,os.fstat(f.fileno()).st_size,opts),name=path.name))
+            except (ValueError,OSError) as exc:result.append(dict(name=path.name,error=str(exc)))
+        return result
+
+
+    def _call(self, op, q):
+        perms=workspace.permissions(self._data,self._actor)
+        workspace.authorize(perms,op,q)
+        allowed=workspace.scope_set(perms)
+        if op=='settings-status':
+            admin=perms['level']=='admin'
+            pending=workspace.configured(self._profile) if admin and self._profile else None
+            return dict(account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),folder=str(self._data) if admin else '',pending=str(pending) if pending and pending!=self._data else '',can_switch=bool(self._profile) and admin)
+        if op=='settings-users':return workspace.access_list(self._data,self._actor)
+        if op in ('settings-group-save','settings-user-save','settings-folder-save'):
+            with self._lock:
+                if any(not j.done() for j in self._jobs.values()):raise ValueError('Wait for the current job to finish.')
+                if op=='settings-group-save':
+                    result=workspace.save_group(self._data,self._actor,q)
+                elif op=='settings-user-save':
+                    result=workspace.save_user(self._data,self._actor,q)
+                else:
+                    if not self._selected_folder or str(self._selected_folder)!=q.get('folder'):raise ValueError('Browse for the target folder first.')
+                    result=workspace.choose_folder(self._data,self._selected_folder,self._actor,self._profile,q.get('new')=='1')
+                    self._selected_folder=None
+                return result
+        if op=='settings-folder-pick':
+            import webview
+            if not self._profile:raise ValueError('The command line has overridden the data folder.')
+            v=self._window.create_file_dialog(webview.FOLDER_DIALOG,directory=str(self._data),allow_multiple=False)
+            with self._lock:self._selected_folder=Path(v if isinstance(v,str) else v[0]) if v else None
+            return str(self._selected_folder) if self._selected_folder else ''
+        if op=='settings-folder-open':
+            if sys.platform!='win32':raise ValueError('Open in Explorer is available on Windows.')
+            os.startfile(str(self._data));return 'Opened the current workspace in File Explorer.'
+
+        if op=='save-theme':
+            theme=q.get('theme')
+            if theme not in ('light','dark','contrast','system'):raise ValueError('Choose a supported theme.')
+            self._write_preferences(theme=theme);return theme
+        if op in ('period-transactions','reconciled-detail'):
+            return close_tools.transactions(self._data,q.get('period',''),q.get('sub',''),q.get('state','all'),q.get('page',0),q.get('size',25),q['key'] if op=='reconciled-detail' else '')
+        if op in ('period-pack','workspace-backup','period-export','reconciled-export'):
+            period=engine.period_key(q['period']) if op.startswith('period-') else ''
+            key=q['key'].strip().upper() if op=='reconciled-export' else ''
+            if op=='reconciled-export':
+                if not key:raise ValueError('Enter a reconciliation code.')
+                close_tools.row_query(key=key)
+            suffix='.zip' if op in ('period-pack','workspace-backup') else '.xlsx'
+            names={'period-pack':f'17029_{period}_Period_Pack.zip','workspace-backup':'17029_Workspace_Backup.zip','period-export':f'17029_{period}_Transactions.xlsx','reconciled-export':f"17029_{key.replace('/', '_')}_Detail.xlsx"}
+            dest=self._dialog(save=True,filename=names[op])
+            if not dest:return None
+            if not dest.suffix:dest=dest.with_suffix(suffix)
+            if dest.suffix.lower()!=suffix:raise ValueError('Save as '+suffix+'.')
+            if op=='period-pack':return self._start(close_tools.period_pack,self._data,period,dest)
+            if op=='workspace-backup':return self._start(close_tools.backup,self._data,dest)
+            if dest.resolve().is_relative_to(self._data.resolve()):raise ValueError('Export outside the live workspace folder.')
+            sub=engine.normalize_sub(q['sub']) if q.get('sub','').strip() else ''
+            return self._start(close_tools.workbook,self._data,dest,period,sub,q.get('state','all'),key)
+        if op=='preferences':
+            with self._prefs_lock: return dict(self._prefs)
+        if op=='save-preferences':
+            n=int(q.get('size',''))
+            if n not in (10,25,50,100): raise ValueError('Invalid row count.')
+            self._write_preferences(page_size=n)
+            return {'page_size':n}
+        if op in ('pool-list','ar-pending'):
+            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list')
+            return result
+        if op=='annotation-read':return reports.read_line(self._data,q['uid'])
+        if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in reports.META},allowed)
+        if op=='annotation-preview':
+            with self._lock:self._files.pop('Annotations preview',None)
+            path=self._dialog(slot='Annotations')
+            if path:return self._start(self._preview_annotations,path,allowed)
+            return None
+        if op=='annotation-apply':
+            with self._lock:picked=self._files.get('Annotations preview')
+            if not picked or picked[1]!=q.get('sha'):raise ValueError('Preview the Excel file first.')
+            return self._start(reports.bulk,self._data,*picked,allowed)
+        if op=='report-summary':return self._start(reports.summary,self._data,q.get('sub',''),q.get('age_mode')=='detailed',q.get('age_status')=='next-month')
+        if op=='report-scan':return reports.scan(self._data,q['doc'],q.get('page',0),q.get('size',25),'exception' if q.get('scope','exception')!='360' else '360')
+        if op=='report-export':
+            kind=q['kind']
+            if kind=='template':
+                workspace.authorize(perms,'annotation-preview',{})
+                workspace.require_scope(perms,q.get('sub',''))
+            names={'template':'17029_Annotations_Template.xlsx','report':'17029_Reconciliation_Ageing.xlsx','document':'17029_Document_Scan.xlsx'}
+            if kind not in names:raise ValueError('Invalid export.')
+            dest=self._dialog(save=True,filename=names[kind])
+            if not dest:return None
+            if not dest.suffix:dest=dest.with_suffix('.xlsx')
+            if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
+            return self._start(reports.export,self._data,kind,q.get('sub',''),q.get('period',''),q.get('doc',''),dest,q.get('age_mode')=='detailed','exception' if q.get('scope','exception')!='360' else '360',q.get('view','all'),q.get('age_status')=='next-month')
+        if op=='next-tag':return self._start(related.tag,self._data,q['sub'],q['period'],self._actor)
+        if op=='paid-search':return related.paid_search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
+        if op=='paid-upload':
+            path=self._dialog(slot='Paid Seat')
+            return self._start(related.paid_upload,self._data,path,q['period'],self._actor) if path else None
+        if op=='ticket-search':return tickets.search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
+        if op=='ticket-recalculate':return self._start(tickets.recalculate,self._data,q['sub'],q.get('period',''),allowed,self._actor)
+        if op=='ticket-upload':
+            path=self._dialog(slot='Original tickets')
+            return self._start(tickets.upload,self._data,path,q['period']) if path else None
+        if op=='reco-generate':return self._start(offsets.generate,self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'))
+        if op=='reco-approve':return self._start(offsets.approve,self._data,q['key'].split(',') if isinstance(q['key'],str) and ',' in q['key'] else q['key'],q['mode'],q['reason'],allowed)
+        if op=='reco-all-preview':return self._start(offsets.preview_all,self._data,q['sub'],allowed)
+        if op=='reco-all-approve':return self._start(offsets.approve,self._data,None,q['mode'],q['reason'],allowed,q['sub'],q['proof'])
+        if op=='reco-detail':return offsets.detail(self._data,q['key'],q.get('page',0),q.get('size',25))
+        if op in ('reco-proposals','reco-offsets'):
+            return offsets.listing(self._data,op[5:],q.get('sub',''),q.get('page',0),q.get('size',25))
+        if op in ('export-pool','export-offsets'):
+            kind=op[7:]
+            dest=self._dialog(save=True,filename='17029_Exception_Pool.xlsx' if kind=='pool' else '17029_Offset_Pool.xlsx')
+            if not dest:return None
+            if not dest.suffix:dest=dest.with_suffix('.xlsx')
+            if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
+            return self._start(offsets.export_data,self._data,kind,q.get('sub',''),q.get('period',''),dest)
+        if op=='opening-dashboard':return self._start(oc.dashboard,self._data)
+        if op=='opening-amend-template':
+            dest=self._dialog(save=True,filename='17029_Editable_Opening.xlsx')
+            return self._start(oc.template,self._data,q['sub'],self._xlsx_path(dest)) if dest else None
+        if op=='opening-amend-preview':
+            with self._lock:self._files.pop('opening amendment',None)
+            path=self._dialog(slot='Opening pool')
+            return self._start(self._preview_amend,self._xlsx_path(path,False)) if path else None
+        if op=='opening-amend':
+            with self._lock:entry=self._files.get('opening amendment')
+            if q.get('confirm')!='1' or not entry:raise ValueError('Preview and confirm the amendment first.')
+            return self._start(oc.amend,self._data,entry[0],self._actor,True,q.get('reason',''),entry[1])
+        if op in ('opening-reverse-preview','opening-reverse'):
+            apply=op=='opening-reverse'
+            if apply and q.get('confirm')!='1':raise ValueError('Confirm group reversal first.')
+            return self._start(oc.reversal,self._data,q['key'],self._actor,apply,q.get('reason',''),q.get('proof',''))
+        if op=='custom-catalog':return rb.catalog(self._data)
+        if op=='custom-list':return rb.view_reports(self._data,self._actor)
+        if op=='custom-save':return rb.save_report(self._data,self._actor,q['name'],q['definition'])
+        if op=='custom-run':return self._start(rb.execute,self._data,q['definition'])
+        if op=='custom-export':
+            dest=self._dialog(save=True,filename='17029_Custom_Report.xlsx')
+            return self._start(rb.execute,self._data,q['definition'],self._xlsx_path(dest)) if dest else None
+        if op=='relation-preview':return self._start(rb.relation_preview,self._data,q['key'],json.loads(q['change']))
+        if op=='relation-save':
+            return self._start(rb.save_relationship,self._data,q['key'],json.loads(q['change']),self._actor,q.get('reason',''),json.loads(q['previous']))
+        if op=='opening-status':return pool.opening_status(self._data,q['sub'])
+        if op=='opening-current':
+            status=pool.opening_status(self._data,q['sub'])
+            if status['reason']:raise ValueError(status['reason'])
+            dest=self._dialog(save=True,filename=f"17029_{status['sub']}_Opening_Items.xlsx")
+            if not dest:return None
+            if not dest.suffix:dest=dest.with_suffix('.xlsx')
+            if dest.suffix.lower()!='.xlsx':raise ValueError('Save the opening workbook as .xlsx.')
+            return self._start(pool.export_opening,self._data,status['sub'],q['revision'],dest)
+        if op=='opening-delete':return self._start(pool.delete_opening,self._data,q['sub'],q['revision'],q['reason'],q['confirm'])
+        if op=='opening-template':
+            values=ow.fields(q)
+            dest=self._dialog(save=True,filename='17029_Opening_Pool_Template.xlsx')
+            if dest:
+                if not dest.suffix:dest=dest.with_suffix('.xlsx')
+                if dest.suffix.lower()!='.xlsx':raise ValueError('Save the template as .xlsx.')
+                return ow.save(dest,values)
+            return None
+        if op=='opening-preview':
+            path=self._dialog(slot='Opening pool')
+            if path:
+                with self._lock:self._files.pop('Opening pool',None)
+                return self._start(self._preview_opening,path)
+            return None
+        if op=='pool-opening':
+            with self._lock: picked=self._files.get('Opening pool')
+            if not picked or not isinstance(picked,tuple):raise ValueError('Choose and preview the opening file first.')
+            path,sha=picked
+            if 'revision' in q and engine.normalize_sub(q['sub'])!=q.get('edit_sub'):
+                raise ValueError('The replacement file must use the selected subnominal.')
+            return self._start(pool.opening,self._data,q['sub'],q['period'],q['closing'],path,sha,q.get('revision'),q.get('reason',''))
+        if op=='ar-clear':
+            slot='Receivables breakup'
+            with self._lock: path=self._files.get(slot)
+            if not path: raise ValueError('Choose the '+slot+' file first.')
+            return self._start(pool.clear,self._data,path,q.get('sub',''),q.get('period',''))
+        if op=='pool-release':
+            if q.get('confirmed')!='yes':raise ValueError('Confirm posting to the local Exception Pool.')
+            return self._start(pool.release,self._data,q['run'].strip(),q['sub'],q['period'],q['closing'],q.get('mode','exact'),q.get('reason',''))
+        if op=='subnominals':return operations.registry(self._data)
+        if op=='subnominal-save':return self._start(operations.status,self._data,q['sub'],q['active'],q['reason'])
+        if op=='source-remove':return self._start(intake.remove,self._data,int(q['id']),q['reason'])
+        if op=='manual-search':return operations.search(self._data,q,allowed)
+        if op=='manual-preview':return operations.check(self._data,q['sub'],q['ids'],allowed)
+        if op=='manual-commit':
+            if not q.get('proof'):raise ValueError('Preview selection before committing.')
+            return self._start(operations.check,self._data,q['sub'],q['ids'],allowed,q['proof'],q['reason'])
+        if op=='files': return engine.inventory(self._data)
+        if op=='job':
+            with self._lock: f=self._jobs.get(q.get('id'))
+            if not f: raise ValueError('Unknown or expired job.')
+            return {'state':'done','result':f.result()} if f.done() else {'state':'running'}
+        if op=='upload':
+            with self._lock: path=self._files.get(q.get('role'))
+            if not path: raise ValueError('Choose an input file first.')
+            return self._start(self._upload,path,q)
+        if op=='dry': return self._start(engine.dry_run,self._data,int(q['of']),int(q['slp']),q['period'],q['sub'])
+        if op=='ccd': return self._start(engine.ccd_lookup,self._data,q['invoice'],q['currency'],q['period'],q['expected'])
+        if op=='activate':
+            with self._lock:
+                if any(not j.done() for j in self._jobs.values()): raise ValueError('Wait for the current job to finish.')
+                return gen.activate(self._data,int(q['id']))
+        if op=='release-options':
+            import re
+            run=q.get('run','')
+            if not re.fullmatch('[0-9a-f]{32}',run):raise ValueError('Invalid run ID.')
+            if not perms['release'] and perms['level']!='admin':return []
+            path=self._data/'exception-runs'/run/'summary.json'
+            if not path.is_file():raise ValueError('Generation run not found.')
+            return close_tools.release_options(self._data,json.loads(path.read_text(encoding='utf-8')),allowed)
+        if op=='generate':
+            periods=close_tools.period_range(q['from_period'],q['to_period']) if 'from_period' in q else q['periods']
+            selection=gen.scopes(q['subs'],periods)
+            for sub in {sub for sub,_ in selection}:workspace.require_scope(perms,sub)
+            with closing(pool.db(self._data)) as c:
+                for sub in {sub for sub,_ in selection}:
+                    if not operations.enabled(c,sub):raise ValueError(f'{sub} is inactive and read-only.')
+            return self._start(gen.batch,self._data,selection,uuid4().hex)
+        if op=='export':
+            dest=self._dialog(save=True)
+            if dest:
+                if not dest.suffix: dest=dest.with_suffix('.xlsx')
+                if dest.suffix.lower()!='.xlsx': raise ValueError('Save as an .xlsx workbook.')
+                return self._start(gen.export,self._data,q['run'],dest)
+            return None
+        raise ValueError('Unknown operation.')
+
+    def call(self, op, q): return self._guard(self._call,op,q)
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--data-dir',type=Path,help='Explicit override; disables saving a folder change')
+    parser.add_argument('--default-data-dir',type=Path,default=Path(os.environ.get('LOCALAPPDATA') or str(Path.home()/'AppData'/'Local'))/'Project17029'/'data')
+    parser.add_argument('--self-test',action='store_true')
+    args=parser.parse_args(); html=Path(__file__).with_name('index.html').read_text(encoding='utf-8')
+    if args.self_test:
+        if 'function waitForBridge' not in html or 'Generate Exceptions' not in html: raise RuntimeError('Wrong bundled desktop UI')
+        with TemporaryDirectory() as temp:
+            b=Bridge(Path(temp))
+            if b.call('files',{})!={'ok':True,'value':[]}: raise RuntimeError('Bridge inventory failure')
+            if b.call('ar-pending',{}) != {'ok':True,'value':{'rows':[], 'total':0,'page':0}}: raise RuntimeError('Pending pool bridge failure')
+            b._pool.shutdown()
+        if sys.platform=='win32': import webview
+        return
+    import webview
+    profile=None if args.data_dir else workspace.profile_file()
+    selected=workspace.configured(profile) if profile else None
+    path=args.data_dir or selected or args.default_data_dir
+    if selected is None:path.mkdir(parents=True,exist_ok=True)
+    path=workspace.local_path(path)
+    logging.basicConfig(filename=path/'desktop.log',level=logging.INFO)
+    b=Bridge(path,profile)
+    try:
+        w,h=b._prefs['width'],b._prefs['height']
+        try:
+            screen=webview.screens[0]
+            w=min(w,max(420,screen.width-40)); h=min(h,max(360,screen.height-75))
+        except (IndexError,AttributeError,RuntimeError): pass
+        b._window=webview.create_window('Project 17029 | Reconciliation',html=html,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
+        b._window.events.closing += b._save_size_on_close
+        webview.start(gui='edgechromium', debug=False, http_server=False)
+    finally: b._pool.shutdown(cancel_futures=True)
+
+if __name__=='__main__': main()

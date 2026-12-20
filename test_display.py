@@ -1,0 +1,22 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from desktop import Bridge
+
+class DisplayPreferences(unittest.TestCase):
+ def test_persist_both_preferences(self):
+  with TemporaryDirectory() as root:
+   p=Path(root); b=Bridge(p); self.addCleanup(b._pool.shutdown)
+   self.assertEqual(b.call('preferences',{})['value']['page_size'],25)
+   self.assertTrue(b.call('save-preferences',{'size':'50'})['ok'])
+   b._window=SimpleNamespace(width=905,height=655); b._save_size_on_close()
+   reopened=Bridge(p); self.addCleanup(reopened._pool.shutdown)
+   self.assertEqual(reopened.call('preferences',{})['value'],{'width':905,'height':655,'page_size':50,'theme':'system'})
+   self.assertFalse(reopened.call('save-preferences',{'size':'500'})['ok'])
+ def test_corrupt_defaults_and_removed_module(self):
+  with TemporaryDirectory() as root:
+   p=Path(root); (p/'display-preferences.json').write_text('bad')
+   b=Bridge(p); self.addCleanup(b._pool.shutdown)
+   self.assertEqual(b.call('preferences',{})['value']['width'],1180)
+   self.assertFalse(b.call('ledger-dashboard',{})['ok'])
