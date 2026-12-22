@@ -18,6 +18,7 @@ import workspace
 import json
 import opening_control as oc
 import report_builder as rb
+import lookup
 import intake, operations, close_tools, input_review
 import coord, coord_ops, shared_root, branding
 import datastore
@@ -106,6 +107,7 @@ class Bridge:
             'SLP':('SLP3209 text files (*.txt;*.dlt)',),
             'Exchange IT':('Excel workbooks (*.xlsx)',),
             'FX rates':('Excel workbooks (*.xlsx)',),
+            'Lookup list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),
         }
         values=self._window.create_file_dialog(webview.SAVE_DIALOG if save else webview.OPEN_DIALOG,
               save_filename=(filename or '17029_Exception_Run.xlsx') if save else '',
@@ -178,6 +180,31 @@ class Bridge:
             except (ValueError,OSError) as exc:result.append(dict(name=path.name,error=str(exc)))
         return result
 
+
+    def _lookup_keep(self,data,path=None):
+        with self._lock:self._files['lookup']=dict(data=data,path=path)
+        return lookup.preview(data)
+
+    def _lookup(self,op,q):
+        if op=='lookup-catalog':return lookup.catalog()
+        if op=='lookup-list':return lookup.saved(self._data,self._actor)
+        if op=='lookup-save':return lookup.save(self._data,self._actor,q.get('name',''),q['definition'])
+        if op=='lookup-delete':return lookup.forget(self._data,self._actor,q.get('name',''))
+        if op=='lookup-paste':
+            return self._lookup_keep(lookup.read_text(q.get('text',''),q.get('header','1')=='1',q.get('sep','auto')))
+        if op=='lookup-file':
+            path=self._dialog(slot='Lookup list')
+            return self._start(lambda:self._lookup_keep(lookup.read_file(path),path)) if path else None
+        with self._lock:kept=self._files.get('lookup')
+        if not kept:raise ValueError('Choose a file or paste the values to look up first.')
+        if op=='lookup-sheet':
+            if not kept['path']:raise ValueError('Pasted values have no sheets.')
+            return self._start(lambda:self._lookup_keep(lookup.read_file(kept['path'],q.get('sheet')),kept['path']))
+        if op=='lookup-run':return self._start(lookup.run,self._data,kept['data'],q['definition'],None,self._actor)
+        if op=='lookup-export':
+            dest=self._dialog(save=True,filename='17029_Lookup.xlsx')
+            return self._start(lookup.run,self._data,kept['data'],q['definition'],self._xlsx_path(dest),self._actor) if dest else None
+        raise ValueError('Unknown operation.')
 
     def _call(self, op, q):
         perms=workspace.permissions(self._data,self._actor)
@@ -362,6 +389,7 @@ class Bridge:
             apply=op=='opening-reverse'
             if apply and q.get('confirm')!='1':raise ValueError('Confirm group reversal first.')
             return self._start(oc.reversal,self._data,q['key'],self._actor,apply,q.get('reason',''),q.get('proof',''))
+        if op.startswith('lookup-'):return self._lookup(op,q)
         if op=='custom-catalog':return rb.catalog(self._data)
         if op=='custom-list':return rb.view_reports(self._data,self._actor)
         if op=='custom-save':return rb.save_report(self._data,self._actor,q['name'],q['definition'])
@@ -495,7 +523,7 @@ class Bridge:
 
 
 # Operations open to viewers that still save something, so on a shared workspace they are retried like other saves.
-SHARED_WRITES={'custom-save','relation-save'}
+SHARED_WRITES={'custom-save','relation-save','lookup-save','lookup-delete'}
 
 
 def message_page(title,text):
@@ -562,6 +590,10 @@ def main():
             import inputs, amounts
             inputs.self_check(Path(temp)/'parquet-check')
             if amounts.migrate(Path(temp)) is not None: raise RuntimeError('Amount rounding check failure')
+            # Bulk lookup: a pasted list against the pool, exported to a workbook.
+            found=lookup.run(Path(temp),lookup.read_text('Doc\n0001\n'),json.dumps(dict(table='exception',columns=['line_uid'],
+                             rules=[[dict(field='doc',how='ticket',input='Doc')]])),Path(temp)/'lookup.xlsx')
+            if found['summary']['not_found']!=1: raise RuntimeError('Lookup check failure')
             # Shared workspace: share, join from a second copy, save on one and see it on the other.
             import replica
             root=Path(temp)/'share'; root.mkdir()

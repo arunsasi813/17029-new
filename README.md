@@ -1,3 +1,37 @@
+# Bulk Lookup
+
+**What it does.** Check thousands of documents, tickets, amounts or any other values against a table in one go, then export the result to Excel. Open **Bulk Lookup** from the Overview (it sits next to Reports). Nothing in the workspace is changed: the databases are opened read-only.
+
+**1. Values to look up.** Choose an Excel workbook (.xlsx, first sheet, or pick another sheet) or a CSV / text file whose first row holds the column names. Or paste cells copied from Excel; a single column without a heading also works (untick "First row holds the column names"). Up to 200,000 rows and 60 columns. Long document numbers that Excel keeps as numbers are read back as whole numbers, so 1762858263650 stays 1762858263650.
+
+**2. Table to look in.**
+- Pools: Exception Pool, Offset Pool, pool lines in any state, Opening breakup.
+- Registers: LG Pool lines, RAF Pool lines, Reissue register, Paid Seat reference rows, Short / Over open lines, Paid Seat files.
+- Inputs: CCD indexed invoice lines, registered source files.
+- Reconciliation groups, group reversals and reversed members; subnominals, monthly releases and opening controls.
+
+**3. Match rules.** A value is found when **any** rule matches (OR). Inside a rule, **all** conditions must match (AND). Each condition compares a field of the table with a column of your list, or with a typed value:
+
+| Comparison | Matches when |
+|---|---|
+| is the same as | the text is equal, ignoring upper/lower case and spaces at either end |
+| is the same document or ticket as | equal after removing spaces, dashes, slashes and leading zeros (176-1234567890 = 1761234567890 = 0001761234567890) |
+| ends with the same last characters as | the last 10 characters (or the number you set) are equal, after removing spaces, dashes and slashes |
+| is exactly | equal character for character |
+| is the same amount as / either sign | equal to 2 decimals; 1,250.5 = 1250.50 and (100) = -100; "either sign" also matches 100 with -100 |
+| is within the tolerance of | the amounts differ by at most the tolerance |
+| contains | the field contains the value anywhere |
+| is different from, is at least, is at most | compared as amounts when both are numbers, otherwise as text (2026-01 is before 2026-02) |
+| is blank | the field is empty |
+
+Each rule needs at least one of the first five comparisons with a column of your list; those are indexed, which is what makes thousands of values quick (20,000 values against 800,000 pool lines take about 2 seconds). The other comparisons, and comparisons with a typed value (for example Currency is the same as USD), narrow the matches. Example: Rule 1 "Document is the same document or ticket as column Doc no"; OR Rule 2 "Accounted AED is the same amount, either sign, as column Amount AND State is the same as offset".
+
+**4. Columns to show.** Tick the table's columns to return and the columns of your list to keep. Choose **Show every matching line** (one row per match) or **Show the first match and the number of matches** (one row per value), and whether values that were not found are included.
+
+**Result and export.** Every result row starts with the row number in your list, your columns, **Result** (Found, Not found, or Blank value when the compared columns were empty) and **Matching lines**; with several rules, **Matched by** names the first rule that found the line. The screen shows the first 200 rows; **Export to Excel** writes all of them (up to 500,000 matching lines) with three sheets: Lookup result, Not found, and Lookup basis (the table, the rules in words, who ran it and when, and the counts). Values from your list stay text in the export, so document numbers keep their digits.
+
+**Saved setups.** Give a setup a name and choose **Save setup** to keep the table, rules and columns for your Windows account; choose it again from **Saved setups** with the next list. A rule that names a column your new list does not have says so when you run it.
+
 # Shared data on the network drive (phase 4)
 
 **What changes.** Several PCs can now work on one workspace. Everyone who uses the same shared folder sees the same uploads, generation runs, Exception Pool, reconciliations, settings, users and reports. A save on one PC reaches the others within a few seconds.

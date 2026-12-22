@@ -272,11 +272,19 @@ def prepared(home, name, setup):
     return c
 
 
-def attach(c, home, name, alias):
-    """Attach dataset name of the same workspace to connection c under alias."""
+def attach(c, home, name, alias, *, readonly=False):
+    """Attach dataset name of the same workspace to connection c under alias.
+
+    readonly=True needs a connection opened with readonly=True (it reads URIs)."""
     if not alias.isidentifier():
         raise ValueError('Invalid attachment name.')
-    c.execute(f'ATTACH DATABASE ? AS {alias}', (str(path(home, name)),))
+    target = path(home, name)
+    if readonly:
+        if not target.is_file():
+            raise ValueError(f'{target.name} was not found in {home}.')
+        c.execute(f'ATTACH DATABASE ? AS {alias}', (target.resolve().as_uri() + '?mode=ro',))
+    else:
+        c.execute(f'ATTACH DATABASE ? AS {alias}', (str(target),))
     _count((name, 'attach'))
     return c
 
