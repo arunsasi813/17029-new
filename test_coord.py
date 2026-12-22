@@ -1,8 +1,10 @@
-import threading, time, unittest
+import sqlite3, threading, time, unittest
+from contextlib import closing
 from pathlib import Path
+from unittest import mock
 from tempfile import TemporaryDirectory
 
-import coord, coord_ops, coord_test
+import coord, coord_ops, coord_test, datastore
 
 FAST = dict(heartbeat=0.05, stale=0.4, idle=0.6, later=0.3, ui_timeout=0.3)
 
@@ -116,6 +118,30 @@ class CoordTest(unittest.TestCase):
         self.assertEqual(sorted(x['account'] for x in s['sessions']), ['a', 'b'])
         a.stop(); self.assertFalse((self.root / 'presence' / f'{a.session}.json').exists())
 
+    def test_commit_refused_once_lock_is_lost(self):
+        a, admin = self.make('a', 'PC-A'), self.make('admin', 'PC-X')
+        a.acquire(['sub-M164'], 'Manual reconciliation')
+        data = self.root / 'data'
+        with closing(datastore.connect(data, 'pool')) as c:
+            c.execute('CREATE TABLE t(x)'); c.commit()
+            with datastore.fenced(a.guard(['sub-M164'])):
+                with c: c.execute('INSERT INTO t VALUES(1)')  # still held: saved
+                admin.force_release('sub-M164', 'test')
+                with self.assertRaises(coord.LeaseLost) as cm:
+                    with c: c.execute('INSERT INTO t VALUES(2)')
+            self.assertIn('not saved', str(cm.exception))
+            self.assertEqual([r[0] for r in c.execute('SELECT x FROM t')], [1])
+            with c: c.execute('INSERT INTO t VALUES(3)')  # outside the call: no lock involved
+        self.assertIn('released by admin', a._notices[-1]['text'])
+
+    def test_unreachable_share_is_not_proof_of_holding(self):
+        a = self.make('a', 'PC-A')
+        a.acquire(['sub-M164'], 'x')
+        with mock.patch.object(coord, '_read', side_effect=OSError(53, 'The network path was not found')):
+            self.assertGreater(a.fence('sub-M164'), 0)  # the heartbeat waits and sees
+            with self.assertRaises(coord.LeaseLost) as cm: a.fence('sub-M164', strict=True)
+        self.assertIn('cannot be reached', str(cm.exception)); self.assertTrue(a.holds('sub-M164'))
+
     def test_lock_test_harness_passes(self):
         report = coord_test.run(self.root / 'share', clients=4, seconds=1.5, heartbeat=0.1, stale=2.0, limit=15)
         self.assertTrue(report['passed'], report['text']); self.assertIn('PASSED', report['text'])
@@ -141,6 +167,30 @@ class BridgeLockTest(unittest.TestCase):
         self.assertTrue(r['ok'], r); b._jobs[r['value']['id']].exception()
         self.assertFalse(b._coord.holds('sub-M164'))  # returned when the job ended
         self.assertFalse(b.call('coord-force', {'scope': 'sub-M164'})['ok'])
+
+    def test_running_job_cannot_save_after_losing_its_lock(self):
+        import desktop, pool
+        tmp = TemporaryDirectory(); self.addCleanup(tmp.cleanup); data = Path(tmp.name).resolve()
+        a = desktop.Bridge(data); self.addCleanup(a._close); b = desktop.Bridge(data); self.addCleanup(b._close)
+        gate, started = threading.Event(), threading.Event()
+
+        def work():
+            started.set(); gate.wait(10)
+            with closing(pool.db(data)) as c, c:
+                c.execute("INSERT INTO scope VALUES('M164','2026-09',1,'0')")
+            return 'saved'
+        job = coord_ops.run(a, 'subnominal-save', {'sub': 'M164'}, lambda: a._start(work))
+        self.assertTrue(started.wait(5)); self.assertTrue(a._coord.holds('sub-M164'))
+        b._coord.force_release('sub-M164', 'administrator test')
+        gate.set()
+        with self.assertRaises(coord.LeaseLost): a._jobs[job['id']].result(10)
+        with closing(pool.db(data)) as c:
+            self.assertIsNone(c.execute("SELECT 1 FROM scope WHERE sub='M164'").fetchone())
+
+    def test_lock_folder_errors_are_plain(self):
+        c = coord.Coordinator(Path('/nonexistent-share/coord'), 'a', 'PC-A'); self.addCleanup(c.stop)
+        self.assertIn('held open by another program', coord_ops.unreachable(c, PermissionError(13, 'denied')))
+        self.assertIn('cannot be reached', coord_ops.unreachable(c, OSError(53, 'The network path was not found')))
 
     def test_panel_script_is_added_to_page(self):
         html = coord_ops.inject(Path(__file__).with_name('index.html').read_text(encoding='utf-8'))

@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 import coord
+import datastore
 import engine
 
 # Operations that work on one subnominal named in the request.
@@ -112,11 +113,15 @@ def run(bridge, op, q, body):
     if not found or not found[0]:
         return body()
     scopes, activity, group, hold = found
-    bridge._coord.acquire(scopes, activity, group=group)
+    try:
+        bridge._coord.acquire(scopes, activity, group=group)
+    except OSError as exc:
+        raise ValueError(unreachable(bridge._coord, exc)) from exc
     ticket = dict(scopes=scopes, hold=hold, moved=False)
     bridge._tl.ticket = ticket
     try:
-        result = body()
+        with datastore.fenced(bridge._coord.guard(scopes)):
+            result = body()
     except BaseException:
         if not ticket['moved']:
             bridge._coord.finish(scopes, False)
@@ -126,6 +131,16 @@ def run(bridge, op, q, body):
     if not ticket['moved']:
         bridge._coord.finish(scopes, hold and result is not None)
     return result
+
+
+def unreachable(c, exc):
+    """Plain words for a lock file that could not be created or read."""
+    if isinstance(exc, PermissionError) or getattr(exc, 'winerror', None) in (32, 33):
+        return (f'A lock file in {c.root} is held open by another program (often antivirus or backup), and it stayed '
+                f'busy for {int(coord.RETRY)} seconds. Nothing was changed. Try again; if this keeps happening, ask IT to '
+                'exclude the folder from scanning.')
+    return (f'The shared folder for locks ({c.root}) cannot be reached, so changes are paused. You can still view '
+            f'everything. ({exc.strerror or exc})')
 
 
 def bind(bridge, fn):
@@ -138,7 +153,8 @@ def bind(bridge, fn):
     def job(*args):
         ok = False
         try:
-            value = fn(*args)
+            with datastore.fenced(bridge._coord.guard(ticket['scopes'])):
+                value = fn(*args)
             ok = True
             return value
         finally:
@@ -152,7 +168,7 @@ def panel(bridge, op, q, perms):
     admin = perms['level'] == 'admin'
     if op == 'coord-status':
         result = c.status(q.get('page', ''), q.get('idle', 0))
-        result.update(admin=admin, level=perms['level'])
+        result.update(admin=admin, level=perms['level'], folder=getattr(bridge, '_coord_where', None))
         if admin and q.get('events') == '1':
             result['events'] = c.events(40)
         return result
@@ -168,6 +184,18 @@ def panel(bridge, op, q, perms):
         if not admin:
             raise ValueError('Only workspace administrators can force a release.')
         return c.force_release(coord.check_scope(q.get('scope', '')), q.get('reason', ''))
+    if op in ('coord-shared-test', 'coord-shared-save', 'coord-shared-clear'):
+        import shared_root
+        if not admin:
+            raise ValueError('Only workspace administrators can change the shared folder for locks.')
+        if op == 'coord-shared-test':
+            return shared_root.check(q.get('path', ''))['text']
+        profile = getattr(bridge, '_shared_profile', None)
+        if not profile:
+            raise ValueError('This launch cannot save the shared folder setting. Use the normal launcher.')
+        if op == 'coord-shared-save':
+            return shared_root.save(q.get('path', ''), profile)
+        return shared_root.clear(profile)
     raise ValueError('Unknown operation.')
 
 

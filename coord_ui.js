@@ -3,6 +3,11 @@
 (function () {
   'use strict';
   const POLL_OPEN = 5000, POLL_CLOSED = 10000;
+  // Write screens and the locks they need: 'sub' reads the subnominal fields of the screen.
+  const PAGES = { 'page-manual': 'sub', 'page-admin': 'sub', 'page-append': 'sub', 'page-pool': 'sub', 'page-reco': 'sub',
+    'page-ar': 'sub', 'page-tickets': 'sub', 'page-related': 'sub', 'page-inputs': ['inputs'], 'page-paid': ['inputs'],
+    'page-raf': ['inputs', 'config'], 'page-lg': ['inputs', 'config'], 'page-short': ['short', 'config'],
+    'page-reports': ['config'], 'page-settings': ['settings'] };
   let lastInput = Date.now(), timer = null, state = null, currentPage = '', answered = new Set(), asking = null;
 
   function api() { const a = window.pywebview && window.pywebview.api; return a && typeof a.call === 'function' ? a : null; }
@@ -72,6 +77,12 @@
     color:var(--ink,#0d1b2e);border:1px solid var(--line-strong,#cfd9e6);border-left:4px solid var(--accent,#0d9488);box-shadow:var(--sh-2,0 8px 20px -10px rgba(0,0,0,.3));font-size:12.8px}
   .coord-toast[data-kind=lost],.coord-toast[data-kind=offline]{border-left-color:var(--danger,#c2410c)}
   .coord-toast p{margin:0;flex:1}
+  .coord-banner{display:grid;gap:6px;margin:0 0 14px;padding:10px 12px;border-radius:var(--r-md,12px);border:1px solid rgba(180,83,9,.35);
+    border-left:4px solid var(--warn,#b45309);background:rgba(245,158,11,.10);color:var(--ink,#0d1b2e);font-size:13px}
+  .coord-banner div{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .coord-banner p{margin:0;flex:1;min-width:240px}
+  .coord-folder{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+  .coord-folder input{flex:1;min-width:260px}
   #coord-events{max-height:220px;overflow:auto}
   details#coord-events-wrap summary{cursor:pointer;color:var(--sub,#5a6b82);font-size:12.5px;margin-top:16px}
   `;
@@ -94,6 +105,14 @@
         make('p', { id: 'coord-msg', class: 'coord-msg', role: 'status', 'aria-live': 'polite' }),
         make('h3', { text: 'Locks' }), make('div', { id: 'coord-locks' }),
         make('h3', { text: 'Who is working' }), make('div', { id: 'coord-users' }),
+        make('h3', { text: 'Shared folder for locks' }), make('p', { id: 'coord-folder', class: 'coord-muted' }),
+        make('div', { id: 'coord-folder-admin', hidden: '' },
+          make('div', { class: 'coord-folder' },
+            make('input', { type: 'text', id: 'coord-folder-path', maxlength: '400', 'aria-label': 'Shared folder for locks', placeholder: '\\\\server\\share\\Project17029' }),
+            make('button', { type: 'button', class: 'coord-quiet', text: 'Test folder', onclick: () => folderAct('coord-shared-test') }),
+            make('button', { type: 'button', class: 'coord-quiet', text: 'Save for this PC', onclick: () => folderAct('coord-shared-save') }),
+            make('button', { type: 'button', class: 'coord-quiet', text: 'Use the data folder', onclick: () => folderAct('coord-shared-clear') })),
+          make('p', { id: 'coord-folder-msg', class: 'coord-msg', role: 'status', 'aria-live': 'polite' })),
         make('details', { id: 'coord-events-wrap', hidden: '', ontoggle: () => refresh() },
           make('summary', { text: 'Recent lock events (administrators)' }), make('div', { id: 'coord-events' })),
         make('p', { class: 'coord-muted', text: 'One app at a time can change a subnominal. Everyone can still view it. If the app holding a lock stops responding for 30 seconds, the next person can continue.' })));
@@ -117,6 +136,55 @@
   async function act(op, q, after) {
     try { message(await call(op, q)); if (after) after(); } catch (e) { message(e.message, true); }
     refresh();
+  }
+
+  async function folderAct(op) {
+    const m = document.getElementById('coord-folder-msg');
+    m.removeAttribute('data-error'); m.textContent = op === 'coord-shared-test' ? 'Testing the folder…' : 'Saving…';
+    try { m.textContent = await call(op, { path: document.getElementById('coord-folder-path').value }); }
+    catch (e) { m.textContent = e.message; m.setAttribute('data-error', ''); }
+  }
+
+  function pageScopes() {
+    const page = document.querySelector('.page:not([hidden])');
+    const rule = page && PAGES[page.id];
+    if (!rule) return [];
+    if (Array.isArray(rule)) return rule;
+    const out = new Set();
+    for (const f of page.querySelectorAll('[name="sub"],[name="subs"]')) {
+      if (f.closest('[hidden]')) continue;
+      for (const v of String(f.value || '').toUpperCase().split(/[\s,;]+/)) if (/^M[0-9]{1,6}$/.test(v)) out.add('sub-' + v);
+    }
+    return [...out];
+  }
+  function bannerLine(l) {
+    const text = l.live
+      ? `${l.label} is being changed by ${l.account} on ${l.pc} since ${time(l.since)} (${l.activity}). You can view it; saving changes to it waits until it is released.`
+      : `${l.label} is locked by ${l.account} on ${l.pc}, whose app has not responded for ${l.age} seconds. ` +
+        (l.takeover_in ? `You can continue in about ${l.takeover_in} seconds.` : 'You can continue now.');
+    const row = make('div', {}, make('p', { text }));
+    if (l.live && state.level !== 'viewer') {
+      const asked = state.requested.includes(l.scope);
+      row.append(make('button', Object.assign({ type: 'button', class: 'coord-quiet', text: asked ? 'Request sent' : 'Request access',
+        onclick: async ev => { ev.target.disabled = true; try { toast({ kind: 'reply', text: await call('coord-request', { scope: l.scope }) }); } catch (e) { toast({ kind: 'lost', text: e.message }); } refresh(); } },
+        asked ? { disabled: '' } : {})));
+    }
+    return row;
+  }
+  function banner() {
+    const page = document.querySelector('.page:not([hidden])');
+    let box = document.getElementById('coord-banner');
+    const wanted = state ? pageScopes() : [];
+    const others = state ? state.leases.filter(l => !l.mine && wanted.includes(l.scope)) : [];
+    if (!page || !others.length) { if (box) box.remove(); return; }
+    if (!box) box = make('div', { id: 'coord-banner', class: 'coord-banner', role: 'status', 'aria-live': 'polite' });
+    if (box.parentElement !== page) page.prepend(box);
+    // Redraw only when something shown changes, so a button is never replaced under the pointer.
+    const key = JSON.stringify([state.level, others.map(l => [l.scope, l.number, l.account, l.pc, l.live, l.live ? 0 : l.age, l.takeover_in,
+      state.requested.includes(l.scope)])]);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    box.replaceChildren(...others.map(bannerLine));
   }
 
   function toast(n) {
@@ -169,6 +237,7 @@
       : `${others + 1} online · ${s.leases.length} ${s.leases.length === 1 ? 'lock' : 'locks'}` + (s.requests.length ? ' · request waiting' : '');
     if (s.offline || s.requests.length) open.setAttribute('data-alert', ''); else open.removeAttribute('data-alert');
     for (const n of s.notices) toast(n);
+    banner();
     if (!asking) {
       const r = s.requests.find(x => !answered.has(x.scope + ':' + x.session));
       if (r) prompt(r);
@@ -186,6 +255,15 @@
       make('td', {}, make('span', { class: 'coord-tag', 'data-kind': x.live ? 'live' : 'stale',
         text: x.live ? (x.idle >= 300 ? `Idle ${Math.floor(x.idle / 60)} min` : 'Active') : `No response for ${x.age} s` })),
       make('td', { text: String(x.leases) })))));
+    const where = s.folder || { path: '', source: 'data folder', network: false };
+    document.getElementById('coord-folder').textContent = where.source.startsWith('data folder')
+      ? `Locks are kept in this PC's data folder (${where.path}), so only apps that use this data folder share them.`
+      : `Locks are kept in ${where.path}, ${where.network ? 'a network folder' : 'a local folder'}, set by ${where.source}. Every PC that should share locks must use the same folder.`;
+    const folderAdmin = document.getElementById('coord-folder-admin');
+    if (folderAdmin.hidden && s.admin) {
+      folderAdmin.hidden = false;
+      if (!where.source.startsWith('data folder')) document.getElementById('coord-folder-path').value = where.path.replace(/[\\/]coord$/, '');
+    }
     const wrap = document.getElementById('coord-events-wrap');
     wrap.hidden = !s.admin;
     if (s.events) document.getElementById('coord-events').replaceChildren(s.events.length ? table(['Time', 'Event', 'Lock', 'By', 'Detail'],
@@ -224,7 +302,9 @@
   }
   function schedule() {
     clearTimeout(timer);
-    timer = setTimeout(refresh, document.getElementById('coord-dialog').open ? POLL_OPEN : POLL_CLOSED);
+    const page = document.querySelector('.page:not([hidden])');
+    const fast = document.getElementById('coord-dialog').open || (page && PAGES[page.id]);
+    timer = setTimeout(refresh, fast ? POLL_OPEN : POLL_CLOSED);
   }
 
   function watchPages() {
@@ -233,6 +313,7 @@
       const now = visiblePage();
       if (now === currentPage) return;
       currentPage = now;
+      banner();
       if (state && state.held.some(h => h.sticky && !h.busy)) call('coord-leave', {}).catch(() => {}).finally(refresh);
     };
     const obs = new MutationObserver(changed);
@@ -243,6 +324,11 @@
     build();
     for (const ev of ['keydown', 'pointerdown', 'wheel', 'input']) window.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
     watchPages();
+    let typing = null;
+    document.addEventListener('input', ev => {
+      if (ev.target && ev.target.matches && ev.target.matches('[name="sub"],[name="subs"]')) { clearTimeout(typing); typing = setTimeout(banner, 250); }
+    }, true);
+    document.addEventListener('change', ev => { if (ev.target && ev.target.matches && ev.target.matches('[name="sub"],[name="subs"]')) banner(); }, true);
     refresh();
   }
   function whenReady() {

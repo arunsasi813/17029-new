@@ -39,6 +39,10 @@ _SESSION = re.compile(r'[0-9a-f]{16}')
 _NUMBER = re.compile(r'[0-9]{10}')
 
 
+class LeaseLost(ValueError):
+    """A change made under a lock is refused because the lock is gone or cannot be confirmed."""
+
+
 class LeaseBusy(ValueError):
     """Another live session holds the scope."""
 
@@ -432,8 +436,12 @@ class Coordinator:
         except OSError:
             return False
 
-    def _verify(self, scope):
-        """True while this session still holds scope; on loss tell the user and forget it."""
+    def _verify(self, scope, strict=False):
+        """True while this session still holds scope; on loss tell the user and forget it.
+
+        strict: an unreachable shared folder counts as not confirmed (raises LeaseLost) instead of
+        as still held. Commits use strict checks; the heartbeat does not.
+        """
         with self._lock:
             held = self._held.get(scope)
         if not held:
@@ -442,7 +450,10 @@ class Coordinator:
         try:
             nxt = _read(self._number_path(scope, n + 1))
             ended = _read(self._free_path(scope, n))
-        except OSError:
+        except OSError as exc:
+            if strict:
+                raise LeaseLost(f'The shared folder for locks cannot be reached, so your lock on {label(scope)} could not be '
+                                f'confirmed. This change was not saved; try again when the folder is back. ({exc.strerror or exc})') from exc
             return True  # cannot tell while the share is unreachable
         if nxt is None and ended is None:
             return True
@@ -460,12 +471,21 @@ class Coordinator:
         self._audit('lost', scope, number=n, by=(nxt or ended or {}).get('account', ''))
         return False
 
-    def fence(self, scope):
+    def fence(self, scope, strict=False):
         """The fencing number to quote when publishing a change to scope; refuses if the lease is gone."""
-        if not self._verify(scope):
-            raise ValueError(f'You no longer hold the lock on {label(scope)}. Nothing was saved; preview again.')
+        if not self._verify(scope, strict):
+            raise LeaseLost(f'You no longer hold the lock on {label(scope)}, so this change was not saved. Preview again.')
         with self._lock:
             return self._held[scope]['number']
+
+    def guard(self, scopes):
+        """A check for datastore.fenced: refuses a commit unless every scope is still held, strictly."""
+        scopes = tuple(scopes)
+
+        def check():
+            for scope in scopes:
+                self.fence(scope, strict=True)
+        return check
 
     def holds(self, scope):
         with self._lock:

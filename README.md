@@ -33,6 +33,36 @@ Options: `--clients 12` sets the simulated users per PC; `--seconds 60` sets how
 
 **Not in this phase:** the data folder on a network path, Parquet storage, the shared catalog with publish-time fencing, and ID reservation. Those are phases 2 and 4 of the plan.
 
+# Coordination finished (phase 3)
+
+**Read-only banners.** A banner names the holder when a write screen's subnominal is locked by someone else. The same applies when Inputs, Short / Over, configuration or settings are locked. For example: "M164 is being changed by corp\alice on PC-23 since 10:42 (Manual reconciliation)." The banner follows the subnominal typed on the screen and offers **Request access**. It disappears when the lock is released.
+
+**Fencing at every commit.** While a call or job holds locks, each database commit first checks that the locks are still held. The check runs in the data-access layer (`datastore.fenced`). If a lock was taken over or force-released, that change is rolled back and refused: "You no longer hold the lock on M164, so this change was not saved." This includes a job that was already running. If the lock folder cannot be reached, the lock cannot be confirmed, so the change is also refused. The check runs just before each commit; full publish-time fencing in shared storage comes with the catalog in phase 4.
+
+**Shared folder for locks (network path allowed).** The data folder stays on a local drive and SQLite never moves to the share. Only the lock files can live in a shared folder, under `<shared folder>\coord`. To set it:
+1. Open **Users & locks**. An administrator enters the folder, for example `\\server\share\Project17029`, and chooses **Test folder**.
+2. The test proves what locks need: the folder refuses a second create of the same file, and it can replace a file in one step and read it back. It also reports the slowest step.
+3. Choose **Save for this PC** and reopen the app. Set the same folder on every PC that should share locks.
+
+For one launch, `--shared-folder FOLDER` overrides the setting, and **Use the data folder** goes back. OneDrive folders are refused. Lock files that stay busy for 10 seconds, or a folder that cannot be reached, give a plain message instead of a Windows error.
+
+**What sharing locks means today.** Until phase 4 moves the pool to shared storage, each PC still has its own data. A shared lock folder lets you test the multi-user lock behaviour on real PCs, which is this phase's gate. It also keeps two people from changing the same subnominal at the same time.
+
+**Phase gate: lease scenarios on three PCs.** Point three PCs at the same test share, then run these:
+
+| # | Do this | Expect |
+|---|---|---|
+| 2 | A previews Manual Reco for M164; B opens Manual Reco and types M164 | B sees the banner naming A; B's commit is refused |
+| 3 | B clicks Request access; A chooses Release now | B can continue within 10 seconds |
+| 4 | Unplug A's network cable while A holds M164 | After 30 seconds B can take M164; when A reconnects, A's commit is refused and A is told |
+| 5 | End A's app in Task Manager while it holds M164 | Same as 4 |
+| 6 | Put A's laptop to sleep for 5 minutes mid-preview, B takes M164 | On waking, A's commit is refused |
+| 10 | A leaves Manual Reco open for 20 minutes without input | The lock is released and appears in the lock events |
+| 11 | Set B's clock 10 minutes fast | No false takeover |
+| 12 | Open a lock file under `coord\leases` in another program that keeps it open | Retries for 10 seconds, then a clear message |
+
+Also run `Project_17029_Desktop.exe --coord-test "\\server\share\Project17029-locktest"` on all three PCs at once (scenario 14 for locks). Scenarios 1, 7, 8, 9, 13, 15 and 16 need shared data and belong to phase 4.
+
 # One data-access layer (phase 1)
 
 Every workspace database is now opened through `datastore.py`. It owns the file names (`pilot.sqlite` for inputs, `exception_pool.sqlite` for the pool, `workspace-access.sqlite` for access), connection settings (busy-file wait, foreign keys, write-ahead log), attaching one database to another, read-only opening, backup snapshots and private scratch databases. Storage is still SQLite in the local data folder, and behaviour is unchanged. `test_datastore.py` fails if any other module opens or attaches a database itself, so later phases can change a dataset's storage in one place. The phase gate, all existing tests passing through the layer, is met.

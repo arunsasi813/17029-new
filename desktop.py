@@ -19,7 +19,7 @@ import json
 import opening_control as oc
 import report_builder as rb
 import intake, operations, close_tools, input_review
-import coord, coord_ops
+import coord, coord_ops, shared_root
 from contextlib import closing
 
 def valid_size(width,height):
@@ -38,7 +38,7 @@ def read_preferences(path):
 
 
 class Bridge:
-    def __init__(self, data, profile=None):
+    def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None):
         self._actor=workspace.account();self._profile=profile;self._selected_folder=None
         data.mkdir(parents=True,exist_ok=True)
         with closing(workspace.connect(data,self._actor)):pass
@@ -47,7 +47,9 @@ class Bridge:
         self._prefs=read_preferences(self._prefs_path)
         self._lock=Lock(); self._pool=ThreadPoolExecutor(max_workers=1)
         # Write locks and presence heartbeat; see coord.py and coord_ops.py.
-        self._coord=coord.Coordinator(data/'coord',self._actor); self._tl=local()
+        root=Path(lock_folder) if lock_folder else data/'coord'
+        self._coord=coord.Coordinator(root,self._actor); self._tl=local(); self._shared_profile=shared_profile
+        self._coord_where=dict(path=str(root),source=lock_source,network=shared_root.is_network(root))
 
     def _close(self):
         self._coord.stop(); self._pool.shutdown(cancel_futures=True)
@@ -468,6 +470,7 @@ def main():
     parser.add_argument('--measure',type=Path,metavar='FOLDER',help='Measure table sizes and amount precision of a workspace (read-only)')
     parser.add_argument('--inputs',choices=('sqlite','parquet'),help='Route generation reads input lines from (default sqlite, or PROJECT17029_INPUTS)')
     parser.add_argument('--compare-generation',type=Path,metavar='FOLDER',help='Generate through both input routes and compare row by row (workspace unchanged)')
+    parser.add_argument('--shared-folder',type=Path,metavar='FOLDER',help='Shared folder for write locks for this launch (overrides the PC setting)')
     parser.add_argument('--subs',default='M692,M164')
     parser.add_argument('--periods',default='')
     parser.add_argument('--allow-missing-slp-doc',action='store_true')
@@ -507,7 +510,10 @@ def main():
     if selected is None:path.mkdir(parents=True,exist_ok=True)
     path=workspace.local_path(path)
     logging.basicConfig(filename=path/'desktop.log',level=logging.INFO)
-    b=Bridge(path,profile)
+    try: lock_folder,lock_source=shared_root.location(path,args.shared_folder)
+    except ValueError as exc:
+        logging.warning('%s Locks stay in the data folder.',exc); lock_folder,lock_source=path/'coord','data folder (shared folder setting unreadable)'
+    b=Bridge(path,profile,lock_folder,lock_source,shared_root.profile_file())
     try:
         w,h=b._prefs['width'],b._prefs['height']
         try:

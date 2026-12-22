@@ -17,6 +17,7 @@ import os
 import sqlite3
 import threading
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 
 # name -> (file name, seconds to wait for a busy file, write-ahead log)
@@ -30,6 +31,56 @@ LINES = 'inputs'  # Parquet copies of input lines (phase 2), see inputs.py
 
 _counts = Counter()
 _counts_lock = threading.Lock()
+
+
+_fence = threading.local()
+
+
+@contextmanager
+def fenced(check):
+    """While active, every commit on this thread first calls check(), which raises to refuse it.
+
+    coord_ops uses this so a write made under a lock is saved only if the lock is still held at
+    the moment of saving (the fencing check of the architecture plan). The refused transaction is
+    rolled back.
+    """
+    before = getattr(_fence, 'checks', ())
+    _fence.checks = (*before, check)
+    try:
+        yield
+    finally:
+        _fence.checks = before
+
+
+def _before_commit():
+    for check in getattr(_fence, 'checks', ()):
+        check()
+
+
+class _Connection(sqlite3.Connection):
+    """A connection whose commits pass the fencing checks of the current thread."""
+
+    def commit(self):
+        if self.in_transaction:
+            self._checked()
+        super().commit()
+
+    def executescript(self, script):
+        if self.in_transaction:  # executescript commits a pending transaction first
+            self._checked()
+        return super().executescript(script)
+
+    def __exit__(self, kind, value, tb):
+        if kind is None and self.in_transaction:
+            self._checked()
+        return super().__exit__(kind, value, tb)
+
+    def _checked(self):
+        try:
+            _before_commit()
+        except BaseException:
+            self.rollback()
+            raise
 
 
 def _count(key):
@@ -114,10 +165,10 @@ def connect(home, name, *, readonly=False):
     if readonly:
         if not target.is_file():
             raise ValueError(f'{file} was not found in {home}.')
-        c = sqlite3.connect(target.resolve().as_uri() + '?mode=ro', uri=True, timeout=timeout)
+        c = sqlite3.connect(target.resolve().as_uri() + '?mode=ro', uri=True, timeout=timeout, factory=_Connection)
     else:
         Path(home).mkdir(parents=True, exist_ok=True)
-        c = sqlite3.connect(target, timeout=timeout)
+        c = sqlite3.connect(target, timeout=timeout, factory=_Connection)
     _count((name, 'read' if readonly else 'write'))
     try:
         c.row_factory = sqlite3.Row
