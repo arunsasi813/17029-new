@@ -37,9 +37,9 @@ OWN, NEXT, PREVIOUS = 'Searched', 'Next number (possible conjunction)', 'Previou
 FINANCE = ('Ticket', *ct.HEAD[1:])
 FILE_ROLES = ('OF', 'SLP', 'CCD', 'Exchange IT')
 CCD_HEAD = ('Ticket', 'Coverage', 'Invoice', 'Document', 'Carrier', 'Sale / Refund', 'Billing currency', 'Billed amount', 'Charge currency', 'Charge amount', 'Source file', 'Source line')
-OF_HEAD = ('Found by', 'Month', 'Subnominal', 'Batch Source', 'Document Number', 'Invoice Number', 'GL Date', 'Currency', 'Entered Value', 'Accounted AED', 'Reconciliation Code', 'Source file', 'Source line')
-SLP_HEAD = ('Found by', 'Account Code', 'JV Source', 'Other Reference', 'Reference No', 'Fin. Year', 'Currency', 'Amount', 'Default AED', 'Coverage', 'Source file', 'Source line')
-XIT_HEAD = ('Found by', 'Account Code', 'S / R', 'Document', 'Month', 'AED', 'Source file', 'Source line')
+OF_HEAD = ('Matched text', 'Month', 'Subnominal', 'Batch Source', 'Document Number', 'Invoice Number', 'GL Date', 'Currency', 'Entered Value', 'Accounted AED', 'Reconciliation Code', 'Source file', 'Source line')
+SLP_HEAD = ('Matched text', 'Account Code', 'JV Source', 'Other Reference', 'Reference No', 'Fin. Year', 'Currency', 'Amount', 'Default AED', 'Coverage', 'Source file', 'Source line')
+XIT_HEAD = ('Matched text', 'Account Code', 'S / R', 'Document', 'Month', 'AED', 'Source file', 'Source line')
 
 
 # ---- what the search is about ---------------------------------------------------------------------------
@@ -79,7 +79,7 @@ def _identify(p, c, text):
 
 
 def _root(p, t):
-    root = tickets.resolve(p, t)
+    root = tickets.resolve_any(p, t)
     if not root and len(t) == 10:
         both = p.execute('SELECT reissued FROM ticket_link WHERE length(reissued)=13 AND substr(reissued,4)=? UNION SELECT original FROM ticket_link WHERE length(original)=13 AND substr(original,4)=? UNION SELECT reissued FROM ticket_link WHERE reissued=? UNION SELECT original FROM ticket_link WHERE original=? LIMIT 2', (t, t, t, t)).fetchall()
         if len(both) > 1:
@@ -101,7 +101,7 @@ def _relate(p, kind, docs):
             continue
         root = _root(p, t)
         family = _family(p, root) if root else [t]
-        me = next((x for x in family if x == t or x.endswith(t) and len(t) == 10), t)
+        me = t if t in family else next((x for x in family if _short(x) == _short(t)), t)
         original = original or root
         out[me] = 'Searched and original' if me == root else OWN
         for x in family:
@@ -109,8 +109,27 @@ def _relate(p, kind, docs):
     return out, original, cut
 
 
-def _variants(p, members):
-    """Every way a document of the family is written in the pools and registers, to the document."""
+def _long(p, c, members):
+    """{10-digit number: the tickets with an airline code that the pools and registers hold for it}."""
+    short = sorted({_short(t) for t in members if len(t) == 10 and tickets.ticket(t)})
+    marks, out = ','.join('?' * len(short)), defaultdict(set)
+    if not short:
+        return out
+    for db, sql in ((p, f'SELECT DISTINCT doc FROM item WHERE length(doc)>=13 AND substr(doc,-10) IN ({marks})'),
+                    (c, f"SELECT DISTINCT carrier||doc FROM ref_line WHERE doc IN ({marks}) AND carrier<>''"),
+                    *((c, f'SELECT DISTINCT {col} FROM {table} WHERE length({col})>=13 AND substr({col},-10) IN ({marks})') for table, col in (('emd_row', 'emd'), ('emd_row', 'ticket'), ('paid_row', 'ticket')))):
+        for r in db.execute(sql, short):
+            t = tickets.ticket(r[0])
+            if t and len(t) == 13:
+                out[_short(t)].add(t)
+    return out
+
+
+def _variants(p, c, members, airline=''):
+    """Every way a document of the family is written in the pools and registers, to the document.
+
+    airline: the code typed with the ticket. Without one, a number counts with every code it is stored with.
+    """
     same = defaultdict(set)
     for t in members:
         if tickets.ticket(t):
@@ -124,10 +143,14 @@ def _variants(p, members):
                 root = tickets.resolve(p, _short(t))
                 if not root or root == tickets.resolve(p, t):
                     out[_short(t)] = t
+    for short, found in _long(p, c, members).items():
+        for t in found:
+            if t not in out and (not airline or t[:3] == airline):
+                out[t] = out[t[:3] + '-' + t[3:]] = short
     return out
 
 
-def _tables(p, c, variants):
+def _tables(p, c, variants, airline=''):
     for db in (p, c):
         db.execute('DROP TABLE IF EXISTS temp.family_lookup')
         db.execute('CREATE TEMP TABLE family_lookup(raw TEXT PRIMARY KEY, ticket TEXT NOT NULL)')
@@ -136,7 +159,7 @@ def _tables(p, c, variants):
     c.execute('CREATE TEMP TABLE family_reference(doc,carrier,ticket,PRIMARY KEY(doc,carrier)) WITHOUT ROWID')
     for t in set(variants.values()):
         if tickets.ticket(t):
-            c.execute('INSERT OR IGNORE INTO family_reference VALUES(?,?,?)', (_short(t), t[:3] if len(t) == 13 else '', t))
+            c.execute('INSERT OR IGNORE INTO family_reference VALUES(?,?,?)', (_short(t), t[:3] if len(t) == 13 else airline, t))
 
 
 def _has_data(p, c, t):
@@ -205,7 +228,7 @@ def _sections(p, c, invoices, also, variants, carriers):
         'SELECT k.ticket,r.ticket,f.period,r.fc,f.name,r.line FROM family_lookup k JOIN paid_row r ON r.ticket=k.raw JOIN paid_file f ON f.id=r.file ORDER BY r.file,r.line')), (3,), None
     yield 'emd', 'EMD', ('Ticket', *emd.HEAD), emd.matched(c), (5, 6), (None, 6)
     yield 'reissue', 'Reissue register', ('Ticket', 'Direct original', 'Month', 'Source file', 'Uploaded by', 'Uploaded'), (list(r) for r in p.execute(
-        'SELECT l.reissued,l.original,t.period,t.name,t.actor,t.at FROM ticket_link l JOIN ticket_file t ON t.id=l.file JOIN family_lookup f ON l.reissued=f.raw WHERE f.ticket=l.reissued ORDER BY l.original,l.reissued')), (), None
+        "SELECT l.reissued,l.original,t.period,t.name,t.actor,replace(substr(t.at,1,16),'T',' ') FROM ticket_link l JOIN ticket_file t ON t.id=l.file JOIN family_lookup f ON l.reissued=f.raw WHERE f.ticket=l.reissued ORDER BY l.original,l.reissued")), (), None
     yield 'short', 'Short / Over Collection', ('Ticket', *short_over.HEAD), (list(r) for r in short_over.matched(c)), (6,), (None, 6)
     yield 'notes', 'Changes of comments, remarks and notes', ('Changed', 'Line ID', 'Changed by', 'From', 'Before', 'After'), (
         [r['at'], r['line_uid'], r['actor'], r['source'], _noted(r['before_json']), _noted(r['after_json'])] for r in p.execute(f'SELECT * FROM annotation_audit WHERE line_uid IN ({uids}) ORDER BY id', extra)), (), None
@@ -227,8 +250,10 @@ def collect(home, text):
         members, original, cut = _relate(p, kind, docs)
         near = _neighbours(p, c, members)
         everyone = OrderedDict(members, **near)
-        variants = _variants(p, everyone)
-        _tables(p, c, variants)
+        typed = tickets.ticket(' '.join(str(text or '').split()))
+        airline = typed[:3] if typed and len(typed) == 13 else ''
+        variants = _variants(p, c, everyone, airline)
+        _tables(p, c, variants, airline)
         invoices = list(dict.fromkeys([*invoices]))
         sections, per = [], {t: {} for t in everyone}  # per: document -> section -> [lines, AED or None]
         lines, found = defaultdict(lambda: [0, e.ZERO]), set(invoices)  # lines: (open/offset, document, subnominal) -> [lines, AED]
@@ -259,7 +284,8 @@ def collect(home, text):
         found = sorted(found - {''})[:40]
     out = dict(searched=str(text).strip(), kind=kind, original=original, cut=cut,
                members=[dict(ticket=t, relationship=rel, near=t in near, pools={k: [n, None if a is None else str(a)] for k, (n, a) in per.get(t, {}).items()}) for t, rel in everyone.items()],
-               sections=sections, invoices=found, searched_files=None)
+               sections=sections, invoices=found, searched_files=None,
+               airlines=sorted({t[:3] for t, m in variants.items() if len(t) == 13 and typed and len(typed) == 10 and m == typed}))
     out['position'], out['facts'] = _position(out, lines, near)
     out['files'] = _file_status(home)
     return out
@@ -299,6 +325,8 @@ def _position(out, lines, near):
     for s in out['sections']:
         if s['key'] in ('lg', 'raf', 'emd', 'short') and 'aed' in s:
             say.append(f'{s["title"]}: {count(s["count"], "line")}, AED {Decimal(s["aed"]):,.2f}.')
+    if len(out['airlines']) > 1:
+        say.append(f'The number is stored with the airline codes {", ".join(out["airlines"])}: all are included. Enter the 13-digit ticket to see one of them.')
     if out['cut']:
         say.append(f'The search covers the first {MAX_TICKETS} documents only.')
     return position, say

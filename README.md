@@ -1,3 +1,63 @@
+# Exception cases, Document 360 and names
+
+Every PC of a shared workspace must run this version: it keeps the splits, names and manual months in new tables.
+
+## Your name
+
+On first use the app asks for your name. Screens, exports and **Users & locks** then show it with the Windows account, for example `Priya Nair (s600111)`, to everyone in the workspace. Change it in **Settings > Your name**. Records keep the account itself, so a new name also shows on older entries.
+
+## When a month cannot be generated
+
+**Generate Exceptions** lists what is wrong under **What can be done**: what it means, how many lines and how much AED it touches, how to correct it at the source, and a solution that can be used now. Tick solutions and select **Generate again**. The draft and its export say which ones were used.
+
+| Issue | Solution that can be used now |
+|---|---|
+| Lines without a document | Show them as 123456789 with their own amounts |
+| Invoices not matched with CCD, or without a rate | Take each invoice as OF booked it. It waits in **Receivables Pending**; when the CCD file is loaded, **Break up from CCD** there turns it into tickets |
+| SLP and OF differ | Take the difference by SLP reference from OF, one line per reference with its OF DOC |
+| Lines repeated in two SLP files | Leave the repeated lines out |
+| No OF posting in the month | Take the month as no movement |
+
+No solution changes an amount: what is missing comes from what OF booked, so the draft ties to OF. **Differences** shows the references that do not agree.
+
+**Upload the exceptions of a month from Excel** is the way for every other case: a generation that stops with an error, a missing file, a difference of more than AED 10.00 that OF does not explain, or lines entered by hand. Download the template, or select **Edit in Excel** on a draft to start from its lines. The upload is checked against OF and becomes a draft that you release as usual. If the OF file is not loaded, enter the net OF movement in the Setup sheet; the draft says that it was typed. For a month that is already released, lines are only accepted when they total 0.00, because the pool must keep agreeing with OF.
+
+## Split an open line
+
+In **Exception Pool**, click a Line ID and select **Split this line…**. Enter the parts or paste them from Excel (document and AED, or more columns). The parts must total the line exactly; **Put the rest in the last part** does the arithmetic. Up to 500 parts, each with its own Line ID. While every part is still open, **Undo the split** brings the line back. **Lines that were split** lists the latest ones.
+
+## Comments, remarks and notes for many lines
+
+**Exception Pool > Comments, remarks and notes for many lines** takes an Excel or CSV file, or cells pasted from Excel. The list needs a Line ID, document or invoice, and one or more of Comment, Remarks and Notes; the columns are recognised by their headings and can be changed. Choose whether to replace a text, add after it, or fill only empty ones. An empty cell changes nothing and `[CLEAR]` removes the text. The check shows every change, and the rows it cannot use with the reason; nothing is saved before you confirm.
+
+## Reopen offset cases
+
+In **Offset Pool**, tick groups or enter their codes (`000001, 000004/G002`; a code without a group means all its groups), select **Check**, enter a reason and confirm. The lines are open again and an Exchange Impact line of the group is reversed. The list shows what was reopened, and the history keeps the offset, the reason and who did it.
+
+## Document 360
+
+**Document 360** (also a click on any document number) shows everything the system holds about a ticket, document, invoice, OF DOC, Line ID, EMD or reconciliation group:
+
+- its original and reissued tickets, and the previous and next number when they have data too;
+- open, offset and split lines in every subnominal, reconciliations, reopenings and changes of the notes;
+- LG, RAF, Paid Seat, EMD, Reissue, Short / Over and CCD lines;
+- the lines of the uploaded OF, SLP, CCD and Exchange IT files, when **Also look inside the uploaded files** is ticked.
+
+A ticket is found with or without its three-digit airline code. **PDF report** and **Excel report** save the result. The PDF shows Western characters only; use Excel for other scripts.
+
+## Conjunction tickets and tickets in several subnominals
+
+**Exception Pool > Checks on the open pool** has two checks. Both read open lines only:
+
+- **Open in more than one subnominal**: a ticket, together with its original and reissued tickets, has open lines in two or more subnominals. Tickets that net to zero come first: one side was probably booked to the wrong subnominal. The app does not offset across subnominals; correct it in OF.
+- **Conjunction tickets**: a ticket and the next number are both open, with opposite signs. They may share one exception.
+
+**Reconciliation > Match by: Conjunction tickets** proposes the pairs of one subnominal that are within the tolerance together and not alone. They are never matched automatically, because consecutive numbers can also be two travellers. As with one document, a Sale is not proposed with a Refund; use **Manual Reco** for that, filter by the document and tick the option to show its conjunction tickets.
+
+## One AED amount
+
+Exports and screens have one AED column. It is the accounted AED with its sign, called "signed AED" before. The gross AED column and totals are gone.
+
 # Look, uploads, exchange rates, exports and storage
 
 ## Themes
@@ -9,7 +69,7 @@ The menu is grouped by task and can be reduced to icons. **Ctrl K** opens a box 
 ## Overview
 
 - The totals at the top show the open exceptions and what is waiting for you.
-- **Open balance by month** is a chart of the gross open AED by accounting month, the latest 12 months one by one. Point at a month for its figures, select it to see its lines, or open **Show the figures** for the table.
+- **Open balance by month** is a chart of the open AED by accounting month, the latest 12 months one by one. Point at a month for its figures, select it to see its lines, or open **Show the figures** for the table.
 - **Subnominals** has one row for each: last month closed, open lines and AED, the oldest open month, receivables pending, proposals to review and differences to post. **Behind** means that its last month is earlier than the latest month closed for any active subnominal. Select a subnominal to see its lines.
 
 ## Load the files of a month together
@@ -198,7 +258,7 @@ This build adds the coordination part of the multi-user architecture plan: write
 **Which activities take which lock** (from the plan)
 | Lock | Operations |
 |---|---|
-| One subnominal | Monthly release, receivables clearing, opening register, amend, reverse and delete, reconciliation proposals and approval, manual reconciliation, next month tagging, reissue recalculation, bulk comment import, subnominal status |
+| One subnominal | Monthly release, receivables clearing, opening register, amend, reverse and delete, reconciliation proposals and approval, manual reconciliation, next month tagging, reissue recalculation, comments for many lines, splitting a line, reopening offsets, adding lines to a released month, break-up from CCD, subnominal status |
 | Inputs | Upload, activate and remove inputs, Paid Seat, original tickets, LG/RAF references |
 | Short / Over | Short / Over preview and replacement |
 | Configuration | Report relationships, Short / Over and LG/RAF settings |
@@ -311,7 +371,7 @@ The opening importer accepts up to 16 decimal places and 20 digits after redunda
 
 - **Offset Pool:** click a reconciliation code to view all member lines. Enter the code plus the shown Group ID, for example `000001/G002`, to view or export only that group. Group IDs are local to the code; existing codes and line IDs stay valid. Old batches get stable group IDs when first accessed. A batch-level Exchange Impact is still one line, not one per group.
 - **Reissue Pool:** browse or search the existing register by original or reissued ticket and optionally filter by coverage month. Upload monthly CSV/XLSX links using the existing template. In **Exception Pool > Recalculate reissues**, select one authorised active subnominal and optionally one accounting month. This writes only the Original Ticket display field for open or pending lines with a document. It uses the current register and clears a stale value if a match becomes ambiguous or cannot be resolved. It does not offset anything. Existing original-document exports and the original-ticket matching basis still resolve against the current register.
-- **Reports:** open Period transactions and files, Reconciliation summary, Monthly by Remarks, Open-item ageing, or Document search separately. Document search and its export are limited to the Exception Pool. 360 View is under development and runs no search or export. Offset history remains available in Offset Pool.
+- **Reports:** open Period transactions and files, Reconciliation summary, Monthly by Remarks or Open-item ageing separately. Document 360 replaces the document search. Offset history remains available in Offset Pool.
 - **Verification:** 53 automated tests passed, plus the desktop self-test and JavaScript syntax check. Live Windows WebView2 rendering and the compiled EXE were not tested. The included PostgreSQL foundation remains separate, not a shared deployment. Back up the existing local workspace and run `Run_From_Source.cmd` from the extracted app folder.
 
 ## Supplied interface update
@@ -445,11 +505,9 @@ New monthly releases retain the source Sale / Refund tag. For existing releases 
 
 Upgrade with the existing complete local data directory after taking a backup. The first pool access adds permanent Line IDs to existing rows; new lines get IDs on insert. Moving a row to the Offset Pool preserves its ID and annotations. A replacement or split that creates new rows assigns new IDs; old annotations are not copied automatically to new rows.
 
-**Exception Pool > Comments, remarks and notes:** Click a Line ID, or paste it into the lookup field, and save the three text fields. Or filter the pool, download the Excel template, use the Line Reference tab to identify rows, and edit the Annotations tab. Leave Line ID and Revision unchanged. Blank cells leave values unchanged; use `[CLEAR]` to remove text. Preview and then apply. Invalid, duplicate (among changed rows), stale or non-editable lines block the complete upload. Closed/offset records and inactive subnominals are read-only. The app stores before/after annotations, the local account and timestamp. Template export is limited to one Excel worksheet; narrow the filters if it exceeds Excel's data row limit.
+**Exception Pool > Comments, remarks and notes:** Click a Line ID, or paste it into the lookup field, and save the three text fields. For many lines, see **Comments, remarks and notes for many lines** at the top of this file. Closed/offset records and inactive subnominals are read-only. The app stores before/after annotations, the local account and timestamp.
 
 **Reports:** View counts, signed open AED, recorded OF closing balance, cleared lines/groups, known no-line differences and the remaining unexplained balance. Monthly and offset no-line amounts are shown with an OF-minus-pool sign. Ageing uses a valid single OF GL date or explicitly flagged accounting period-end, measured in calendar months against the local current date. Exact 3, 6 and 12 month boundaries are assigned to the younger bucket. Future and unavailable dates are separate. Ageing includes currently open and pending lines, not closed rows. Download the summary, ageing and complete open-item detail for the chosen subnominal (or all). This is a current snapshot, not a historical as-of reconstruction.
-
-**Reports > Scan document across subnominals:** Enter the exact document including any leading zeros. Results list each matching open, pending and offset line, with the source pool, subnominal and any reconciliation ID and offset date. A matching document is shown in different colours by subnominal when more than one is present. Download the complete result with the same grouping colours. Unsplit invoice-only rows have no document to match, so use Receivables Pending Clearing for those.
 
 The update is a local source build. No data is included in the package. Windows build/UI runtime and production concurrent volume were not executed here.
 
@@ -492,7 +550,7 @@ See [Original tickets and batch reconciliation](docs/ORIGINAL_TICKETS_AND_OFFSET
 ## Opening controls and custom reports
 
 - In Opening & Subnominals, refresh the opening register for controls, exact differences, editable rows and cleared group counts. Download the editable workbook and use Comment, Remarks and Notes. Retain existing Line IDs; leave new IDs blank. Omitted editable lines are retired. Cleared and split opening rows remain protected. After release, amend only an equal-total breakup.
-- To reverse a group containing opening lines, enter the full code (e.g. 000001/G002), preview and confirm with a reason. This reopens all selected group members, not its siblings, and records the history and any compensating Exchange Impact. Download a fresh amendment workbook after reversal.
+- To reopen a group containing opening lines, use **Offset Pool > Reopen offset cases** with the full code (e.g. 000001/G002). This reopens the lines of that group, not of its siblings, and records the history and any compensating Exchange Impact. Download a fresh amendment workbook after reversal.
 - Reports > Custom reports: choose a base table and optionally one approved many-to-one lookup; use Rows, Values and Filters. For example: Opening breakup, Rows = Subnominal / Remarks, Values = Sum(Accounted AED), Filter = Subnominal Equals M164. Use `aed / 1000` as a calculated measure if needed. Save your layout or export to Excel. Opening history contains multiple versions, so use Opening breakup for current-line totals.
 - Reports > Relationships explains source lineage. Administrators can edit approved report lookup keys and transformations, not posting rules. Raw OF, SLP and Exchange IT are catalogued but not queryable as detail tables here.
 - Reissue upload uses ORIGINAL TICKET and Document, formatted as text. Legacy REISSUED TICKET files are still accepted.
@@ -889,6 +947,6 @@ CCD rows with blank Sale/Refund retain the supplied Billed Amount sign, matching
 2. In **Reissue Pool**, select **Load reissue files**, check the coverage month and choose an Excel workbook (`.xlsx`, active sheet) or UTF-8 CSV. Use the first row for `ORIGINAL TICKET` and `REISSUED TICKET`. Format both columns as text; keep leading zeros. Supply a consistent ticket format in source files. Repeating the same pair in a later upload does not add a duplicate. Conflicting mappings or circular links reject the complete upload. One original may have multiple descendants.
 3. In **Exception Pool**, use **Show original ticket**, then refresh the view. The document number remains unchanged. A 10-digit number only links to a prefixed 13-digit number if the register identifies it uniquely. In **Reconciliation**, choose **Match by: Original ticket** to opt in; unmapped or ambiguous items stay open in this mode. Document number remains the default. Reconciliation never crosses subnominals. Only eligible Sale/Sale or Refund/Refund groups auto-clear; mixed-source matches remain proposals.
 4. One automatic run or one approved selection creates one common reconciliation code per subnominal. The batch sums signed residuals using Decimal after validating tolerance separately for each match. If the selected treatment is with impact and the net is nonzero, one linked Exchange Impact line uses the actual offset date. For net zero or without impact, no line is created; the batch still records the signed difference. No changes to OF or monthly release thresholds. The **Offset Pool** gives the batch summary; its Excel export links each match and moved item to the common code.
-5. In **Reports**, search any original or reissued ticket to see related ticket lines from both the Exception Pool and Offset Pool across subnominals. Existing exact document search remains available for unmatched references and exports retain the subnominal colors.
+5. **Document 360** shows any original or reissued ticket with its related lines from the Exception Pool and Offset Pool across subnominals.
 
 Displayed monetary amounts in the tables use two decimals. This does not alter source amounts or the tolerance calculation. Wide tables show key columns and a Details control; the full identifiers remain in the detail view and exports.

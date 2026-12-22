@@ -34,6 +34,13 @@ class Checks(Home):
         self.item('0000000001', '50'); self.item('1760000000501', '-50', 'M692')
         self.assertEqual([(r[0], r[2], r[4]) for r in self.rows('inter')], [('1760000000001', 2, '0.00')])
 
+    def test_register_without_airline_codes(self):
+        path = self.home / 'r.csv'; path.write_text('ORIGINAL TICKET,REISSUED TICKET\n2850000001,2850000501\n')
+        tickets.upload(self.home, path, MONTH)
+        self.item('2850000001', '50'); self.item('1762850000501', '-50', 'M692')
+        self.assertEqual([(r[0], r[2], r[4]) for r in self.rows('inter')], [('2850000001', 2, '0.00')])
+        self.assertEqual([r[2] for r in operations.search(self.home, dict(sub='M692', doc='2850000501'))['rows']], ['1762850000501'])
+
     def test_conjunction_pairs(self):
         self.item('1760000000001', '80'); self.item('0000000002', '-80', branch='CCD')
         self.item('1760000000011', '80'); self.item('2350000000012', '-80')  # other airline
@@ -41,8 +48,11 @@ class Checks(Home):
         self.item('0000000031', '80'); self.item('0000000032', '-79.50', 'M692')
         got = self.rows('conjunction')
         self.assertEqual([(r[0], r[1], r[2], r[6], r[7]) for r in got], [('1760000000001', '0000000002', 'M164', '0.00', 'Nets to zero'), ('0000000031', '0000000032', 'M164 and M692', '0.50', 'Within AED 1.00, different subnominals')])
+        self.item('0000000041', '7'); self.item('0000000042', '-7', tag='Refund')
+        self.assertEqual(self.rows('conjunction')[0][7], 'Nets to zero, a Sale with a Refund')
+        self.assertEqual(open_checks.run(self.home, 'conjunction', '', 0, 10)['ready'], 1)
         out = self.home / 'c.xlsx'; open_checks.export(self.home, '', out)
-        w = load_workbook(out); self.assertEqual(w['Lines - conjunction'].max_row, 5); w.close()
+        w = load_workbook(out); self.assertEqual(w['Lines - conjunction'].max_row, 7); w.close()
         with self.assertRaisesRegex(ValueError, 'listed check'):
             open_checks.run(self.home, 'other')
 
@@ -51,7 +61,7 @@ class Checks(Home):
         self.item('0000000004', '10'); self.item('0000000005', '-10', branch='CCD', tag='Refund')  # a sale and a refund
         self.item('0000000007', '9'); self.item('0000000007', '-9', branch='CCD'); self.item('0000000008', '-9', branch='CCD')  # nets alone
         r = offsets.generate(self.home, 'M164', '0.01', 'exchange', 'conjunction')
-        self.assertEqual((r['auto'], r['proposed']), (0, 1))
+        self.assertEqual((r['auto'], r['proposed'], r['mixed']), (0, 1, 1))
         row = offsets.listing(self.home, 'proposals', 'M164', 0, 10)['rows'][0]
         self.assertIn('0000000001 + 0000000002', row)
         self.assertEqual(offsets.detail(self.home, row[0], 0, 10)['total'], 2)

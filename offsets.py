@@ -169,21 +169,22 @@ def conjunctions(c,sub,tol):
  for doc in lines:
   n=number(doc)
   if n is not None:by.setdefault(n,[]).append(doc)
- count=0;used=set()
+ count=mixed=0;used=set()
  for n in sorted(by):
   for a in by[n]:
    for b in by.get(n+1,()):
     if a in used or b in used or not follows(a,b):continue
     rows=lines[a]+lines[b];net=eligible(rows,tol)
-    if net is None or not one_kind(rows) or any(abs(sum((Decimal(r['aed']) for r in lines[x]),e.ZERO))<=tol for x in (a,b)):continue
+    if net is None or any(abs(sum((Decimal(r['aed']) for r in lines[x]),e.ZERO))<=tol for x in (a,b)):continue
+    if not one_kind(rows):mixed+=1;continue
     propose(c,sub,a+PAIR+b,rows,net,tol);used.update((a,b));count+=1
- return count
+ return count,mixed
 
 
 def generate(home,sub,tolerance,mode,basis='document'):
  sub=e.normalize_sub(sub);tol=e.typed_money(tolerance,'tolerance')
  if tol<0 or mode not in ('exchange','no-line'):raise ValueError('Use a nonnegative AED tolerance and select a treatment.')
- out=dict(auto=0,proposed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO)
+ out=dict(auto=0,proposed=0,mixed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO)
  with closing(connect(home)) as c,c:
   c.execute('BEGIN IMMEDIATE');period=active(c,sub);recover_tags(c,home,sub)
   c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'",(sub,))
@@ -217,7 +218,7 @@ def generate(home,sub,tolerance,mode,basis='document'):
    if net is None:continue
    key=propose(c,sub,doc,rows,net,tol);out['proposed']+=1
    if basis=='original':c.execute('INSERT INTO proposal_ticket VALUES(?)',(key,))
-  if basis=='conjunction':out['proposed']+=conjunctions(c,sub,tol)
+  if basis=='conjunction':out['proposed'],out['mixed']=conjunctions(c,sub,tol)
   post_batch(c,batch,sub,period,mode,out['difference'])
   out['code']=batch
  return {k:str(v) if isinstance(v,Decimal) else v for k,v in out.items()}
@@ -297,6 +298,10 @@ def listing(home,kind,sub,page,size):
  with closing(connect(home)) as c,c:
   c.execute('BEGIN');total=c.execute('SELECT count(*) FROM ('+sql+')',args).fetchone()[0];page=min(page,max(0,(total-1)//size))
   rows=[list(r) for r in c.execute(sql+' ORDER BY '+('day DESC,id' if kind=='offsets' else 'doc,id')+' LIMIT ? OFFSET ?',(*args,size,page*size))]
+  if kind=='offsets':  # say what was reopened: a whole reconciliation, some of its groups, or nothing
+   for r in rows:
+    n,of=c.execute('SELECT count(v.child),count(*) FROM (SELECT child FROM offset_batch_member WHERE code=? UNION SELECT id FROM offset_group WHERE id=?) g LEFT JOIN group_reversal v ON v.child=g.child',(r[0],r[0])).fetchone()
+    r.append('' if not n else 'Reopened' if n==of else f'{n} of {of} groups')
  return dict(total=total,page=page,rows=rows)
 
 

@@ -5,8 +5,8 @@ import branding
 import coord_ops
 
 FOLDER = Path(__file__).parent
-PAGE, SHEET, SHELL = 'index.html', 'ui.css', 'ui.js'
-FILES = (PAGE, SHEET, SHELL, coord_ops.UI_FILE)  # bundled in the EXE by build_windows.py
+PAGE, SHEET, SHELL, CASES = 'index.html', 'ui.css', 'ui.js', 'cases_ui.js'
+FILES = (PAGE, SHEET, SHELL, CASES, coord_ops.UI_FILE)  # bundled in the EXE by build_windows.py
 SLOT = '<style id="ui-css"></style>'
 ROOT = '<html lang="en" data-theme="light" data-density="compact">'
 
@@ -24,14 +24,14 @@ THEMES = {
 
 
 def page(folder=FOLDER, logo=branding.LOGO):
-    """index.html with the stylesheet, the shell script, the Users & locks panel and the logo in it."""
+    """index.html with the stylesheet, the scripts, the Users & locks panel and the logo in it."""
     folder = Path(folder)
-    html, css, js = ((folder / n).read_text(encoding='utf-8') for n in (PAGE, SHEET, SHELL))
-    if html.count(SLOT) != 1 or html.count(ROOT) != 1 or '</style' in css.lower() or '</script' in js.lower():
+    html, css, js, cases = ((folder / n).read_text(encoding='utf-8') for n in (PAGE, SHEET, SHELL, CASES))
+    if html.count(SLOT) != 1 or html.count(ROOT) != 1 or '</style' in css.lower() or '</script' in (js + cases).lower():
         raise RuntimeError('The page files do not fit together.')
     html = html.replace(SLOT, '<style id="ui-css">' + css + '</style>')
     at = html.lower().rindex('</body>')
-    html = html[:at] + '<script id="ui-shell">' + js + '</script>' + html[at:]
+    html = html[:at] + '<script id="ui-shell">' + js + '</script><script id="ui-cases">' + cases + '</script>' + html[at:]
     return branding.apply(coord_ops.inject(html, folder), logo)
 
 

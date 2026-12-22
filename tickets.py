@@ -43,6 +43,15 @@ def resolve(c,doc):
  return root(c,key)
 
 
+def resolve_any(c,doc):
+ """resolve(), and for a ticket with its airline code also when the register holds it without one. For views and checks."""
+ key=ticket(doc);found=resolve(c,key) if key else ''
+ if found or not key or len(key)!=13:return found
+ short=key[3:]
+ if c.execute('SELECT 1 FROM ticket_link WHERE length(reissued)=13 AND substr(reissued,4)=? UNION ALL SELECT 1 FROM ticket_link WHERE length(original)=13 AND substr(original,4)=? LIMIT 1',(short,short)).fetchone():return ''
+ return resolve(c,short)
+
+
 def family_filter(c, doc):
  key=resolve(c,doc)
  if not key:return 'i.doc=?',(doc,),''

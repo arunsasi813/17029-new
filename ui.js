@@ -19,6 +19,8 @@
     return n;
   }
 
+  window.ui = { node, count, month, size, some };
+
   /* On a narrow window each row becomes a card, with the heading beside each value. */
   function labelled(t) {
     const heads = [...t.tHead.rows[0].cells].map(c => c.textContent);
@@ -118,7 +120,7 @@
     return node('button', { type: 'button', class: 'tile', 'data-tone': tone, onclick: () => navigate(page) }, node('span', { text: label }), node('b', { text: value }), node('small', { text: note }));
   }
   /* Open AED by accounting month: one column a month, with its figures on hover, on focus and in a table. */
-  const short = n => { const [d, u] = n >= 1e9 ? [1e9, 'B'] : n >= 1e6 ? [1e6, 'M'] : n >= 1e4 ? [1e3, 'K'] : [1, '']; return (n / d).toLocaleString('en-GB', { maximumFractionDigits: 1 }) + u; };
+  const short = n => { const a = Math.abs(n), [d, u] = a >= 1e9 ? [1e9, 'B'] : a >= 1e6 ? [1e6, 'M'] : a >= 1e4 ? [1e3, 'K'] : [1, '']; return (n / d).toLocaleString('en-GB', { maximumFractionDigits: 1 }) + u; };
   function openPool(sub, period) {
     const f = el('pool-filter').elements;
     f.sub.value = sub; f.period.value = period; navigate('pool');
@@ -127,22 +129,22 @@
     const box = el('home-chart');
     box.hidden = rows.length < 2;
     if (box.hidden) return box.replaceChildren();
-    const top = Math.max(...rows.map(r => Number(r[3])), 1), unit = 10 ** Math.floor(Math.log10(top / 3));
-    const step = [1, 2, 2.5, 5, 10].map(x => x * unit).find(x => x * 4 >= top), ticks = [];
-    for (let v = 0; ticks.length < 2 || ticks[ticks.length - 1] < top; v += step) ticks.push(v);
-    const max = ticks[ticks.length - 1], tip = node('div', { class: 'month-tip', role: 'status', hidden: true });
-    const at = v => `bottom:${(v / max * 100).toFixed(2)}%`;
+    // One scale with a zero line: a month can have a credit balance.
+    const values = rows.map(r => Number(r[2])), high = Math.max(...values, 0), low = Math.min(...values, 0), span = high - low || 1, unit = 10 ** Math.floor(Math.log10(span / 3));
+    const step = [1, 2, 2.5, 5, 10].map(x => x * unit).find(x => x * 4 >= span), first = Math.floor(low / step), last = Math.max(first + 1, Math.ceil(high / step));
+    const ticks = Array.from({ length: last - first + 1 }, (_, i) => (first + i) * step), bottom = ticks[0], range = ticks[ticks.length - 1] - bottom;
+    const part = v => (v / range * 100).toFixed(2) + '%', at = v => 'bottom:' + part(v - bottom), tip = node('div', { class: 'month-tip', role: 'status', hidden: true });
     const show = (bar, r) => {
-      tip.replaceChildren(node('strong', { text: amount(r[3]) + ' AED' }), `${r[0] === 'Earlier' ? 'All earlier months' : month(r[0])}: ${count(r[1])} open line${r[1] === 1 ? '' : 's'}`, node('br'), `Signed ${amount(r[2])} AED`);
+      tip.replaceChildren(node('strong', { text: amount(r[2]) + ' AED' }), `${r[0] === 'Earlier' ? 'All earlier months' : month(r[0])}: ${count(r[1])} open line${r[1] === 1 ? '' : 's'}`);
       tip.hidden = false;
       const room = chart.getBoundingClientRect(), b = bar.getBoundingClientRect(), w = tip.offsetWidth;
       tip.style.left = Math.max(0, Math.min(room.width - w, b.left - room.left + b.width / 2 - w / 2)) + 'px';
     };
     const hide = () => { tip.hidden = true; };
-    const bars = rows.map(r => {
-      const early = r[0] === 'Earlier';
-      const bar = node('button', { type: 'button', class: 'month-bar', 'aria-label': `${early ? 'Earlier months' : month(r[0])}: ${amount(r[3])} AED gross, ${count(r[1])} lines. ${early ? 'Open the ageing report' : 'Open these lines'}`, onclick: () => early ? navigate('reports') : openPool('', r[0]) },
-        node('b', { style: `height:${(Number(r[3]) / max * 100).toFixed(2)}%` }));
+    const bars = rows.map((r, i) => {
+      const early = r[0] === 'Earlier', v = values[i];
+      const bar = node('button', { type: 'button', class: 'month-bar', 'aria-label': `${early ? 'Earlier months' : month(r[0])}: ${amount(r[2])} AED, ${count(r[1])} lines. ${early ? 'Open the ageing report' : 'Open these lines'}`, onclick: () => early ? navigate('reports') : openPool('', r[0]) },
+        v ? node('b', { class: v < 0 ? 'below' : null, style: `${at(Math.min(v, 0))};height:${part(Math.abs(v))}` }) : null);
       bar.addEventListener('pointerenter', () => show(bar, r)); bar.addEventListener('focus', () => show(bar, r));
       bar.addEventListener('pointerleave', hide); bar.addEventListener('blur', hide);
       return bar;
@@ -150,10 +152,10 @@
     const name = r => r[0] === 'Earlier' ? r[0] : new Date(r[0] + '-15').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
     const chart = node('div', { class: 'month-chart' },
       node('div', { class: 'month-axis', 'aria-hidden': 'true' }, ...ticks.map(v => node('span', { style: at(v), text: short(v) }))),
-      node('div', { class: 'month-plot' }, ...ticks.slice(1).map(v => node('i', { style: at(v) })), ...bars),
+      node('div', { class: 'month-plot' }, ...ticks.map(v => node('i', { class: v ? null : 'zero', style: at(v) })), ...bars),
       node('div', { class: 'month-names', 'aria-hidden': 'true' }, ...rows.map(r => node('span', { text: name(r) }))), tip);
-    box.replaceChildren(node('h2', { id: 'home-chart-title', text: 'Open balance by month' }), node('p', { text: 'Gross AED of the open and pending lines, by accounting month. Select a month to see its lines.' }), chart,
-      node('details', { class: 'month-figures' }, node('summary', { text: 'Show the figures' }), table(['Accounting month', 'Open lines', 'Signed AED', 'Gross AED'], rows)));
+    box.replaceChildren(node('h2', { id: 'home-chart-title', text: 'Open balance by month' }), node('p', { text: 'AED of the open and pending lines, by accounting month. Select a month to see its lines.' }), chart,
+      node('details', { class: 'month-figures' }, node('summary', { text: 'Show the figures' }), table(['Accounting month', 'Open lines', 'AED'], rows)));
   }
   /* Where the close of each subnominal stands. */
   function closeStatus(rows, latest) {
@@ -425,7 +427,7 @@
         grid.replaceChildren(...(r.files.length ? [node('div', { class: 'table-wrap' }, node('table', { class: 'keep' }, node('thead', {}, node('tr', {},
           ...['Month', 'File', 'Rows', ...(repeated ? ['Already registered'] : []), 'Loaded by', 'Loaded UTC', ...(mayChange ? ['Correct'] : [])].map(h => node('th', { scope: 'col', class: /^(Rows|Already registered)$/.test(h) ? 'amount' : null, text: h })))),
           node('tbody', {}, ...r.files.map(f => node('tr', {}, node('td', { text: f.period.includes(' to ') ? f.period : month(f.period) }), node('td', { text: f.name }), node('td', { class: 'amount', text: count(f.rows) }),
-            repeated ? node('td', { class: 'amount', text: count(f.repeated) }) : null, node('td', { text: f.by }), node('td', { text: f.at }),
+            repeated ? node('td', { class: 'amount', text: count(f.repeated) }) : null, node('td', { text: person(f.by) }), node('td', { text: f.at }),
             mayChange ? node('td', { class: 'row-actions' }, f.period.includes(' to ') ? null : act(f, 'Month', 'register-month'), act(f, 'Remove', 'register-remove')) : null)))))] : []),
           ...(r.changes.length ? [node('details', {}, node('summary', { text: 'Corrections made' }), table(['UTC', 'File', 'Change', 'Reason', 'By'], r.changes))] : []));
       } catch (e) { said.textContent = e.message; }

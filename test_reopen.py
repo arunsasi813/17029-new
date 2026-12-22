@@ -35,9 +35,12 @@ class Reopen(Home):
         self.assertEqual(again['auto'], 2)
 
     def test_a_whole_reconciliation_and_what_is_left_of_it(self):
+        listed = lambda: {r[0]: r[-1] for r in offsets.listing(self.home, 'offsets', '', 0, 10)['rows']}
+        self.assertEqual(listed(), {self.code: '', self.other: ''})
         self.go(f'{self.code}/G002')
+        self.assertEqual(listed()[self.code], '1 of 3 groups')
         seen, _ = self.go(self.code)
-        self.assertEqual(seen['groups'], 2)
+        self.assertEqual((seen['groups'], listed()), (2, {self.code: 'Reopened', self.other: ''}))
         with self.assertRaisesRegex(ValueError, 'already reopened'):
             reopen.reopen(self.home, self.code, 'me')
 

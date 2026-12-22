@@ -19,6 +19,8 @@ from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import people
+
 ROWS = 1_048_575  # data rows an Excel sheet holds below its headings
 MONEY = '#,##0.00;[Red](#,##0.00);0.00'
 RATE = '0.00########'
@@ -57,6 +59,16 @@ def check(key):
     if key not in STYLES:
         raise ValueError('Choose a listed export style.')
     return key
+
+
+def _named(rows, columns):
+    """The rows with the name of each user beside the Windows account."""
+    for row in rows:
+        row = list(row)
+        for i in columns:
+            if i < len(row) and row[i]:
+                row[i] = people.show(row[i])
+        yield row
 
 
 class Book:
@@ -114,6 +126,9 @@ class Book:
         headers, money = [str(h) for h in headers], set(money)
         kinds = [RATE if RATES.search(h) else MONEY for h in headers]
         total = next((i for i, h in enumerate(headers) if TOTAL.match(h)), None)
+        who = [i for i, h in enumerate(headers) if people.ACCOUNT_HEAD.match(h)]
+        if who:
+            rows = _named(rows, who)
         rows, part, count, aed = iter(rows), 0, 0, Decimal(0)
         first = next(rows, None)
         columns = [xl_col_to_name(j) for j in range(max(len(headers), len(first or ())))]
@@ -259,7 +274,7 @@ class Book:
         for col in (1, 2, 3, 4):
             ws.write_blank(3, col, None, rule)
         row = 5
-        for k, v in [*self.facts, ('Saved', datetime.now().strftime('%d %b %Y, %H:%M')), ('Saved by', getpass.getuser())]:
+        for k, v in [*self.facts, ('Saved', datetime.now().strftime('%d %b %Y, %H:%M')), ('Saved by', people.show(getpass.getuser()))]:
             if v in (None, ''):
                 continue
             ws.write_string(row, 1, str(k), label)

@@ -30,7 +30,7 @@ from pathlib import Path
 import datastore
 import engine as e
 
-RUN_FILES = ('detail.jsonl', 'issues.jsonl', 'ccd-unmatched.jsonl')
+RUN_FILES = ('detail.jsonl', 'issues.jsonl', 'ccd-unmatched.jsonl', 'differences.jsonl')
 TEMP = '_upgrade_'
 
 

@@ -189,10 +189,11 @@
     }
     return [...out];
   }
+  const who = account => window.person ? window.person(account) : account;  // the name its user entered
   function bannerLine(l) {
     const text = l.live
-      ? `${l.label} is being changed by ${l.account} on ${l.pc} since ${time(l.since)} (${l.activity}). You can view it; saving changes to it waits until it is released.`
-      : `${l.label} is locked by ${l.account} on ${l.pc}, whose app has not responded for ${l.age} seconds. ` +
+      ? `${l.label} is being changed by ${who(l.account)} on ${l.pc} since ${time(l.since)} (${l.activity}). You can view it; saving changes to it waits until it is released.`
+      : `${l.label} is locked by ${who(l.account)} on ${l.pc}, whose app has not responded for ${l.age} seconds. ` +
         (l.takeover_in ? `You can continue in about ${l.takeover_in} seconds.` : 'You can continue now.');
     const row = make('div', {}, make('p', { text }));
     if (l.live && state.level !== 'viewer') {
@@ -257,11 +258,12 @@
       actions.append(' ', make('button', { type: 'button', class: 'coord-quiet', text: 'Force release',
         onclick: () => { form.hidden = !form.hidden; if (!form.hidden) reason.focus(); } }), form);
     }
-    return make('tr', {}, make('td', {}, make('strong', { text: l.label })), make('td', { text: l.account + ' · ' + l.pc }),
+    return make('tr', {}, make('td', {}, make('strong', { text: l.label })), make('td', { text: who(l.account) + ' · ' + l.pc }),
       make('td', { text: l.activity }), make('td', { text: time(l.since) }), make('td', {}, status), actions);
   }
 
   function render(s) {
+    if (s.names && window.setNames) window.setNames(s.names);
     const others = s.sessions.filter(x => x.live && !x.me).length;
     const open = document.getElementById('coord-toggle');
     document.getElementById('coord-summary').textContent = 'Users & locks';
@@ -276,13 +278,13 @@
     }
     const d = document.getElementById('coord-dialog');
     if (!d.open) return;
-    document.getElementById('coord-me').textContent = `Signed in as ${s.me.account} on ${s.me.pc}.`;
+    document.getElementById('coord-me').textContent = `Signed in as ${who(s.me.account)} on ${s.me.pc}.`;
     const locks = document.getElementById('coord-locks');
     locks.replaceChildren(s.leases.length ? table(['Lock', 'Held by', 'Activity', 'Since', 'Status', ''], s.leases.map(l => lockRow(l, s)))
       : make('p', { class: 'coord-empty', text: 'Nothing is locked. Locks are taken while someone changes a subnominal or a shared setting.' }));
     const users = document.getElementById('coord-users');
     users.replaceChildren(table(['User', 'PC', 'Screen', 'Status', 'Locks'], s.sessions.map(x => make('tr', {},
-      make('td', {}, x.me ? make('strong', { text: x.account + ' (you)' }) : x.account), make('td', { text: x.pc }),
+      make('td', {}, x.me ? make('strong', { text: who(x.account) + ' (you)' }) : who(x.account)), make('td', { text: x.pc }),
       make('td', { text: screenName(x.screen) }),
       make('td', {}, make('span', { class: 'coord-tag', 'data-kind': x.live ? 'live' : 'stale',
         text: x.live ? (x.idle >= 300 ? `Idle ${Math.floor(x.idle / 60)} min` : 'Active') : `No response for ${x.age} s` })),
@@ -303,14 +305,14 @@
     wrap.hidden = !s.admin;
     if (s.events) document.getElementById('coord-events').replaceChildren(s.events.length ? table(['Time', 'Event', 'Lock', 'By', 'Detail'],
       s.events.map(e => make('tr', {}, make('td', { text: time(e.at) }), make('td', { text: e.event }),
-        make('td', { text: (e.scope || '').replace(/^sub-/, '') }), make('td', { text: e.account + ' · ' + e.pc }),
+        make('td', { text: (e.scope || '').replace(/^sub-/, '') }), make('td', { text: who(e.account) + ' · ' + e.pc }),
         make('td', { text: e.reason || e.activity || (e.previous ? 'from ' + e.previous.account : '') || e.holder || '' }))))
       : make('p', { class: 'coord-empty', text: 'No lock events yet this month.' }));
   }
 
   function prompt(r) {
     asking = r;
-    document.getElementById('coord-ask-text').textContent = `${r.account} on ${r.pc} asks for ${r.label}. If you release it, preview again before committing anything there.`;
+    document.getElementById('coord-ask-text').textContent = `${who(r.account)} on ${r.pc} asks for ${r.label}. If you release it, preview again before committing anything there.`;
     const d = document.getElementById('coord-ask'); if (!d.open) d.showModal();
   }
   async function answer(decision) {

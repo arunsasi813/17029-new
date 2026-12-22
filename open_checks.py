@@ -19,6 +19,7 @@ INTER = ('Ticket', 'Subnominals', 'Lines', 'AED by subnominal', 'Net AED', 'Resu
 PAIRS = ('Ticket', 'Next ticket', 'Subnominal', 'Lines', 'Ticket AED', 'Next ticket AED', 'Net AED', 'Result')
 LINES = ('Check', 'Ticket', 'Subnominal', 'Line ID', 'Accounting period', 'Document', 'Sale / Refund', 'Branch', 'Invoice', 'Accounted AED', 'State', 'Comment', 'Remarks')
 NETS = 'Nets to zero'
+MIXED = {True: ', type of a line not known', False: ', a Sale with a Refund'}  # Reconciliation proposes neither
 
 
 def cents(d):
@@ -26,21 +27,25 @@ def cents(d):
 
 
 def _open(c):
-    """Open and pending lines by document and subnominal: {document: {subnominal: [lines, fils]}}."""
+    """Open and pending lines by document and subnominal: {document: {subnominal: [lines, fils, {(type, branch)}]}}."""
     out = defaultdict(dict)
-    for doc, sub, n, total in c.execute(f"SELECT doc,sub,count(*),sum({e.cents('aed')}) FROM item WHERE state IN ('open','pending') AND trim(doc)<>'' AND branch<>'Exchange Impact' GROUP BY doc,sub"):
-        out[doc][sub] = [n, total]
+    for doc, sub, tag, branch, n, total in c.execute(f"SELECT doc,sub,tag,branch,count(*),sum({e.cents('aed')}) FROM item WHERE state IN ('open','pending') AND trim(doc)<>'' AND branch<>'Exchange Impact' GROUP BY doc,sub,tag,branch"):
+        one = out[doc].setdefault(sub, [0, 0, set()])
+        one[0] += n
+        one[1] += total
+        one[2].add((tag, branch))
     return out
 
 
 def _families(c, docs):
     """{document: its original ticket} for the documents the reissue register links."""
-    c.execute('CREATE TEMP TABLE IF NOT EXISTS check_doc(doc TEXT PRIMARY KEY) WITHOUT ROWID')
+    c.execute('CREATE TEMP TABLE IF NOT EXISTS check_doc(doc TEXT,line TEXT,PRIMARY KEY(doc,line)) WITHOUT ROWID')
     c.execute('DELETE FROM check_doc')
-    c.executemany('INSERT INTO check_doc VALUES(?)', ((d,) for d in docs if tickets.ticket(d)))
+    # A ticket with its airline code is also looked for without it: the register can hold either.
+    c.executemany('INSERT OR IGNORE INTO check_doc VALUES(?,?)', ((way, d) for d in docs if (t := tickets.ticket(d)) for way in {t, t[-10:]}))
     # One pass over the register with a lookup in check_doc for each ticket: the other way round reads the register once per document.
-    linked = [r[0] for r in c.execute(' UNION '.join(f'SELECT d.doc FROM ticket_link l CROSS JOIN check_doc d ON d.doc={key}' for key in ('l.reissued', 'l.original', 'substr(l.reissued,4)', 'substr(l.original,4)')))]
-    return {d: root for d in linked if (root := tickets.resolve(c, d))}
+    linked = [r[0] for r in c.execute(' UNION '.join(f'SELECT d.line FROM ticket_link l CROSS JOIN check_doc d ON d.doc={key}' for key in ('l.reissued', 'l.original', 'substr(l.reissued,4)', 'substr(l.original,4)')))]
+    return {d: root for d in linked if (root := tickets.resolve_any(c, d))}
 
 
 def _money(n):
@@ -56,7 +61,7 @@ def inter(c, sub='', near=100):
         key = roots.get(doc) or (doc[-10:] if tickets.ticket(doc) else doc)
         one = groups[key]
         one[0].add(doc)
-        for s, (n, total) in by.items():
+        for s, (n, total, _) in by.items():
             one[1][s][0] += n
             one[1][s][1] += total
     out = []
@@ -82,6 +87,12 @@ def follows(a, b):
     return bool(a and b) and int(b[-10:]) == int(a[-10:]) + 1 and (len(a) == 10 or len(b) == 10 or a[:3] == b[:3])
 
 
+def _mixed(kinds):
+    """Why reconciliation does not propose lines of these types together, or ''."""
+    rows = [dict(tag=tag, branch=branch) for tag, branch in kinds]
+    return '' if offsets.one_kind(rows) else MIXED[any(not offsets.category(r) for r in rows)]
+
+
 def conjunction(c, sub='', near=100):
     """[row, documents] for each pair of consecutive open tickets whose amounts have opposite signs."""
     lines = _open(c)
@@ -101,12 +112,12 @@ def conjunction(c, sub='', near=100):
                 for x, y in pairs:
                     if sub and sub not in (x, y):
                         continue
-                    (na, ta), (nb, tb) = lines[a][x], lines[b][y]
+                    (na, ta, ka), (nb, tb, kb) = lines[a][x], lines[b][y]
                     if ta * tb >= 0:
                         continue
                     net = ta + tb
                     result = NETS if not net else f'Within AED {near / 100:.2f}' if abs(net) <= near else 'Partly offsets'
-                    out.append([[a, b, x if x == y else f'{x} and {y}', na + nb, str(_money(ta)), str(_money(tb)), str(_money(net)), result if x == y else result + ', different subnominals'], [a, b]])
+                    out.append([[a, b, x if x == y else f'{x} and {y}', na + nb, str(_money(ta)), str(_money(tb)), str(_money(net)), result + (', different subnominals' if x != y else _mixed(ka | kb))], [a, b]])
     out.sort(key=lambda x: (abs(cents(e.Decimal(x[0][6]))), x[0][0]))
     return out
 
@@ -123,7 +134,8 @@ def run(home, kind, sub='', page=0, size=25):
         c.execute('BEGIN')
         found = CHECKS[kind][2](c, sub)
     page = min(page, max(0, (len(found) - 1) // size))
-    return dict(headers=CHECKS[kind][1], rows=[x[0] for x in found[page * size:(page + 1) * size]], total=len(found), page=page, nets=sum(x[0][-1].startswith(NETS) for x in found))
+    return dict(headers=CHECKS[kind][1], rows=[x[0] for x in found[page * size:(page + 1) * size]], total=len(found), page=page, nets=sum(x[0][-1].startswith(NETS) for x in found),
+                ready=sum(x[0][-1] == NETS or x[0][-1].startswith('Within') and ',' not in x[0][-1] for x in found))
 
 
 def export(home, sub, dest):

@@ -55,6 +55,22 @@ class View360(Home):
                 self.look(text)
         self.assertEqual(self.look('nothing like it')['facts'], ['Nothing in the Exception Pool or the Offset Pool.'])
 
+    def test_a_ticket_is_found_with_and_without_its_airline_code(self):
+        path = self.home / 'short.csv'
+        path.write_text('ORIGINAL TICKET,REISSUED TICKET\n2850000001,2850000501\n')  # the register without the code
+        tickets.upload(self.home, path, '2026-08')
+        self.item('2850000001', '10'); self.item('1762850000501', '-4', 'M692')
+        for text in ('1762850000001', '176-2850000001', '2850000001'):
+            with self.subTest(text):
+                v = self.look(text)
+                self.assertEqual((v['original'], [m['ticket'] for m in v['members']], self.keys(v)['open'], v['airlines']), ('2850000001', ['2850000001', '2850000501'], (2, 0), []))
+        self.assertEqual(self.keys(self.look('2350000000501')), {})  # the register has this number for another airline
+        self.item('2352860000001', '5'); self.item('1762860000001', '6')
+        v = self.look('2860000001')
+        self.assertEqual((v['airlines'], self.keys(v)['open']), (['176', '235'], (2, 0)))
+        self.assertIn('The number is stored with the airline codes 176, 235', ' '.join(v['facts']))
+        self.assertEqual(self.keys(self.look('2352860000001'))['open'], (1, 0))
+
     def test_where_it_stands(self):
         v = self.look(A)
         self.assertEqual(v['position'], [['M164', 1, '100.00', 0, '0'], ['M692', 1, '-40.00', 0, '0']])

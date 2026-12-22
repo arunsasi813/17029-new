@@ -1,0 +1,371 @@
+/* Screens for single cases: names of the users, the result of a generation and what can be done about it,
+   a month uploaded from Excel, splitting a line, notes for many lines, checks on the open pool,
+   reopening offset cases, and Document 360. appearance.py adds this file after ui.js. */
+(function () {
+  'use strict';
+  const { node, count, size, some, month } = window.ui;
+  const button = (text, onclick, props = {}) => node('button', { type: 'button', text, onclick, ...props });
+  const line = (props = {}) => node('p', { role: 'status', 'aria-live': 'polite', ...props });
+  const doc360 = { onDoc: x => open360(x) };
+
+  /* Runs one operation: its buttons wait, the steps and a failure show in the status line. */
+  async function work(buttons, status, op, q, after) {
+    const list = [].concat(buttons).filter(Boolean);
+    list.forEach(b => { b.disabled = true; });
+    try {
+      const got = await route(op, q);
+      if (got === null) return;
+      const r = got && got.id && Object.keys(got).length === 1 ? await poll(got.id, status) : got;
+      status.textContent = '';
+      await after?.(r);
+    } catch (e) { status.textContent = e.message; } finally { list.forEach(b => { b.disabled = false; }); }
+  }
+  const saved = status => name => { status.textContent = 'Saved ' + (name.file || name) + '.'; };
+  function options(select, pairs, value) { select.replaceChildren(...pairs.map(([v, t]) => new Option(t, v))); if (value !== undefined) select.value = value; return select; }
+  function field(label, input) { return node('label', {}, label, input); }
+  const input = (name, props = {}) => node('input', { name, autocomplete: 'off', ...props });
+
+  /* ---- names ---- */
+  let known = {}, me = '';
+  const key = account => String(account || '').trim().replaceAll('/', '\\').split('\\').pop().toLowerCase();
+  window.person = account => known[key(account)] ? `${known[key(account)]} (${key(account)})` : account;
+  function names(r) { known = r.names || {}; if (r.account) me = r.account; }
+  window.setNames = map => { known = map || known; };
+  const nameForm = el('name-form'), nameStatus = el('name-status');
+  function showName(r) { names(r); nameForm.elements.name.value = r.name || ''; }
+  nameForm.onsubmit = e => {
+    e.preventDefault();
+    work(nameForm.querySelector('[type=submit]'), nameStatus, 'name-save', { name: nameForm.elements.name.value }, r => { showName(r); nameStatus.textContent = `Saved. Others see ${window.person(r.account)}.`; });
+  };
+  const welcomeName = input('name', { required: true, maxlength: '60', autocomplete: 'name', placeholder: 'First and last name' }), welcomeSaid = line();
+  const welcomeNote = node('p');
+  const welcomeGo = node('button', { class: 'primary', text: 'Save and continue' }), later = button('Ask me next time', () => welcome.close(), { hidden: true });
+  const welcome = node('dialog', { id: 'welcome-dialog', 'aria-labelledby': 'welcome-title' }, node('form', { onsubmit: e => {
+    e.preventDefault(); welcomeGo.disabled = true; welcomeSaid.textContent = '';
+    route('name-save', { name: welcomeName.value }).then(r => { showName(r); welcome.close(); }, error => {
+      welcomeSaid.textContent = error.message;
+      later.hidden = /^Enter your name/.test(error.message);  // a shared folder that cannot be reached must not lock the user out
+    }).finally(() => { welcomeGo.disabled = false; });
+  } }, node('div', { class: 'dialog-head' }, node('div', {}, node('h2', { id: 'welcome-title', text: 'What is your name?' }), welcomeNote)),
+    node('div', { class: 'dialog-body' }, field('Name', welcomeName)), node('div', { class: 'dialog-foot' }, welcomeSaid, later, welcomeGo)));
+  welcome.addEventListener('cancel', e => { if (later.hidden) e.preventDefault(); });
+  document.body.append(welcome);
+  async function askName() {
+    try {
+      const r = await route('names', {}); showName(r);
+      if (r.name) return;
+      welcomeNote.textContent = `Everyone in this workspace sees it beside your changes, locks and uploads. You are signed in as ${r.account}. You can change it in Settings.`;
+      welcome.showModal(); welcomeName.focus();
+    } catch (e) { /* an account that is not enabled has no name to give */ }
+  }
+
+  /* ---- generation: the result, and what can be done about it ---- */
+  const form = el('append'), out = el('append-out'), said = form.querySelector('.status'), go = form.querySelector('[type=submit]'), toExcel = el('export-xlsx');
+  let asked = null;
+  const RUN = ['Subnominal', 'Period', 'Status', 'OF rows', 'Detail rows', 'Net OF AED', 'Generated AED', 'Difference AED', 'Blocking checks'];
+  const DETAIL = ['Subnominal', 'Period', 'Type', 'Branch', 'Document', 'OF DOC', 'Invoice', 'Sale/Refund', 'Currency', 'Charged', 'Billed', 'AED', 'Source file', 'Source month', 'Source line(s)', 'OF GL Date', 'CCD Billing Currency', 'OF Currency Conv Rate'];
+  const DETAIL_MAIN = ['Subnominal', 'Period', 'Branch', 'Document', 'OF DOC', 'Invoice', 'Sale/Refund', 'Currency', 'AED', 'Source file'];
+  function source(g) {
+    navigate(g.page);
+    document.querySelector(`#page-${g.page} [data-files="${g.page === 'rates' ? 'Exchange rates' : 'Any'}"]`)?.click();
+  }
+  function advice(r) {
+    if (!r.advice.length && !r.treat.length) return null;
+    const ticked = new Set();
+    const again = button('Generate again with the ticked solutions', () => generate({ ...asked, treat: [...r.treat, ...ticked].join(',') }), { class: 'primary', disabled: true });
+    const tick = (f, x) => node('label', { class: 'inline-switch solution' }, node('input', { type: 'checkbox', value: f, onchange: e => {
+      e.target.checked ? ticked.add(f) : ticked.delete(f);
+      for (const other of box.querySelectorAll(`input[value="${f}"]`)) other.checked = e.target.checked;  // one choice for the whole run
+      again.disabled = !ticked.size;
+    } }), node('span', {}, node('strong', { text: x.label }), node('small', { text: x.effect })));
+    const card = a => node('article', { class: 'advice' },
+      node('h3', {}, a.title, node('span', { class: 'chip', text: `${a.sub} ${month(a.period)}` })),
+      node('p', { class: 'advice-size', text: [some(a.count, 'case'), a.aed == null ? '' : `AED ${amount(a.aed)}`, a.refs.length && a.refs[0] !== a.sub ? 'e.g. ' + a.refs.join(', ') : ''].filter(Boolean).join(' · ') }),
+      node('p', { class: 'sub', text: a.text }), node('ul', {}, ...a.steps.map(t => node('li', { text: t }))),
+      a.go.length ? node('div', { class: 'pager' }, ...a.go.map(g => button(g.label, () => source(g)))) : null,
+      ...(asked ? a.fixes.map(f => tick(f, r.fixes[f])) : []));
+    const box = node('section', { class: 'advice-list', 'aria-label': 'What can be done' }, node('h2', { text: r.advice.length ? 'What can be done' : 'Solutions used' }),
+      r.treat.length ? node('p', { class: 'sub', text: 'Used in this draft: ' + r.treat.map(f => TREATED[f] || f).join('; ') + '.' }) : null,
+      ...r.advice.map(card), asked && r.advice.some(a => a.fixes.length) ? node('div', { class: 'pager' }, again) : null);
+    return box;
+  }
+  const TREATED = { placeholder: 'lines without a document shown as 123456789', ccd: 'invoices taken as OF booked them', 'of-lines': 'the difference taken from OF by SLP reference', repeats: 'repeated SLP lines left out', zero: 'a month without postings taken as no movement' };
+  function block(title, headers, rows, note, open) {
+    if (!rows.length) return null;
+    return node('details', { class: 'run-part', open }, node('summary', { text: `${title} (${rows.length >= 200 ? 'first 200' : count(rows.length)})` }), note ? node('p', { class: 'sub', text: note }) : null, table(headers, rows, doc360));
+  }
+  function showRun(r) {
+    latestRun = r.run; void syncRelease(r.run);
+    const edit = r.summary.map(([sub, period]) => [sub + '|' + period, `${sub} ${month(period)}`]), pick = options(node('select', { 'aria-label': 'Month to edit in Excel' }), edit), note = line();
+    pick.hidden = edit.length < 2;
+    const save = button(edit.length < 2 ? 'Edit this draft in Excel' : 'Edit in Excel', () => { const [sub, period] = pick.value.split('|'); work(save, note, 'manual-template', { sub, period, run: r.run }, name => { note.textContent = `Saved ${name}. Correct it, then upload it above under "Upload the exceptions of a month from Excel".`; el('month-panel').open = true; }); });
+    out.replaceChildren(node('h2', { text: r.manual ? 'Uploaded month' : 'Run summary' }), table(RUN, r.summary), node('div', { class: 'pager' }, pick, save, note),
+      ...[advice(r),
+        block('Differences by reference', r.difference_headers, r.differences, 'Where the draft and OF do not agree, reference by reference.', r.differences.length <= 25),
+        block('Unmatched CCD', r.unmatched_headers, r.unmatched, 'Amounts under Invoice expected, CCD billed found and Still required are invoice totals, repeated for each contributing OF line. Export to Excel for the full report.'),
+        block('Issues', ['Subnominal', 'Period', 'Issue', 'Reference', 'Description'], r.issues)].filter(Boolean),
+      ...(r.detail.length ? [node('h2', { text: 'Exception detail' + (r.detail.length >= 200 ? ' (first 200)' : '') }), table(DETAIL, r.detail, { ...doc360, primary: DETAIL_MAIN })] : []));
+    toExcel.disabled = false;
+  }
+  async function generate(q) {
+    let started = false; asked = q; latestRun = null; toExcel.disabled = go.disabled = true; el('release-box').hidden = true; out.replaceChildren();
+    try {
+      const j = await route('generate', q); started = true; form.elements.slp_missing_doc.checked = false;
+      const r = await poll(j.id, said); showRun(r);
+      said.textContent = r.advice.length ? 'Generation finished. See what can be done below, or release a month that ties.' : 'Generation finished. Review it, then release it below.';
+      said.scrollIntoView({ block: 'nearest' });
+    } catch (e) {
+      said.textContent = e.message;
+      if (started) {  // the generation itself failed: the month can still be loaded from Excel
+        said.textContent += ' If this cannot be corrected, upload the month from Excel below.';
+        if (!/[\s,;]/.test(q.subs.trim()) && q.from_period === q.to_period) { monthForm.elements.sub.value = q.subs.trim(); monthForm.elements.period.value = q.from_period; }
+        el('month-panel').open = true;
+      }
+    } finally { go.disabled = false; }
+  }
+  form.onsubmit = e => { e.preventDefault(); generate(formValues(form)); };
+  toExcel.onclick = () => work([toExcel, go], said, 'export', { run: latestRun }, r => { said.textContent = `Saved ${r.name}. The workbook identifies any blocked scopes.`; });
+
+  /* ---- a month uploaded from Excel ---- */
+  const monthSaid = line(), monthConfirm = node('div', { class: 'confirm', hidden: true });
+  const monthForm = node('form', {}, node('div', { class: 'forms' }, field('Subnominal', input('sub', { list: 'sub-codes', placeholder: 'M164' })), field('Month', input('period', { type: 'month' })),
+    field('Reason for the upload', input('reason', { maxlength: '500', placeholder: 'e.g. SLP file of the month is not available' }))));
+  const monthTemplate = button('Download the template', () => work(monthTemplate, monthSaid, 'manual-template', { sub: monthForm.elements.sub.value, period: monthForm.elements.period.value }, name => { monthSaid.textContent = `Saved ${name}. Fill the Setup and Exceptions sheets, then upload it.`; }));
+  const monthLoad = node('button', { text: 'Upload the filled template' });
+  monthForm.append(node('div', { class: 'pager' }, monthTemplate, monthLoad), monthSaid);
+  monthForm.onsubmit = e => {
+    e.preventDefault(); monthConfirm.hidden = true;
+    work([monthLoad, monthTemplate], monthSaid, 'manual-load', { reason: monthForm.elements.reason.value }, r => {
+      if (!r.extra) { asked = null; showRun(r); monthSaid.textContent = `${r.manual} is loaded as a draft. Check it against OF below, then release it like a generated month.`; said.textContent = ''; return; }
+      const add = button(`Add ${some(r.rows, 'line')}`, () => work(add, monthSaid, 'manual-add', { sha: r.sha, confirm: '1' }, x => { monthConfirm.hidden = true; monthSaid.textContent = `${some(x.added, 'line')} added to ${x.sub} ${month(x.period)}.`; }), { class: 'primary' });
+      monthConfirm.replaceChildren(node('p', { text: `${r.sub} ${month(r.period)} is already released. The ${some(r.rows, 'line')} of ${r.name} total 0.00, so they can be added to the Exception Pool without changing its balance.` }), node('div', { class: 'pager' }, add, button('Cancel', () => { monthConfirm.hidden = true; })));
+      monthConfirm.hidden = false;
+    });
+  };
+  el('month-box').append(node('p', { class: 'sub', text: 'Use this when a month cannot be generated, when its files are missing or wrong, or when lines must be entered by hand. The upload is checked against OF and becomes a draft; nothing reaches the pool until you release it. For a month already released, lines that total 0.00 can be added.' }), monthForm, monthConfirm);
+
+  /* ---- split one line ---- */
+  const cents = t => { const m = /^([+-]?)(\d*)(?:\.(\d{0,2}))?$/.exec(String(t ?? '').replace(/[,\s]/g, '').replace(/^\((.*)\)$/, '-$1')); return m && (m[2] || m[3]) ? BigInt(m[1] + (m[2] || '0') + (m[3] || '').padEnd(2, '0')) : null; };
+  const plain = n => { const s = String(n < 0n ? -n : n).padStart(3, '0'); return (n < 0n ? '-' : '') + s.slice(0, -2) + '.' + s.slice(-2); };
+  const splitBody = node('div', { class: 'dialog-body' }), splitFoot = node('div', { class: 'dialog-foot' }), splitTitle = node('h2', { id: 'split-title' }), splitNote = node('p');
+  const splitBox = node('dialog', { id: 'split-dialog', 'aria-labelledby': 'split-title' }, node('div', { class: 'dialog-head' }, node('div', {}, splitTitle, splitNote), button('×', () => splitBox.close(), { class: 'close-x', 'aria-label': 'Close' })), splitBody, splitFoot);
+  document.body.append(splitBox);
+  splitBox.addEventListener('cancel', e => { if (splitFoot.querySelector('button:disabled[data-busy]')) e.preventDefault(); });
+  async function afterSplit(text) {
+    splitBox.close(); lineEdit = null; annEdit.hidden = true;
+    await loadLocal('pool', localPages.pool); if (el('splits-panel').open) splits();
+    annStatus.textContent = text;
+  }
+  function parts(r) {
+    const total = cents(r.aed), entered = cents(r.fc), foreign = entered !== null && !(r.ccy === 'AED' && entered === total);  // an AED line has one amount
+    const rows = node('tbody'), status = line(), left = node('strong');
+    const reason = input('reason', { maxlength: '500', 'aria-label': 'Reason for the split' }), go = button('Split line', save, { class: 'primary' }), last = button('Put the rest in the last part', rest);
+    const COLS = [['doc', 'Document', r.doc], ['inv', 'Invoice', r.inv], ['fc', 'Entered value ' + (r.ccy || ''), ''], ['aed', 'AED', ''], ['tag', 'Sale / Refund', r.tag], ['comment', 'Comment', '']].filter(c => c[0] !== 'fc' || foreign);
+    function add(v = {}) {
+      const cells = COLS.map(([k, label, hint]) => {
+        const x = k === 'tag' ? options(node('select', {}), [['', r.tag ? `As the line (${r.tag})` : 'Blank'], ['Sale', 'Sale'], ['Refund', 'Refund'], ['Others', 'Others']]) : input(k, { placeholder: hint || null, inputmode: k === 'fc' || k === 'aed' ? 'decimal' : null, spellcheck: 'false', maxlength: k === 'comment' ? '2000' : '200' });
+        x.dataset.part = k; x.setAttribute('aria-label', label); if (v[k]) x.value = k === 'tag' ? v[k][0].toUpperCase() + v[k].slice(1).toLowerCase() : v[k]; x.oninput = tally;
+        return node('td', { class: k === 'fc' || k === 'aed' ? 'amount' : null }, x);
+      });
+      const tr = node('tr', {}, ...cells, node('td', {}, button('×', () => { tr.remove(); tally(); }, { class: 'close-x', 'aria-label': 'Remove this part' })));
+      rows.append(tr); return tr;
+    }
+    const get = () => [...rows.rows].map(tr => Object.fromEntries([...tr.querySelectorAll('[data-part]')].map(x => [x.dataset.part, x.value.trim()])));
+    const sum = k => get().reduce((n, p) => n + (cents(p[k]) ?? 0n), 0n);
+    function tally() {
+      const gap = total - sum('aed'), typed = get().some(p => p.fc), fc = typed && entered !== null ? entered - sum('fc') : 0n;
+      left.textContent = gap === 0n && fc === 0n ? 'The parts agree with the line.' : 'Still to allot: ' + [gap !== 0n ? `AED ${amount(plain(gap))}` : '', fc !== 0n ? `${r.ccy} ${amount(plain(fc))}` : ''].filter(Boolean).join(' and ');
+      left.dataset.tone = gap === 0n && fc === 0n ? 'good' : 'wait'; go.disabled = gap !== 0n || fc !== 0n || rows.rows.length < 2;
+    }
+    function rest() {
+      const cell = (k, of) => { const x = rows.lastElementChild?.querySelector(`[data-part=${k}]`); if (x) x.value = plain(of - sum(k) + (cents(x.value) ?? 0n)); };
+      if (!rows.rows.length) add(); cell('aed', total); if (get().slice(0, -1).some(p => p.fc)) cell('fc', entered); tally();
+    }
+    function paste(text) {
+      const lines = text.split(/\r?\n/).filter(t => t.trim()).map(t => t.split('\t').map(x => x.trim()));
+      if (lines.length && !lines[0].some(x => cents(x) !== null && /\d/.test(x))) lines.shift();  // the headings
+      if (!lines.length) return;
+      for (const tr of [...rows.rows]) if (![...tr.querySelectorAll('input')].some(x => x.value.trim())) tr.remove();
+      // two columns are document and AED, three have the entered value or the invoice between them, more follow the columns above
+      const order = lines[0].length <= 2 ? ['doc', 'aed'] : lines[0].length === 3 ? ['doc', foreign ? 'fc' : 'inv', 'aed'] : COLS.map(c => c[0]);
+      for (const cells of lines.slice(0, 500)) add(Object.fromEntries(order.map((k, i) => [k, cells[i] || ''])));
+      area.value = ''; tally(); status.textContent = `${some(Math.min(lines.length, 500), 'part')} pasted.`;
+    }
+    const area = node('textarea', { rows: '4', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder: `Document, AED\nor Document, ${foreign ? 'Entered value' : 'Invoice'}, AED\nor all the columns above` });
+    function save() {
+      if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); }
+      go.dataset.busy = '1';
+      work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(get()), reason: reason.value }, x => afterSplit(`Line ${r.line_uid} is split into ${x.count} parts.`)).then(() => { delete go.dataset.busy; });
+    }
+    splitTitle.textContent = 'Split a line'; splitNote.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '');
+    add(); add();
+    splitBody.replaceChildren(node('p', { class: 'sub', text: `The parts must total the line. A blank document, invoice or Sale / Refund is taken from the line.${foreign ? ' Leave the entered value blank in every part to share it like the AED.' : ''}` }),
+      node('div', { class: 'table-wrap' }, node('table', { class: 'keep split-table' }, node('thead', {}, node('tr', {}, ...COLS.map(([k, label]) => node('th', { scope: 'col', class: k === 'fc' || k === 'aed' ? 'amount' : null, text: label })), node('th', { 'aria-label': 'Remove' }))), rows)),
+      node('div', { class: 'pager' }, button('Add a part', () => { add().querySelector('input').focus(); tally(); }), last, left),
+      node('details', {}, node('summary', { text: 'Paste the parts from Excel' }), area, node('div', { class: 'pager' }, button('Use the pasted cells', () => paste(area.value)))), field('Reason', reason));
+    splitFoot.replaceChildren(status, button('Cancel', () => splitBox.close()), go); tally();
+  }
+  function undo(r) {
+    const s = r.split, status = line(), reason = input('reason', { maxlength: '500' });
+    const go = button('Undo the split', () => { if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); } work(go, status, 'line-join', { uid: r.line_uid, reason: reason.value }, x => afterSplit(`The ${x.parts} parts are one line again: ${x.line_uid}.`)); }, { class: 'primary' });
+    splitTitle.textContent = 'A part of a split line'; splitNote.textContent = `Line ${s.line_uid}, ${s.doc || 'no document'}, AED ${amount(s.aed)}: split by ${window.person(s.actor)}. ${s.reason}`;
+    splitBody.replaceChildren(table(['Line ID', 'Document', 'Entered value', 'AED', 'State'], s.parts), node('p', { class: 'sub', text: 'The split can be undone while every part is open. To split this part further, use the other button.' }), field('Reason', reason));
+    splitFoot.replaceChildren(status, button('Split this part further', () => parts(r)), go);
+  }
+  async function openSplit(uid, status) {
+    try { const r = await route('split-read', { uid }); r.split ? undo(r) : parts(r); if (!splitBox.open) splitBox.showModal(); } catch (e) { status.textContent = e.message; }
+  }
+  el('line-split-open').onclick = () => { if (lineEdit) openSplit(lineEdit.line_uid, annStatus); };
+  const splitSaid = line(), splitList = node('div');
+  async function splits() {
+    await work(null, splitSaid, 'split-list', { sub: el('pool-filter').elements.sub.value }, r => {
+      splitList.replaceChildren(table(r.headers, r.rows, doc360)); splitSaid.textContent = r.rows.length ? 'The latest splits. To undo one, click the Line ID of one of its parts in the table below.' : 'No line is split.';
+    });
+  }
+  el('splits-box').append(splitSaid, splitList); el('splits-panel').ontoggle = e => { if (e.target.open && e.target === el('splits-panel')) splits(); };
+
+  /* ---- comments, remarks and notes for many lines ---- */
+  const noteSaid = line(), notePlan = node('div'), noteText = node('textarea', { rows: '6', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder: 'Document\tComment\n2858212345\tRefund claimed on 12 Oct' });
+  const noteTemplate = button('Download the template', () => work(noteTemplate, noteSaid, 'notes-template', formValues(el('pool-filter')), saved(noteSaid)));
+  const noteFile = button('Choose an Excel or CSV file', () => { notePlan.replaceChildren(); work([noteFile, notePaste], noteSaid, 'notes-file', {}, notes); });
+  const notePaste = button('Use the pasted cells', () => { notePlan.replaceChildren(); work([noteFile, notePaste], noteSaid, 'notes-paste', { text: noteText.value }, notes); });
+  function notes(r) {
+    const spot = Object.fromEntries(Object.entries(r.columns).map(([k, i]) => [i, k])), result = node('div'), status = line();
+    const picks = r.headers.map((h, i) => options(node('select', { 'aria-label': 'What the column ' + h + ' holds', onchange: () => result.replaceChildren() }), [['', 'Not used'], ...r.fields], spot[i] || ''));
+    const mode = options(node('select', { onchange: () => result.replaceChildren() }), r.modes), check = button('Check the list', examine, { class: 'primary' });
+    function examine() {
+      result.replaceChildren(); const columns = {};
+      for (const [i, s] of picks.entries()) if (s.value) { if (s.value in columns) { status.textContent = `Two columns are chosen as ${s.selectedOptions[0].text}.`; return s.focus(); } columns[s.value] = i; }
+      work(check, status, 'notes-check', { columns: JSON.stringify(columns), mode: mode.value }, x => {
+        const apply = button(x.lines ? `Save ${some(x.lines, 'line')}` : 'Nothing to save', () => work([apply, check], status, 'notes-apply', { proof: x.proof }, async d => {
+          notePlan.replaceChildren(); noteText.value = ''; noteSaid.textContent = `${some(d.lines, 'line')} saved from ${some(d.rows, 'row')}.` + (d.missing + d.problems ? ` ${some(d.missing + d.problems, 'row')} not used.` : ''); lineEdit = null; annEdit.hidden = true; await loadLocal('pool', localPages.pool);
+        }), { class: 'primary' });
+        if (!x.lines) apply.disabled = true;
+        result.replaceChildren(node('p', { text: [`${some(x.lines, 'line')} would change.`, x.same ? `${some(x.same, 'line already has', 'lines already have')} the text.` : '', x.missing ? `${some(x.missing, 'row was', 'rows were')} not found in the open pool.` : '', x.problems ? `${some(x.problems, 'row has', 'rows have')} a problem.` : '', x.empty ? `${some(x.empty, 'row has', 'rows have')} no text.` : '', 'Nothing is saved yet.'].filter(Boolean).join(' ') }),
+          node('div', { class: 'pager' }, apply), ...(x.lines_shown.length ? [table(x.headers, x.lines_shown, doc360)] : []),
+          ...(x.not_used.length ? [node('details', { open: true }, node('summary', { text: 'Rows not used' }), table(['Row', 'Given', 'Why'], x.not_used.map(b => [b[0], b[1], b[b.length - 1]])))] : []));
+      });
+    }
+    notePlan.replaceChildren(node('h3', { text: `${r.name}: ${some(r.count, 'row')}` }), node('p', { class: 'sub', text: 'Say what each column holds. A line is found by its Line ID, document, invoice or OF DOC; a subnominal and month narrow it down. Write [CLEAR] in a cell to remove a text.' }),
+      node('div', { class: 'table-wrap' }, node('table', { class: 'keep' }, node('thead', {}, node('tr', {}, ...r.headers.map((h, i) => node('th', { scope: 'col' }, h, picks[i])))), node('tbody', {}, ...r.rows.map(row => node('tr', {}, ...r.headers.map((_, i) => node('td', { text: row[i] ?? '' }))))))),
+      node('div', { class: 'forms' }, field('When a line already has a text', mode), check), status, result);
+  }
+  el('notes-box').append(node('p', { class: 'sub', text: 'Load an Excel or CSV list, or paste cells copied from Excel. The template holds the open lines of the filters above. A blank cell leaves the text as it is.' }), node('div', { class: 'pager' }, noteTemplate, noteFile),
+    node('details', {}, node('summary', { text: 'Paste cells instead' }), noteText, node('div', { class: 'pager' }, notePaste)), noteSaid, notePlan);
+
+  /* ---- checks on the open pool ---- */
+  const checkSaid = line(), checkGrid = node('div'), checkInfo = node('span'), kinds = [['inter', 'Open in more than one subnominal'], ['conjunction', 'Conjunction tickets (the next number is open too)']];
+  const checkKind = options(node('select', { name: 'kind' }), kinds), checkSub = input('sub', { placeholder: 'All subnominals', list: 'sub-codes' }), checkRun = node('button', { text: 'Run the check' });
+  const checkSave = button('Download both checks (.xlsx)', () => work([checkSave, checkRun], checkSaid, 'open-check-export', { sub: checkSub.value }, saved(checkSaid)));
+  const checkPrev = button('Previous', () => runCheck(checkPage - 1), { disabled: true }), checkNext = button('Next', () => runCheck(checkPage + 1), { disabled: true });
+  const toReco = button('Reconcile these pairs', () => { const f = el('reco-form').elements; f.basis.value = 'conjunction'; f.sub.value = checkSub.value; navigate('reco'); f.sub.focus(); });
+  let checkPage = 0;
+  function runCheck(page) {
+    const kind = checkKind.value;
+    return work([checkRun, checkSave], checkSaid, 'open-check', { kind, sub: checkSub.value, page, size: pageSize }, r => {
+      checkPage = r.page; checkGrid.replaceChildren(table(r.headers, r.rows, doc360)); toReco.hidden = kind !== 'conjunction' || !r.ready;
+      checkSaid.textContent = !r.total ? (kind === 'inter' ? 'No ticket is open in more than one subnominal.' : 'No open ticket has its next number open too.')
+        : `${kind === 'inter' ? some(r.total, 'ticket is', 'tickets are') + ' open in more than one subnominal' : some(r.total, 'pair', 'pairs') + ' of conjunction tickets'}, ${r.nets === r.total ? 'and all' : 'of which ' + count(r.nets)} net to zero.`;
+      checkInfo.textContent = r.total ? `${count(r.page * pageSize + 1)} to ${count(r.page * pageSize + r.rows.length)} of ${count(r.total)}` : '';
+      checkPrev.disabled = !r.page; checkNext.disabled = (r.page + 1) * pageSize >= r.total;
+    }).then(() => { if (!checkInfo.textContent) checkPrev.disabled = checkNext.disabled = true; });
+  }
+  toReco.hidden = true;
+  el('checks-box').append(node('p', { class: 'sub', text: 'Only open lines are checked. A reissued ticket counts with its original. Conjunction tickets have consecutive numbers and can share one exception.' }),
+    node('form', { onsubmit: e => { e.preventDefault(); runCheck(0); } }, node('div', { class: 'forms' }, field('Check', checkKind), field('Subnominal', checkSub), checkRun, checkSave)), checkSaid, checkGrid, node('div', { class: 'pager' }, checkPrev, checkInfo, checkNext, toReco));
+  checkKind.onchange = () => { checkGrid.replaceChildren(); checkSaid.textContent = checkInfo.textContent = ''; checkPrev.disabled = checkNext.disabled = toReco.hidden = true; };
+
+  /* ---- reopen offset cases ---- */
+  const picked = new Set(), reopenSaid = line(), reopenPlan = node('div'), codes = input('keys', { placeholder: '000001, 000004/G002', spellcheck: 'false' });
+  const written = () => codes.value.split(/[\s,;]+/).filter(Boolean);
+  window.reopenPick = row => {
+    if (row[11] === 'Reopened') return '';
+    const box = node('input', { type: 'checkbox', class: 'pick', 'aria-label': 'Reopen ' + row[0], onchange: () => {
+      box.checked ? picked.add(row[0]) : picked.delete(row[0]);
+      codes.value = [...new Set([...written().filter(x => x !== row[0]), ...(box.checked ? [row[0]] : [])])].join(', ');
+      reopenPlan.replaceChildren(); el('reopen-panel').open = true; reopenSaid.textContent = picked.size ? `${some(picked.size, 'group')} ticked. Check before reopening.` : '';
+    } });
+    box.checked = picked.has(row[0]); return box;
+  };
+  codes.oninput = () => { reopenPlan.replaceChildren(); picked.clear(); for (const x of written()) picked.add(x); for (const b of document.querySelectorAll('#offsets-grid .pick')) b.checked = picked.has(b.getAttribute('aria-label').slice(7)); };
+  const reopenCheck = node('button', { text: 'Check' });
+  const reopenForm = node('form', { onsubmit: e => { e.preventDefault(); reopenPlan.replaceChildren(); work(reopenCheck, reopenSaid, 'reopen-check', { keys: codes.value }, plan); } }, node('div', { class: 'forms' }, field('Reconciliation codes or groups', codes), reopenCheck));
+  function plan(r) {
+    const groups = r.rows.map(x => x[0]);
+    const keep = row => node('input', { type: 'checkbox', class: 'pick', checked: true, 'aria-label': 'Keep ' + row[0], onchange: () => {  // leave one group out and check again
+      codes.value = groups.filter(g => g !== row[0]).join(', '); picked.clear(); for (const x of written()) picked.add(x); reopenForm.requestSubmit();
+    } });
+    const reason = input('reason', { required: true, maxlength: '500' }), apply = node('button', { text: `Reopen ${some(r.groups, 'group')}` });
+    reopenPlan.replaceChildren(node('p', { text: `${some(r.lines, 'line')} of ${some(r.groups, 'group')} will be open again in the Exception Pool.` + (Number(r.impact) ? ` Exchange Impact of AED ${amount(r.impact)} is taken back.` : '') }), table(r.headers, r.rows, { ...doc360, pickOn: 'Group', pick: r.groups > 1 ? keep : null }),
+      node('details', {}, node('summary', { text: `The lines (${r.lines > r.line_rows.length ? 'first ' + count(r.line_rows.length) : count(r.lines)})` }), table(r.line_headers, r.line_rows, doc360)),
+      node('form', { onsubmit: e => {
+        e.preventDefault();
+        work([apply, reopenCheck], reopenSaid, 'reopen-apply', { keys: codes.value, proof: r.proof, reason: reason.value, confirm: '1' }, async d => {
+          picked.clear(); codes.value = ''; reopenPlan.replaceChildren(); reopenSaid.textContent = `${some(d.groups, 'group')} reopened: ${some(d.lines, 'line is', 'lines are')} open again.`; await getReco('offsets', recoPages.offsets);
+        });
+      } }, node('div', { class: 'forms' }, field('Reason for reopening', reason), apply)));
+  }
+  el('reopen-box').append(node('p', { class: 'sub', text: 'Tick groups in the table below, or enter their codes. A code without a group, such as 000001, reopens every group of it. The history keeps the offset and the reason.' }), reopenForm, reopenSaid, reopenPlan);
+
+  /* ---- Pending AR: break up from CCD ---- */
+  const arButton = el('ar-ccd'), arSaid = el('ar-clear').querySelector('.status');
+  arButton.onclick = () => {
+    const sub = el('ar-filter').elements.sub; el('ar-ccd-out').replaceChildren();
+    if (!sub.value.trim()) { arSaid.textContent = 'Enter one subnominal in the filter below first.'; return sub.focus(); }
+    work(arButton, arSaid, 'ar-ccd', { sub: sub.value }, async r => {
+      await loadLocal('ar');
+      arSaid.textContent = !r.checked ? 'No invoice taken from OF is waiting in this subnominal.' : `${some(r.done, 'invoice')} of ${count(r.checked)} broken up into ${some(r.tickets, 'ticket')}.` + (r.left_count ? ` ${some(r.left_count, 'invoice stays', 'invoices stay')} pending: see why below.` : '');
+      if (r.left.length) el('ar-ccd-out').replaceChildren(table(r.left_headers, r.left, doc360));
+    });
+  };
+
+  /* ---- Document 360 ---- */
+  const ask = el('d360-form'), view = el('d360-out'), viewSaid = el('d360-status'), files = ask.elements.files;
+  let turn = 0, chosen = false, shown = null;
+  files.onchange = () => { chosen = true; if (files.checked && shown && !shown.searched_files) look(shown, ++turn); };
+  function open360(doc) { navigate('doc360'); ask.elements.doc.value = doc; search(); }
+  window.open360 = open360;
+  function shade(r) {  // a colour for each subnominal, when the document is open in more than one
+    const subs = r.position.map(p => p[0]);
+    return subs.length > 1 ? s => { const i = subs.indexOf(s); return i < 0 ? null : `hsl(${[212, 44, 276, 172, 322, 96][i % 6]} 68% ${i < 6 ? 52 : 40}%)`; } : null;
+  }
+  const MAIN = ['Subnominal', 'Period', 'Document', 'Invoice', 'Branch', 'Sale / Refund', 'Accounted AED', 'Currency', 'Amount', 'Default AED', 'Reference No', 'JV Source', 'Other Reference', 'Coverage', 'Source file', 'Billing currency', 'Billed amount', 'Month', 'Document Number', 'Invoice Number', 'GL Date', 'Entered Value'];
+  const COLUMNS = { open: [...MAIN.slice(0, 7), 'State', 'Line ID'], offset: [...MAIN.slice(0, 7), 'Reconciliation ID', 'Actual offset date'], replaced: [...MAIN.slice(0, 7), 'State', 'Line ID'] };
+  const edit = uid => { navigate('pool'); loadAnnotation(uid); };
+  function draw(r) {
+    shown = r;
+    const colour = shade(r), note = line(), main = r.members.find(m => m.relationship === 'Entered') || r.members[0];
+    const xlsx = button('Excel report', () => work([xlsx, pdf], note, '360-export', { doc: r.searched }, saved(note))), pdf = button('PDF report', () => work([xlsx, pdf], note, '360-pdf', { doc: r.searched }, saved(note)), { class: 'primary' });
+    const lines = s => some(s.count, 'line') + (s.aed == null || !s.count ? '' : `, AED ${amount(s.aed)}`) + (s.others ? ` · ${some(s.others, 'line')} of the previous and next numbers` : '');
+    const section = s => node('details', { class: 'd360-part', id: 'd360-' + s.key, open: s.rows.length <= 25 || s.key === 'open' }, node('summary', {}, node('strong', { text: s.title }), node('span', { text: lines(s) })),
+      table(s.headers, s.rows, { ...doc360, onID: s.key === 'open' ? edit : null, primary: COLUMNS[s.key] || MAIN, rowColor: colour && s.headers.includes('Subnominal') ? row => colour(row[s.headers.indexOf('Subnominal')]) : null }),
+      s.count + s.others > s.rows.length ? node('p', { class: 'sub', text: `The first ${count(s.rows.length)} lines are shown. The Excel report holds more.` }) : null);
+    const f = r.searched_files;
+    view.replaceChildren(
+      node('section', { class: 'panel d360-head' }, node('div', { class: 'd360-title' }, node('div', {}, node('h2', { text: r.searched }), node('p', { class: 'sub', text: r.original && r.original !== main?.ticket ? `Original ticket ${r.original}` : { ticket: 'Ticket', invoice: 'Invoice' }[r.kind] || 'Document' })), node('div', { class: 'pager' }, pdf, xlsx)), note,
+        node('ul', { class: 'd360-facts' }, ...r.facts.map(t => node('li', { text: t }))),
+        r.position.length ? table(['Subnominal', 'Open lines', 'Open AED', 'Offset lines', 'Offset AED'], r.position, colour ? { rowColor: row => colour(row[0]) } : {}) : null),
+      node('section', { class: 'panel' }, node('h2', { text: `Related documents (${count(r.members.length)})` }), table(r.documents.headers, r.documents.rows, doc360)),
+      ...(r.sections.length ? [node('div', { class: 'chip-row' }, node('span', { text: 'Go to' }), ...r.sections.map(s => button(`${s.title} (${count(s.count || s.others)})`, () => { const d = el('d360-' + s.key); d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'start' }); })))] : []),
+      ...r.sections.map(section),
+      node('p', { class: 'sub', text: f ? `Looked inside ${some(f.files, 'uploaded file')}.` + (f.trouble.length ? ' Not read: ' + f.trouble.join('; ') : '') : r.files.count ? 'The uploaded files were not searched.' : '' }));
+    view.hidden = false;
+  }
+  async function look(r, mine) {
+    try { const got = await route('360-files', { doc: r.searched }), full = await poll(got.id, viewSaid); if (mine === turn) { draw(full); viewSaid.textContent = ''; } } catch (e) { if (mine === turn) viewSaid.textContent = e.message; }
+  }
+  async function search() {
+    const doc = ask.elements.doc.value.trim(), mine = ++turn; if (!doc) return;
+    view.hidden = true; view.replaceChildren(); shown = null; viewSaid.textContent = 'Searching…';
+    try {
+      const r = await poll((await route('360-search', { doc })).id, viewSaid); if (mine !== turn) return;
+      if (!chosen) files.checked = !r.files.shared;  // on a shared workspace the files may have to come over the network
+      el('d360-files-size').textContent = r.files.count ? `(${some(r.files.count, 'file')}, ${size(r.files.bytes)})` : '(none loaded)';
+      viewSaid.textContent = ''; draw(r);
+      if (files.checked && r.files.count) await look(r, mine);
+    } catch (e) { if (mine === turn) viewSaid.textContent = e.message; }
+  }
+  ask.onsubmit = e => { e.preventDefault(); search(); };
+
+  waitForBridge().then(askName, () => {});
+})();

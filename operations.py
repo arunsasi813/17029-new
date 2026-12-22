@@ -91,7 +91,9 @@ def search(home,q,allowed=None):
   if len(value)>500:raise ValueError('Filter too long.')
   if not value:continue
   if field=='doc' and (q.get('conjunction')=='1' or ticket(value)):
-   near=written(value,q.get('conjunction')=='1');where+=f" AND doc IN ({','.join('?'*len(near))})";args.extend(near);continue
+   near=written(value,q.get('conjunction')=='1');marks=','.join('?'*len(near));where+=f' AND (doc IN ({marks})';args.extend(near)
+   if len(ticket(value))==10:where+=f' OR length(doc)>=13 AND substr(doc,-10) IN ({marks})';args.extend(near)
+   where+=')';continue
   where+=' AND '+field+'=? COLLATE NOCASE';args.append(e.period_key(value) if field=='period' else value)
  with closing(o.connect(home)) as c,c:
   c.execute('BEGIN');o.active(c,sub)
