@@ -11,6 +11,7 @@ import generation as gen
 import intake
 import offsets as o
 import pool
+import datastore
 import tickets
 
 
@@ -182,14 +183,10 @@ def backup(home,dest):
  home,dest=location(home,dest)
  def write(z):
   with TemporaryDirectory() as td:
-   for name in ('pilot.sqlite','exception_pool.sqlite','workspace-access.sqlite'):
-    src=home/name
-    if not src.is_file():continue
-    staged=Path(td)/name
-    with closing(sqlite3.connect(src.as_uri()+'?mode=ro',uri=True)) as origin,closing(sqlite3.connect(staged)) as copy:
-     origin.backup(copy)
-     if copy.execute('PRAGMA quick_check').fetchone()[0]!='ok':raise ValueError('Backup database failed integrity validation.')
-    z.write(staged,name)
+   for dataset in datastore.DATASETS:
+    if not datastore.exists(home,dataset):continue
+    name=datastore.path(home,dataset).name
+    z.write(datastore.snapshot(home,dataset,Path(td)/name),name)
    for name in ('objects','exception-runs','receivables-input','display-preferences.json','exception-profiles.json'):
     top=home/name
     if top.is_symlink():raise ValueError('Linked workspace paths cannot be backed up.')

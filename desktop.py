@@ -465,7 +465,11 @@ def main():
     parser.add_argument('--coord-test',type=Path,metavar='FOLDER',help='Test write locks on a shared folder; run on several PCs at once')
     parser.add_argument('--clients',type=int,default=12)
     parser.add_argument('--seconds',type=int,default=60)
+    parser.add_argument('--measure',type=Path,metavar='FOLDER',help='Measure table sizes and amount precision of a workspace (read-only)')
     args=parser.parse_args()
+    if args.measure:
+        import measure
+        return measure.cli(args.measure)
     if args.coord_test:
         import coord_test
         return coord_test.cli(args.coord_test,args.clients,args.seconds)

@@ -6,6 +6,7 @@ from pathlib import Path
 from decimal import Decimal
 from uuid import uuid4
 import engine as e
+import datastore
 import generation as g
 import opening_workbook as ow
 
@@ -15,9 +16,7 @@ PENDING=('ID','Subnominal','Period','Invoice / Credit Note','OF DOC','Currency',
 OPEN=('Document Number','Invoice Number','OF DOC','Currency','Entered Value','Accounted Value (AED)','Branch')
 
 def db(home):
- Path(home).mkdir(parents=True,exist_ok=True)
- c=sqlite3.connect(Path(home)/'exception_pool.sqlite',timeout=15);c.row_factory=sqlite3.Row
- c.execute('PRAGMA foreign_keys=ON');c.execute('PRAGMA journal_mode=WAL')
+ c=datastore.connect(home,'pool')
  c.executescript('''CREATE TABLE IF NOT EXISTS scope(sub TEXT PRIMARY KEY,last TEXT NOT NULL,active INTEGER NOT NULL,balance TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS release(sub TEXT,period TEXT,run TEXT,net TEXT,closing TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(sub,period));
  CREATE TABLE IF NOT EXISTS item(id INTEGER PRIMARY KEY,sub TEXT REFERENCES scope(sub),period TEXT,branch TEXT,doc TEXT,ofdoc TEXT,inv TEXT,ccy TEXT,fc TEXT,aed TEXT,filename TEXT,line TEXT,state TEXT,reason TEXT,parent INTEGER REFERENCES item(id),split TEXT);

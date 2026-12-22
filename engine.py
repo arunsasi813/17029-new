@@ -4,6 +4,7 @@ from datetime import date
 from contextlib import closing
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+import datastore
 
 SPECS={
  'OF': ('\t', {'Nominal','Sub Nominal','Financial Period','Financial Year','Accounted Value','Entered Value','Currency','Cost Center','Reconciliation Code','Feeder Ref No.','Source Module','Category','Batch Source'}),
@@ -67,10 +68,7 @@ def rows(path,role):
  if header is None: raise ValueError(f'{role}: required header not found')
 
 def db(home):
- Path(home).mkdir(parents=True,exist_ok=True)
- c=sqlite3.connect(Path(home)/'pilot.sqlite',timeout=10)
- c.row_factory=sqlite3.Row
- c.execute('PRAGMA foreign_keys=ON'); c.execute('PRAGMA journal_mode=WAL')
+ c=datastore.connect(home,'inputs')
  c.executescript('CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, role TEXT NOT NULL, coverage TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, sha TEXT NOT NULL, row_count INTEGER NOT NULL, uploaded TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(role,coverage,kind,sha));\nCREATE TABLE IF NOT EXISTS ccd(file_id INTEGER NOT NULL REFERENCES files(id), line INTEGER NOT NULL, invoice TEXT NOT NULL, currency TEXT NOT NULL, amount TEXT NOT NULL, carrier TEXT, doc TEXT, batch TEXT, PRIMARY KEY(file_id,line));\nCREATE INDEX IF NOT EXISTS ccd_invoice ON ccd(invoice,currency,file_id);')
  c.execute('CREATE TABLE IF NOT EXISTS ccd_file_audit(file_id INTEGER PRIMARY KEY REFERENCES files(id), process_audit TEXT NOT NULL)')
  from intake import prepare

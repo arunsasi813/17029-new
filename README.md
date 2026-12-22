@@ -31,7 +31,25 @@ Project_17029_Desktop.exe --coord-test \\server\share\17029-lock-test
 
 Options: `--clients 12` sets the simulated users per PC; `--seconds 60` sets how long it runs. Each PC shows a PASSED or FAILED box and writes a report to `reports\` in that folder. The gate is no two holders at once, no lost or repeated update, and a crashed holder taken over within 60 seconds. Do not point the test at a live workspace.
 
-**Not in this phase:** the data folder on a network path, Parquet storage, the shared catalog with publish-time fencing, and ID reservation. Those are phases 1, 2 and 4 of the plan.
+**Not in this phase:** the data folder on a network path, Parquet storage, the shared catalog with publish-time fencing, and ID reservation. Those are phases 2 and 4 of the plan.
+
+# One data-access layer (phase 1)
+
+Every workspace database is now opened through `datastore.py`. It owns the file names (`pilot.sqlite` for inputs, `exception_pool.sqlite` for the pool, `workspace-access.sqlite` for access), connection settings (busy-file wait, foreign keys, write-ahead log), attaching one database to another, read-only opening, backup snapshots and private scratch databases. Storage is still SQLite in the local data folder, and behaviour is unchanged. `test_datastore.py` fails if any other module opens or attaches a database itself, so later phases can change a dataset's storage in one place. The phase gate, all existing tests passing through the layer, is met.
+
+**Measure your workspace (phase 0).** Close the app, copy the data folder, then run:
+
+```
+Project_17029_Desktop.exe --measure "D:\Copy of Project17029 data"
+```
+
+Every database is opened read-only. The report lists the following:
+- file sizes, including write-ahead logs and unused space inside each file;
+- rows and size per table, largest first;
+- exception pool lines per subnominal;
+- the precision of every amount column, checked against the planned DECIMAL(38, 10).
+
+It is saved as `17029-measure-<time>.txt`, with a `.json` copy, in the measured folder. Share the text report to size the Parquet files and confirm the decimal format.
 
 # Manual Reco selection
 

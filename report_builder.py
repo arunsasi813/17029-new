@@ -12,6 +12,7 @@ import time
 import engine as e
 import offsets
 import related
+import datastore
 
 OPEN_FILTER="i.state IN ('open','pending')"
 ITEM_FIELDS='line_uid sub period doc inv ofdoc ccy fc aed state branch tag gl_date comment remarks notes original_ticket next_source next_period reco_group filename line'
@@ -62,7 +63,7 @@ def schema(c):
 def connection(home):
  c=offsets.connect(home);schema(c)
  with closing(e.db(home)) as inputs:related.paid_schema(inputs)
- c.execute('ATTACH DATABASE ? AS feeds',(str(Path(home,'pilot.sqlite')),))
+ datastore.attach(c,home,'inputs','feeds')
  return c
 
 

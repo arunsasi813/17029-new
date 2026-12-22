@@ -10,6 +10,7 @@ from pathlib import Path
 import engine as e
 import intake
 import pool
+import datastore
 import operations
 
 def prepare_tags(c):
@@ -51,7 +52,7 @@ def tag(home, sub, month, actor):
     with closing(pool.db(home)) as c, c:
         with closing(e.db(home)):
             pass
-        c.execute("ATTACH DATABASE ? AS feed", (str(Path(home, 'pilot.sqlite')),))
+        datastore.attach(c, home, 'inputs', 'feed')
         guard(c)
         feeds = sources(c, sub, month)
         c.execute('CREATE TEMP TABLE next_seen(doc TEXT PRIMARY KEY,flags INTEGER NOT NULL) WITHOUT ROWID')

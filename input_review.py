@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import engine as e
+import datastore
 import intake
 
 JV = 'pge exchange rate jv'
@@ -85,7 +86,7 @@ def _run(home, target, q):
     if len(slp_kind)>1: raise ValueError('Do not combine official and interim SLP extracts for one scope.')
     rates = defaultdict(set); invs = set(); ofcount = 0; skipped = 0
     summary = []
-    with closing(sqlite3.connect(target)) as c,c:
+    with closing(datastore.scratch(target)) as c,c:
         c.create_aggregate('exact',1,Total)
         c.executescript('''CREATE TABLE detail(role, file, name, line, coverage, grp, doc, rawinv, inv, ccy, raw, fc, aed, rate, note);
         CREATE TABLE inv(inv,ccy,of_fc,ccd_fc,fc_delta,of_aed,ccd_aed,aed_delta,of_n,ccd_n,status);
@@ -154,7 +155,7 @@ GROUPS=(('Non-FX JV','RAPID'),('FX JV','Receivables'),('CCD','FX JV'),('Receivab
 
 def connect(path):
     if not path.is_file():raise ValueError('Run Input File Review first.')
-    return sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)
+    return datastore.scratch(path,readonly=True)
 
 def select(q):
     try: check=int(q.get('check',0))

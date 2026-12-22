@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import engine
+import datastore
 
 ROLES=('viewer','operator','reviewer','admin')
 READ=set('coord-status coord-leave coord-request coord-reply short-list short-export ref-codes ref-search 360-search 360-detail 360-export input-review-files input-review-run input-review-detail input-review-export opening-dashboard custom-catalog custom-run custom-export custom-list custom-save relation-preview paid-search ticket-search release-options period-transactions period-export reconciled-detail reconciled-export save-theme subnominals preferences save-preferences job files dry ccd pool-list ar-pending annotation-read report-summary report-scan report-export reco-detail reco-proposals reco-offsets export-pool export-offsets opening-status export'.split())
@@ -42,11 +43,9 @@ def group_name(name):
 
 
 def connect(home,bootstrap=None):
- path=home/'workspace-access.sqlite'
- if not path.is_file() and bootstrap is None:raise ValueError('Workspace access is not configured.')
- c=sqlite3.connect(path,timeout=15);c.row_factory=sqlite3.Row
+ if not datastore.exists(home,'access') and bootstrap is None:raise ValueError('Workspace access is not configured.')
+ c=datastore.connect(home,'access')
  try:
-  c.execute('PRAGMA foreign_keys=ON')
   if bootstrap is not None:
    with c:
     c.execute('BEGIN IMMEDIATE')
@@ -188,8 +187,8 @@ def choose_folder(current,target,who,profile,new=False):
   if any(target.iterdir()):raise ValueError('A new workspace needs an empty folder. No data was moved.')
   with closing(connect(target,who)):pass
  else:
-  if not any((target/x).is_file() for x in ('pilot.sqlite','exception_pool.sqlite','workspace-access.sqlite')):raise ValueError('No Project 17029 workspace found in this folder. For an empty folder, select New workspace.')
-  if (target/'workspace-access.sqlite').exists():
+  if not datastore.is_workspace(target):raise ValueError('No Project 17029 workspace found in this folder. For an empty folder, select New workspace.')
+  if datastore.exists(target,'access'):
    if permissions(target,who)['level']!='admin':raise ValueError('Your account must already be an administrator in the target workspace.')
   else:
    # Legacy local workspaces have no access registry until initialized by the owner.
