@@ -573,8 +573,9 @@ def report(view, dest, account=''):
     r.table(head, [[_shown(v) if i in money else v for i, v in enumerate(row)] for row in rows], tuple(i for i in range(2, len(head))), size=8.5)
     for s in view['sections']:
         keep = [i for i, h in enumerate(s['headers']) if h not in PDF_SKIP and any(row[i] not in (None, '') for row in s['rows'])]
+        who = {i for i in keep if people.ACCOUNT_HEAD.match(s['headers'][i])}
         r.heading(s['title'], counted(s))
-        r.table([s['headers'][i] for i in keep], [[_shown(row[i]) if i in s['money'] else row[i] for i in keep] for row in s['rows'][:PDF_ROWS]], tuple(k for k, i in enumerate(keep) if i in s['money']))
+        r.table([s['headers'][i] for i in keep], [[_shown(row[i]) if i in s['money'] else people.show(row[i]) if i in who else row[i] for i in keep] for row in s['rows'][:PDF_ROWS]], tuple(k for k, i in enumerate(keep) if i in s['money']))
         if s['count'] + s['others'] > PDF_ROWS:
             r.lines([f'The first {PDF_ROWS} of {s["count"] + s["others"]:,} lines. The Excel export has the others.'], 8.5)
     done = view['searched_files']

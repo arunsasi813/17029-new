@@ -128,12 +128,15 @@ class View360(Home):
         self.assertEqual(w.sheetnames, ['Report', 'Summary', 'Documents', 'By subnominal', 'Open lines (Exception Pool)', 'Reissue register'])
         w.close()
         out = self.home / 'v.pdf'
-        view360.report(v, out, 'me')
+        register = next(x for x in v['sections'] if x['key'] == 'reissue')
+        account = register['rows'][0][register['headers'].index('Uploaded by')]
+        with patch.object(people, '_names', {people.key(account): 'Priya Nair'}):
+            view360.report(v, out, 'me')
         self.assertTrue(out.read_bytes().startswith(b'%PDF-1.'))
         if not shutil.which('pdftotext'):
             raise unittest.SkipTest('pdftotext is not installed.')
         text = subprocess.run(['pdftotext', '-layout', str(out), '-'], capture_output=True, text=True, check=True).stdout
-        for part in ('360 report', 'Where it stands', 'Open in 2 subnominals', 'Open lines (Exception Pool)', self.a, '-40.00', 'were not searched'):
+        for part in ('360 report', 'Where it stands', 'Open in 2 subnominals', 'Open lines (Exception Pool)', self.a, '-40.00', 'were not searched', f'Priya Nair ({people.key(account)})'):
             self.assertIn(part, text)
 
     def test_pdf_tables_continue_and_wrap(self):
