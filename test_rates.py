@@ -136,6 +136,19 @@ class Generation(unittest.TestCase):
         import pool
         opening = self.home / 'opening.csv'; opening.write_text(','.join(pool.OPEN) + '\n')
         pool.opening(self.home, 'M164', '2026-09', '0', opening)
+        # A rate that was corrected or removed after the draft stops it; the rate it used lets it through.
+        path.write_text('Currency,Month,Rate\nUSD,2026-09,3.68\n')
+        rates.upload(self.home, path, '', 'x')
+        with self.assertRaisesRegex(ValueError, 'was 3.6725 when this draft was generated and is now 3.68'):
+            pool.release(self.home, after['run'], 'M164', '2026-10', '-402.98')
+        import registers
+        fixed, first = registers.files(self.home, 'Exchange rates')['files']
+        registers.remove(self.home, 'Exchange rates', first['id'], 'test', 'x')
+        registers.remove(self.home, 'Exchange rates', fixed['id'], 'test', 'x')
+        with self.assertRaisesRegex(ValueError, 'no longer loaded'):
+            pool.release(self.home, after['run'], 'M164', '2026-10', '-402.98')
+        path.write_text('Currency,Month,Rate\nUSD,2026-09,3.6725\n')
+        rates.upload(self.home, path, '', 'x')
         pool.release(self.home, after['run'], 'M164', '2026-10', '-402.98')
         self.assertEqual(pool.list_rows(self.home, pending=False)['total'], 3)
 

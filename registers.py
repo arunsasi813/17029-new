@@ -1,0 +1,217 @@
+"""The files loaded into each register: list them, correct a month, remove a file, export the rows.
+
+A file can be loaded with the wrong month or into the wrong register. set_month() moves it, remove()
+takes it out again. Both need a reason and are kept in register_audit; the archived original stays.
+
+LG, RAF and EMD add a line that several files repeat only once, with the first file. When that file
+is removed, the later files are read again from the archive and add the lines they had skipped, so
+the register ends up exactly as if the removed file had never been loaded.
+"""
+import json
+from contextlib import closing
+from decimal import Decimal
+
+import datastore
+import emd
+import engine as e
+import pool
+import rates
+import related
+import replica
+import report_style
+import ticket360
+import tickets
+
+# role: (files table, rows table, upload column of the rows)
+TABLES = {'LG': ('ref_upload', 'ref_line'), 'RAF': ('ref_upload', 'ref_line'), 'EMD': ('emd_file', 'emd_row'),
+          'Paid Seat': ('paid_file', 'paid_row'), 'Reissue': ('ticket_file', 'ticket_link'), 'Exchange rates': ('fx_file', 'fx_rate')}
+HEAD = ('Month', 'File', 'Rows', 'Already registered', 'Loaded by', 'Loaded UTC')
+
+
+def _tables(role):
+    if role not in TABLES:
+        raise ValueError('Choose a listed register.')
+    return TABLES[role]
+
+
+def _open(home, role):
+    """The database that holds a register, with its tables."""
+    if role == 'Reissue':
+        return datastore.prepared(home, 'pool', lambda c: (pool._schema(c), tickets.prepare(c), _audit_table(c)))
+    make = {'EMD': emd.schema, 'Paid Seat': related.paid_schema, 'Exchange rates': rates.schema}.get(role, ticket360.schema)
+    return datastore.prepared(home, 'inputs', lambda c: (e._schema(c), make(c), _audit_table(c)))
+
+
+def _audit_table(c):
+    c.execute('CREATE TABLE IF NOT EXISTS register_audit(id INTEGER PRIMARY KEY,role TEXT NOT NULL,file INTEGER NOT NULL,name TEXT NOT NULL,sha TEXT,'
+              'action TEXT NOT NULL,detail TEXT NOT NULL,reason TEXT NOT NULL,actor TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP)')
+
+
+def files(home, role):
+    """The files loaded into a register, latest first, each with its ID, and the latest changes to that list."""
+    _tables(role)
+    with closing(_open(home, role)) as c:
+        if role in ('LG', 'RAF'):
+            rows = c.execute('SELECT id,period,name,accepted,duplicates,actor,at FROM ref_upload WHERE role=? ORDER BY id DESC', (role,))
+        elif role == 'EMD':
+            rows = c.execute('SELECT id,period,name,accepted,duplicates,actor,at FROM emd_file ORDER BY id DESC')
+        elif role == 'Paid Seat':
+            rows = c.execute('SELECT f.id,f.period,f.name,(SELECT count(*) FROM paid_row WHERE file=f.id),NULL,f.actor,f.at FROM paid_file f ORDER BY f.id DESC')
+        elif role == 'Reissue':
+            rows = c.execute('SELECT f.id,f.period,f.name,coalesce(n.n,0),NULL,f.actor,f.at FROM ticket_file f '
+                             'LEFT JOIN (SELECT file,count(*) AS n FROM ticket_link GROUP BY file) n ON n.file=f.id ORDER BY f.id DESC')
+        else:
+            rows = c.execute("SELECT f.id,(SELECT CASE WHEN min(period)=max(period) THEN min(period) ELSE min(period)||' to '||max(period) END FROM fx_rate WHERE file=f.id),"
+                             'f.name,(SELECT count(*) FROM fx_rate WHERE file=f.id),NULL,f.actor,f.at FROM fx_file f ORDER BY f.id DESC')
+        rows = [dict(id=r[0], period=r[1] or '', name=r[2], rows=r[3] or 0, repeated=r[4], by=r[5] or '', at=(r[6] or '')[:16].replace('T', ' ')) for r in rows]
+        changes = [list(r) for r in c.execute('SELECT at,name,detail,reason,actor FROM register_audit WHERE role=? ORDER BY id DESC LIMIT 20', (role,))]
+    return dict(files=rows, changes=changes)
+
+
+def _reason(text):
+    text = str(text or '').strip()
+    if not 1 <= len(text) <= 500:
+        raise ValueError('Enter a reason (1 to 500 characters).')
+    return text
+
+
+def _file(c, role, ident):
+    table = _tables(role)[0]
+    row = c.execute(f"SELECT * FROM {table} WHERE id=?{' AND role=?' if table == 'ref_upload' else ''}",
+                    (int(ident), role) if table == 'ref_upload' else (int(ident),)).fetchone()
+    if row is None:
+        raise ValueError('This file is no longer in the register. Refresh the list.')
+    return dict(row)
+
+
+def _note(c, role, row, action, detail, reason, actor):
+    c.execute('INSERT INTO register_audit(role,file,name,sha,action,detail,reason,actor) VALUES(?,?,?,?,?,?,?,?)',
+              (role, row['id'], row['name'], row.get('sha'), action, detail, reason, actor))
+
+
+def set_month(home, role, ident, period, reason, actor):
+    """Move a loaded file, with all its rows, to another month."""
+    period, reason = e.period_key(period), _reason(reason)
+    table, lines = _tables(role)
+    with closing(_open(home, role)) as c, c:
+        c.execute('BEGIN IMMEDIATE')
+        row = _file(c, role, ident)
+        if role == 'Exchange rates':
+            months = [r[0] for r in c.execute('SELECT DISTINCT period FROM fx_rate WHERE file=?', (row['id'],))]
+            if len(months) != 1:
+                raise ValueError('This file has rates for several months, taken from its Month column. Correct the file and load it again.')
+            before = months[0]
+        else:
+            before = row['period']
+        if before == period:
+            raise ValueError(f'The file is already in {period}.')
+        if role == 'Exchange rates':
+            c.execute('UPDATE fx_rate SET period=? WHERE file=?', (period, row['id']))
+        else:
+            c.execute(f'UPDATE {table} SET period=? WHERE id=?', (period, row['id']))
+        _note(c, role, row, 'month', f'Month changed from {before} to {period}', reason, actor)
+    return f'{row["name"]} moved from {before} to {period}.'
+
+
+def _reread(home, c, role, removed, say):
+    """Later files add the lines they had skipped because the removed file held them. Returns how many lines."""
+    if role == 'EMD':
+        later = c.execute('SELECT * FROM emd_file WHERE id>? AND duplicates>0 ORDER BY id', (removed,)).fetchall()
+    else:
+        later = c.execute('SELECT * FROM ref_upload WHERE role=? AND id>? AND duplicates>0 ORDER BY id', (role, removed)).fetchall()
+    total = 0
+    for i, f in enumerate(later, 1):
+        say(f'Reading a later file again, {i} of {len(later)}: {f["name"]}')
+        packed = datastore.area(home, 'objects') / f['sha']
+        if not packed.is_file():
+            raise ValueError(f'The archived copy of {f["name"]} is missing, so the lines it shares with this file cannot be kept. Nothing was changed.')
+        if role == 'EMD':
+            added = emd.reread(c, f['id'], f['name'], packed)
+            c.execute('UPDATE emd_file SET accepted=accepted+?,duplicates=duplicates-? WHERE id=?', (added, added, f['id']))
+        else:
+            _, added, _, unlinked = ticket360.add_lines(c, f['id'], packed, role, json.loads(f['codes']))
+            c.execute('UPDATE ref_upload SET accepted=accepted+?,duplicates=duplicates-?,unlinked=unlinked+? WHERE id=?', (added, added, unlinked, f['id']))
+        if added:
+            replica.replace_lines(c, _tables(role)[1], f['id'])
+        total += added
+    return total
+
+
+def remove(home, role, ident, reason, actor, say=lambda text: None):
+    """Take a loaded file and its rows out of a register."""
+    reason = _reason(reason)
+    table, lines = _tables(role)
+    if role in ('LG', 'RAF', 'EMD'):
+        say('Reading the register')
+        ticket360.need(home, role) if role != 'EMD' else emd.need(home)
+    with closing(_open(home, role)) as c, c:
+        c.execute('BEGIN IMMEDIATE')
+        row = _file(c, role, ident)
+        say(f'Removing {row["name"]}')
+        kept, more = 0, ''
+        if role in ('LG', 'RAF', 'EMD'):
+            count = c.execute(f'SELECT count(*) FROM {lines} WHERE file=?', (row['id'],)).fetchone()[0]
+            replica.replace_lines(c, lines, row['id'], gone=True)
+            kept = _reread(home, c, role, row['id'], say)
+            if kept:
+                more = f' {kept:,} of them are also in files loaded later and stay with those.'
+        else:
+            if role == 'Exchange rates':
+                pairs = c.execute('SELECT ccy,period FROM fx_rate WHERE file=?', (row['id'],)).fetchall()
+            count = c.execute(f'DELETE FROM {lines} WHERE file=?', (row['id'],)).rowcount
+            if role == 'Exchange rates':
+                left = sum(1 for p in pairs if c.execute('SELECT 1 FROM fx_rate WHERE ccy=? AND period=? LIMIT 1', tuple(p)).fetchone())
+                more = f' {left:,} of them now come from an earlier file; {len(pairs) - left:,} have no rate any more.'
+            elif role == 'Reissue' and count:
+                more = ' If links from this file were used to refresh original tickets, use Recalculate reissues again for those subnominals.'
+        c.execute(f'DELETE FROM {table} WHERE id=?', (row['id'],))
+        _note(c, role, row, 'remove', f'Removed from {row.get("period") or "the register"}: {count:,} rows' + (f', {kept:,} kept by later files' if kept else ''), reason, actor)
+    return f'{row["name"]} was removed with {count:,} rows.{more} The archived original is kept.'
+
+
+def export(home, role, q, dest):
+    """Save the rows of a register, for the filter on its screen, as a workbook."""
+    _tables(role)
+    doc, period, ccy = (str(q.get(k, '')).strip() for k in ('doc', 'period', 'ccy'))
+    month = e.period_key(period) if period else ''
+    facts = [('Month', month or 'All months')]
+    if role == 'Exchange rates':
+        facts.append(('Currency', ccy.upper() or 'All currencies'))
+    else:
+        facts.append(('Ticket' if role != 'EMD' else 'EMD or ticket', doc or 'All'))
+    count = 0
+
+    def counted(rows):
+        nonlocal count
+        for r in rows:
+            count += 1
+            yield list(r)
+    if role in ('LG', 'RAF'):
+        filt, args, month = ticket360.matching(doc, month)
+        ticket360.need(home, role, month)
+        head, money = ticket360.REF_HEAD, (6, 7)
+        rows = lambda c: ticket360.reader(c, role, filt, args)
+    elif role == 'EMD':
+        tail, args = emd.matching(doc, month)
+        emd.need(home)
+        head, money = emd.HEAD, (4, 5)
+        rows = lambda c: c.execute(f'SELECT {emd.SELECT}{tail}{emd.ORDER}', args)
+    elif role == 'Paid Seat':
+        tail, args = related.paid_matching(doc, month)
+        head, money = related.PAID_HEAD, (2,)
+        rows = lambda c: c.execute(related.PAID_SELECT + tail + related.PAID_ORDER, args)
+    elif role == 'Reissue':
+        head, money = tickets.REISSUE_HEAD, ()
+
+        def rows(c):
+            cte, tail, args, key = tickets.matching(c, doc, month)
+            return iter(()) if key is None else tickets.links(c, cte, tail, args)
+    else:
+        tail, args = rates.matching(ccy, month)
+        head, money = rates.LIST_HEAD, ()
+        rows = lambda c: ([r[0], r[1], Decimal(r[2]), *r[3:]] for r in c.execute(rates.SELECT + tail + rates.ORDER, args))
+    title = {'LG': 'LG Pool', 'RAF': 'RAF Pool', 'EMD': 'EMD Register', 'Reissue': 'Reissue Pool'}.get(role, role)
+    with report_style.Book(dest, title, facts) as b, closing(_open(home, role)) as c:
+        c.execute('BEGIN')
+        b.sheet(title, head, counted(rows(c)), money)
+    return dict(file=dest.name, rows=count)

@@ -4,7 +4,6 @@ from datetime import date
 from zipfile import BadZipFile
 import hashlib
 
-from openpyxl import load_workbook
 import engine as e
 import report_style
 
@@ -82,6 +81,7 @@ def text(value):
 
 @contextmanager
 def read(path):
+    from openpyxl import load_workbook  # slow to load, and most sessions never read a workbook
     try:w=load_workbook(path,read_only=True,data_only=False,keep_links=False)
     except (BadZipFile,KeyError,OSError) as err:raise ValueError('Choose a readable opening pool .xlsx workbook.') from err
     try:

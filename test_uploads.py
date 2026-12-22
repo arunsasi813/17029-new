@@ -13,9 +13,9 @@ from openpyxl import Workbook, load_workbook
 
 import datastore
 import desktop
-import emd
 import engine as e
 import lookup
+import registers
 import storage
 import ticket360
 import uploads
@@ -32,7 +32,7 @@ class Months(unittest.TestCase):
         self.assertEqual(uploads.month_in('LG Sep.txt', date(2026, 10, 5)), ('2026-09', 'from the file name, year assumed'))
 
 
-class Files(unittest.TestCase):
+class Home(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup)
         self.home, self.base = Path(t.name) / 'data', Path(t.name)
@@ -66,6 +66,8 @@ class Files(unittest.TestCase):
         base = {'Reference No': '0101', 'Fin. Year': '26-27', 'JV Source': 'PAX Level2', 'Account Code': '41008-135', 'Currency Code': 'USD', 'Amount': '2', 'Amount in Default Currency': '7.32'}
         return self.put(name, '\n'.join(['|'.join(head)] + ['|'.join((base | {'Other Reference': f'176-{t}-1'}).get(k, '') for k in head) for t in tickets]))
 
+
+class Files(Home):
     def test_many_files_each_with_its_month(self):
         a, b, bad = self.slp('LG_SEP-26.txt', '2858263650'), self.slp('LG one.txt', '2858263651', '2858263650'), self.put('LG_OCT-26.txt', 'nothing useful')
         listed = self.pick('LG', a, b, bad)
@@ -76,7 +78,7 @@ class Files(unittest.TestCase):
         self.assertEqual([r['ok'] for r in done['files']], [True, True, False]); self.assertEqual((done['loaded'], done['failed']), (2, 1))
         self.assertEqual(done['files'][1]['text'], '1 lines added, 1 already registered, 0 without a ticket.')
         found = ticket360.reference(self.home, 'LG')
-        self.assertEqual(found['total'], 2); self.assertEqual({r[0] for r in found['files']}, {'2026-09', '2026-10'})
+        self.assertEqual(found['total'], 2); self.assertEqual({r['period'] for r in registers.files(self.home, 'LG')['files']}, {'2026-09', '2026-10'})
         missing = self.op('files-load', role='LG', items=json.dumps([dict(id=listed[2]['id'], period='')]))
         self.assertEqual(missing['files'][0]['text'], 'Choose the month.')
         self.assertIn('Pick the files again', self.b.call('files-load', dict(role='RAF', items=json.dumps([dict(id=listed[0]['id'])])))['error'])
@@ -149,6 +151,62 @@ class Files(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'list of old drafts changed'): storage.clean(self.home, '30', '3')
         self.assertEqual(self.op('storage-clean', days='30', count='1')['removed'], 1)
         self.assertEqual(sorted(p.name[0] for p in runs.iterdir()), ['b', 'c'])
+
+
+class AnyKind(Home):
+    """Files of every kind picked together: what each is, its month and subnominal, and loading them in one job."""
+
+    def of(self, name, *lines):
+        cols = sorted(e.SPECS['OF'][1])
+        base = {'Nominal': '17029', 'Currency': 'AED', 'Accounted Value': '1', 'Entered Value': '1'}
+        return self.put(name, 'Report title\n' + '\t'.join(cols) + '\n' + ''.join('\t'.join((base | {'Sub Nominal': s, 'Financial Period': p, 'Nominal': n}).get(k, '') for k in cols) + '\n' for s, p, n in lines))
+
+    def source(self, name, account, *amounts):
+        cols = sorted(e.SPECS['SLP'][1])
+        return self.put(name, '|'.join(cols) + '\n' + ''.join('|'.join({'Account Code': a, 'Amount': '1', 'Amount in Default Currency': '1', 'Currency Code': 'AED'}.get(k, '') for k in cols) + '\n' for a in account.split()))
+
+    def ccd(self, name, *days):
+        cols = sorted(e.SPECS['CCD'][1])
+        row = {'Invoice/Credit Note': '100/26-27', 'Carrier Numeric Code': '176', 'Document Number': '1', 'Billing Currency': 'AED', 'Billed Amount': '1', 'Sale/Refund': 'Sale'}
+        return self.put(name, '|'.join(cols) + '\n' + ''.join('|'.join((row | {'Process Date': d}).get(k, '') for k in cols) + '\n' for d in days))
+
+    def exchange(self, name, *days):
+        import generation as g
+        w = Workbook(); sheet, head = g.AUX['Exchange IT']; w.active.title = sheet; w.active.append(head)
+        for d in days: w.active.append(['X', '1', 5, '17029-164', d])
+        w.save(self.base / name); return self.base / name
+
+    def test_every_kind_is_recognised_and_loaded(self):
+        files = [self.of('of.tsv', ('M164', '2026-10', '17029'), ('M692', 'OCT-26', '17029'), ('M9', '2026-07', '17030')), self.source('slp.txt', '17029-164 17029-164'),
+                 self.ccd('CCD4009.dlt', '2026-10-01', '2026-10-02', '2026-11-01'), self.exchange('ex.xlsx', '2026-10-09'), self.slp('lines.txt', '2858263650'),
+                 self.book('seats.xlsx', ['Tickets', 'Paid Seat (FC)'], ['0000000123', 5]), self.put('links.csv', 'ORIGINAL TICKET,Document\n1762858263649,1762858263650\n'),
+                 self.put('table.csv', 'Currency,Month,Rate\nUSD,2026-10,3.6725\n'), self.put('b.csv', 'EMD Number,Associated Ticket\n176-8200000001,\n')]
+        listed = self.pick('Any', *files)
+        self.assertEqual([(x['role'], x['period'], x['subs'], x['problem']) for x in listed],
+                         [('OF', '2026-10', '', ''), ('SLP', '2026-10', 'M164', ''), ('CCD', '2026-10', '', ''), ('Exchange IT', '2026-10', '', ''), ('LG', '2026-10', '', ''),
+                          ('Paid Seat', '2026-10', '', ''), ('Reissue', '2026-10', '', ''), ('Exchange rates', '', '', ''), ('EMD', '2026-10', '', '')])
+        self.assertEqual(listed[0]['note'], '2 lines, 2 subnominals'); self.assertEqual(listed[2]['note'], '3 lines, 66% processed in 2026-10')
+        self.assertIn('month of the other files', listed[1]['note'])
+        done = self.op('files-load', role='Any', items=json.dumps([dict(id=x['id'], role=x['role'], period=x['period'], subs=x['subs']) for x in listed]))
+        self.assertEqual(done['failed'], 0, done)
+        self.assertEqual(done['files'][0]['text'], 'Stored as file 1, 3 rows.'); self.assertEqual(done['files'][2]['text'], 'Stored as file 3, 3 rows; 1 lines have a Process Date outside 2026-10.')
+        self.assertEqual({(f['role'], f['months'], f['mode'], f['subs']) for f in e.inventory(self.home)},
+                         {('OF', '["2026-10"]', 'all', '[]'), ('SLP', '["2026-10"]', 'include', '["M164"]'), ('CCD', '["2026-10"]', 'all', '[]'), ('Exchange IT', '["2026-10"]', 'all', '[]')})
+        self.assertEqual([len(registers.files(self.home, r)['files']) for r in registers.TABLES], [1, 0, 1, 1, 1, 1])
+        again = self.op('files-load', role='Any', items=json.dumps([dict(id=listed[1]['id'], role='SLP', period='2026-10', subs='M164')]))
+        self.assertEqual(again['files'][0]['text'], 'Already registered as file 2, 2 rows.')
+
+    def test_what_cannot_be_decided_is_left_to_the_user(self):
+        listed = self.pick('Any', self.of('a.tsv', ('M164', '2026-09', '17029'), ('M164', '2026-10', '17029')), self.source('two.txt', '17029-164 17029-692'), self.source('odd.txt', '99999-001'),
+                           self.put('note.csv', 'Document,Thing\n1,2\n'), self.ccd('CCD.txt', '2026-10-01'), self.of('other.tsv', ('M1', '2026-09', '17030')), self.put('SLP_SEP-26.txt', 'nothing\n'))
+        self.assertEqual([(x['role'], x['period'], x['subs']) for x in listed[:1]], [('OF', '2026-09, 2026-10', 'M164')])
+        self.assertRegex(listed[1]['problem'], 'lines of 2 subnominals .M164, M692.*one file for each'); self.assertRegex(listed[2]['problem'], '99999-001')
+        self.assertEqual((listed[3]['role'], listed[3]['problem']), ('', '')); self.assertIn('Choose what it is', listed[3]['note'])
+        self.assertIn('original .dlt', listed[4]['problem']); self.assertIn('no lines for nominal 17029', listed[5]['problem']); self.assertEqual(listed[6]['role'], '')
+        r = self.b.call('files-load', dict(role='Any', items=json.dumps([dict(id=listed[3]['id'], role='', period='2026-10')])))
+        self.assertFalse(r['ok']); self.assertIn('Choose what note.csv is', r['error'])
+        done = self.op('files-load', role='Any', items=json.dumps([dict(id=listed[0]['id'], role='OF', period='2026-09, 2026-10', subs='M164'), dict(id=listed[3]['id'], role='Reissue', period='2026-10')]))
+        self.assertEqual([r['ok'] for r in done['files']], [True, False]); self.assertIn('ORIGINAL TICKET', done['files'][1]['text'])
 
 
 if __name__ == '__main__':

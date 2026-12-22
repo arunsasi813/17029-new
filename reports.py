@@ -134,10 +134,8 @@ def bucket(gl,period,today,detailed=False):
 
 
 def remarks_month(c,sub):
- f=' AND sub=?' if sub else '';args=(sub,) if sub else ();groups=defaultdict(lambda:[0,e.ZERO,e.ZERO])
- for k,period,text,aed in c.execute("SELECT sub,period,trim(remarks),aed FROM item WHERE state IN ('open','pending')"+f,args):
-  a=groups[k,period,text];n=Decimal(aed);a[0]+=1;a[1]+=n;a[2]+=abs(n)
- return [[k,p,t or '(Blank)',*v] for (k,p,t),v in sorted(groups.items())]
+ f=' AND sub=?' if sub else '';args=(sub,) if sub else ();aed=e.cents('aed')
+ return [[k,p,t or '(Blank)',n,e.from_cents(net),e.from_cents(gross)] for k,p,t,n,net,gross in c.execute(f"SELECT sub,period,trim(remarks) t,count(*),sum({aed}),sum(abs({aed})) FROM item WHERE state IN ('open','pending')"+f+' GROUP BY sub,period,t ORDER BY sub,period,t',args)]
 
 REMARKS_HEAD=('Subnominal','Accounting period','Remarks','Open lines','Signed AED','Gross AED')
 
@@ -149,10 +147,11 @@ def snapshot(c,sub,today,detailed=False,next_status=False):
  args=(sub,) if sub else ();f=' AND sub=?' if sub else ''
  scopes={r[0]:Decimal(r[1]) for r in c.execute('SELECT sub,balance FROM scope WHERE 1=1'+f,args)}
  ageing=defaultdict(lambda:[0,e.ZERO,e.ZERO,0]);out=defaultdict(lambda:[0,e.ZERO,0,0,e.ZERO,e.ZERO])
- for r in c.execute("SELECT sub,state,period,gl_date,aed,next_source FROM item WHERE state IN ('open','pending','offset')"+f,args):
-  k,state,p,gl,v,next_source=r;x=out[k]
-  if state=='offset':x[2]+=1;continue
-  v=Decimal(v);x[0]+=1;x[1]+=v;label,_,fallback=bucket(gl,p,today,detailed);label='Next month' if next_status and next_source else label;a=ageing[k,label];a[0]+=1;a[1]+=v;a[2]+=abs(v);a[3]+=fallback
+ for k,n in c.execute("SELECT sub,count(*) FROM item WHERE state='offset'"+f+' GROUP BY sub',args):out[k][2]=n
+ # One row for each date, not for each line: the database adds the amounts up.
+ aed=e.cents('aed')
+ for k,p,gl,later,n,net,gross in c.execute(f"SELECT sub,period,gl_date,coalesce(next_source,'')<>'' later,count(*),sum({aed}),sum(abs({aed})) FROM item WHERE state IN ('open','pending')"+f+' GROUP BY sub,period,gl_date,later',args):
+  x=out[k];net=e.from_cents(net);x[0]+=n;x[1]+=net;label,_,fallback=bucket(gl,p,today,detailed);label='Next month' if next_status and later else label;a=ageing[k,label];a[0]+=n;a[1]+=net;a[2]+=e.from_cents(gross);a[3]+=n*fallback
  for k,v in c.execute("SELECT sub,residual FROM variance_release WHERE mode='no-line'"+f,args):out[k][4]+=Decimal(v)
  for k,v in c.execute('SELECT sub,unrepresented FROM offset_group WHERE NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)'+f,args):out[k][3]+=1;out[k][5]+=Decimal(v)
  import operations
@@ -225,7 +224,14 @@ def export(home,kind,sub,period,doc,dest,detailed=False,scope='legacy-both',view
    s,a=snapshot(c,sub,today,detailed,next_status) if view!='remarks' else ([],[])
    if view in ('all','remarks'):b.sheet('Monthly by Remarks',REMARKS_HEAD,remarks_month(c,sub))
    if view in ('all','summary'):b.sheet('Reconciliation Summary',SUMMARY_HEAD,s)
-   if view in ('all','ageing'):b.sheet('Ageing Summary',AGE_HEAD,a)
+   if view in ('all','ageing'):
+    if a:
+     total=defaultdict(lambda:[0,e.ZERO,e.ZERO])
+     for r in a:
+      for i in range(3):total[r[1]][i]+=r[i+2]
+     order=('Next month',*age_labels(detailed));b.sheet('Ageing Totals',('Ageing bucket','Open lines','Signed open AED','Gross open AED'),[[k,*total[k]] for k in order if k in total])
+     b.chart('Gross open AED by age',names=0,values=3)
+    b.sheet('Ageing Summary',AGE_HEAD,a)
    only=' AND sub=?' if sub else '';args=(sub,) if sub else ()
    def lines():
     for r in c.execute("SELECT line_uid,sub,period,doc,inv,gl_date,aed,comment,remarks,notes,next_source,next_period FROM item WHERE state IN ('open','pending')"+only,args):

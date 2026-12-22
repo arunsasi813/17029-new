@@ -3,6 +3,7 @@ import json
 import re
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import appearance
@@ -67,6 +68,24 @@ class Look(unittest.TestCase):
         f = self.home / 'rates.csv'; f.write_text('Currency,Rate\nUSD,3.6725\nINR,0.0437\n')
         rates.upload(self.b._data, f, '2026-10', 'me')
         self.assertEqual(self.ok('overview')['rates'], [2, '2026-10'])
+
+    def test_overview_of_the_pool(self):
+        import pool
+        from contextlib import closing
+        f = self.home / 'opening.csv'
+        for sub, last, lines in (('M164', '2026-09', ('100.10', '-40.05', '7.00')), ('M205', '2026-07', ('5.55',))):
+            f.write_text(','.join(pool.OPEN) + '\n' + ''.join(f'{i:06d},,OF{i},AED,{v},{v},SLP\n' for i, v in enumerate(lines)))
+            pool.opening(self.b._data, sub, last, f'{sum(round(float(v) * 100) for v in lines) / 100:.2f}', f)
+        with closing(pool.db(self.b._data)) as c, c:
+            c.execute("UPDATE item SET period='2025-01' WHERE aed='7.00'")
+            c.execute("UPDATE item SET period='2026-08',state='pending' WHERE aed='-40.05'")
+        r = self.ok('overview')
+        self.assertEqual((r['open'], r['pending']), (3, 1))
+        self.assertEqual(r['ageing'], [['2025-01', 1, '7.00', '7.00'], ['2026-07', 1, '5.55', '5.55'], ['2026-08', 1, '-40.05', '40.05'], ['2026-09', 1, '100.10', '100.10']])
+        one = dict(sub='M164', last='2026-09', active=True, open=2, pending=1, net='67.05', oldest='2025-01', proposals=0, waiting=0)
+        self.assertEqual(r['close'], [one, dict(sub='M205', last='2026-07', active=True, open=1, pending=0, net='5.55', oldest='2026-07', proposals=0, waiting=0)])
+        with unittest.mock.patch('overview.MONTHS', 2):
+            self.assertEqual(self.ok('overview')['ageing'][0], ['Earlier', 2, '12.55', '12.55'])
 
 
 if __name__ == '__main__':

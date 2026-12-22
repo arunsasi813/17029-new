@@ -39,6 +39,8 @@ lines once, as compressed segment parts in lines/, and records them in the share
 line_segment in the same save. Every PC keeps those tables as a cache: a screen that needs
 lines calls datastore.need_lines(), which loads only the uploads it lacks, and uploads not used
 for LINE_IDLE days, or beyond LINE_CACHE bytes, are dropped again (they reload when needed).
+When an upload is removed or its lines change (replace_lines), the change file names it and every
+PC drops the lines it holds of that upload in the same step.
 """
 import base64
 import getpass
@@ -66,6 +68,8 @@ APP = 'p17029-data-4'  # data rules of this app version: copies made by another 
 # Earlier formats shared_mode.convert() brings to this one. 2: whole files, lines inside the databases;
 # 3: this file layout, but the tables of before compact.py.
 PREVIOUS_APPS = ('p17029-data-2', 'p17029-data-3')
+# Marks a save that removed or replaced the lines of an upload. A build that would keep its cached lines refuses it.
+APP_DROPS = APP + '+drops'
 MARKER = '17029-shared.json'
 AREAS = datastore.AREAS
 DATASETS = ('access', 'inputs', 'pool')
@@ -80,6 +84,7 @@ _ROW_BATCH = 2000
 PART = 32 * 1024 * 1024  # largest file the app writes to the shared folder
 SEGMENTED = {'ccd': 'file_id', 'ref_line': 'file', 'emd_row': 'file'}  # input line tables (inputs data) -> their upload column
 SEGMENTS, LOADED, PENDING, SEG_TRIGGER = 'line_segment', '_replica_lines', '_replica_pending', '_rs_'
+DROPPED = '_replica_dropped'  # temporary, one save: uploads whose lines were removed or changed
 LINE_CACHE = 1024 * 1024 * 1024  # bytes of loaded lines a PC keeps before dropping the least recently used
 LINE_IDLE = 30 * 86400           # seconds after which an upload's lines not used are dropped from a PC
 LINE_IN_USE = 86400              # lines used within this many seconds are never dropped (a screen may be reading them)
@@ -364,6 +369,31 @@ def _untracked(c):
 
 def _lines_ready(c):
     return c.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?", (LOADED,)).fetchone() is not None
+
+
+def replace_lines(c, table, file, gone=False):
+    """Within a save: the lines of upload file of table are removed (gone) or have changed on this PC.
+
+    On a local workspace only the lines go. On a shared one its published lines are taken off the
+    catalog as well: changed lines are published again by this save, and other PCs drop theirs."""
+    if gone:
+        c.execute(f'DELETE FROM main.{_q(table)} WHERE {_q(SEGMENTED[table])}=?', (file,))
+    if not _lines_ready(c):
+        return
+    c.execute(f'DELETE FROM main.{SEGMENTS} WHERE tbl=? AND file=?', (table, file))
+    c.execute(f'DELETE FROM main.{LOADED} WHERE tbl=? AND file=?', (table, file))
+    c.execute(f'DELETE FROM main.{PENDING} WHERE tbl=? AND file=?', (table, file))
+    if not gone:
+        c.execute(f'INSERT INTO main.{PENDING}(tbl, file) VALUES(?, ?)', (table, file))
+    c.execute(f'CREATE TEMP TABLE IF NOT EXISTS {DROPPED}(tbl TEXT NOT NULL, file INTEGER NOT NULL, PRIMARY KEY(tbl, file))')
+    c.execute(f'INSERT OR IGNORE INTO temp.{DROPPED}(tbl, file) VALUES(?, ?)', (table, file))
+
+
+def _dropped(c):
+    """The uploads this save removed or changed the lines of, as [table, file]."""
+    if not c.execute("SELECT 1 FROM temp.sqlite_master WHERE name=?", (DROPPED,)).fetchone():
+        return []
+    return [list(r) for r in c.execute(f'SELECT tbl, file FROM temp.{DROPPED} ORDER BY tbl, file')]
 
 
 def _segment_triggers(c, table):
@@ -670,6 +700,8 @@ class Sharing:
                            f'You can still view everything. ({exc.strerror or exc})') from exc
         c.execute(f'UPDATE main.{STATE} SET version=? WHERE id=1', (st['version'] + 1,))
         c.execute(f'DELETE FROM main.{CHANGES}')
+        if _dropped(c):
+            c.execute(f'DELETE FROM temp.{DROPPED}')
         op['published'] += 1
         with self._lock:
             self._info['versions'][dataset] = st['version'] + 1
@@ -686,7 +718,7 @@ class Sharing:
             if tmp.stat().st_size > PART:
                 # Cut a large change file into parts; the version file then only lists them.
                 parts, digest, size = _put_parts(tmp, self.root / 'log' / dataset / 'parts')
-                header = dict(format=FORMAT, app=APP, shared=self.ident, dataset=dataset, version=n, base=st['version'],
+                header = dict(format=FORMAT, app=APP_DROPS if _dropped(c) else APP, shared=self.ident, dataset=dataset, version=n, base=st['version'],
                               account=self.account, pc=self.pc, at=now(), parts=parts, sha256=digest, size=size)
                 with gzip.open(tmp, 'wt', encoding='utf-8') as f:
                     f.write(json.dumps(header) + '\n')
@@ -730,8 +762,10 @@ class Sharing:
                 time.sleep(0.5)
 
     def _write_changes(self, c, tmp, dataset, base, n, new_tables, op):
-        header = dict(format=FORMAT, app=APP, shared=self.ident, dataset=dataset, version=n, base=base,
-                      account=self.account, pc=self.pc, at=now(), activity=op['label'], schema=_schema(c))
+        drops = _dropped(c)
+        header = dict(format=FORMAT, app=APP_DROPS if drops else APP, shared=self.ident, dataset=dataset, version=n, base=base,
+                      account=self.account, pc=self.pc, at=now(), activity=op['label'], schema=_schema(c),
+                      **(dict(dropped_lines=drops) if drops else {}))
         count = 0
         with gzip.open(tmp, 'wt', encoding='utf-8', compresslevel=5) as f:
             f.write(json.dumps(header, ensure_ascii=False) + '\n')
@@ -835,7 +869,7 @@ class Sharing:
         if header.get('format') != FORMAT or header.get('shared') != self.ident or header.get('dataset') != dataset \
                 or header.get('version') != n or header.get('base') != n - 1:
             raise Unshared(f'Change file {path} does not belong to this shared workspace.')
-        if header.get('app') != (self.app or APP):
+        if header.get('app') not in ((self.app,) if self.app else (APP, APP_DROPS)):
             raise Unshared(f"Version {n} of the shared {dataset} data was saved by another version of the app "
                            f"({header.get('account')} on {header.get('pc')}). Use the same version of the app on every PC.")
         c.execute('BEGIN IMMEDIATE')
@@ -875,6 +909,9 @@ class Sharing:
             flush()
             if end is None:
                 raise Unshared(f'Change file {path} is incomplete.')
+            for table, file in header.get('dropped_lines', ()):
+                if table in SEGMENTED and c.execute(f'DELETE FROM main.{LOADED} WHERE tbl=? AND file=?', (table, file)).rowcount:
+                    c.execute(f'DELETE FROM main.{_q(table)} WHERE {_q(SEGMENTED[table])}=?', (file,))
             for _, sql in triggers:
                 c.execute(sql)
             have = {name for (name,) in c.execute("SELECT name FROM main.sqlite_master WHERE type='trigger'")}
@@ -939,7 +976,7 @@ class Sharing:
         stage = self.home / '.lines'
         stage.mkdir(parents=True, exist_ok=True)
         c.execute('PRAGMA cache_size=-262144')  # up to 256 MB while adding lines: index updates stay in memory
-        done = 0
+        done, changed = 0, False
         try:
             for file, parts in missing.items():
                 local = []
@@ -957,6 +994,11 @@ class Sharing:
                 try:
                     if c.execute(f'SELECT 1 FROM main.{LOADED} WHERE tbl=? AND file=?', (table, file)).fetchone():
                         c.rollback()  # another window of the app loaded it meanwhile
+                        continue
+                    now_named = [n for (n,) in c.execute(f'SELECT name FROM main.{SEGMENTS} WHERE tbl=? AND file=? ORDER BY part', (table, file))]
+                    if now_named != [x[1] for x in parts]:
+                        c.rollback()  # the upload was removed or its lines changed while they were copied
+                        changed = True
                         continue
                     raw = sum(x[3] for x in parts)
                     # The note of new lines is not needed for a load; set it aside within this transaction.
@@ -997,7 +1039,7 @@ class Sharing:
                 stage.rmdir()
             except OSError:
                 pass
-        return done
+        return done + (self._load(c, table, wanted) if changed else 0)
 
     def trim_lines(self):
         """Drop loaded lines not used for LINE_IDLE days, then the least recently used beyond LINE_CACHE.

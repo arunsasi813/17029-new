@@ -47,7 +47,29 @@ class Reports(unittest.TestCase):
   for day,idx in [('2026-04-30',0),('2026-05-01',1),('2026-07-31',1),('2026-08-01',2),('2027-01-31',2),('2027-02-01',3),('2026-01-30',4)]:
    self.assertEqual(r.bucket('2026-01-31','',date.fromisoformat(day))[0],r.BUCKETS[idx])
   self.assertEqual(r.bucket('','2026-09',date(2026,12,29))[1:],(date(2026,9,30),True))
-  p=self.home/'report.xlsx';r.export(self.home,'report','M164','','',p);w=load_workbook(p,read_only=True);self.assertEqual(w.sheetnames,['Report','Monthly by Remarks','Reconciliation Summary','Ageing Summary','Open Items','Report Basis']);self.assertEqual(next(w['Open Items'].values)[0],'Line ID');w.close()
+  p=self.home/'report.xlsx';r.export(self.home,'report','M164','','',p);w=load_workbook(p,read_only=True);self.assertEqual(w.sheetnames,['Report','Monthly by Remarks','Reconciliation Summary','Ageing Totals','Ageing Summary','Open Items','Report Basis']);self.assertEqual(next(w['Open Items'].values)[0],'Line ID');w.close()
+ def test_totals_equal_the_lines(self):
+  import random
+  R=random.Random(4);amounts=[Decimal(R.randrange(-10**11,10**11))/100 for _ in range(600)]
+  with closing(pool.db(self.home)) as c,c:
+   cols=[x[1] for x in c.execute('PRAGMA table_info(item)') if x[1] not in ('id','line_uid')];base=dict(c.execute("SELECT * FROM item WHERE state='open' LIMIT 1").fetchone());c.execute("DELETE FROM item WHERE state='open'")
+   for i,a in enumerate(amounts):
+    row=base|dict(aed=f'{a:.2f}',period=R.choice(('2025-11','2026-08')),gl_date=R.choice(('','2026-07-15','10/18/2025')),remarks=R.choice(('',' x','x','y')),next_source=R.choice(('','CCD')),state=R.choice(('open','pending','offset')),parent=None)
+    c.execute(f"INSERT INTO item({','.join(cols)}) VALUES({','.join('?'*len(cols))})",[row[k] for k in cols])
+   lines=c.execute("SELECT * FROM item WHERE sub='M164' AND state IN ('open','pending')").fetchall()
+  for detailed in (False,True):
+   want={}
+   for x in lines:
+    label='Next month' if x['next_source'] else r.bucket(x['gl_date'],x['period'],date.today(),detailed)[0];a=want.setdefault(label,[0,Decimal(0),Decimal(0),0]);v=Decimal(x['aed']);a[0]+=1;a[1]+=v;a[2]+=abs(v);a[3]+=not x['gl_date']
+   got=r.summary(self.home,'M164',detailed,True);self.assertEqual({x[1]:[x[2],Decimal(x[3]),Decimal(x[4]),x[5]] for x in got['ageing']},want)
+  self.assertEqual((got['summary'][0][2],Decimal(got['summary'][0][3])),(len(lines),sum(Decimal(x['aed']) for x in lines)))
+  want={}
+  for x in lines:a=want.setdefault((x['period'],x['remarks'].strip() or '(Blank)'),[0,Decimal(0)]);a[0]+=1;a[1]+=Decimal(x['aed'])
+  self.assertEqual({(x[1],x[2]):[x[3],Decimal(x[4])] for x in got['monthly']},want)
+ def test_ageing_chart(self):
+  with closing(pool.db(self.home)) as c,c:
+   first=c.execute("SELECT id FROM item WHERE state='open'").fetchone()[0];c.execute("UPDATE item SET gl_date='2001-01-01' WHERE id=?",(first,));c.execute("UPDATE item SET gl_date=? WHERE id<>?",(date.today().isoformat(),first))
+  p=self.home/'chart.xlsx';r.export(self.home,'report','M164','','',p,view='ageing');w=load_workbook(p);rows=list(w['Ageing Totals'].values);self.assertEqual([x[0] for x in rows[1:]],['Up to 3 months','Over 1 year']);self.assertEqual(len(w['Ageing Totals']._charts),1);w.close()
  def test_existing_database_migration(self):
   import sqlite3
   home=self.home/'legacy';home.mkdir();c=sqlite3.connect(home/'exception_pool.sqlite')

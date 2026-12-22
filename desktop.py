@@ -20,7 +20,7 @@ import report_builder as rb
 import lookup
 import intake, operations, close_tools, input_review
 import coord, coord_ops, shared_root, branding
-import appearance, emd, overview, rates, report_style, storage, uploads
+import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 from contextlib import closing
 
@@ -112,6 +112,7 @@ class Bridge:
             'Exchange IT':('Excel workbooks (*.xlsx)',),
             'Lookup list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),
             **{role:(text,) for role,(text,_) in uploads.ROLES.items()},
+            uploads.ANY:(uploads.ANY_FILES,),
         }
         values=self._window.create_file_dialog(webview.SAVE_DIALOG if save else webview.OPEN_DIALOG,
               save_filename=(filename or '17029_Exception_Run.xlsx') if save else '',
@@ -153,8 +154,8 @@ class Bridge:
         if ident: self._steps[ident]=text
 
     def _files_pick(self,role):
-        """Let the user pick register files and list them, each with the month its name suggests."""
-        if role not in uploads.ROLES: raise ValueError('Choose a listed file type.')
+        """Let the user pick files and list them, each with the month its name or content suggests."""
+        if role not in (*uploads.ROLES,uploads.ANY): raise ValueError('Choose a listed file type.')
         paths=self._dialog(slot=role,multiple=True)
         if not paths: return None
         if len(paths)>uploads.MAX_FILES: raise ValueError(f'Pick at most {uploads.MAX_FILES} files at a time.')
@@ -162,24 +163,29 @@ class Bridge:
             out=[]; kept={}
             for i,path in enumerate(paths,1):
                 self._say(f'Reading {i} of {len(paths)}: {path.name}')
-                ident=uuid4().hex[:12]; kept[ident]=path; out.append(dict(uploads.look(self._data,role,path),id=ident))
+                ident=uuid4().hex[:12]; kept[ident]=path
+                out.append(dict(uploads.look_any(self._data,path) if role==uploads.ANY else uploads.look(self._data,role,path),id=ident))
             with self._lock: self._files['files '+role]=kept
-            return dict(role=role,files=out)
+            return dict(role=role,files=uploads.same_month(out) if role==uploads.ANY else out)
         return self._start(look)
 
     def _files_load(self,q):
         role=q.get('role'); items=json.loads(q.get('items','[]'))
-        if role not in uploads.ROLES or not isinstance(items,list) or not items: raise ValueError('Pick the files first.')
+        if role not in (*uploads.ROLES,uploads.ANY) or not isinstance(items,list) or not items: raise ValueError('Pick the files first.')
         with self._lock: kept=self._files.get('files '+role) or {}
         if any(not isinstance(x,dict) or x.get('id') not in kept for x in items): raise ValueError('The list of files changed. Pick the files again.')
+        todo=[]
         for x in items:
-            if x.get('period'): engine.period_key(str(x['period']))
-        todo=[(kept[x['id']],str(x.get('period') or ''),x.get('columns') if isinstance(x.get('columns'),dict) else None) for x in items]
-        return self._start(self._load_files,role,todo)
+            kind=role if role!=uploads.ANY else x.get('role'); period=str(x.get('period') or '')
+            if kind not in (*uploads.ROLES,*uploads.recognise.SOURCES): raise ValueError(f'Choose what {kept[x["id"]].name} is.')
+            for month in period.split(',') if period else (): engine.period_key(month)
+            todo.append(dict(role=kind,path=kept[x['id']],period=period,subs=str(x.get('subs') or ''),kind=x.get('kind') if x.get('kind')=='interim' else 'official',
+                             columns=x.get('columns') if isinstance(x.get('columns'),dict) else None))
+        return self._start(self._load_files,todo)
 
-    def _load_files(self,role,todo):
+    def _load_files(self,todo):
         save=self._sharing.run if self._sharing else (lambda label,fn:fn())
-        return uploads.load_all(self._data,role,todo,self._actor,save,self._say)
+        return uploads.load_all(self._data,todo,self._actor,save,self._say)
     _load_files.saves_itself=True  # each file is a save of its own
 
     def _shared_job(self, fn, label):
@@ -396,6 +402,14 @@ class Bridge:
         if op=='storage-clean':return self._start(storage.clean,self._data,q['days'],q['count'],self._say)
         if op=='files-pick':return self._files_pick(q.get('role'))
         if op=='files-load':return self._files_load(q)
+        if op=='register-files':return registers.files(self._data,q.get('role'))
+        if op=='register-month':return registers.set_month(self._data,q.get('role'),q.get('id'),q.get('period',''),q.get('reason',''),self._actor)
+        if op=='register-remove':return self._start(registers.remove,self._data,q.get('role'),q.get('id'),q.get('reason',''),self._actor,self._say)
+        if op=='register-export':
+            role=q.get('role')
+            if role not in registers.TABLES:raise ValueError('Choose a listed register.')
+            dest=self._dialog(save=True,filename='17029_'+role.replace(' ','_')+'.xlsx')
+            return self._start(registers.export,self._data,role,q,self._xlsx_path(dest)) if dest else None
         if op=='emd-search':return emd.search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='rates-search':return rates.search(self._data,q.get('ccy',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='360-search':return self._start(ticket360.lookup,self._data,q['doc'])

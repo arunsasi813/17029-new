@@ -28,6 +28,7 @@ GROUP = {'manual-commit': 'manual', 'reco-all-approve': 'reco', 'reco-approve': 
 GLOBAL = {
     'upload': ('inputs', 'Input upload'), 'activate': ('inputs', 'Input activation'),
     'source-remove': ('inputs', 'Input removal'), 'files-load': ('inputs', 'Register upload'),
+    'register-month': ('inputs', 'Register month change'), 'register-remove': ('inputs', 'Register file removal'),
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),

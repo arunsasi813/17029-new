@@ -36,6 +36,9 @@ def schema(c):
               'rate TEXT NOT NULL, PRIMARY KEY(ccy, period, file)) WITHOUT ROWID')
 
 
+SOURCE = 'Rate file '  # how a line says that its rate came from the exchange rate file
+
+
 def current(c):
     """The rates in use: (currency, month) -> Decimal. The latest upload of a month wins."""
     if not c.execute("SELECT 1 FROM sqlite_master WHERE name='fx_rate'").fetchone():
@@ -113,7 +116,7 @@ def choose(ccy, raws, billed, booked, dates, period, fx):
         if posted is None:
             raise ValueError(f'{trouble} No rate was chosen. {ask}')
         return posted, 'OF', f'OF rate {posted} gives AED {booked + off(posted):,.2f}; OF booked {booked:,.2f} (difference {off(posted):+,.2f}). {ask}'
-    rate, source = fx[ccy, month], f'Rate file {month}'
+    rate, source = fx[ccy, month], SOURCE + month
     if posted is None:
         return rate, source, f'{trouble} Rate {rate} of the exchange rate file ({ccy} {month}) was used; difference to OF {off(rate):+,.2f} AED.'
     if abs(off(rate)) < abs(off(posted)):
@@ -228,9 +231,8 @@ def upload(home, path, period, actor):
                 months=sorted({m for _, m in found}))
 
 
-def search(home, ccy='', period='', page=0, size=25):
-    import offsets
-    page, size = offsets.paging(page, size)
+def matching(ccy='', period=''):
+    """(FROM and WHERE, arguments) of the rates in use for a currency and a month, each optional."""
     where, args = [], []
     if ccy.strip():
         where.append('r.ccy=?')
@@ -238,12 +240,20 @@ def search(home, ccy='', period='', page=0, size=25):
     if period.strip():
         where.append('r.period=?')
         args.append(e.period_key(period))
-    frm = (' FROM fx_rate r JOIN fx_file f ON f.id=r.file WHERE r.file=(SELECT max(file) FROM fx_rate x WHERE x.ccy=r.ccy AND x.period=r.period)'
-           + ''.join(' AND ' + w for w in where))
+    return (' FROM fx_rate r JOIN fx_file f ON f.id=r.file WHERE r.file=(SELECT max(file) FROM fx_rate x WHERE x.ccy=r.ccy AND x.period=r.period)'
+            + ''.join(' AND ' + w for w in where)), args
+
+
+SELECT, ORDER = 'SELECT r.period,r.ccy,r.rate,f.name,f.actor,f.at', ' ORDER BY r.period DESC,r.ccy'
+
+
+def search(home, ccy='', period='', page=0, size=25):
+    import offsets
+    page, size = offsets.paging(page, size)
+    frm, args = matching(ccy, period)
     with closing(e.db(home)) as c:
         schema(c)
         total = c.execute('SELECT count(*)' + frm, args).fetchone()[0]
         page = min(page, max(0, (total - 1) // size))
-        rows = [list(r) for r in c.execute('SELECT r.period,r.ccy,r.rate,f.name,f.actor,f.at' + frm + ' ORDER BY r.period DESC,r.ccy LIMIT ? OFFSET ?',
-                                           (*args, size, page * size))]
+        rows = [list(r) for r in c.execute(SELECT + frm + ORDER + ' LIMIT ? OFFSET ?', (*args, size, page * size))]
     return dict(headers=LIST_HEAD, rows=rows, total=total, page=page)

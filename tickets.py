@@ -69,7 +69,7 @@ def pairs(path):
  else:raise ValueError('Select a CSV or XLSX file.')
 
 
-def upload(home,path,period):
+def upload(home,path,period,actor=''):
  import engine
  path=Path(path);period=engine.period_key(period)
  added=skipped=0;ident=None;stamp=datetime.now(timezone.utc).isoformat()
@@ -88,7 +88,7 @@ def upload(home,path,period):
     if old[0]!=orig:raise ValueError(f'Line {line}: reissued ticket {re} already has a different original. No rows imported.')
     skipped+=1;continue
    if root(c,orig)==re:raise ValueError(f'Line {line}: circular ticket chain. No rows imported.')
-   if ident is None:ident=c.execute('INSERT INTO ticket_file(period,name,actor,at) VALUES(?,?,?,?)',(period,path.name,getpass.getuser(),stamp)).lastrowid
+   if ident is None:ident=c.execute('INSERT INTO ticket_file(period,name,actor,at) VALUES(?,?,?,?)',(period,path.name,actor or getpass.getuser(),stamp)).lastrowid
    c.execute('INSERT INTO ticket_link VALUES(?,?,?)',(re,orig,ident));added+=1
   total=c.execute('SELECT count(*) FROM ticket_link').fetchone()[0]
  return dict(added=added,duplicates=skipped,total=total)
@@ -97,25 +97,37 @@ def upload(home,path,period):
 REISSUE_HEAD=('Original Ticket','Reissued Ticket','Root Original Ticket','Coverage month','Source file','Uploaded by','Uploaded UTC')
 
 
-def search(home,doc='',period='',page=0,size=25):
- import engine, offsets
- page,size=offsets.paging(page,size)
+def matching(c,doc='',period=''):
+ """(WITH clause, FROM and WHERE, arguments, original ticket) of the links for a ticket and a month, each optional.
+ The original is None when doc is in no link."""
+ import engine
  doc=doc.strip();period=engine.period_key(period) if period.strip() else ''
+ where=[];args=[];key=''
+ if doc:
+  if not ticket(doc):raise ValueError('Enter a 10- or 13-digit ticket number.')
+  key=resolve(c,doc)
+  if not key:return '','',[],None
+  where.append('l.reissued IN (SELECT t FROM family)');args.append(key)
+ if period:where.append('t.period=?');args.append(period)
+ cte='WITH RECURSIVE family(t) AS (VALUES(?) UNION SELECT l.reissued FROM ticket_link l JOIN family f ON l.original=f.t) ' if doc else ''
+ return cte,' FROM ticket_link l JOIN ticket_file t ON t.id=l.file'+(' WHERE '+' AND '.join(where) if where else ''),args,key
+
+
+def links(c,cte,tail,args,limit=''):
+ for r in c.execute(cte+'SELECT l.original,l.reissued,t.period,t.name,t.actor,t.at'+tail+' ORDER BY l.reissued '+limit,args):yield [r[0],r[1],root(c,r[1]),*r[2:]]
+
+
+def search(home,doc='',period='',page=0,size=25):
+ import offsets
+ page,size=offsets.paging(page,size)
  with closing(pool.db(home)) as c,c:
   prepare(c);c.execute('BEGIN')
-  where=[];args=[]
-  if doc:
-   key=resolve(c,doc)
-   if not ticket(doc):raise ValueError('Enter a 10- or 13-digit ticket number.')
-   if not key:return dict(headers=REISSUE_HEAD,total=0,page=0,rows=[],original='')
-   where.append('l.reissued IN (SELECT t FROM family)');args.append(key)
-  if period:where.append('t.period=?');args.append(period)
-  cte='WITH RECURSIVE family(t) AS (VALUES(?) UNION SELECT l.reissued FROM ticket_link l JOIN family f ON l.original=f.t) ' if doc else ''
-  filt=' AND '.join(where) or '1=1'
-  total=c.execute(cte+'SELECT count(*) FROM ticket_link l JOIN ticket_file t ON t.id=l.file WHERE '+filt,args).fetchone()[0]
+  cte,tail,args,key=matching(c,doc,period)
+  if key is None:return dict(headers=REISSUE_HEAD,total=0,page=0,rows=[],original='')
+  total=c.execute(cte+'SELECT count(*)'+tail,args).fetchone()[0]
   page=min(page,max(0,(total-1)//size))
-  rows=[[r[0],r[1],root(c,r[1]),*r[2:]] for r in c.execute(cte+'SELECT l.original,l.reissued,t.period,t.name,t.actor,t.at FROM ticket_link l JOIN ticket_file t ON t.id=l.file WHERE '+filt+' ORDER BY l.reissued LIMIT ? OFFSET ?',(*args,size,page*size))]
-  return dict(headers=REISSUE_HEAD,total=total,page=page,rows=rows,original=key if doc else '')
+  rows=list(links(c,cte,tail,(*args,size,page*size),'LIMIT ? OFFSET ?'))
+  return dict(headers=REISSUE_HEAD,total=total,page=page,rows=rows,original=key)
 
 
 def recalculate(home,sub,period,allowed,actor):

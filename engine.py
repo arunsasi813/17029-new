@@ -60,6 +60,13 @@ def money(s):
  Exchange rates are not amounts: read them with val() so they keep every decimal."""
  return round2(val(s))
 
+def cents(column):
+ """SQL for an amount column as whole fils: sums of stored amounts (always 2 decimals) stay exact and need no Python loop."""
+ return f'CAST(round({column}*100) AS INTEGER)'
+
+def from_cents(n):
+ return round2(Decimal(n or 0)/100)
+
 def typed_money(s,what='amount'):
  """An amount a user types: refused, not rounded, when it has more than 2 decimals."""
  d=val(str(s))

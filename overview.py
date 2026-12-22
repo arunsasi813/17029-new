@@ -1,4 +1,4 @@
-"""Figures for the Overview screen. Counts come from indexes and file-level tables only, so it opens at once."""
+"""Figures for the Overview screen. Counts and sums are made by the database, so it opens at once on a full pool."""
 import json
 from contextlib import closing
 
@@ -13,6 +13,9 @@ import ticket360
 import tickets
 
 
+MONTHS = 12  # months shown one by one in the ageing chart
+
+
 def _inputs(c):
     """Latest coverage month and number of files in use, by source role."""
     out = {}
@@ -23,11 +26,49 @@ def _inputs(c):
     return out
 
 
+def _pool(p):
+    """(by month, by subnominal) of the open and pending lines: count, signed and gross AED."""
+    aed = e.cents('aed')
+    months, subs = {}, {}
+    for sub, period, state, n, net, gross in p.execute(f"SELECT sub,period,state,count(*),sum({aed}),sum(abs({aed})) FROM item WHERE state IN ('open','pending') GROUP BY sub,period,state"):
+        m = months.setdefault(period, [0, 0, 0])
+        s = subs.setdefault(sub, dict(open=0, pending=0, net=0, oldest=period))
+        s[state] += n
+        s['net'] += net
+        s['oldest'] = min(s['oldest'], period)
+        for i, v in enumerate((n, net, gross)):
+            m[i] += v
+    return months, subs
+
+
+def _ageing(months):
+    """The latest MONTHS months with open lines, and everything before them as one row: [month, lines, signed AED, gross AED]."""
+    latest = sorted(months)[-MONTHS:]
+    rows = [[m, *months[m]] for m in latest]
+    early = [v for m, v in months.items() if m not in latest]
+    if early:
+        rows.insert(0, ['Earlier', *(sum(v[i] for v in early) for i in range(3))])
+    return [[m, n, str(e.from_cents(net)), str(e.from_cents(gross))] for m, n, net, gross in rows]
+
+
+def _close(p, months):
+    """One row for each subnominal: where its close stands."""
+    due = dict(p.execute("SELECT sub,count(*) FROM offset_proposal WHERE state='pending' GROUP BY sub"))
+    wait = dict(p.execute("SELECT sub,count(*) FROM manual_impact WHERE state='waiting' GROUP BY sub"))
+    out = []
+    for sub, last, active in p.execute('SELECT sub,last,active FROM scope ORDER BY active DESC,sub'):
+        s = months.get(sub) or dict(open=0, pending=0, net=0, oldest='')
+        out.append(dict(sub=sub, last=last, active=bool(active), open=s['open'], pending=s['pending'], net=str(e.from_cents(s['net'])),
+                        oldest=s['oldest'], proposals=due.get(sub, 0), waiting=wait.get(sub, 0)))
+    return out
+
+
 def read(home):
     with closing(offsets.connect(home)) as p:
         operations.prepare(p)
         tickets.prepare(p)
-        state = dict(p.execute("SELECT state,count(*) FROM item WHERE state IN ('open','pending') GROUP BY state"))
+        months, subs_open = _pool(p)
+        close = _close(p, subs_open)
         waiting = p.execute("SELECT count(*) FROM manual_impact WHERE state='waiting'").fetchone()[0]
         proposals = p.execute("SELECT count(*) FROM offset_proposal WHERE state='pending'").fetchone()[0]
         released, subs = p.execute('SELECT max(period),count(DISTINCT sub) FROM release').fetchone()
@@ -43,6 +84,6 @@ def read(home):
         register['Short / Over'] = c.execute('SELECT count(*),max(day) FROM soc_batch').fetchone()
         fx = c.execute('SELECT count(DISTINCT ccy),max(period) FROM fx_rate').fetchone()
     register['Reissue'] = reissue
-    return dict(open=state.get('open', 0), pending=state.get('pending', 0), proposals=proposals, waiting=waiting,
+    return dict(open=sum(s['open'] for s in subs_open.values()), pending=sum(s['pending'] for s in subs_open.values()), ageing=_ageing(months), close=close, proposals=proposals, waiting=waiting,
                 released=released or '', subs=subs, inputs={k: list(v) for k, v in inputs.items()},
                 registers={k: [v[0], v[1] or ''] for k, v in register.items()}, rates=[fx[0], fx[1] or ''])

@@ -156,19 +156,28 @@ def paid_upload(home, path, month, actor):
     return dict(rows=count,month=month)
 
 
-def paid_search(home,ticket='',month='',page=0,size=25):
+def paid_matching(ticket='',month=''):
+    """(FROM and WHERE, arguments) of the Paid Seat rows for a ticket and a month, each optional."""
     month=e.period_key(month) if month.strip() else ''
     ticket=ticket.strip().replace('-','')
     if ticket and not re.fullmatch(r'(?:[0-9]{10}|[0-9]{13})',ticket):raise ValueError('Enter the full ticket number, including leading zeros.')
-    page,size=max(0,int(page)),int(size)
-    if size not in (10,25,50,100):raise ValueError('Invalid page size.')
     filters=[];args=[]
     if month:filters.append('f.period=?');args.append(month)
     if ticket:filters.append('r.ticket=?');args.append(ticket)
-    joined=' FROM paid_row r JOIN paid_file f ON f.id=r.file'+(' WHERE '+' AND '.join(filters) if filters else '')
+    return ' FROM paid_row r JOIN paid_file f ON f.id=r.file'+(' WHERE '+' AND '.join(filters) if filters else ''),args
+
+
+PAID_HEAD=('Month','Ticket','Paid Seat (FC)','Source file','Source line')
+PAID_SELECT,PAID_ORDER='SELECT f.period,r.ticket,r.fc,f.name,r.line',' ORDER BY f.period DESC,f.id DESC,r.line'
+
+
+def paid_search(home,ticket='',month='',page=0,size=25):
+    joined,args=paid_matching(ticket,month)
+    page,size=max(0,int(page)),int(size)
+    if size not in (10,25,50,100):raise ValueError('Invalid page size.')
     with closing(e.db(home)) as c,c:
         paid_schema(c);c.execute('BEGIN')
         total=c.execute('SELECT count(*)'+joined,args).fetchone()[0]
         page=min(page,max(0,(total-1)//size))
-        data=c.execute('SELECT f.period,r.ticket,r.fc,f.name,r.line'+joined+' ORDER BY f.period DESC,f.id DESC,r.line LIMIT ? OFFSET ?',(*args,size,page*size))
+        data=c.execute(PAID_SELECT+joined+PAID_ORDER+' LIMIT ? OFFSET ?',(*args,size,page*size))
         return dict(total=total,page=page,rows=[list(r) for r in data])

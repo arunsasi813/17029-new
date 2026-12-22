@@ -9,6 +9,7 @@ import engine as e
 import datastore
 import generation as g
 import opening_workbook as ow
+import rates
 
 FIELDS=('Invoice/Credit Note','Billing Currency','Document Number','Billed Amount')
 AED='Accounted Value (AED)'
@@ -228,6 +229,7 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
   if len(problems)!=1 or problems[0][2]!='OF_TIE_OUT': raise ValueError('Other blocking issues must be resolved first.')
   if mode not in ('exchange','no-line') or not 1<=len(reason.strip())<=500: raise ValueError('Select a variance treatment and provide a reason (1 to 500 characters).')
  elif summary[2]!='TIED TO OF (draft)' or summary[8] or mode!='exact': raise ValueError('Use exact release for a tied scope without blockers.')
+ with closing(e.db(home)) as i:fx=rates.current(i)
  with closing(db(home)) as c,c:
   c.execute('BEGIN IMMEDIATE'); scope=c.execute('SELECT * FROM scope WHERE sub=?',(sub,)).fetchone()
   if not scope: raise ValueError('Register the opening pool first.')
@@ -239,6 +241,9 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
     r=json.loads(line)
     if r[:2]!=[sub,p]: continue
     count+=1;total+=Decimal(r[11]);pending=r[3]=='Receivables' and not r[4]
+    if len(r)>18 and (r[18] or '').startswith(rates.SOURCE):
+     month=r[18][len(rates.SOURCE):];now=fx.get((r[16],month))
+     if now is None or now!=Decimal(r[17]):raise ValueError(f'The {r[16]} rate for {month} was {r[17]} when this draft was generated and is now '+(f'{now}' if now else 'no longer loaded')+'. Generate again before releasing.')
     slp_fallback=(r[2]==g.SLP_PLACEHOLDER_TYPE and r[3]=='SLP' and r[4]==g.SLP_PLACEHOLDER)
     insert(c,sub,p,r[3],'' if slp_fallback else r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else f'SLP document missing: {g.SLP_PLACEHOLDER} display placeholder' if slp_fallback else '',gl_date=r[15],tag=r[7])
   if total!=generated or count!=summary[4]: raise ValueError('Stored detail does not tie to the run summary.')

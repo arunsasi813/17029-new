@@ -18,6 +18,13 @@
     return n;
   }
 
+  /* On a narrow window each row becomes a card, with the heading beside each value. */
+  function labelled(t) {
+    const heads = [...t.tHead.rows[0].cells].map(c => c.textContent);
+    for (const row of t.tBodies[0].rows) [...row.cells].forEach((c, i) => { if (!c.dataset.label) c.dataset.label = heads[i] || ''; });
+    return t;
+  }
+
   /* ---- menu and top bar ---- */
   const pages = [...document.querySelectorAll('nav button[data-page]')];
   const title = b => b.textContent.trim();
@@ -109,6 +116,65 @@
   function tile(label, value, note, page, tone) {
     return node('button', { type: 'button', class: 'tile', 'data-tone': tone, onclick: () => navigate(page) }, node('span', { text: label }), node('b', { text: value }), node('small', { text: note }));
   }
+  /* Open AED by accounting month: one column a month, with its figures on hover, on focus and in a table. */
+  const short = n => { const [d, u] = n >= 1e9 ? [1e9, 'B'] : n >= 1e6 ? [1e6, 'M'] : n >= 1e4 ? [1e3, 'K'] : [1, '']; return (n / d).toLocaleString('en-GB', { maximumFractionDigits: 1 }) + u; };
+  function openPool(sub, period) {
+    const f = el('pool-filter').elements;
+    f.sub.value = sub; f.period.value = period; navigate('pool');
+  }
+  function monthChart(rows) {
+    const box = el('home-chart');
+    box.hidden = rows.length < 2;
+    if (box.hidden) return box.replaceChildren();
+    const top = Math.max(...rows.map(r => Number(r[3])), 1), unit = 10 ** Math.floor(Math.log10(top / 3));
+    const step = [1, 2, 2.5, 5, 10].map(x => x * unit).find(x => x * 4 >= top), ticks = [];
+    for (let v = 0; ticks.length < 2 || ticks[ticks.length - 1] < top; v += step) ticks.push(v);
+    const max = ticks[ticks.length - 1], tip = node('div', { class: 'month-tip', role: 'status', hidden: true });
+    const at = v => `bottom:${(v / max * 100).toFixed(2)}%`;
+    const show = (bar, r) => {
+      tip.replaceChildren(node('strong', { text: amount(r[3]) + ' AED' }), `${r[0] === 'Earlier' ? 'All earlier months' : month(r[0])}: ${count(r[1])} open line${r[1] === 1 ? '' : 's'}`, node('br'), `Signed ${amount(r[2])} AED`);
+      tip.hidden = false;
+      const room = chart.getBoundingClientRect(), b = bar.getBoundingClientRect(), w = tip.offsetWidth;
+      tip.style.left = Math.max(0, Math.min(room.width - w, b.left - room.left + b.width / 2 - w / 2)) + 'px';
+    };
+    const hide = () => { tip.hidden = true; };
+    const bars = rows.map(r => {
+      const early = r[0] === 'Earlier';
+      const bar = node('button', { type: 'button', class: 'month-bar', 'aria-label': `${early ? 'Earlier months' : month(r[0])}: ${amount(r[3])} AED gross, ${count(r[1])} lines. ${early ? 'Open the ageing report' : 'Open these lines'}`, onclick: () => early ? navigate('reports') : openPool('', r[0]) },
+        node('b', { style: `height:${(Number(r[3]) / max * 100).toFixed(2)}%` }));
+      bar.addEventListener('pointerenter', () => show(bar, r)); bar.addEventListener('focus', () => show(bar, r));
+      bar.addEventListener('pointerleave', hide); bar.addEventListener('blur', hide);
+      return bar;
+    });
+    const name = r => r[0] === 'Earlier' ? r[0] : new Date(r[0] + '-15').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
+    const chart = node('div', { class: 'month-chart' },
+      node('div', { class: 'month-axis', 'aria-hidden': 'true' }, ...ticks.map(v => node('span', { style: at(v), text: short(v) }))),
+      node('div', { class: 'month-plot' }, ...ticks.slice(1).map(v => node('i', { style: at(v) })), ...bars),
+      node('div', { class: 'month-names', 'aria-hidden': 'true' }, ...rows.map(r => node('span', { text: name(r) }))), tip);
+    box.replaceChildren(node('h2', { id: 'home-chart-title', text: 'Open balance by month' }), node('p', { text: 'Gross AED of the open and pending lines, by accounting month. Select a month to see its lines.' }), chart,
+      node('details', { class: 'month-figures' }, node('summary', { text: 'Show the figures' }), table(['Accounting month', 'Open lines', 'Signed AED', 'Gross AED'], rows)));
+  }
+  /* Where the close of each subnominal stands. */
+  function closeStatus(rows, latest) {
+    const box = el('home-close'), months = p => Number(p.slice(0, 4)) * 12 + Number(p.slice(5, 7));
+    box.hidden = !rows.length;
+    if (box.hidden) return box.replaceChildren();
+    const stand = r => {
+      if (!r.active) return ['Inactive', 'off'];
+      const late = months(latest) - months(r.last);
+      return late > 0 ? [`${late} month${late === 1 ? '' : 's'} behind`, 'wait'] : ['Up to date', ''];
+    };
+    const heads = [['Subnominal'], ['Close'], ['Last month'], ['Open lines', 1], ['Open AED', 1], ['Oldest open'], ['Receivables pending', 1], ['Proposals', 1], ['Differences to post', 1]];
+    const number = n => node('td', { class: 'amount', text: n ? count(n) : '–' });
+    box.replaceChildren(node('h2', { id: 'home-close-title', text: 'Subnominals' }), node('p', { text: 'Select a subnominal to see its open lines. "Behind" compares its last month with the latest month closed for any active subnominal.' }),
+      node('div', { class: 'table-wrap' }, node('table', {}, node('thead', {}, node('tr', {}, ...heads.map(([h, right]) => node('th', { scope: 'col', class: right ? 'amount' : null, text: h })))),
+        node('tbody', {}, ...rows.map(r => {
+          const [text, tone] = stand(r);
+          return node('tr', {}, node('td', {}, node('button', { type: 'button', class: 'link-cell', text: r.sub, onclick: () => openPool(r.sub, '') })), node('td', {}, node('span', { class: 'stand', 'data-tone': tone || null, text })),
+            node('td', { text: month(r.last) }), number(r.open), node('td', { class: 'amount', text: amount(r.net) }), node('td', { text: month(r.oldest) || '–' }), number(r.pending), number(r.proposals), number(r.waiting));
+        })))));
+    labelled(box.querySelector('table'));
+  }
   async function overview() {
     try {
       const r = await route('overview', {});
@@ -124,6 +190,8 @@
       const reg = (label, key, page) => { const v = r.registers[key] || [0, '']; return tile(label, v[0] ? month(v[1]) : 'Empty', v[0] ? `${count(v[0])} file${v[0] === 1 ? '' : 's'}` : 'No files loaded', page); };
       el('home-registers').replaceChildren(reg('LG', 'LG', 'lg'), reg('RAF', 'RAF', 'raf'), reg('Paid Seat', 'Paid Seat', 'paid'), reg('EMD', 'EMD', 'emd'), reg('Reissue', 'Reissue', 'tickets'),
         reg('Short / Over', 'Short / Over', 'short'), tile('Exchange rates', r.rates[1] ? month(r.rates[1]) : 'Empty', r.rates[0] ? `${count(r.rates[0])} currencies` : 'No rates loaded', 'rates'));
+      monthChart(r.ageing);
+      closeStatus(r.close, r.close.filter(x => x.active).map(x => x.last).sort().pop() || '');
       el('home-status').textContent = '';
     } catch (e) { el('home-status').textContent = e.message; }
   }
@@ -136,7 +204,8 @@
   let shown = [], at = 0;
   function actions() {
     const out = pages.map(b => ({ text: title(b), note: groupOf(b) ? groupOf(b).querySelector('.nav-head').textContent : '', run: () => navigate(b.dataset.page) }));
-    for (const role of Object.keys(ROLES)) out.push({ text: `Load ${ROLES[role].name} files`, note: 'Action', run: () => pickFiles(role) });
+    out.push({ text: 'Load files of any kind', note: 'Action', run: () => pickFiles('Any') });
+    for (const role of Object.keys(ROLES)) if (role !== 'Any') out.push({ text: `Load ${ROLES[role].name} files`, note: 'Action', run: () => pickFiles(role) });
     for (const [key, name] of look ? look.themes : []) out.push({ text: 'Theme: ' + name, note: 'Appearance', run: () => pickTheme(key) });
     return out;
   }
@@ -163,6 +232,7 @@
 
   /* ---- load several files, a month for each ---- */
   const ROLES = {
+    Any: { name: '' },
     'Exchange rates': { name: 'exchange rate', month: 'Month' }, LG: { name: 'LG' }, RAF: { name: 'RAF' }, 'Paid Seat': { name: 'Paid Seat' }, Reissue: { name: 'reissue' }, EMD: { name: 'EMD' },
   };
   const status = node('p', { role: 'status', 'aria-live': 'polite' }), body = node('div', { class: 'dialog-body' });
@@ -178,12 +248,30 @@
   shut.onclick = close;
   files.addEventListener('cancel', e => { if (busy) e.preventDefault(); });
   const ready = r => r.state !== 'done' && !r.problem && r.use.checked;
-  const waits = r => ready(r) && ((!r.optional && !r.month.value) || (r.map && !r.map.emd.value));
+  // The kinds a file can be when any files are picked. several: takes a list of months; subs: can be for one subnominal.
+  const KINDS = [['OF', 'OF', { several: true, subs: true }], ['SLP', 'SLP', { subs: true, must: true }], ['SLP|interim', 'SLP, interim', { subs: true, must: true }], ['CCD', 'CCD4009', {}], ['CCD|interim', 'CCD4009, interim', {}],
+    ['Exchange IT', 'Exchange IT', { several: true }], ['Exchange rates', 'Exchange rates', {}], ['LG', 'LG', {}], ['RAF', 'RAF', {}], ['Paid Seat', 'Paid Seat', {}], ['EMD', 'EMD', {}], ['Reissue', 'Reissue', {}]];
+  // A rate file has its months in a column, or takes one here. Until its headings are known (offer), both are possible.
+  const kindOf = r => {
+    if (!r.kind) return { optional: r.optional };
+    if (r.kind.value === 'Exchange rates') return r.known === 'Exchange rates' ? { optional: r.optional } : { optional: true, offer: true };
+    return (KINDS.find(k => k[0] === r.kind.value) || [])[2];
+  };
+  const MONTHS_LIST = /^\s*20\d\d-(0[1-9]|1[0-2])(\s*,\s*20\d\d-(0[1-9]|1[0-2]))*\s*$/;
+  const waits = r => {
+    if (!ready(r)) return '';
+    const k = kindOf(r); if (!k) return 'a type';
+    const value = r.month.value.trim();
+    if (!k.optional && !value) return 'a month';
+    if (k.several && !MONTHS_LIST.test(value)) return 'months such as 2026-09, 2026-10';
+    if (k.must && !r.subs.value.trim()) return 'a subnominal';
+    return r.map && (!r.kind || r.kind.value === 'EMD') && !r.map.emd.value ? 'an EMD number column' : '';
+  };
   function refresh() {
-    const n = rows.filter(ready).length, open = rows.filter(waits).length;
+    const n = rows.filter(ready).length, needs = rows.map(waits).filter(Boolean), open = needs.length;
     start.textContent = n ? `Load ${n} file${n === 1 ? '' : 's'}` : 'Load files';
     start.disabled = busy || !n || open > 0; again.disabled = shut.disabled = busy;
-    if (!busy && open) status.textContent = `${open} file${open === 1 ? ' needs' : 's need'} a month${rows.some(r => r.map) ? ' or an EMD number column' : ''}.`;
+    if (!busy && open) status.textContent = `${open} file${open === 1 ? ' needs' : 's need'} ${[...new Set(needs)].join(' or ')}.`;
     else if (!busy && /^\d+ files? needs? /.test(status.textContent)) status.textContent = '';
   }
   function columns(f, r) {
@@ -198,24 +286,40 @@
       f.sample.length ? node('p', { class: 'files-sample', text: 'First row: ' + f.sample[0].filter(Boolean).join(' | ') }) : null);
   }
   function drawFiles(found) {
-    const word = ROLES[role].month || 'Coverage month';
+    const word = ROLES[role].month || 'Coverage month', any = role === 'Any';
     const tb = node('tbody');
+    rows = [];
     rows = found.map(f => {
-      const r = { id: f.id, name: f.name, problem: f.problem, optional: f.optional, state: '' };
+      const r = { id: f.id, name: f.name, problem: f.problem, optional: f.optional, known: f.role, state: '' };
       r.use = node('input', { type: 'checkbox', 'aria-label': 'Load ' + f.name, onchange: refresh }); r.use.checked = !f.problem; r.use.disabled = !!f.problem;
-      r.month = node('input', { type: 'month', 'aria-label': `${word} of ${f.name}`, onchange: refresh, oninput: refresh }); r.month.value = f.period || ''; r.month.disabled = !!f.problem;
+      r.month = node('input', { 'aria-label': `${word} of ${f.name}`, onchange: refresh, oninput: refresh }); r.month.disabled = !!f.problem;
       r.note = node('small', { text: f.problem || (f.note ? f.note[0].toUpperCase() + f.note.slice(1) : 'Choose the month') });
-      const what = f.optional ? node('span', { text: 'From the file' }) : r.month;
-      const info = node('td', {}, node('span', { class: 'file-name', text: f.name }), r.note);
-      if (f.fields && !f.problem) info.append(columns(f, r));
-      r.row = node('tr', { 'data-state': f.problem ? 'failed' : null }, node('td', {}, r.use), info, node('td', { text: size(f.size) }), node('td', {}, what));
+      const info = node('td', {}, node('span', { class: 'file-name', text: f.name }), r.note), when = node('td');
+      const map = f.fields && !f.problem ? columns(f, r) : null;
+      if (map) info.append(map);
+      if (any) {
+        r.kind = node('select', { 'aria-label': 'Type of ' + f.name, onchange: () => shape() }, new Option('Choose', ''), ...KINDS.map(k => new Option(k[1], k[0]))); r.kind.value = f.role || ''; r.kind.disabled = !!f.problem;
+        r.subs = node('input', { type: 'text', 'aria-label': 'Subnominal of ' + f.name, oninput: refresh, spellcheck: 'false' }); r.subs.value = f.subs || '';
+      }
+      function shape() {
+        const k = kindOf(r) || {}, value = r.month.value || f.period || '';
+        r.month.type = k.several ? 'text' : 'month'; r.month.placeholder = k.several ? '2026-09, 2026-10' : '';
+        r.month.value = k.several ? value : value.split(',')[0].trim();
+        when.replaceChildren(k.optional && !k.offer ? node('span', { text: 'From the file' }) : r.month, ...(k.offer ? [node('small', { text: 'Only if the file has no Month column' })] : []));
+        if (any && k.subs) { r.subs.placeholder = k.must ? 'M164' : 'All subnominals'; when.append(r.subs); }
+        if (map) map.hidden = any && r.kind.value !== 'EMD';
+        refresh();
+      }
+      shape();
+      r.row = node('tr', { 'data-state': f.problem ? 'failed' : null }, node('td', {}, r.use), info, any ? node('td', {}, r.kind) : null, node('td', { text: size(f.size) }), when);
       tb.append(r.row); return r;
     });
     const all = node('input', { type: 'month' });
-    const many = rows.filter(r => !r.optional && !r.problem).length > 1;
+    const takes = r => !(kindOf(r) || {}).optional && !r.problem && r.state !== 'done';
+    const many = rows.filter(takes).length > 1;
     body.replaceChildren(...(many ? [node('div', { class: 'files-all' }, node('label', {}, 'Same month for every file', all),
-      node('button', { type: 'button', text: 'Apply to all', onclick: () => { if (!all.value) return all.focus(); for (const r of rows) if (!r.optional && !r.problem && r.state !== 'done') r.month.value = all.value; refresh(); } }))] : []),
-      node('div', { class: 'table-wrap' }, node('table', { class: 'files-list keep' }, node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: 'Load', style: 'width:52px' }), node('th', { scope: 'col', text: 'File' }), node('th', { scope: 'col', text: 'Size', style: 'width:86px' }), node('th', { scope: 'col', text: word, style: 'width:184px' }))), tb)));
+      node('button', { type: 'button', text: 'Apply to all', onclick: () => { if (!all.value) return all.focus(); for (const r of rows) if (takes(r)) r.month.value = all.value; refresh(); } }))] : []),
+      node('div', { class: 'table-wrap' }, node('table', { class: 'files-list keep' }, node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: 'Load', style: 'width:52px' }), node('th', { scope: 'col', text: 'File' }), any ? node('th', { scope: 'col', text: 'Type', style: 'width:158px' }) : null, node('th', { scope: 'col', text: 'Size', style: 'width:86px' }), node('th', { scope: 'col', text: any ? 'Month and subnominal' : word, style: 'width:190px' }))), tb)));
     status.textContent = ''; refresh();
   }
   async function pickFiles(which) {
@@ -225,8 +329,8 @@
     try {
       const job = await route('files-pick', { role });
       if (!job) return;
-      heading.textContent = `Load ${ROLES[role].name} files`;
-      lead.textContent = role === 'Exchange rates' ? 'A file with a Month column needs no month here.' : 'Check the month of each file, then load them together. The month is taken from the file name where it has one.';
+      heading.textContent = role === 'Any' ? 'Load files' : `Load ${ROLES[role].name} files`;
+      lead.textContent = role === 'Any' ? 'Each file is recognised by its content. Check its type and month, then load them together.' : role === 'Exchange rates' ? 'A file with a Month column needs no month here.' : 'Check the month of each file, then load them together. The month is taken from the file name where it has one.';
       body.replaceChildren(node('p', { class: 'sub', text: 'Reading the files…' })); rows = []; status.textContent = ''; refresh();
       if (!files.open) files.showModal();
       drawFiles((await poll(job.id, status)).files);
@@ -237,16 +341,21 @@
   start.onclick = async () => {
     const todo = rows.filter(ready); if (!todo.length) return;
     busy = true; refresh(); status.textContent = 'Starting…';
-    const items = todo.map(r => ({ id: r.id, period: r.optional ? '' : r.month.value, columns: r.map ? Object.fromEntries(Object.entries(r.map).map(([k, s]) => [k, s.value])) : null }));
+    const items = todo.map(r => {
+      const k = kindOf(r), [is, interim] = r.kind ? r.kind.value.split('|') : [role];
+      return { id: r.id, role: is, kind: interim, subs: k.subs ? r.subs.value : '', period: k.optional && !k.offer ? '' : r.month.value, columns: r.map && is === 'EMD' ? Object.fromEntries(Object.entries(r.map).map(([c, s]) => [c, s.value])) : null };
+    });
     try {
       const job = await route('files-load', { role, items: JSON.stringify(items) });
       const done = await poll(job.id, status);
       done.files.forEach((x, i) => {
         const r = todo[i]; r.state = x.ok ? 'done' : 'failed'; r.row.dataset.state = r.state; r.note.textContent = x.text;
-        if (x.ok) { r.use.checked = false; r.use.disabled = r.month.disabled = true; r.row.querySelector('details')?.remove(); r.map = null; }
+        if (x.ok) { r.use.checked = false; for (const input of r.row.querySelectorAll('input,select')) input.disabled = true; r.row.querySelector('details')?.remove(); r.map = null; }
       });
       status.textContent = `${done.loaded} loaded` + (done.failed ? `, ${done.failed} not loaded: see the reason under each file.` : '.');
-      if (done.loaded) document.dispatchEvent(new CustomEvent('files-loaded', { detail: role }));
+      const loaded = new Set(items.filter((_, i) => done.files[i].ok).map(x => x.role));
+      for (const one of loaded) document.dispatchEvent(new CustomEvent('files-loaded', { detail: one }));
+      if (el('page-home').hidden === false) overview();
     } catch (e) { status.textContent = e.message; }
     finally { busy = false; const said = status.textContent; refresh(); status.textContent = said; }
   };
@@ -271,10 +380,64 @@
     return { load, auto };
   }
   const registers = {
-    emd: register('emd', 'emd-search', 'EMD', false, r => el('emd-files').replaceChildren(table(['Month', 'File', 'Rows added', 'Already registered', 'Uploaded by', 'Uploaded UTC'], r.files))),
+    emd: register('emd', 'emd-search', 'EMD', false),
     rates: register('rates', 'rates-search', 'Exchange rates', true),
     paid: { auto: true, load: () => browsePaid(0) },
   };
+
+  /* ---- the files of each register: correct a month, remove one, export the rows ---- */
+  const KEYS = { LG: 'lg', RAF: 'raf', 'Paid Seat': 'paid', EMD: 'emd', Reissue: 'ticket', 'Exchange rates': 'rates' };
+  const change = node('dialog', { id: 'register-dialog', 'aria-labelledby': 'register-title' });
+  document.body.append(change);
+  function ask(role, f, op, after) {
+    const removing = op === 'register-remove', said = node('p', { role: 'status', 'aria-live': 'polite' });
+    const when = node('input', { type: 'month', required: true, value: f.period }), why = node('input', { type: 'text', required: true, maxlength: '500' });
+    const go = node('button', { class: removing ? 'danger' : 'primary', text: removing ? 'Remove file' : 'Change month' }), stop = node('button', { type: 'button', text: 'Cancel', onclick: () => change.close() });
+    const form = node('form', { onsubmit: async e => {
+      e.preventDefault(); go.disabled = stop.disabled = true; said.textContent = 'Working…';
+      try {
+        const got = await route(op, { role, id: f.id, reason: why.value, ...(removing ? {} : { period: when.value }) });
+        const text = got && got.id ? await poll(got.id, said) : got;
+        change.close(); document.dispatchEvent(new CustomEvent('files-loaded', { detail: role })); after(text);
+      } catch (error) { said.textContent = error.message; go.disabled = stop.disabled = false; }
+    } }, node('div', { class: 'dialog-body' }, removing ? null : node('label', {}, 'Month', when), node('label', {}, 'Reason', why)), node('div', { class: 'dialog-foot' }, said, stop, go));
+    change.replaceChildren(node('div', { class: 'dialog-head' }, node('div', {}, node('h2', { id: 'register-title', text: removing ? 'Remove a file' : 'Change the month of a file' }),
+      node('p', { text: removing ? `${f.name}: its ${count(f.rows)} rows leave the register. The archived original is kept.` : `${f.name}: ${count(f.rows)} rows, now in ${month(f.period)}.` }))), form);
+    change.showModal(); (removing ? why : when).focus();
+  }
+  change.addEventListener('cancel', e => { if (change.querySelector('.dialog-foot button:disabled')) e.preventDefault(); });
+  let mayChange = false;
+  for (const [role, key] of Object.entries(KEYS)) {
+    const form = el(key + '-search'), panel = form.closest('.panel'), said = node('p', { role: 'status', 'aria-live': 'polite' }), grid = node('div');
+    const box = node('details', { class: 'loaded-files' }, node('summary', { text: 'Loaded files' }), said, grid);
+    panel.after(box);
+    let turn = 0;
+    async function show(message) {
+      const mine = ++turn;
+      try {
+        const [r, access] = await Promise.all([route('register-files', { role }), route('settings-status', {})]);
+        if (mine !== turn) return;
+        mayChange = access.level === 'admin' || (access.upload && access.level !== 'viewer');
+        said.textContent = message || (r.files.length ? '' : 'No files are loaded.');
+        const repeated = r.files.some(f => f.repeated != null);
+        const act = (f, text, op) => node('button', { type: 'button', text, 'aria-label': `${text} ${f.name}`, onclick: () => ask(role, f, op, show) });
+        grid.replaceChildren(...(r.files.length ? [node('div', { class: 'table-wrap' }, node('table', { class: 'keep' }, node('thead', {}, node('tr', {},
+          ...['Month', 'File', 'Rows', ...(repeated ? ['Already registered'] : []), 'Loaded by', 'Loaded UTC', ...(mayChange ? ['Correct'] : [])].map(h => node('th', { scope: 'col', class: /^(Rows|Already registered)$/.test(h) ? 'amount' : null, text: h })))),
+          node('tbody', {}, ...r.files.map(f => node('tr', {}, node('td', { text: f.period.includes(' to ') ? f.period : month(f.period) }), node('td', { text: f.name }), node('td', { class: 'amount', text: count(f.rows) }),
+            repeated ? node('td', { class: 'amount', text: count(f.repeated) }) : null, node('td', { text: f.by }), node('td', { text: f.at }),
+            mayChange ? node('td', { class: 'row-actions' }, f.period.includes(' to ') ? null : act(f, 'Month', 'register-month'), act(f, 'Remove', 'register-remove')) : null)))))] : []),
+          ...(r.changes.length ? [node('details', {}, node('summary', { text: 'Corrections made' }), table(['UTC', 'File', 'Change', 'Reason', 'By'], r.changes))] : []));
+      } catch (e) { said.textContent = e.message; }
+    }
+    box.ontoggle = () => { if (box.open && !grid.children.length) show(); };
+    document.addEventListener('files-loaded', e => { if (e.detail === role && box.open) show(); else if (e.detail === role) grid.replaceChildren(); });
+    const save = node('button', { type: 'button', text: 'Export to Excel', onclick: async () => {
+      const info = panel.querySelector('.pager [role=status]'), was = info.textContent; save.disabled = true;
+      try { const job = await route('register-export', { role, ...Object.fromEntries(new FormData(form)) }); if (job) { const r = await poll(job.id, info); info.textContent = `Saved ${r.file}, ${count(r.rows)} rows.`; } else info.textContent = was; }
+      catch (e) { info.textContent = e.message; } finally { save.disabled = false; }
+    } });
+    form.querySelector('.forms').append(save);
+  }
 
   /* ---- Settings > Storage (administrators) ---- */
   const clean = el('storage-clean'), said = el('storage-status');

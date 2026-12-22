@@ -121,7 +121,8 @@ class Book:
             part += 1
             title = name if part == 1 else f'{name} {part}'
             ws = self.book.add_worksheet(title[:31])
-            self._head(ws, headers, money)
+            figures = {j for j, v in enumerate(first or ()) if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)}
+            self._head(ws, headers, money | figures)
             sized, n, row = [0] * len(headers), 0, first
             # Whole rows go straight to the sheet's row file, about three times faster than a call for
             # each cell. The library (pinned version) does everything else.
@@ -176,6 +177,23 @@ class Book:
         if listed:
             self.sheets.append((name, count, aed if total is not None and count else None, part))
         return count
+
+    def chart(self, title, names, values):
+        """A column chart beside the sheet just written: column values by the texts in column names. Coloured styles only."""
+        name, count, _, parts = self.sheets[-1]
+        if not self.coloured or parts > 1 or not 1 < count <= 40:
+            return
+        ws, look = self.book.get_worksheet_by_name(name[:31]), self.look
+        text = dict(size=9, color='#5B6472')
+        chart = self.book.add_chart({'type': 'column'})
+        chart.add_series(dict(categories=[ws.name, 1, names, count, names], values=[ws.name, 1, values, count, values], gap=70, fill={'color': '#' + look['line']}, border={'none': True}))
+        chart.set_title(dict(name=title, name_font=dict(size=12, bold=True, color='#1F2933'), overlay=False))
+        chart.set_legend({'none': True})
+        chart.set_x_axis(dict(num_font=text, line={'color': '#BFC6D1'}, major_tick_mark='none'))
+        chart.set_y_axis(dict(num_font=text, num_format='#,##0', line={'none': True}, major_gridlines={'visible': True, 'line': {'color': '#E6E9EF', 'width': .75}}))
+        chart.set_chartarea({'border': {'color': '#D9DEE7'}})
+        chart.set_size({'width': 640, 'height': 330})
+        ws.insert_chart(1, max(names, values) + 2, chart, {'description': title})
 
     def _row_looks(self, fill, closing, kinds, width):
         """The style attribute of a row's plain cells, and of its amounts by column."""

@@ -179,6 +179,41 @@ class TwoPCs(unittest.TestCase):
         self.a._sharing.sync()
         self.assertEqual(self.run_op(self.a, 'emd-search', {})['total'], 3)
 
+    def test_a_register_file_removed_on_one_pc_leaves_the_other(self):
+        base = Path(self.tmp.name)
+
+        def emds(name, *numbers):
+            (base / name).write_text('EMD Number,Associated Ticket,Currency,Amount\n' + ''.join(f'176-{n:010d},,EUR,{n}\n' for n in numbers))
+            return base / name
+
+        def seen(b):
+            b._sharing.sync()
+            return sorted((r[0][3:].lstrip('0'), r[2], r[6]) for r in self.run_op(b, 'emd-search', {'size': 100})['rows'])
+        self.load(self.a, 'EMD', (emds('one.csv', 1, 2, 3), '2026-08'), (emds('two.csv', 3, 4), '2026-09'), (emds('three.csv', 5), '2026-10'))
+        first = [('1', '2026-08', 'one.csv'), ('2', '2026-08', 'one.csv'), ('3', '2026-08', 'one.csv'), ('4', '2026-09', 'two.csv'), ('5', '2026-10', 'three.csv')]
+        self.assertEqual(seen(self.b), first)  # PC B now holds the lines of all three
+        ids = {f['name']: f['id'] for f in self.run_op(self.b, 'register-files', {'role': 'EMD'})['files']}
+        # PC A removes the first file: number 3 stays, with the file that also has it.
+        self.run_op(self.a, 'register-remove', {'role': 'EMD', 'id': str(ids['one.csv']), 'reason': 'wrong month'})
+        after = [('3', '2026-09', 'two.csv'), ('4', '2026-09', 'two.csv'), ('5', '2026-10', 'three.csv')]
+        self.assertEqual(seen(self.a), after)
+        # A build that keeps cached lines refuses this save instead of showing old lines.
+        with mock.patch.object(replica, 'APP_DROPS', 'unknown'), self.assertRaisesRegex(replica.Unshared, 'Use the same version of the app on every PC'):
+            self.b._sharing.sync()
+        self.assertEqual(seen(self.b), after)
+        # The last file is removed and another takes its ID: PC B must not show the old lines for it.
+        self.run_op(self.b, 'register-remove', {'role': 'EMD', 'id': str(ids['three.csv']), 'reason': 'wrong file'})
+        self.load(self.b, 'EMD', (emds('four.csv', 6, 7), '2026-11'))
+        self.assertEqual({f['name']: f['id'] for f in self.run_op(self.b, 'register-files', {'role': 'EMD'})['files']}['four.csv'], ids['three.csv'])
+        self.run_op(self.a, 'register-month', {'role': 'EMD', 'id': str(ids['two.csv']), 'period': '2026-07', 'reason': 'typed wrong'})
+        last = [('3', '2026-07', 'two.csv'), ('4', '2026-07', 'two.csv'), ('6', '2026-11', 'four.csv'), ('7', '2026-11', 'four.csv')]
+        self.assertEqual(seen(self.a), last)
+        self.assertEqual(seen(self.b), last)
+        self.assertEqual(fingerprints(self.a._data), fingerprints(self.b._data))
+        # A PC that joins now downloads the same register.
+        c = self.open_pc('PC-C', home=base / 'pc-c' / 'copy')
+        self.assertEqual(seen(c), last)
+
     def test_admin_changes_and_access_are_shared(self):
         self.run_op(self.a, 'settings-group-save', {'name': 'Auditors', 'level': 'viewer', 'subs': '', 'release': '0', 'upload': '0'})
         self.b._sharing.sync()

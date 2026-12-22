@@ -4,13 +4,33 @@
 
 The button at the top right, or **Settings > Appearance**, changes the theme: Pearl, Midnight, Frosted Glass, Aurora Glass, Titanium, Graphite & Gold, Rose Copper, High contrast, or Follow Windows. The choice is saved for this PC only. On a slow or remote connection, untick **Glass blur, metal sheen and motion**.
 
-The menu is grouped by task and can be reduced to icons. **Ctrl K** opens a box that goes to any screen or starts an upload. **Overview** shows the open exceptions, what is waiting for you, and the latest month of every register.
+The menu is grouped by task and can be reduced to icons. **Ctrl K** opens a box that goes to any screen or starts an upload.
 
-## Load several register files at once
+## Overview
 
-LG, RAF, Paid Seat, EMD, Reissue and exchange rate files are picked first, without a month. The next window lists every file with its month, read from the file name where it has one (`LG_SEP-26.txt`, `RAF 2026-09.txt`). Check or choose the month of each, or set the same month for all, then select **Load**. Each file is loaded on its own: one that is refused shows its reason and does not stop the others. Up to 60 files at a time.
+- The totals at the top show the open exceptions and what is waiting for you.
+- **Open balance by month** is a chart of the gross open AED by accounting month, the latest 12 months one by one. Point at a month for its figures, select it to see its lines, or open **Show the figures** for the table.
+- **Subnominals** has one row for each: last month closed, open lines and AED, the oldest open month, receivables pending, proposals to review and differences to post. **Behind** means that its last month is earlier than the latest month closed for any active subnominal. Select a subnominal to see its lines.
+
+## Load the files of a month together
+
+**Input Centre > Load files** (also in **Ctrl K**) takes any files at once: OF, SLP, CCD4009, Exchange IT, LG, RAF, Paid Seat, EMD, Reissue and exchange rates. Each file is recognised by its headings, not by its name. An SLP3209 file is taken as SLP, LG or RAF by the accounts in its lines. The next window lists every file with its type, its month and, for a source, its subnominal. Correct what is wrong, untick what you do not want, then select **Load**.
+
+- The month comes from the file's content or its name (`LG_SEP-26.txt`, `RAF 2026-09.txt`). When neither says it, the month of the other files is proposed. Always check it.
+- Each file is loaded on its own: one that is refused shows its reason and does not stop the others. Up to 60 files at a time.
+- A file whose headings are not known can still be loaded: choose its type.
+- The register screens have their own **Load** button for one kind of file. The earlier form, with All, Include and Exclude, is under **Register a source by hand** in Input Centre.
 
 **EMD.** No sample of an EMD file was available when this was built, so the columns are recognised by their headings (EMD number, linked ticket, currency, amount FC, amount AED). If a heading is not recognised, choose the column on the screen; the choice is remembered for files with the same headings. EMD rows are reference only: they are shown in Ticket 360, Bulk Lookup and custom reports, and nothing is posted.
+
+## Correct a loaded file, export a register
+
+LG Pool, RAF Pool, Paid Seat, EMD, Reissue Pool and Exchange Rates each list their **Loaded files**. Users with the upload right can:
+
+- **Month:** move a file and all its rows to the right month.
+- **Remove:** take a file out of the register. LG, RAF and EMD keep a line that several files repeat only once, with the first file. If that file is removed, the later files are read again from the archive, so nothing they hold is lost.
+
+Both ask for a reason and are listed under **Corrections made** with the user and time. The archived original is always kept. **Export to Excel** saves the rows for the ticket, month or currency on the screen, or the whole register.
 
 ## Exchange rates
 
@@ -18,9 +38,11 @@ Load a workbook or CSV with **Currency**, **Rate** (AED for one unit) and **Mont
 
 Generation still starts from the rate in the OF line. When the CCD amount at that rate does not tie to the AED booked in OF, the monthly rate is tried (the month of the invoice, then the accounting month) and used only if it comes nearer. It is also used when the OF rate is missing, invalid or conflicting. The export has the rate and a **Rate source** column on every line, and an EXCHANGE_RATE note in Issues says what was changed and by how much. If the file does not hold the currency and month, the note asks for it. These notes do not block a release.
 
+A draft that used a rate from the file cannot be released after that rate was corrected or removed: the app names the currency and month and asks you to generate again.
+
 ## Excel exports
 
-Every workbook opens on a **Report** page: what it covers, when and by whom it was saved, and each sheet with its rows and AED total. **Settings > Appearance** has seven styles, saved for this PC: Executive Navy, Pearl Indigo, Titanium, Graphite & Gold, Emerald, Rose Copper and Plain (no colours or Report page). Data sheets still have their headings in row 1 with the same names as before, so filters, pivots and the annotation and opening templates work as they did.
+Every workbook opens on a **Report** page: what it covers, when and by whom it was saved, and each sheet with its rows and AED total. **Settings > Appearance** has seven styles, saved for this PC: Executive Navy, Pearl Indigo, Titanium, Graphite & Gold, Emerald, Rose Copper and Plain (no colours or Report page). The ageing report has a chart of the gross open AED by age. Data sheets still have their headings in row 1 with the same names as before, so filters, pivots and the annotation and opening templates work as they did.
 
 ## Storage
 
@@ -109,7 +131,7 @@ The same can be done in two steps from **Users & locks**: set the shared folder 
 **Day to day.**
 - **Users & locks > Shared data** shows the shared folder, this PC's version of each database and the last change from another PC. A screen shows other PCs' changes when it is opened or refreshed.
 - If the shared folder cannot be reached, the app opens this PC's copy and shows a notice. You can view everything, but changes are paused until the folder is back. The app reconnects by itself.
-- Every PC must run the same version of the app. A copy made by another version is refused with a message that says so.
+- Every PC must run the same version of the app. A copy made by another version is refused with a message that says so. After a register file is removed or corrected in the shared data, a PC with an earlier version stops updating until it has this one.
 - Every 300 versions, a PC saves full copies to `snap` so new PCs download less. An administrator can also choose **Save full copies now**.
 - **Settings > Backup** includes the files from the shared folder. A restored backup is a plain local workspace.
 - To make a PC download its copy again, close the app and delete its folder under `%LOCALAPPDATA%\Project17029\shared`.
@@ -333,7 +355,7 @@ In Reconciliation, enter one active subnominal and use **Select all proposals** 
 4. **Remove or replace:** use the file ID and a reason. A file used by exception generation is protected. Removal keeps the archive and audit entry. To replace an unused file, select its ID and upload a valid file of identical role, scope and periods. The old input remains active if validation fails. Byte duplicates and overlapping official versions cannot be forced through. Allow a distinct SLP part only when justified; generation blocks exact repeated rows across those parts.
 5. **Manual Reconciliation:** specify one active, permitted subnominal. Use the column-header filters, select 2 to 500 open lines, preview the signed difference, then enter the reason and confirm. The current absolute manual tolerance is AED 0.01 inclusive, not the AED 10 monthly release limit. A nonzero difference produces one local Exchange Impact line under the MAN code; a zero difference produces none. Nothing posts to OF.
 6. **Reports:** choose standard or detailed calendar ageing. Detailed splits the first three months into up to 1, over 1 to 2, and over 2 to 3 months. Monthly by Remarks groups current open and pending lines by subnominal, accounting period and Remarks; it is included in Excel export and is not a historical snapshot.
-7. **Overview** shows the monthly steps and registers. The menu on the left lists every screen.
+7. **Overview** shows the monthly steps, the open balance and the state of each subnominal. The menu on the left lists every screen.
 
 Validation: 40 Python tests passed, along with the desktop source self-test and JavaScript syntax check. This is a local source release; the Windows EXE, live WebView2 layout and production concurrency were not validated.
 
