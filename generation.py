@@ -2,11 +2,12 @@ import intake
 """Generate document detail from archived originals, without mutating the pool."""
 import json, re, tempfile, os
 from pathlib import Path
-from contextlib import closing
+from contextlib import closing, nullcontext
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
 import engine as e
+import inputs as line_store
 
 PROFILE='shared-append-v4'
 REVIEW_LIMIT=Decimal('10.00')
@@ -115,7 +116,8 @@ def ordered(period,files):
 UNMATCHED=('Subnominal','Period','Invoice Number','OF file','OF line','OF DOC','OF GL Date','Currency','OF line entered','OF line AED','OF rate (raw)','Invoice expected','CCD billed found','Still required','Coverage checked','Next action','Reason')
 
 
-def picked_ccd(c,by_month,order,inv,ccy,expected,trace=None):
+def picked_ccd(c,by_month,order,inv,ccy,expected,trace=None,find=None):
+    if find is None: find=lambda inv,ccy,f: list(c.execute('SELECT * FROM gen_ccd WHERE inv=? AND ccy=? AND file=? ORDER BY line',(inv,ccy,f['id'])))
     combined={}; total=e.ZERO
     trace=trace if trace is not None else {}
     trace.update(coverage=[],found=None)
@@ -126,7 +128,7 @@ def picked_ccd(c,by_month,order,inv,ccy,expected,trace=None):
             continue
         hits=[]
         for f in group:
-            found=list(c.execute('SELECT * FROM gen_ccd WHERE inv=? AND ccy=? AND file=? ORDER BY line',(inv,ccy,f['id'])))
+            found=find(inv,ccy,f)
             if found: hits.append((f,found))
         if not hits:
             trace['coverage'].append(f'{period}: no matching rows')
@@ -163,7 +165,8 @@ SLP_PLACEHOLDER='123456789'
 SLP_PLACEHOLDER_TYPE='SLP (missing document)'
 SLP_PLACEHOLDER_WARNING='SLP_DOCUMENT_PLACEHOLDER'
 
-def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False):
+def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None):
+    # lines: an inputs.Lines for the Parquet route; None reads originals and the SQLite CCD index.
     count=0; net=e.ZERO; total=e.ZERO; nout=0; errors=0
     def problem(code,ref,description):
         nonlocal errors
@@ -181,7 +184,8 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
         of=required(c,'OF',period,sub)[0]
         # Manual grouping follows the original OF query; spreadsheet branch remains row-level.
         manual={}; targets={}; dates={}; parents=defaultdict(list); feeder_dates=defaultdict(set); invoice_owners=defaultdict(set)
-        for n,r in e.rows(archive(c,home,of),'OF'):
+        path=archive(c,home,of); feed=lines.of_rows(path,period,sub) if lines else None
+        for n,r in e.rows(path,'OF') if feed is None else feed:
             if r['Nominal']!='17029' or month(r['Financial Period'])!=period: continue
             inv=r.get('Invoice Number','').upper(); ccy=r['Currency'].upper()
             if re.fullmatch(r'\d+R',inv): invoice_owners[inv,ccy].add(r['Sub Nominal'].upper())
@@ -216,7 +220,8 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                 for f in required(c,role,period,sub):
                     path=archive(c,home,f)
                     if role=='SLP':
-                        for n,r in e.rows(path,'SLP'):
+                        feed=lines.slp_rows(path,sub) if lines else None
+                        for n,r in e.rows(path,'SLP') if feed is None else feed:
                             if r['Account Code']!='17029-'+sub[1:] or r['JV Source'] in ('PGE Invoice','PGE Exchange Rate JV'): continue
                             sig=e.hashlib.sha256(json.dumps(r,sort_keys=True).encode()).digest()
                             seen=c.execute('SELECT file FROM slp_seen WHERE sig=?',(sig,)).fetchone()
@@ -239,8 +244,10 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             all_ccd=inputs(c,'CCD');order=ordered(period,all_ccd);by_month=defaultdict(list)
             for f in all_ccd:
                 if f['coverage'] in order: by_month[f['coverage']].append(f)
-            index_error=None
-            try: prepare_ccd(c,home,[f for m in order for f in by_month[m]])
+            index_error=None; find=None; chosen=[f for m in order for f in by_month[m]]
+            try:
+                if lines: lines.prepare_ccd(c,home,chosen,archive); find=lines.ccd_finder(chosen,list(targets))
+                else: prepare_ccd(c,home,chosen)
             except (OSError,ValueError) as err: index_error=str(err)
             for (inv,ccy),expected in targets.items():
                 refs=parents[inv,ccy]; trace={}; action='Check the OF posting and uploaded CCD files, then rerun.'; code='CCD_ALLOCATION'
@@ -248,7 +255,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                     if not re.fullmatch(r'\d+R',inv): raise ValueError('OF Invoice Number is missing or is not in CCD reference format.')
                     if len(invoice_owners[inv,ccy])!=1: raise ValueError('Ambiguous OF subnominal for this invoice and currency.')
                     if index_error: raise ValueError('Official CCD input could not be indexed: '+index_error)
-                    matches=picked_ccd(c,by_month,order,inv,ccy,expected,trace)
+                    matches=picked_ccd(c,by_month,order,inv,ccy,expected,trace,find)
                     trace['found']=expected
                     code='OF_CCD_RATE';action='Check Currency Conv Rate on the listed OF source lines, then rerun.'
                     rates=set()
@@ -301,11 +308,11 @@ def batch(home,selection,runid,allow_missing_slp_doc=False):
             stream.write(json.dumps(values,ensure_ascii=False)+'\n')
             if len(preview)<limit: preview.append(values)
         return write
-    with closing(e.db(home)) as c,c, (folder/'detail.jsonl').open('w',encoding='utf-8') as d, (folder/'issues.jsonl').open('w',encoding='utf-8') as i, (folder/'ccd-unmatched.jsonl').open('w',encoding='utf-8') as u:
+    with closing(e.db(home)) as c,c, line_store.open_lines(home) or nullcontext() as lines, (folder/'detail.jsonl').open('w',encoding='utf-8') as d, (folder/'issues.jsonl').open('w',encoding='utf-8') as i, (folder/'ccd-unmatched.jsonl').open('w',encoding='utf-8') as u:
         c.execute('CREATE TABLE IF NOT EXISTS active_generation_input(role TEXT,period TEXT,file INTEGER REFERENCES files(id),PRIMARY KEY(role,period))')
         c.execute('BEGIN IMMEDIATE');c.execute('CREATE TEMP TABLE current_run(run TEXT)');c.execute('INSERT INTO current_run VALUES(?)',(runid,))
         for sub,period in selection:
-            summary.append([str(v) if isinstance(v,Decimal) else v for v in generate(c,home,sub,period,PROFILE,sink(d,samples,200),sink(i,problems,200),claimed,sink(u,missing,200),allow_missing_slp_doc=allow_missing_slp_doc)])
+            summary.append([str(v) if isinstance(v,Decimal) else v for v in generate(c,home,sub,period,PROFILE,sink(d,samples,200),sink(i,problems,200),claimed,sink(u,missing,200),allow_missing_slp_doc=allow_missing_slp_doc,lines=lines)])
     with (folder/'summary.json').open('w',encoding='utf-8') as f: json.dump(summary,f)
     return dict(run=runid,summary=summary,detail=samples,issues=problems,unmatched=missing,unmatched_headers=UNMATCHED)
 

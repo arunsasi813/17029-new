@@ -466,7 +466,20 @@ def main():
     parser.add_argument('--clients',type=int,default=12)
     parser.add_argument('--seconds',type=int,default=60)
     parser.add_argument('--measure',type=Path,metavar='FOLDER',help='Measure table sizes and amount precision of a workspace (read-only)')
+    parser.add_argument('--inputs',choices=('sqlite','parquet'),help='Route generation reads input lines from (default sqlite, or PROJECT17029_INPUTS)')
+    parser.add_argument('--compare-generation',type=Path,metavar='FOLDER',help='Generate through both input routes and compare row by row (workspace unchanged)')
+    parser.add_argument('--subs',default='M692,M164')
+    parser.add_argument('--periods',default='')
+    parser.add_argument('--allow-missing-slp-doc',action='store_true')
     args=parser.parse_args()
+    if args.inputs:
+        import inputs
+        inputs.set_mode(args.inputs)
+    if args.compare_generation:
+        import compare
+        if not args.periods.strip():
+            parser.error('--compare-generation needs --periods, for example --periods 2026-10')
+        return compare.cli(args.compare_generation,args.subs,args.periods,args.allow_missing_slp_doc)
     if args.measure:
         import measure
         return measure.cli(args.measure)
@@ -483,6 +496,8 @@ def main():
             st=b.call('coord-status',{'page':'page-home'})
             if not st['ok'] or not st['value']['sessions'] or not st['value']['sessions'][0]['me']: raise RuntimeError('Lock status failure')
             b._close()
+            import inputs
+            inputs.self_check(Path(temp)/'parquet-check')
         if sys.platform=='win32': import webview
         return
     import webview

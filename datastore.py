@@ -11,7 +11,9 @@ Datasets:
   inputs  pilot.sqlite             registered input files, CCD lines, intake scopes, Paid Seat, references
   pool    exception_pool.sqlite    pool lines, releases, reconciliations, IDs, saved reports, audit
   access  workspace-access.sqlite  groups, users and the access audit
+  inputs/ (folder)                 Parquet copies of OF, SLP and CCD lines, read through DuckDB (inputs.py)
 """
+import os
 import sqlite3
 import threading
 from collections import Counter
@@ -24,6 +26,7 @@ DATASETS = {
     'access': ('workspace-access.sqlite', 15, False),
 }
 FILES = tuple(v[0] for v in DATASETS.values())
+LINES = 'inputs'  # Parquet copies of input lines (phase 2), see inputs.py
 
 _counts = Counter()
 _counts_lock = threading.Lock()
@@ -53,6 +56,45 @@ def path(home, name):
 
 def exists(home, name):
     return path(home, name).is_file()
+
+
+def lines_folder(home):
+    """Folder holding the Parquet line files of a workspace."""
+    return Path(home) / LINES
+
+
+def _quarter_of_memory():
+    try:
+        if os.name == 'nt':
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [('length', ctypes.c_ulong), ('load', ctypes.c_ulong), ('total', ctypes.c_ulonglong),
+                            ('free', ctypes.c_ulonglong), ('page_total', ctypes.c_ulonglong), ('page_free', ctypes.c_ulonglong),
+                            ('virtual_total', ctypes.c_ulonglong), ('virtual_free', ctypes.c_ulonglong), ('extended', ctypes.c_ulonglong)]
+            status = Status(); status.length = ctypes.sizeof(Status)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+            total = status.total
+        else:
+            total = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+        return max(512, total // 4 // 1048576)
+    except (AttributeError, OSError, ValueError):
+        return 2048
+
+
+def duck(temp=None):
+    """A private DuckDB engine for reading and writing Parquet. Never downloads extensions.
+
+    Memory is capped at a quarter of the PC's RAM; larger sorts spill to temp.
+    """
+    import duckdb
+    config = {'autoinstall_known_extensions': False, 'autoload_known_extensions': False,
+              'threads': max(1, min(4, os.cpu_count() or 1)), 'memory_limit': f'{_quarter_of_memory()}MB'}
+    if temp:
+        Path(temp).mkdir(parents=True, exist_ok=True)
+        config['temp_directory'] = str(temp)
+    _count(('lines', 'engine'))
+    return duckdb.connect(':memory:', config=config)
 
 
 def is_workspace(folder):

@@ -20,8 +20,8 @@ def main():
         envdir = base / 'venv'
         venv.EnvBuilder(with_pip=True).create(envdir)
         python = envdir / 'Scripts' / 'python.exe'
-        subprocess.run([str(python), '-m', 'pip', 'install', 'pyinstaller==6.11.1', 'pywebview==5.4', 'openpyxl==3.1.5'], check=True, cwd=ROOT)
-        subprocess.run([str(python), '-m', 'PyInstaller', '--onefile', '--windowed', '--noupx', '--collect-all', 'webview', '--name', NAME,
+        subprocess.run([str(python), '-m', 'pip', 'install', 'pyinstaller==6.11.1', 'pywebview==5.4', 'openpyxl==3.1.5', 'duckdb==1.5.6'], check=True, cwd=ROOT)
+        subprocess.run([str(python), '-m', 'PyInstaller', '--onefile', '--windowed', '--noupx', '--collect-all', 'webview', '--hidden-import', 'duckdb', '--collect-submodules', 'duckdb', '--name', NAME,
                         '--add-data', f'{ROOT / "index.html"}{os.pathsep}.',
                         '--add-data', f'{ROOT / "coord_ui.js"}{os.pathsep}.', '--distpath', str(base / 'out'),
                         '--workpath', str(base / 'build'), '--specpath', str(base / 'spec'), str(ROOT / 'desktop.py')],

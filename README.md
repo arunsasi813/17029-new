@@ -51,6 +51,36 @@ Every database is opened read-only. The report lists the following:
 
 It is saved as `17029-measure-<time>.txt`, with a `.json` copy, in the measured folder. Share the text report to size the Parquet files and confirm the decimal format.
 
+# Input lines in Parquet (phase 2)
+
+Generation can now read OF, SLP and CCD lines from Parquet files through DuckDB, instead of re-reading every original file for every scope. **This route is off by default.** The app keeps using the SQLite route until the comparison below passes on your real data.
+
+**How it works.** The first time a file is used, its lines are converted once into `inputs\of_lines`, `inputs\slp_lines` or `inputs\ccd_lines` in the data folder. Each file is named by its original's SHA-256. The conversion follows these rules:
+- **Same lines, same text.** Lines come from the same parser, and amounts keep their exact source text.
+- **Checked before use.** Every Parquet file is read back and compared line by line with the parse before it is used.
+- **Fallback to the original.** A file that cannot be converted or checked is read from its original, as before.
+- **Saved CCD index reused.** A CCD file already in the SQLite index (`gen_ccd`) is copied from that index, so generation matches exactly the lines it matched before.
+- **Filters only narrow.** Generation still applies its own checks to every line it receives.
+
+Originals in `objects\` are kept and still required. The CCD index table used by CCD lookup and reports (`ccd`) is unchanged in this phase.
+
+**Phase gate: compare on your data.** Run this on the live folder or a copy. It does not change the workspace.
+
+```
+Project_17029_Desktop.exe --compare-generation "D:\Project17029 data" --subs M692,M164 --periods 2026-10
+```
+
+It copies `pilot.sqlite` to a temporary folder and generates the scopes through both routes. It then compares every summary, detail, issue and unmatched CCD row in order, plus AED totals per scope. The report says IDENTICAL or DIFFERENT, shows the first differences and gives the time each route took. It is saved as `17029-compare-<time>.txt` in the folder. Add `--allow-missing-slp-doc` to compare with that option on. The gate is IDENTICAL for a full month of M692 and M164.
+
+**Use the Parquet route** only after the gate passes. Start the app with `--inputs parquet`, or set the environment variable `PROJECT17029_INPUTS=parquet`. Remove it to go back. The SQLite route and its index are kept as the fallback.
+
+On a synthetic month, `test_inputs.py` checks that both routes write identical run files and identical source-use records. It covers these cases:
+- cumulative CCD matches across months, and invoices paid in several lines;
+- ambiguous owners, conflicting rates and repeated payments;
+- SLP overlap, files from older versions, and a CCD file whose original was deleted after indexing.
+
+The EXE is about 13 MB larger because it now includes DuckDB.
+
 # Manual Reco selection
 
 Use header filters and select all filtered lines across pages. Selected count, positive and negative Accounted AED, and net difference update above the table. Individual lines can still be deselected. A different subnominal or filter clears the selection. More than 500 matches are not selected; narrow the filters first. Existing Preview, reason, tolerance and confirmation checks still apply.
