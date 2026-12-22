@@ -2,7 +2,7 @@ import argparse, json, logging, os, sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
+from threading import Lock, local
 from uuid import uuid4
 import engine
 import related
@@ -19,6 +19,7 @@ import json
 import opening_control as oc
 import report_builder as rb
 import intake, operations, close_tools, input_review
+import coord, coord_ops
 from contextlib import closing
 
 def valid_size(width,height):
@@ -45,6 +46,11 @@ class Bridge:
         self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
         self._prefs=read_preferences(self._prefs_path)
         self._lock=Lock(); self._pool=ThreadPoolExecutor(max_workers=1)
+        # Write locks and presence heartbeat; see coord.py and coord_ops.py.
+        self._coord=coord.Coordinator(data/'coord',self._actor); self._tl=local()
+
+    def _close(self):
+        self._coord.stop(); self._pool.shutdown(cancel_futures=True)
 
     def _write_preferences(self, **changes):
         with self._prefs_lock:
@@ -112,7 +118,7 @@ class Bridge:
         with self._lock:
             if any(not j.done() for j in self._jobs.values()): raise ValueError('Another job is running.')
             if len(self._jobs)>=10: self._jobs.pop(next(iter(self._jobs)))
-            ident=uuid4().hex; self._jobs[ident]=self._pool.submit(fn,*args)
+            ident=uuid4().hex; self._jobs[ident]=self._pool.submit(coord_ops.bind(self,fn),*args)
         return {'id':ident}
 
     @staticmethod
@@ -123,7 +129,7 @@ class Bridge:
 
     def _preview_amend(self,path):
         result=oc.amend(self._data,path,self._actor)
-        with self._lock:self._files['opening amendment']=(path,result.pop('sha'))
+        with self._lock:self._files['opening amendment']=(path,result.pop('sha'),result.get('sub',''))
         return dict(result,filename=path.name)
 
     def _preview_opening(self,path):
@@ -157,6 +163,11 @@ class Bridge:
         perms=workspace.permissions(self._data,self._actor)
         workspace.authorize(perms,op,q)
         allowed=workspace.scope_set(perms)
+        if op.startswith('coord-'):return coord_ops.panel(self,op,q,perms)
+        if op not in ('job','preferences'):self._coord.touch()
+        return coord_ops.run(self,op,q,lambda:self._dispatch(op,q,perms,allowed))
+
+    def _dispatch(self, op, q, perms, allowed):
         if op=='settings-status':
             admin=perms['level']=='admin'
             pending=workspace.configured(self._profile) if admin and self._profile else None
@@ -451,14 +462,23 @@ def main():
     parser.add_argument('--data-dir',type=Path,help='Explicit override; disables saving a folder change')
     parser.add_argument('--default-data-dir',type=Path,default=Path(os.environ.get('LOCALAPPDATA') or str(Path.home()/'AppData'/'Local'))/'Project17029'/'data')
     parser.add_argument('--self-test',action='store_true')
-    args=parser.parse_args(); html=Path(__file__).with_name('index.html').read_text(encoding='utf-8')
+    parser.add_argument('--coord-test',type=Path,metavar='FOLDER',help='Test write locks on a shared folder; run on several PCs at once')
+    parser.add_argument('--clients',type=int,default=12)
+    parser.add_argument('--seconds',type=int,default=60)
+    args=parser.parse_args()
+    if args.coord_test:
+        import coord_test
+        return coord_test.cli(args.coord_test,args.clients,args.seconds)
+    html=coord_ops.inject(Path(__file__).with_name('index.html').read_text(encoding='utf-8'))
     if args.self_test:
-        if 'function waitForBridge' not in html or 'Generate Exceptions' not in html: raise RuntimeError('Wrong bundled desktop UI')
+        if 'function waitForBridge' not in html or 'Generate Exceptions' not in html or 'id="coord-ui"' not in html: raise RuntimeError('Wrong bundled desktop UI')
         with TemporaryDirectory() as temp:
             b=Bridge(Path(temp))
             if b.call('files',{})!={'ok':True,'value':[]}: raise RuntimeError('Bridge inventory failure')
             if b.call('ar-pending',{}) != {'ok':True,'value':{'rows':[], 'total':0,'page':0}}: raise RuntimeError('Pending pool bridge failure')
-            b._pool.shutdown()
+            st=b.call('coord-status',{'page':'page-home'})
+            if not st['ok'] or not st['value']['sessions'] or not st['value']['sessions'][0]['me']: raise RuntimeError('Lock status failure')
+            b._close()
         if sys.platform=='win32': import webview
         return
     import webview
@@ -478,6 +498,6 @@ def main():
         b._window=webview.create_window('Project 17029 | Reconciliation',html=html,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
         b._window.events.closing += b._save_size_on_close
         webview.start(gui='edgechromium', debug=False, http_server=False)
-    finally: b._pool.shutdown(cancel_futures=True)
+    finally: b._close()
 
-if __name__=='__main__': main()
+if __name__=='__main__': sys.exit(main())

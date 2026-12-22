@@ -1,0 +1,256 @@
+/* Users & locks panel. desktop.py adds this script to index.html when the app starts.
+   It shows who is working, which subnominals are locked, and lets people ask for a lock. */
+(function () {
+  'use strict';
+  const POLL_OPEN = 5000, POLL_CLOSED = 10000;
+  let lastInput = Date.now(), timer = null, state = null, currentPage = '', answered = new Set(), asking = null;
+
+  function api() { const a = window.pywebview && window.pywebview.api; return a && typeof a.call === 'function' ? a : null; }
+  async function call(op, q) {
+    const a = api(); if (!a) throw Error('Bridge unavailable');
+    const r = await a.call(op, q || {});
+    if (!r.ok) throw Error(r.error);
+    return r.value;
+  }
+  function make(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k === 'class') e.className = v; else if (k === 'text') e.textContent = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+    }
+    for (const k of kids) if (k != null) e.append(k);
+    return e;
+  }
+  function time(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  function screenName(id) {
+    if (!id) return '';
+    const b = document.querySelector('nav button[data-page="' + CSS.escape(id.replace(/^page-/, '')) + '"]');
+    return b ? b.textContent.trim() : id.replace(/^page-/, '');
+  }
+  function visiblePage() { const p = document.querySelector('.page:not([hidden])'); return p ? p.id : ''; }
+
+  const css = `
+  .coord-side{margin:14px 4px 0;padding-top:12px;border-top:1px solid rgba(255,255,255,.09)}
+  .coord-open{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:9px;width:100%;padding:8px 11px;border-radius:10px;
+    color:var(--nav,#d8e3f0);font-size:12.6px;line-height:1.35;cursor:pointer}
+  .coord-open:hover{background:rgba(255,255,255,.07);color:#fff}
+  .coord-open:focus-visible{outline:2px solid var(--focus,#2563eb);outline-offset:2px}
+  .coord-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--accent,#0d9488);box-shadow:0 0 0 3px rgba(13,148,136,.22)}
+  .coord-open[data-alert] .coord-dot{background:var(--danger,#c2410c);box-shadow:0 0 0 3px rgba(194,65,12,.25)}
+  .coord-open small{display:block;color:var(--nav-dim,#9fb3c9);font-size:11.3px}
+  #coord-dialog,#coord-ask{border:1px solid var(--line-strong,#cfd9e6);border-radius:var(--r-lg,16px);padding:0;color:var(--ink,#0d1b2e);
+    background:var(--panel,#fff);box-shadow:var(--sh-3,0 22px 46px -22px rgba(0,0,0,.35));max-width:min(860px,calc(100vw - 40px))}
+  #coord-dialog{width:860px}
+  #coord-ask{width:440px}
+  #coord-dialog::backdrop,#coord-ask::backdrop{background:rgba(8,14,24,.45)}
+  .coord-body{padding:18px 22px 20px}
+  .coord-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+  .coord-head h2,#coord-ask h2{margin:0;font-size:18px}
+  .coord-body h3{margin:18px 0 8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--sub,#5a6b82)}
+  .coord-muted{color:var(--sub,#5a6b82);font-size:12.5px;margin:6px 0 0}
+  .coord-msg:empty{display:none}
+  .coord-msg{margin:10px 0 0;padding:8px 11px;border-radius:var(--r-sm,8px);background:var(--accent-soft,#e3f5f1);color:var(--accent-ink,#0b6b62);font-size:12.8px}
+  .coord-msg[data-error]{background:rgba(194,65,12,.1);color:var(--danger,#c2410c)}
+  .coord-table{width:100%;border-collapse:collapse;table-layout:auto;font-size:12.4px}
+  .coord-table th,.coord-table td{text-align:left;vertical-align:middle;padding:7px 9px;border-bottom:1px solid var(--line,#e2e9f1)}
+  .coord-table td.coord-act{white-space:nowrap;text-align:right}
+  .coord-empty{color:var(--sub,#5a6b82);font-size:12.8px;margin:2px 0}
+  .coord-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:650;background:var(--soft,#f2f6fa);color:var(--sub,#5a6b82)}
+  .coord-tag[data-kind=live]{background:var(--accent-soft,#e3f5f1);color:var(--accent-ink,#0b6b62)}
+  .coord-tag[data-kind=stale]{background:rgba(194,65,12,.12);color:var(--danger,#c2410c)}
+  .coord-quiet{background:var(--panel,#fff)!important;color:var(--ink,#0d1b2e)!important;border:1px solid var(--line-strong,#cfd9e6)!important;
+    padding:5px 10px!important;font-size:12px!important;box-shadow:none!important}
+  .coord-x{background:transparent!important;color:var(--sub,#5a6b82)!important;border:0!important;box-shadow:none!important;font-size:20px!important;padding:2px 8px!important}
+  .coord-force{display:flex;gap:6px;justify-content:flex-end;align-items:center;margin-top:6px}
+  .coord-force input{min-width:220px}
+  .coord-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  #coord-toasts{position:fixed;right:18px;bottom:18px;display:grid;gap:8px;z-index:2147483000;max-width:min(420px,calc(100vw - 36px))}
+  .coord-toast{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border-radius:var(--r-md,12px);background:var(--panel,#fff);
+    color:var(--ink,#0d1b2e);border:1px solid var(--line-strong,#cfd9e6);border-left:4px solid var(--accent,#0d9488);box-shadow:var(--sh-2,0 8px 20px -10px rgba(0,0,0,.3));font-size:12.8px}
+  .coord-toast[data-kind=lost],.coord-toast[data-kind=offline]{border-left-color:var(--danger,#c2410c)}
+  .coord-toast p{margin:0;flex:1}
+  #coord-events{max-height:220px;overflow:auto}
+  details#coord-events-wrap summary{cursor:pointer;color:var(--sub,#5a6b82);font-size:12.5px;margin-top:16px}
+  `;
+
+  function build() {
+    document.head.append(make('style', { id: 'coord-style', text: css }));
+    const summary = make('span', { id: 'coord-summary', text: 'Users & locks' });
+    const detail = make('small', { id: 'coord-detail', text: 'Checking…' });
+    const open = make('button', { type: 'button', id: 'coord-toggle', class: 'coord-open', 'aria-haspopup': 'dialog', onclick: show },
+      make('span', { class: 'coord-dot', 'aria-hidden': 'true' }), make('span', {}, summary, detail));
+    const side = make('section', { class: 'coord-side', 'aria-label': 'Users and locks' }, open);
+    const aside = document.querySelector('aside');
+    if (aside) aside.append(side); else { side.style.cssText = 'position:fixed;left:12px;bottom:12px;background:var(--sidebar,#0e1b2c);border-radius:12px;padding:4px'; document.body.append(side); }
+
+    const dialog = make('dialog', { id: 'coord-dialog', 'aria-labelledby': 'coord-title' },
+      make('div', { class: 'coord-body' },
+        make('div', { class: 'coord-head' }, make('h2', { id: 'coord-title', text: 'Users & locks' }),
+          make('button', { type: 'button', class: 'coord-x', 'aria-label': 'Close', text: '×', onclick: () => dialog.close() })),
+        make('p', { id: 'coord-me', class: 'coord-muted' }),
+        make('p', { id: 'coord-msg', class: 'coord-msg', role: 'status', 'aria-live': 'polite' }),
+        make('h3', { text: 'Locks' }), make('div', { id: 'coord-locks' }),
+        make('h3', { text: 'Who is working' }), make('div', { id: 'coord-users' }),
+        make('details', { id: 'coord-events-wrap', hidden: '', ontoggle: () => refresh() },
+          make('summary', { text: 'Recent lock events (administrators)' }), make('div', { id: 'coord-events' })),
+        make('p', { class: 'coord-muted', text: 'One app at a time can change a subnominal. Everyone can still view it. If the app holding a lock stops responding for 30 seconds, the next person can continue.' })));
+    dialog.addEventListener('close', () => { schedule(); open.focus(); });
+    const ask = make('dialog', { id: 'coord-ask', 'aria-labelledby': 'coord-ask-title' },
+      make('div', { class: 'coord-body' }, make('h2', { id: 'coord-ask-title', text: 'Request for access' }),
+        make('p', { id: 'coord-ask-text' }),
+        make('div', { class: 'coord-actions' },
+          make('button', { type: 'button', text: 'Release now', onclick: () => answer('release') }),
+          make('button', { type: 'button', class: 'coord-quiet', text: 'Release in 5 minutes', onclick: () => answer('later') }),
+          make('button', { type: 'button', class: 'coord-quiet', text: 'Decline', onclick: () => answer('decline') }))));
+    ask.addEventListener('cancel', ev => { ev.preventDefault(); answer('decline'); });
+    document.body.append(dialog, ask, make('div', { id: 'coord-toasts', role: 'status', 'aria-live': 'polite' }));
+  }
+
+  function show() { const d = document.getElementById('coord-dialog'); if (!d.open) d.showModal(); refresh(); }
+  function message(text, error) {
+    const m = document.getElementById('coord-msg'); m.textContent = text || '';
+    if (error) m.setAttribute('data-error', ''); else m.removeAttribute('data-error');
+  }
+  async function act(op, q, after) {
+    try { message(await call(op, q)); if (after) after(); } catch (e) { message(e.message, true); }
+    refresh();
+  }
+
+  function toast(n) {
+    const box = document.getElementById('coord-toasts');
+    const t = make('div', { class: 'coord-toast', 'data-kind': n.kind || '' }, make('p', { text: n.text }),
+      make('button', { type: 'button', class: 'coord-x', 'aria-label': 'Dismiss', text: '×', onclick: () => t.remove() }));
+    box.append(t);
+    if (!['lost', 'offline'].includes(n.kind)) setTimeout(() => t.remove(), 15000);
+    while (box.children.length > 4) box.firstChild.remove();
+  }
+
+  function table(headers, rows) {
+    return make('table', { class: 'coord-table' }, make('thead', {}, make('tr', {}, ...headers.map(h => make('th', { scope: 'col', text: h })))),
+      make('tbody', {}, ...rows));
+  }
+
+  function lockRow(l, s) {
+    const actions = make('td', { class: 'coord-act' });
+    let status;
+    if (l.mine) {
+      status = make('span', { class: 'coord-tag', 'data-kind': 'live', text: 'Yours' });
+      const held = s.held.find(h => h.scope === l.scope);
+      if (held && held.sticky && !held.busy) actions.append(make('button', { type: 'button', class: 'coord-quiet', text: 'Release', onclick: () => act('coord-leave', {}) }));
+    } else if (l.live) {
+      status = make('span', { class: 'coord-tag', 'data-kind': 'live', text: 'Active' });
+      if (s.level !== 'viewer') {
+        const asked = s.requested.includes(l.scope);
+        actions.append(make('button', Object.assign({ type: 'button', class: 'coord-quiet', text: asked ? 'Requested' : 'Request access',
+          onclick: () => act('coord-request', { scope: l.scope }) }, asked ? { disabled: '' } : {})));
+      }
+    } else {
+      status = make('span', { class: 'coord-tag', 'data-kind': 'stale', text: l.takeover_in ? `No response for ${l.age} s` : 'Not responding: free to continue' });
+    }
+    if (s.admin && !l.mine) {
+      const reason = make('input', { type: 'text', maxlength: '500', 'aria-label': 'Reason for forced release of ' + l.label, placeholder: 'Reason for forced release' });
+      const form = make('div', { class: 'coord-force', hidden: '' }, reason,
+        make('button', { type: 'button', class: 'coord-quiet', text: 'Confirm', onclick: () => act('coord-force', { scope: l.scope, reason: reason.value }) }));
+      actions.append(' ', make('button', { type: 'button', class: 'coord-quiet', text: 'Force release',
+        onclick: () => { form.hidden = !form.hidden; if (!form.hidden) reason.focus(); } }), form);
+    }
+    return make('tr', {}, make('td', {}, make('strong', { text: l.label })), make('td', { text: l.account + ' · ' + l.pc }),
+      make('td', { text: l.activity }), make('td', { text: time(l.since) }), make('td', {}, status), actions);
+  }
+
+  function render(s) {
+    const others = s.sessions.filter(x => x.live && !x.me).length;
+    const open = document.getElementById('coord-toggle');
+    document.getElementById('coord-summary').textContent = 'Users & locks';
+    document.getElementById('coord-detail').textContent = s.offline ? 'Shared folder unreachable'
+      : `${others + 1} online · ${s.leases.length} ${s.leases.length === 1 ? 'lock' : 'locks'}` + (s.requests.length ? ' · request waiting' : '');
+    if (s.offline || s.requests.length) open.setAttribute('data-alert', ''); else open.removeAttribute('data-alert');
+    for (const n of s.notices) toast(n);
+    if (!asking) {
+      const r = s.requests.find(x => !answered.has(x.scope + ':' + x.session));
+      if (r) prompt(r);
+    }
+    const d = document.getElementById('coord-dialog');
+    if (!d.open) return;
+    document.getElementById('coord-me').textContent = `Signed in as ${s.me.account} on ${s.me.pc}.`;
+    const locks = document.getElementById('coord-locks');
+    locks.replaceChildren(s.leases.length ? table(['Lock', 'Held by', 'Activity', 'Since', 'Status', ''], s.leases.map(l => lockRow(l, s)))
+      : make('p', { class: 'coord-empty', text: 'Nothing is locked. Locks are taken while someone changes a subnominal or a shared setting.' }));
+    const users = document.getElementById('coord-users');
+    users.replaceChildren(table(['User', 'PC', 'Screen', 'Status', 'Locks'], s.sessions.map(x => make('tr', {},
+      make('td', {}, x.me ? make('strong', { text: x.account + ' (you)' }) : x.account), make('td', { text: x.pc }),
+      make('td', { text: screenName(x.screen) }),
+      make('td', {}, make('span', { class: 'coord-tag', 'data-kind': x.live ? 'live' : 'stale',
+        text: x.live ? (x.idle >= 300 ? `Idle ${Math.floor(x.idle / 60)} min` : 'Active') : `No response for ${x.age} s` })),
+      make('td', { text: String(x.leases) })))));
+    const wrap = document.getElementById('coord-events-wrap');
+    wrap.hidden = !s.admin;
+    if (s.events) document.getElementById('coord-events').replaceChildren(s.events.length ? table(['Time', 'Event', 'Lock', 'By', 'Detail'],
+      s.events.map(e => make('tr', {}, make('td', { text: time(e.at) }), make('td', { text: e.event }),
+        make('td', { text: (e.scope || '').replace(/^sub-/, '') }), make('td', { text: e.account + ' · ' + e.pc }),
+        make('td', { text: e.reason || e.activity || (e.previous ? 'from ' + e.previous.account : '') || e.holder || '' }))))
+      : make('p', { class: 'coord-empty', text: 'No lock events yet this month.' }));
+  }
+
+  function prompt(r) {
+    asking = r;
+    document.getElementById('coord-ask-text').textContent = `${r.account} on ${r.pc} asks for ${r.label}. If you release it, preview again before committing anything there.`;
+    const d = document.getElementById('coord-ask'); if (!d.open) d.showModal();
+  }
+  async function answer(decision) {
+    const r = asking; if (!r) return;
+    answered.add(r.scope + ':' + r.session); asking = null;
+    document.getElementById('coord-ask').close();
+    try { toast({ kind: 'reply', text: await call('coord-reply', { scope: r.scope, session: r.session, decision }) }); }
+    catch (e) { toast({ kind: 'reply', text: e.message }); }
+    refresh();
+  }
+
+  async function refresh() {
+    clearTimeout(timer);
+    try {
+      const d = document.getElementById('coord-dialog'), wrap = document.getElementById('coord-events-wrap');
+      state = await call('coord-status', { page: visiblePage(), idle: String(Math.floor((Date.now() - lastInput) / 1000)),
+        events: d.open && wrap.open ? '1' : '0' });
+      render(state);
+    } catch (e) {
+      const detail = document.getElementById('coord-detail');
+      if (detail) detail.textContent = /not enabled/.test(e.message) ? 'Not available' : 'Status unavailable';
+    }
+    schedule();
+  }
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(refresh, document.getElementById('coord-dialog').open ? POLL_OPEN : POLL_CLOSED);
+  }
+
+  function watchPages() {
+    currentPage = visiblePage();
+    const changed = () => {
+      const now = visiblePage();
+      if (now === currentPage) return;
+      currentPage = now;
+      if (state && state.held.some(h => h.sticky && !h.busy)) call('coord-leave', {}).catch(() => {}).finally(refresh);
+    };
+    const obs = new MutationObserver(changed);
+    for (const p of document.querySelectorAll('.page')) obs.observe(p, { attributes: true, attributeFilter: ['hidden'] });
+  }
+
+  function start() {
+    build();
+    for (const ev of ['keydown', 'pointerdown', 'wheel', 'input']) window.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
+    watchPages();
+    refresh();
+  }
+  function whenReady() {
+    if (api()) { start(); return; }
+    let tries = 0;
+    const check = () => { if (api()) { window.removeEventListener('pywebviewready', check); clearInterval(iv); start(); } else if (++tries > 600) clearInterval(iv); };
+    const iv = setInterval(check, 100);
+    window.addEventListener('pywebviewready', check);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', whenReady); else whenReady();
+})();

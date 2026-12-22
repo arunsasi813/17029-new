@@ -1,3 +1,38 @@
+# Multi-user write locks (coordination phase)
+
+This build adds the coordination part of the multi-user architecture plan: write locks per subnominal, heartbeats, takeover from a PC that stopped responding, requests for access and an audit of lock events. Data storage is unchanged: the workspace still uses its SQLite files, and the data folder must still be on a fixed local drive. Until data moves to the shared drive, the locks coordinate the apps that open the same workspace folder, for example several users signed in to one terminal server, or one user with two windows open. Moving data to the shared drive as Parquet with a catalog is a later phase. The lock test below checks your share for that phase now.
+
+**What users see**
+- **Users & locks** in the sidebar shows who has the app open, on which PC and screen, and which subnominals are locked. A red dot means a request is waiting or the lock folder cannot be reached.
+- A write on a subnominal another app is using is refused with the holder's name, PC, activity and start time, for example "M164 is in use by corp\alice on PC-23 since 10:42 (Manual reconciliation)". Viewing, reports and exports are never blocked.
+- **Request access** asks the holder, who can release now, in 5 minutes, or decline.
+- Administrators can **force release** a lock, with a reason. The reason is shown to the holder and recorded.
+- Manual Reco and Reconciliation previews keep their subnominal held while the screen is open. The hold ends on leaving the screen, after 20 minutes without input, or when the user agrees to a request.
+
+**Which activities take which lock** (from the plan)
+| Lock | Operations |
+|---|---|
+| One subnominal | Monthly release, receivables clearing, opening register, amend, reverse and delete, reconciliation proposals and approval, manual reconciliation, next month tagging, reissue recalculation, bulk comment import, subnominal status |
+| Inputs | Upload, activate and remove inputs, Paid Seat, original tickets, LG/RAF references |
+| Short / Over | Short / Over preview and replacement |
+| Configuration | Report relationships, Short / Over and LG/RAF settings |
+| Settings | Users, groups, data folder |
+| None | Viewing, reports, exports, period pack, backup, exception generation drafts, dry run, CCD lookup, single-line comments (their revision check still applies) |
+
+An activity that needs several subnominals takes them in name order, all or none.
+
+**How it works.** Lock files live in `coord\` inside the data folder. Each lock number is a file created only if absent, so exactly one app can create it. The number never repeats and serves as the fencing number. Each running app rewrites `coord\presence\<session>.json` every 5 seconds. Another app treats it as stopped only when that heartbeat counter has not changed for 30 seconds on its own clock, so PC clock differences do not matter. A PC that returns after being taken over is told its lock is gone, and its next change there is refused while someone else holds the lock. A job that was already running finishes locally; refusing a late publish outright needs the shared catalog of a later phase. Lock events are written to `coord\audit\<month>\`.
+
+**Test your shared drive before relying on it.** This is phase 0 of the plan. Create an empty folder on the share, then run this on two or three PCs at the same time:
+
+```
+Project_17029_Desktop.exe --coord-test \\server\share\17029-lock-test
+```
+
+Options: `--clients 12` sets the simulated users per PC; `--seconds 60` sets how long it runs. Each PC shows a PASSED or FAILED box and writes a report to `reports\` in that folder. The gate is no two holders at once, no lost or repeated update, and a crashed holder taken over within 60 seconds. Do not point the test at a live workspace.
+
+**Not in this phase:** the data folder on a network path, Parquet storage, the shared catalog with publish-time fencing, and ID reservation. Those are phases 1, 2 and 4 of the plan.
+
 # Manual Reco selection
 
 Use header filters and select all filtered lines across pages. Selected count, positive and negative Accounted AED, and net difference update above the table. Individual lines can still be deselected. A different subnominal or filter clears the selection. More than 500 matches are not selected; narrow the filters first. Existing Preview, reason, tolerance and confirmation checks still apply.

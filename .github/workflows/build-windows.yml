@@ -28,6 +28,11 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python .github/ci_run.py Source self-test -- python desktop.py --self-test
+      - name: Lock test on the runner's disk
+        if: always()
+        env:
+          PYTHONUTF8: "1"
+        run: python .github/ci_run.py Lock test -- python desktop.py --coord-test "${{ runner.temp }}\lock-test" --clients 6 --seconds 20
 
   build:
     name: Build and self-test EXE

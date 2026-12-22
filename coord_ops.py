@@ -1,0 +1,182 @@
+"""Which write operations take which locks, and the Users & locks bridge operations.
+
+The scopes follow the multi-user architecture plan: one lock per subnominal for work on that
+subnominal, and a few global locks for workspace-wide inputs, configuration and settings.
+Viewing, reports, exports, draft generation and single-line comments take no lock.
+"""
+from contextlib import closing
+from pathlib import Path
+
+import coord
+import engine
+
+# Operations that work on one subnominal named in the request.
+SUB = {
+    'pool-release': 'Monthly release', 'pool-opening': 'Opening register', 'opening-delete': 'Opening delete',
+    'next-tag': 'Next month tagging', 'ticket-recalculate': 'Reissue recalculation',
+    'manual-preview': 'Manual reconciliation', 'manual-commit': 'Manual reconciliation',
+    'reco-generate': 'Reconciliation', 'reco-all-preview': 'Reconciliation', 'reco-all-approve': 'Reconciliation',
+    'subnominal-save': 'Subnominal status',
+}
+# Previews that keep the subnominal held while its screen stays open (released on leaving the
+# screen, after 20 minutes without input, or when the user agrees to a request).
+HOLD = {'manual-preview': 'manual', 'reco-generate': 'reco', 'reco-all-preview': 'reco'}
+GROUP = {'manual-commit': 'manual', 'reco-all-approve': 'reco', 'reco-approve': 'reco'}
+# Workspace-wide activities.
+GLOBAL = {
+    'upload': ('inputs', 'Input upload'), 'activate': ('inputs', 'Input activation'),
+    'source-remove': ('inputs', 'Input removal'), 'paid-upload': ('inputs', 'Paid Seat upload'),
+    'ticket-upload': ('inputs', 'Original tickets upload'), 'ref-upload': ('inputs', 'LG/RAF reference upload'),
+    'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
+    'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
+    'relation-save': ('config', 'Report relationships'),
+    'settings-group-save': ('settings', 'Access settings'), 'settings-user-save': ('settings', 'Access settings'),
+    'settings-folder-save': ('settings', 'Data folder setting'),
+}
+UI_FILE = 'coord_ui.js'
+
+
+def _subs(values):
+    return sorted({coord.sub_scope(engine.normalize_sub(v)) for v in values if str(v).strip()})
+
+
+def _pending_subs(home):
+    import pool
+    with closing(pool.db(home)) as c:
+        return [r[0] for r in c.execute("SELECT DISTINCT sub FROM item WHERE state='pending'")]
+
+
+def _proposal_subs(home, key):
+    import offsets
+    keys = [k for k in (key.split(',') if isinstance(key, str) else key or []) if isinstance(k, str) and k]
+    if not keys:
+        return []
+    with closing(offsets.connect(home)) as c:
+        marks = ','.join('?' * len(keys))
+        return [r[0] for r in c.execute(f'SELECT DISTINCT sub FROM offset_proposal WHERE id IN ({marks})', keys)]
+
+
+def _annotation_subs(home, path):
+    """Subnominals of the Line IDs in a bulk comment workbook (first column of Annotations)."""
+    import pool
+    from openpyxl import load_workbook
+    try:
+        w = load_workbook(path, read_only=True, data_only=False, keep_links=False)
+    except (OSError, ValueError, KeyError):
+        return []
+    try:
+        if 'Annotations' not in w.sheetnames:
+            return []
+        uids = sorted({r[0].strip() for r in w['Annotations'].iter_rows(min_row=2, max_col=1, values_only=True)
+                       if r and isinstance(r[0], str) and r[0].strip()})
+    finally:
+        w.close()
+    out = set()
+    with closing(pool.db(home)) as c:
+        for i in range(0, len(uids), 500):
+            part = uids[i:i + 500]
+            out.update(r[0] for r in c.execute(f"SELECT DISTINCT sub FROM item WHERE line_uid IN ({','.join('?' * len(part))})", part))
+    return sorted(out)
+
+
+def plan(bridge, op, q):
+    """(scopes, activity, group, hold) for op, or None when it takes no lock."""
+    home = bridge._data
+    if op in SUB:
+        return _subs([q.get('sub', '')]), SUB[op], HOLD.get(op) or GROUP.get(op), op in HOLD
+    if op in GLOBAL:
+        scope, activity = GLOBAL[op]
+        return [scope], activity, None, False
+    if op == 'ar-clear':
+        subs = [q['sub']] if str(q.get('sub', '')).strip() else _pending_subs(home)
+        return _subs(subs), 'Receivables breakup clearing', None, False
+    if op == 'reco-approve':
+        return _subs(_proposal_subs(home, q.get('key'))), 'Reconciliation', 'reco', False
+    if op == 'opening-amend':
+        entry = bridge._files.get('opening amendment')
+        sub = entry[2] if isinstance(entry, tuple) and len(entry) > 2 else ''
+        return _subs([sub]), 'Opening amendment', None, False
+    if op == 'opening-reverse':
+        import opening_control as oc
+        sub = oc.reversal(home, q['key'], bridge._actor, False)['sub']
+        return _subs([sub]), 'Opening group reversal', None, False
+    if op == 'annotation-apply':
+        picked = bridge._files.get('Annotations preview')
+        return _subs(_annotation_subs(home, picked[0]) if picked else []), 'Comment import', None, False
+    return None
+
+
+def run(bridge, op, q, body):
+    """Run body() while holding the locks op needs. A job started by body keeps them until it ends."""
+    found = plan(bridge, op, q)
+    if not found or not found[0]:
+        return body()
+    scopes, activity, group, hold = found
+    bridge._coord.acquire(scopes, activity, group=group)
+    ticket = dict(scopes=scopes, hold=hold, moved=False)
+    bridge._tl.ticket = ticket
+    try:
+        result = body()
+    except BaseException:
+        if not ticket['moved']:
+            bridge._coord.finish(scopes, False)
+        raise
+    finally:
+        bridge._tl.ticket = None
+    if not ticket['moved']:
+        bridge._coord.finish(scopes, hold and result is not None)
+    return result
+
+
+def bind(bridge, fn):
+    """Hand the current call's locks to a background job: they are returned when it finishes."""
+    ticket = getattr(bridge._tl, 'ticket', None)
+    if not ticket or ticket['moved']:
+        return fn
+    ticket['moved'] = True
+
+    def job(*args):
+        ok = False
+        try:
+            value = fn(*args)
+            ok = True
+            return value
+        finally:
+            bridge._coord.finish(ticket['scopes'], ticket['hold'] and ok)
+    return job
+
+
+def panel(bridge, op, q, perms):
+    """Bridge operations of the Users & locks panel."""
+    c = bridge._coord
+    admin = perms['level'] == 'admin'
+    if op == 'coord-status':
+        result = c.status(q.get('page', ''), q.get('idle', 0))
+        result.update(admin=admin, level=perms['level'])
+        if admin and q.get('events') == '1':
+            result['events'] = c.events(40)
+        return result
+    if op == 'coord-leave':
+        return c.leave()
+    if op == 'coord-request':
+        if perms['level'] == 'viewer':
+            raise ValueError('Viewer access is read-only; there is nothing to request.')
+        return c.request(coord.check_scope(q.get('scope', '')))
+    if op == 'coord-reply':
+        return c.reply(coord.check_scope(q.get('scope', '')), q.get('session', ''), q.get('decision', ''))
+    if op == 'coord-force':
+        if not admin:
+            raise ValueError('Only workspace administrators can force a release.')
+        return c.force_release(coord.check_scope(q.get('scope', '')), q.get('reason', ''))
+    raise ValueError('Unknown operation.')
+
+
+def inject(html, folder=None):
+    """Add the Users & locks panel script to the page without changing index.html."""
+    path = Path(folder or Path(__file__).parent) / UI_FILE
+    script = path.read_text(encoding='utf-8')
+    if '</script>' in script.lower():
+        raise RuntimeError('The Users & locks script must not contain a closing script tag.')
+    tag = '<script id="coord-ui">' + script + '</script>'
+    at = html.lower().rfind('</body>')
+    return html[:at] + tag + html[at:] if at >= 0 else html + tag
