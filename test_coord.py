@@ -183,7 +183,14 @@ class BridgeLockTest(unittest.TestCase):
         self.assertTrue(started.wait(5)); self.assertTrue(a._coord.holds('sub-M164'))
         b._coord.force_release('sub-M164', 'administrator test')
         gate.set()
-        with self.assertRaises(coord.LeaseLost): a._jobs[job['id']].result(10)
+        with self.assertRaises(coord.LeaseLost): a._jobs[job['id']].result(10)  # refused while creating the pool
+        fds = Path('/proc/self/fd')
+        if fds.is_dir():  # the opener closed its connection when setup was refused (datastore.prepared)
+            open_files = []
+            for fd in fds.iterdir():
+                try: open_files.append(fd.readlink().name)
+                except OSError: pass
+            self.assertNotIn(datastore.path(data, 'pool').name, open_files)
         with closing(pool.db(data)) as c:
             self.assertIsNone(c.execute("SELECT 1 FROM scope WHERE sub='M164'").fetchone())
 

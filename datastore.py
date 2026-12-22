@@ -183,6 +183,21 @@ def connect(home, name, *, readonly=False):
         raise
 
 
+def prepared(home, name, setup):
+    """connect(), then setup(c) for schema and upgrades; if setup fails the connection is closed first.
+
+    A connection that is never returned would stay open until garbage collection (sqlite3 holds a
+    reference cycle with its statement cache), and on Windows an open file cannot be replaced.
+    """
+    c = connect(home, name)
+    try:
+        setup(c)
+    except BaseException:
+        c.close()
+        raise
+    return c
+
+
 def attach(c, home, name, alias):
     """Attach dataset name of the same workspace to connection c under alias."""
     if not alias.isidentifier():
