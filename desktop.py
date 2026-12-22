@@ -19,7 +19,7 @@ import json
 import opening_control as oc
 import report_builder as rb
 import intake, operations, close_tools, input_review
-import coord, coord_ops, shared_root
+import coord, coord_ops, shared_root, branding
 from contextlib import closing
 
 def valid_size(width,height):
@@ -489,9 +489,10 @@ def main():
     if args.coord_test:
         import coord_test
         return coord_test.cli(args.coord_test,args.clients,args.seconds)
-    html=coord_ops.inject(Path(__file__).with_name('index.html').read_text(encoding='utf-8'))
+    html=branding.apply(coord_ops.inject(Path(__file__).with_name('index.html').read_text(encoding='utf-8')))
     if args.self_test:
         if 'function waitForBridge' not in html or 'Generate Exceptions' not in html or 'id="coord-ui"' not in html: raise RuntimeError('Wrong bundled desktop UI')
+        if 'class="app-logo"' not in html or 'img-src data:' not in html: raise RuntimeError('App logo missing from the bundled UI')
         with TemporaryDirectory() as temp:
             b=Bridge(Path(temp))
             if b.call('files',{})!={'ok':True,'value':[]}: raise RuntimeError('Bridge inventory failure')

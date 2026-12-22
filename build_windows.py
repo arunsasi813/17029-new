@@ -23,7 +23,9 @@ def main():
         subprocess.run([str(python), '-m', 'pip', 'install', 'pyinstaller==6.11.1', 'pywebview==5.4', 'openpyxl==3.1.5', 'duckdb==1.5.6'], check=True, cwd=ROOT)
         subprocess.run([str(python), '-m', 'PyInstaller', '--onefile', '--windowed', '--noupx', '--collect-all', 'webview', '--hidden-import', 'duckdb', '--collect-submodules', 'duckdb', '--name', NAME,
                         '--add-data', f'{ROOT / "index.html"}{os.pathsep}.',
-                        '--add-data', f'{ROOT / "coord_ui.js"}{os.pathsep}.', '--distpath', str(base / 'out'),
+                        '--add-data', f'{ROOT / "coord_ui.js"}{os.pathsep}.',
+                        '--add-data', f'{ROOT / "assets" / "logo.png"}{os.pathsep}assets', '--icon', str(ROOT / 'assets' / 'app.ico'),
+                        '--distpath', str(base / 'out'),
                         '--workpath', str(base / 'build'), '--specpath', str(base / 'spec'), str(ROOT / 'desktop.py')],
                        check=True, cwd=ROOT)
         built = base / 'out' / (NAME + '.exe')
