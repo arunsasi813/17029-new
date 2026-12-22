@@ -55,7 +55,7 @@ class CloseToolsTest(unittest.TestCase):
         directory=self.home/'exception-runs'/run
         directory.mkdir(parents=True)
         (directory/'summary.json').write_text(json.dumps([['M164','2026-09','TIED TO OF (draft)'],['M164','2026-10','BLOCKED']]))
-        (directory/'detail.jsonl').write_text('["M164","2026-09"]\n["M164","2026-10"]\n')
+        (directory/'detail.jsonl').write_bytes(b'["M164","2026-09"]\n["M164","2026-10"]\n')
         dest=self.root/'period.zip'
         close.period_pack(self.home,'2026-09',dest)
         with zipfile.ZipFile(dest) as z:

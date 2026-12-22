@@ -104,7 +104,7 @@ class Upgrade(unittest.TestCase):
             c.execute("INSERT INTO opening_history(id,sub,action,period,balance,reason,actor) VALUES(4,'M164','amend','2026-08','5','r','x')")
             c.executemany('INSERT INTO opening_history_item VALUES(4,?)', [(json.dumps({'doc': d, 'aed': '1'}),) for d in ('é1', '2')])
         run = self.home / 'exception-runs' / ('d' * 32); run.mkdir(parents=True)
-        (run / 'detail.jsonl').write_text('["M164","2026-09"]\n', encoding='utf-8'); (run / 'summary.json').write_text('[]')
+        (run / 'detail.jsonl').write_bytes(b'["M164","2026-09"]\n'); (run / 'summary.json').write_text('[]')
 
     def test_upgrade_keeps_what_the_screens_show(self):
         self.assertTrue(compact.needed(self.home))

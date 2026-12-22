@@ -156,7 +156,7 @@ def run_file(folder, name):
 
 def write_run(folder, name):
     """Open a run file for writing lines of text, compressed."""
-    return gzip.open(Path(folder) / (name + '.gz'), 'wt', compresslevel=4, encoding='utf-8')
+    return gzip.open(Path(folder) / (name + '.gz'), 'wt', compresslevel=4, encoding='utf-8', newline='\n')
 
 
 @contextmanager
