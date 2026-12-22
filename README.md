@@ -38,7 +38,8 @@ Each rule needs at least one of the first five comparisons with a column of your
 
 **How it works.** SQLite files are still never opened on the network drive, because they can be damaged there when the connection drops or two PCs write at once. Instead:
 - The shared folder holds the uploaded originals (`objects`), generation runs (`exception-runs`), receivables files (`receivables-input`), the lock files (`coord`) and the data itself, as numbered change files (`log`) plus full copies (`snap`). Files in `log` and `snap` are written once and never changed.
-- Each PC keeps its own private copy of the databases in `%LOCALAPPDATA%\Project17029\shared\<id>`. Screens read this copy, so they stay as fast as before.
+- The shared folder always holds the complete, current data: every save is written there first, and nothing is kept only on a PC.
+- Each PC keeps one working copy of the databases in `%LOCALAPPDATA%\Project17029\shared\<id>`. Screens read this copy, so they stay as fast as before. It is a cache: it does not grow beyond the size of the data, other PCs' changes are applied to it in the background every few seconds, and if it is deleted the next start downloads it again. At each start the app removes working copies of other shared workspaces (for example from a test) and unfinished downloads, and the log file is capped at about 4 MB.
 - Each save is written to the shared folder as the next numbered change file before it is kept on the PC. The file server refuses a second file with the same number, so if another PC saved first, nothing of this save is kept: the app catches up and repeats the operation by itself. Users do not see this unless other PCs keep saving for 90 seconds.
 - Every PC applies the change files in number order, so all copies stay identical, row for row and ID for ID.
 - A background job that saves several times (generation, uploads) takes the **Saving shared data** lock at its first save, so no other PC can save in between. Users & locks shows who holds it. A save on another PC waits up to 30 seconds, then says who is saving and what.
@@ -57,6 +58,8 @@ The same can be done in two steps from **Users & locks**: set the shared folder 
 - Every 300 versions, a PC saves full copies to `snap` so new PCs download less. An administrator can also choose **Save full copies now**.
 - **Settings > Backup** includes the files from the shared folder. A restored backup is a plain local workspace.
 - To make a PC download its copy again, close the app and delete its folder under `%LOCALAPPDATA%\Project17029\shared`.
+- The PC that shared its data keeps its old local data folder unchanged, as it was at the moment of sharing. It is no longer used; once the shared data has worked for a few days you can archive or delete it.
+- **Test folder** (and saving a network folder in Settings > Data folder) waits up to 10 seconds for a test file that antivirus or backup software on the file server holds for a moment, as the app does in normal use. If a step stays refused, the message names the step and the Windows error, so IT can see exactly which right is missing.
 - To stop using the shared data on a PC, choose **Use the data folder** in Users & locks and reopen the app. The PC goes back to its old local folder, which does not have the shared changes.
 
 **Test the real share first.** Run this on two or three PCs at the same time:

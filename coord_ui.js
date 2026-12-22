@@ -172,7 +172,8 @@
     const versions = ['inputs', 'pool', 'access'].map(k => `${k} ${v[k] ?? 0}`).join(', ');
     if (d.mode === 'offline') return `Shared workspace in ${d.root}. The last check for changes failed (${d.error}), so you may not see the latest changes and saves may be refused. The app keeps trying.`;
     return `Shared workspace in ${d.root}. This PC's copy was checked ${time(d.checked) || 'just now'} (versions: ${versions}).`
-      + (d.last_from ? ` Last change from another PC: ${d.last_from}.` : '') + ' Screens show other PCs\' changes when you open or refresh them.';
+      + (d.last_from ? ` Last change from another PC: ${d.last_from}.` : '') + ' Screens show other PCs\' changes when you open or refresh them.'
+      + (d.cache ? ` The full data is in the shared folder; every save is written there first. This PC keeps one working copy (${d.cache_mb} MB in ${d.cache}) so screens stay fast; it is a cache that the shared folder rebuilds if it is deleted.` : '');
   }
 
   function pageScopes() {

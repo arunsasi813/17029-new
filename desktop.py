@@ -644,7 +644,8 @@ def main():
           webview.create_window('Project 17029 | Data folder',html=message_page('This data folder cannot be used',reason+hint),width=720,height=360)
           webview.start(gui='edgechromium', debug=False, http_server=False)
           return 1
-    logging.basicConfig(filename=path/'desktop.log',level=logging.INFO)
+    from logging.handlers import RotatingFileHandler
+    logging.basicConfig(level=logging.INFO,handlers=[RotatingFileHandler(path/'desktop.log',maxBytes=2_000_000,backupCount=1,encoding='utf-8')])
     if folder_warning: logging.warning(folder_warning)
     sharing=None; shared_notice=(plan or {}).get('notice','')
     if plan:

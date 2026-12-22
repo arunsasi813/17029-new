@@ -13,7 +13,7 @@ class SharedRootTest(unittest.TestCase):
     def test_check_proves_what_locks_need(self):
         report = shared_root.check(str(self.share))
         self.assertIn('works for locks', report['text']); self.assertFalse(report['network'])
-        self.assertEqual(set(report['steps']), {'create folder', 'create file', 'replace file', 'read file', 'list folder', 'delete file'})
+        self.assertEqual(set(report['steps']), {'create folder', 'create file', 'write file', 'replace file', 'read file', 'list folder', 'delete file'})
         self.assertEqual(list((self.share / 'coord' / 'probe').iterdir()), [])  # probes cleaned up
         for bad in ('', 'relative\\folder', str(self.share / 'missing'), 'x' * 500):
             with self.assertRaises(ValueError): shared_root.check(bad)
@@ -53,3 +53,52 @@ class SharedRootTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class HeldFiles(unittest.TestCase):
+    """Antivirus or backup software on a file server holds new files for a moment; Windows reports access denied."""
+
+    def setUp(self):
+        d = TemporaryDirectory(); self.addCleanup(d.cleanup); self.root = Path(d.name)
+
+    def flaky(self, real, times, error):
+        calls = {'n': 0}
+
+        def fn(*a, **k):
+            calls['n'] += 1
+            if calls['n'] <= times:
+                raise error
+            return real(*a, **k)
+        return fn, calls
+
+    def test_a_briefly_held_file_is_waited_for(self):
+        from unittest import mock
+        import os
+        fn, calls = self.flaky(os.replace, 3, PermissionError(13, 'Access is denied'))
+        with mock.patch.object(shared_root.os, 'replace', fn):
+            report = shared_root.check(str(self.root))
+        self.assertEqual(calls['n'], 4)
+        self.assertIn('held for about', report['text'])
+        self.assertIn('works for locks and shared data', report['text'])
+
+    def test_a_step_that_stays_refused_is_named(self):
+        from unittest import mock
+        fn, _ = self.flaky(Path.unlink, 10 ** 6, PermissionError(13, 'Access is denied'))
+        with mock.patch.object(shared_root, 'PATIENCE', 0.3), mock.patch.object(Path, 'unlink', fn):
+            with self.assertRaisesRegex(ValueError, r'failed the step "delete file" \(Access is denied.*still refused after waiting.*Delete'):
+                shared_root.check(str(self.root))
+
+    def test_second_create_answering_access_denied_counts_as_refused(self):
+        from unittest import mock
+        import os
+        real = os.open
+        seen = {'n': 0}
+
+        def fn(path, flags, *a):
+            if flags & os.O_EXCL:
+                seen['n'] += 1
+                if seen['n'] == 2:
+                    raise PermissionError(13, 'Access is denied')
+            return real(path, flags, *a)
+        with mock.patch.object(shared_root.os, 'open', fn):
+            self.assertIn('works for locks', shared_root.check(str(self.root))['text'])

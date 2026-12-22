@@ -148,8 +148,8 @@ def probe(root):
     name = folder / f'{uuid.uuid4().hex}.test'
     first, second = _tmp_name(folder, 'a'), _tmp_name(folder, 'b')
     try:
-        first.write_bytes(b'first')
-        second.write_bytes(b'second')
+        _retry(lambda: first.write_bytes(b'first'))
+        _retry(lambda: second.write_bytes(b'second'))
         publish_file(first, name)
         try:
             publish_file(second, name)
@@ -158,11 +158,14 @@ def probe(root):
         else:
             raise Unshared(f'{root} replaced an existing file on rename. Saves from two PCs could overwrite each '
                            'other there, so it cannot hold shared data. Use a normal Windows file share.')
-        if name.read_bytes() != b'first':
+        if _retry(name.read_bytes) != b'first':
             raise Unshared(f'{root} changed a file that was already written. It cannot hold shared data.')
     finally:
         for p in (first, second, name):
-            p.unlink(missing_ok=True)
+            try:
+                _retry(lambda: p.unlink(missing_ok=True))
+            except OSError:
+                pass
         try:
             folder.rmdir()
         except OSError:

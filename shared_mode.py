@@ -7,6 +7,7 @@ folder and kept up to date from it. Without that file the PC works on its own da
 """
 import json
 import os
+import re
 from contextlib import closing
 from pathlib import Path
 
@@ -95,8 +96,49 @@ def open_shared(plan, account=None, progress=None):
                 else f'{exc} You see this PC\'s copy of the shared data; changes are paused.'
         else:
             remember(plan['root'], plan['id'])
+            tidy(plan['id'])
     datastore.share_with(sharing)
     return sharing
+
+
+def local_size(home):
+    total = 0
+    for folder, _, names in os.walk(home):
+        for name in names:
+            try:
+                total += os.stat(os.path.join(folder, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def tidy(ident):
+    """Keep only what this PC needs locally: the working copy of the current shared workspace.
+
+    Working copies of other shared workspaces (an earlier share or a test) and unfinished downloads
+    are caches that the shared folder can always rebuild, so they are removed. Returns MB freed.
+    """
+    import shutil
+    freed = 0
+    keep = replica.replica_home(base(), ident).name
+    try:
+        entries = list(base().iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        try:
+            if entry.is_dir() and entry.name != keep and re.fullmatch(r'[0-9a-f]{12}', entry.name):
+                size = local_size(entry)
+                shutil.rmtree(entry)
+                freed += size
+            elif entry.is_dir() and entry.name == keep:
+                for leftover in entry.glob('.*.part'):
+                    size = leftover.stat().st_size
+                    leftover.unlink()
+                    freed += size
+        except OSError:
+            continue  # in use by another window of the app: try again next start
+    return round(freed / 1048576)
 
 
 WAIT_PAGE = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
@@ -113,8 +155,11 @@ def status(bridge, detail=False):
     s = datastore.sharing(bridge._data)
     if s:
         info = s.info()
-        return dict(mode='offline' if info['error'] else 'shared', root=info['root'], id=info['id'], versions=info['versions'],
-                    checked=info['checked'], error=info['error'], last_from=info['last_from'], checkpoint=info['checkpoint'])
+        out = dict(mode='offline' if info['error'] else 'shared', root=info['root'], id=info['id'], versions=info['versions'],
+                   checked=info['checked'], error=info['error'], last_from=info['last_from'], checkpoint=info['checkpoint'])
+        if detail:
+            out.update(cache=str(s.home), cache_mb=round(local_size(s.home) / 1048576))
+        return out
     out = dict(mode='local', can_share=False)
     where = getattr(bridge, '_coord_where', None) or {}
     if detail and not str(where.get('source', '')).startswith('data folder'):

@@ -307,3 +307,19 @@ class NetworkDataFolder(unittest.TestCase):
         a._selected_folder = local
         r = a.call('settings-folder-save', {'folder': str(local), 'new': '1'})
         self.assertIn('explicit data directory', r.get('error', ''))
+
+
+class LocalTidy(unittest.TestCase):
+    def test_only_the_current_working_copy_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            with mock.patch.object(shared_mode, 'base', lambda: base):
+                old = base / ('a' * 12); old.mkdir(); (old / 'pilot.sqlite').write_bytes(b'x' * 2_000_000)
+                cur = base / ('b' * 12); cur.mkdir(); (cur / 'pilot.sqlite').write_bytes(b'keep')
+                (cur / '.123.inputs.part').write_bytes(b'unfinished download')
+                other = base / 'notes'; other.mkdir()
+                shared_mode.tidy('b' * 32)
+                self.assertFalse(old.exists())
+                self.assertEqual((cur / 'pilot.sqlite').read_bytes(), b'keep')
+                self.assertEqual(list(cur.glob('.*.part')), [])
+                self.assertTrue(other.exists(), 'only working copies are removed')
