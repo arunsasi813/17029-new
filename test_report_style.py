@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from openpyxl import load_workbook
+from openpyxl.utils.escape import unescape
 
 import report_style as rs
 
@@ -31,6 +32,17 @@ class Styles(unittest.TestCase):
         self.assertIsNone(ws['D3'].value)
         self.assertEqual((ws['C2'].number_format, ws['D2'].number_format), (rs.MONEY, rs.RATE))
         self.assertEqual((ws.freeze_panes, ws.auto_filter.ref), ('B2', 'A1:G4'))
+
+    def test_awkward_text_and_numbers(self):
+        odd = ['<b>&"x"</b>', ' lead', 'trail ', 'a\nb\tc', '_x0041_', 'x\x01y', 'été 漢字 😀', "'quoted", '00012', '1E5', '#N/A', 'z' * 32767]
+        numbers = [D('0.00'), D('-0.00'), D('-1234567890123.45'), D('1E+3'), 7, 2.5, -3, True, float('inf'), D('0.0437')]
+        with rs.Book(self.home / 'o.xlsx', 'T') as b:
+            b.sheet('S', ('Text', 'Value'), [(t, None) for t in odd] + [(None, v) for v in numbers] + [('z' * 40000, None)])
+        w = load_workbook(self.home / 'o.xlsx'); self.addCleanup(w.close); ws = w['S']
+        self.assertEqual([unescape(ws.cell(i, 1).value) for i in range(2, 14)], odd)
+        self.assertTrue(all(ws.cell(i, 1).data_type in 's' for i in range(2, 14)))
+        self.assertEqual([ws.cell(i, 2).value for i in range(14, 24)], [0, 0, -1234567890123.45, 1000, 7, 2.5, -3, 'True', 'inf', 0.0437])
+        self.assertEqual(len(ws.cell(24, 1).value), 32767)
 
     def test_every_style(self):
         for key, look in rs.STYLES.items():

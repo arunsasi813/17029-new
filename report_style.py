@@ -15,6 +15,7 @@ import os
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -36,6 +37,8 @@ DEFAULT = 'executive'
 REPORT, APP = 'Report', 'Project 17029 reconciliation'  # the first page, and the line that marks it
 TOTAL = re.compile(r'(?i)^(accounted aed|accounted value \(aed\)|amount in default currency|default aed|amount aed|generated aed|signed aed|signed open aed|open pool aed)$')
 RATES = re.compile(r'(?i)\brate\b(?! source)')
+# Text that cannot go into the sheet as it is: markup, control characters, outer spaces, very long text.
+ODD = re.compile(r'[&<>\x00-\x1f\ufffe\uffff]|_x|\A\s|\s\Z|.{32767}', re.S)
 STATUS = re.compile(r'(?i)^(status|state|result)$')
 _current = DEFAULT
 
@@ -54,11 +57,6 @@ def check(key):
     if key not in STYLES:
         raise ValueError('Choose a listed export style.')
     return key
-
-
-def _shown(value):
-    """How many characters a value takes in its cell."""
-    return len(f'{value:,.2f}') if isinstance(value, Decimal) else len(str(value))
 
 
 class Book:
@@ -112,48 +110,79 @@ class Book:
         money: columns holding amounts (or rates, by their heading) as text; Decimals are always numbers.
         colors: a function giving the fill of a row, or None.  text: columns formatted as text for typing in.
         """
+        from xlsxwriter.utility import xl_col_to_name
         headers, money = [str(h) for h in headers], set(money)
         kinds = [RATE if RATES.search(h) else MONEY for h in headers]
         total = next((i for i, h in enumerate(headers) if TOTAL.match(h)), None)
         rows, part, count, aed = iter(rows), 0, 0, Decimal(0)
         first = next(rows, None)
+        columns = [xl_col_to_name(j) for j in range(max(len(headers), len(first or ())))]
         while part == 0 or first is not None:
             part += 1
             title = name if part == 1 else f'{name} {part}'
             ws = self.book.add_worksheet(title[:31])
             self._head(ws, headers, money)
             sized, n, row = [0] * len(headers), 0, first
+            # Whole rows go straight to the sheet's row file, about three times faster than a call for
+            # each cell. The library (pinned version) does everything else.
+            ws._write_single_row(1)
+            put, looks = ws.row_data_fh.write, {}
             while row is not None and n < capacity:
                 n += 1
-                fill = colors(row) if colors else None
                 closing = row[0] == 'Total'  # a total the sheet itself ends with: bold, and not added again
-                props = {**({'bg_color': '#' + fill} if fill else {}), **({'bold': True, 'top': 1} if closing else {})}
-                plain = self.format(**props) if props else None
+                key = (colors(row) if colors else None, closing)
+                if key not in looks:
+                    looks[key] = self._row_looks(*key, kinds, len(columns))
+                plain, amounts = looks[key]
+                line = n + 1
+                out = [f'<row r="{line}">']
                 for j, v in enumerate(row):
                     if v is None or v == '':
                         continue
                     if j in money and not isinstance(v, Decimal):
                         v = _number(v)
+                    look, number = plain, False
                     if isinstance(v, Decimal):
                         if j == total and not closing:
                             aed += v
-                        if len(v.normalize().as_tuple().digits) > 15:
-                            v = format(v, 'f')  # more digits than Excel keeps
+                        v = str(v) if v else '0'
+                        # More digits than Excel keeps stay text.
+                        if len(v) > 15 and len(Decimal(v).normalize().as_tuple().digits) > 15:
+                            v = format(Decimal(v), 'f')
+                        else:
+                            look, number = amounts[j], True
+                    elif isinstance(v, (int, float)) and not isinstance(v, bool) and isfinite(v):
+                        v, number = repr(v), True
+                    elif not isinstance(v, str):
+                        v = str(v)
                     if n <= SAMPLE and j < len(sized):
-                        sized[j] = max(sized[j], _shown(v))
-                    if isinstance(v, Decimal):
-                        ws.write_number(n, j, v, self.format(num_format=kinds[j] if j < len(kinds) else MONEY, **props))
-                    elif isinstance(v, (int, float)) and not isinstance(v, bool):
-                        ws.write_number(n, j, v, plain)
+                        sized[j] = max(sized[j], len(v) + (len(v) // 4 if number else 0))
+                    if number:
+                        out.append(f'<c r="{columns[j]}{line}"{look}><v>{v}</v></c>')
                     else:
-                        ws.write_string(n, j, str(v)[:32767], plain)
+                        keep = ''
+                        if ODD.search(v):
+                            v = ws._escape_data(ws._escape_control_characters(v[:32767]))
+                            keep = ' xml:space="preserve"'
+                        out.append(f'<c r="{columns[j]}{line}"{look} t="inlineStr"><is><t{keep}>{v}</t></is></c>')
+                out.append('</row>')
+                put(''.join(out))
                 count += not closing
                 row = next(rows, None)
             first = row
+            if n:
+                ws.previous_row, ws.dim_rowmax, ws.dim_colmax = n + 1, n, max(ws.dim_colmax, len(columns) - 1)
             self._finish(ws, headers, n, sized, widths, freeze, text, bool(colors))
         if listed:
             self.sheets.append((name, count, aed if total is not None and count else None, part))
         return count
+
+    def _row_looks(self, fill, closing, kinds, width):
+        """The style attribute of a row's plain cells, and of its amounts by column."""
+        props = {**({'bg_color': '#' + fill} if fill else {}), **({'bold': True, 'top': 1} if closing else {})}
+        mark = lambda f: f' s="{f._get_xf_index()}"'
+        return (mark(self.format(**props)) if props else '',
+                [mark(self.format(num_format=kinds[j] if j < len(kinds) else MONEY, **props)) for j in range(width)])
 
     def _head(self, ws, headers, money):
         props = dict(bold=True, valign='vcenter', text_wrap=True)
