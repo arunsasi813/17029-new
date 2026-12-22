@@ -146,7 +146,7 @@ def paid_upload(home, path, month, actor):
             finally:book.close()
             if not count:raise ValueError('The workbook contains no Paid Seat rows.')
             c.commit();c.execute('BEGIN IMMEDIATE')
-            workspace.authorize(workspace.permissions(home,actor),'paid-upload',{})
+            workspace.authorize(workspace.permissions(home,actor),'files-load',{})
             prior=c.execute('SELECT period FROM paid_file WHERE sha=?',(digest,)).fetchone()
             if prior:raise ValueError(f'This workbook is already registered for {prior[0]}.')
             ident=c.execute('INSERT INTO paid_file(period,sha,name,actor) VALUES (?,?,?,?)',(month,digest,path.name,actor)).lastrowid

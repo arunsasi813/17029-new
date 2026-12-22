@@ -47,7 +47,7 @@ class OpeningAndCustom(unittest.TestCase):
   rb.save_relationship(self.home,k,dict(settings,left_transform='upper_trim'),self.actor,'Normalize subnominal',settings)
   q=json.dumps(dict(model='exception',relationship=k,rows=['ref.sub'],values=[dict(field='aed',op='sum'),dict(field='_formula',op='abs_sum')],formula='aed',filters=[dict(field='sub',op='equals',value='M164')]))
   result=rb.execute(self.home,q);self.assertEqual(result['rows'][0],['M164','20.02','319.98']);rb.save_report(self.home,self.actor,'Control',q);self.assertEqual(rb.view_reports(self.home,self.actor)[0][0],'Control');self.assertEqual(rb.view_reports(self.home,'another'),[])
-  x=self.home/'report.xlsx';rb.execute(self.home,q,x);w=load_workbook(x,read_only=True);self.assertEqual(len(w.sheetnames),2);w.close()
+  x=self.home/'report.xlsx';rb.execute(self.home,q,x);w=load_workbook(x,read_only=True);self.assertEqual(w.sheetnames,['Report','Custom Report','Report Basis']);w.close()
   with self.assertRaises(ValueError):rb.equation('__import__("os")',{'aed'})
  def test_all_base_models_query(self):
   c=rb.catalog(self.home)

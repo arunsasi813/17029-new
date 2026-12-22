@@ -1,3 +1,45 @@
+# Look, uploads, exchange rates, exports and storage
+
+## Themes
+
+The button at the top right, or **Settings > Appearance**, changes the theme: Pearl, Midnight, Frosted Glass, Aurora Glass, Titanium, Graphite & Gold, Rose Copper, High contrast, or Follow Windows. The choice is saved for this PC only. On a slow or remote connection, untick **Glass blur, metal sheen and motion**.
+
+The menu is grouped by task and can be reduced to icons. **Ctrl K** opens a box that goes to any screen or starts an upload. **Overview** shows the open exceptions, what is waiting for you, and the latest month of every register.
+
+## Load several register files at once
+
+LG, RAF, Paid Seat, EMD, Reissue and exchange rate files are picked first, without a month. The next window lists every file with its month, read from the file name where it has one (`LG_SEP-26.txt`, `RAF 2026-09.txt`). Check or choose the month of each, or set the same month for all, then select **Load**. Each file is loaded on its own: one that is refused shows its reason and does not stop the others. Up to 60 files at a time.
+
+**EMD.** No sample of an EMD file was available when this was built, so the columns are recognised by their headings (EMD number, linked ticket, currency, amount FC, amount AED). If a heading is not recognised, choose the column on the screen; the choice is remembered for files with the same headings. EMD rows are reference only: they are shown in Ticket 360, Bulk Lookup and custom reports, and nothing is posted.
+
+## Exchange rates
+
+Load a workbook or CSV with **Currency**, **Rate** (AED for one unit) and **Month**; without a Month column, choose the month in the upload window. Loading a rate again replaces the earlier one for later generations.
+
+Generation still starts from the rate in the OF line. When the CCD amount at that rate does not tie to the AED booked in OF, the monthly rate is tried (the month of the invoice, then the accounting month) and used only if it comes nearer. It is also used when the OF rate is missing, invalid or conflicting. The export has the rate and a **Rate source** column on every line, and an EXCHANGE_RATE note in Issues says what was changed and by how much. If the file does not hold the currency and month, the note asks for it. These notes do not block a release.
+
+## Excel exports
+
+Every workbook opens on a **Report** page: what it covers, when and by whom it was saved, and each sheet with its rows and AED total. **Settings > Appearance** has seven styles, saved for this PC: Executive Navy, Pearl Indigo, Titanium, Graphite & Gold, Emerald, Rose Copper and Plain (no colours or Report page). Data sheets still have their headings in row 1 with the same names as before, so filters, pivots and the annotation and opening templates work as they did.
+
+## Storage
+
+The first start with this version upgrades the data folder once, after a backup, and keeps only the columns a screen, report or match uses:
+
+| Stored data | Change |
+|---|---|
+| CCD lines | One table instead of two copies of every line; File Name column removed |
+| LG, RAF | The copy of all source columns on every line removed |
+| Short / Over, Paid Seat, Reissue | Unused columns, duplicate indexes and per-line file details removed |
+| Opening changes | One compressed copy of the earlier lines per change |
+| Uploaded originals, generated runs | Kept, compressed |
+
+On a test folder the size of the pilot, 833 MB became 237 MB in about 18 seconds. The original files stay archived, so a removed column can be read again from its file.
+
+**Settings > Storage** (administrators) shows what takes space, compresses files left over from earlier versions, and removes drafts that were never released. A released month always keeps its run.
+
+**All PCs must use this version.** Earlier versions cannot read a folder once it is upgraded. For a shared folder, close the app on every PC, start this version on one of them, wait for it to finish, then update the others.
+
 # Bulk Lookup
 
 **What it does.** Check thousands of documents, tickets, amounts or any other values against a table in one go, then export the result to Excel. Open **Bulk Lookup** from the Overview (it sits next to Reports). Nothing in the workspace is changed: the databases are opened read-only.
@@ -139,7 +181,7 @@ This build adds the coordination part of the multi-user architecture plan: write
 | Short / Over | Short / Over preview and replacement |
 | Configuration | Report relationships, Short / Over and LG/RAF settings |
 | Settings | Users, groups, data folder |
-| None | Viewing, reports, exports, period pack, backup, exception generation drafts, dry run, CCD lookup, single-line comments (their revision check still applies) |
+| None | Viewing, reports, exports, period pack, backup, exception generation drafts, CCD lookup, single-line comments (their revision check still applies) |
 
 An activity that needs several subnominals takes them in name order, all or none.
 
@@ -291,7 +333,7 @@ In Reconciliation, enter one active subnominal and use **Select all proposals** 
 4. **Remove or replace:** use the file ID and a reason. A file used by exception generation is protected. Removal keeps the archive and audit entry. To replace an unused file, select its ID and upload a valid file of identical role, scope and periods. The old input remains active if validation fails. Byte duplicates and overlapping official versions cannot be forced through. Allow a distinct SLP part only when justified; generation blocks exact repeated rows across those parts.
 5. **Manual Reconciliation:** specify one active, permitted subnominal. Use the column-header filters, select 2 to 500 open lines, preview the signed difference, then enter the reason and confirm. The current absolute manual tolerance is AED 0.01 inclusive, not the AED 10 monthly release limit. A nonzero difference produces one local Exchange Impact line under the MAN code; a zero difference produces none. Nothing posts to OF.
 6. **Reports:** choose standard or detailed calendar ageing. Detailed splits the first three months into up to 1, over 1 to 2, and over 2 to 3 months. Monthly by Remarks groups current open and pending lines by subnominal, accounting period and Remarks; it is included in Excel export and is not a historical snapshot.
-7. **Home** shows all modules; inside one, the narrow sidebar shows related options. **RAF Pool** and **LG Pool** are placeholders only. Their upload and matching functions are not active.
+7. **Overview** shows the monthly steps and registers. The menu on the left lists every screen.
 
 Validation: 40 Python tests passed, along with the desktop source self-test and JavaScript syntax check. This is a local source release; the Windows EXE, live WebView2 layout and production concurrency were not validated.
 
@@ -419,7 +461,7 @@ See [Original tickets and batch reconciliation](docs/ORIGINAL_TICKETS_AND_OFFSET
 
 
 ### Related files and Next Month Tagging
-- Home > Related files contains Paid Seat, Reissue, RAF, LG, Short / Over Collection and EMD. The last four are placeholders. Paid Seat is upload/search only; register an XLSX containing one worksheet with `Tickets` and `Paid Seat (FC)` headers and a coverage month. Use literal amounts and preserve leading zeros as text. Original bytes and row numbers are retained. No currency is inferred and no amounts flow to accounting pools. Duplicate workbook bytes are rejected across months; distinct rows are kept as supplied.
+- The **Registers** group of the menu contains LG, RAF, Paid Seat, EMD, Reissue and Short / Over. Paid Seat is upload/search only; register an XLSX containing one worksheet with `Tickets` and `Paid Seat (FC)` headers and a coverage month. Use literal amounts and preserve leading zeros as text. Original bytes and row numbers are retained. No currency is inferred and no amounts flow to accounting pools. Duplicate workbook bytes are rejected across months; distinct rows are kept as supplied.
 - Register interim CCD as shared (All) and interim SLP with Include and exactly one subnominal for the intended next coverage month. Then use **Exception Pool > Next Month Tagging**, enter that active subnominal and month and select **Run Next Month Tagging**. Both feeds are required; for either feed use registered official data instead of interim when available. Rerun to refresh after a source change; existing tags reflect the last successful run, not a live file query. Official exception generation remains separate.
 - A document in CCD, SLP or both gives `Next month = Yes` on earlier open/pending lines only. An unmatched line is blank. Evidence includes source, coverage and file IDs; the latest run replaces tags in that scope atomically and preserves amounts, posting state and reconciliation history. A newer coverage run cannot be overwritten by an older one. Export the Exception Pool to include Next month, coverage and source.
 - In Reports > Ageing select **Use Next month for tagged lines** if you want those lines in their own report bucket rather than the GL date/period-end buckets. This includes the Excel ageing summary and detail. The setting is report-only.
@@ -439,7 +481,7 @@ Use a backup of a local workspace. Do not put the live SQLite database on the sh
 This is the full existing desktop source app rebuilt from the supplied modules. No patch, Parquet Pilot, live database or input extracts are included. No server is required. This is source, not a compiled EXE.
 
 1. Close the old app and back up its data folder. Unzip to a new local folder. Double-click `Run_From_Source.cmd` inside `Project_17029`. On first launch use a local copy of your workspace under Settings, not the live database on a mapped drive.
-2. Go to Related files > Short / Over Collection. In Eligible account settings, an administrator adds or activates the exact Nominal and Sub Nom pair, with a reason. Preserve leading zeros such as `00000`.
+2. Go to **Registers > Short / Over**. In Eligible account settings, an administrator adds or activates the exact Nominal and Sub Nom pair, with a reason. Preserve leading zeros such as `00000`.
 3. Enter the extract date and preview the CSV. Required headers: Nominal, Sub Nom, System Ref No, Primary Reco Code, Base Amount. Only the selected account is updated, even for a multi-account CSV. Use the full unfiltered extract and confirm that Base Amount is AED. Review the retained, new and missing counts, enter a reason and confirm. For zero open items, use a header-only extract and explicitly acknowledge zero.
 4. Review Open lines, Inferred-cleared archive or Snapshot history. Missing lines are inferred cleared as of the replacement extract, not assigned an actual clearing date. Active accounts' latest open lines are used in Ticket 360 via Primary Reco Code, not a separate Document No column. The Exception and Offset Pools are not changed by this feature.
 
@@ -802,7 +844,7 @@ Finance signs off source contribution totals, opening cutover, monthly OF moveme
 | Interim retention, overlap and trade-off when one source is absent | Clearing previous tags against incomplete input can erase evidence incorrectly. | Validate required coverage for the requested scope; preserve previous snapshot on input failure. |
 | Production sizing and Credit workflow | Neither capability has been validated. | Measure at realistic volumes before rollout; keep Credit out of Exception processing. |
 
-# Project 17029 Desktop | Subnominal Append preview
+# Build notes and CCD coverage
 
 Source and Windows build kit, not a prebuilt executable. Python hosts the bundled HTML in pywebview with a JS/Python bridge, without launching a browser or listening on an HTTP port. On Windows the rendering dependency is Microsoft Edge WebView2 Runtime.
 
@@ -810,39 +852,19 @@ Source and Windows build kit, not a prebuilt executable. Python hosts the bundle
 
 Extract on Windows x64 with Python 3.12 x64 and the `py` launcher, then double-click `Build_Windows_EXE.cmd`. The target is `dist/Project_17029_Desktop.exe`. Or commit the source (not finance data) with `.github/workflows/build-windows.yml` into an approved GitHub.com repository and choose Actions > Build Project 17029 Windows EXE > Run workflow. Download the successful artifact. The recipient does not need Python, but needs WebView2 Runtime. The EXE is unsigned. This is a local pilot that keeps its diagnostic inventory in `%LOCALAPPDATA%\Project17029\data`; not a shared deployment.
 
-## Subnominal Append preview
-
-Use an official OF TSV and UTF-8 CSV outputs of the named Power Query queries, scoped to the selected period and subnominal. The app validates the OF scope; the prepared query outputs may lack scope columns, so verify their scope before loading. Use a header-only CSV if a branch has zero rows.
-
-| Query | Required CSV columns |
-|---|---|
-| SLP3209 | Document Number, Charged amount-final, Amount in Default Currency, Sale/Refund, JV Source |
-| CCD4009-master | Document Number, Charged amount-final, Amount in Default Currency, Sale/Refund |
-| Exch docs-IT | Document Number, Amount in Default Currency, Sale/Refund, JV Source (exch-IT); Charged amount-final optional |
-| Manual invoice | Charged amount-final, Amount in Default Currency, Sale/Refund, Type, Invoice Number, OF DOC |
-| Spreadsheet | Document Number, Charged amount-final, Amount in Default Currency, Sale/Refund, Type, OF DOC |
-
-The first three branches stack, exclude the two PGE JV types, and derive Type from JV Source. Manual invoice and Spreadsheet are appended afterwards. Preserve all rows and retain OF DOC and invoice as distinct fields. The Spreadsheet query obtains its document key from Reconciliation Code upstream; a blank Document Number in Manual invoice is normal. The preview does not group, deduplicate, offset or release rows. It shows signed AED by branch and the raw difference vs the selected subnominal and month net OF Accounted Value. When opening CSV in Excel, import identifiers as Text rather than double-clicking the file.
-
-## What to verify next
-
-Compare the result with the actual final Append export, including repeated rows, then compare counts and signed AED by source, document and tag. The worksheet with OFFSET statuses is downstream and not the raw oracle. Check whether Spreadsheet postings also pass the Manual invoice query's filters (not RAPPSC/RAPPSI and not RAPID); the legacy filters can overlap. No rows are silently dropped as a fix. The raw-source transformations (SLP parse and tags, CCD invoice join and signed amount tie across periods, FX, IT conversion, manual and spreadsheet extraction) are not ported by this preview. No native Windows launch, packaged build or real M692 parity has been verified here.
-
 ## Native CCD4009 .dlt upload
 
-In Input Centre, select CCD and choose the original `.dlt` file. Select Official or Interim as appropriate and enter the source file's declared coverage month. Do not rename or convert the file. The app validates the file by its pipe-delimited CCD header and content, not its extension, and retains the original bytes. The current parser reads UTF-8 (with or without a BOM). Mixed valid Process Dates are reported without changing the file's coverage month. The separate Append preview still takes prepared UTF-8 CSV outputs, not raw CCD4009 files.
+In Input Centre, select CCD and choose the original `.dlt` file. Select Official or Interim as appropriate and enter the source file's declared coverage month. Do not rename or convert the file. The app validates the file by its pipe-delimited CCD header and content, not its extension, and retains the original bytes. The current parser reads UTF-8 (with or without a BOM). Mixed valid Process Dates are reported without changing the file's coverage month.
 
 ## v2 scope and coverage
 
 CCD coverage means the official source-file month you declare. Valid Process Dates may differ and are reported, not rejected. Keep the correct official coverage month: the lookup searches that month, not the row dates. Invalid dates still reject the upload with the row number. An identical official file cannot be registered under two months; older records remain in the database. Interim remains excluded from official lookups. A deliberately consolidated multi-period extract with no single official month still needs its separate official source-month exports for this pilot.
 
-The Append screen now requires a subnominal and explicit profile. Only Legacy five prepared queries ships here. It can be used with another subnominal only if that prepared contract applies. It does not infer or ship different raw source mappings or approval rules for other subnominals. Source verification is still required. Run `python -m unittest -v` to repeat these synthetic tests. The Windows launch and build were not verified in this environment.
-
 CCD rows with blank Sale/Refund retain the supplied Billed Amount sign, matching the legacy Power Query else branch. They are flagged in the upload audit, not relabelled as Refund. Nonblank unrecognized classes still fail validation. This diagnostic does not use rows to auto-offset.
 # Original tickets and batch reconciliation
 
 1. Back up the full data folder. Extract this source package and launch `Run_From_Source.cmd`. Use Settings to retain the existing local workspace. The schema changes are additive and old offsets are not regrouped.
-2. In **Original Tickets**, enter the source coverage month `YYYY-MM` and choose an Excel workbook (`.xlsx`, active sheet) or UTF-8 CSV. Use the first row for `ORIGINAL TICKET` and `REISSUED TICKET`. Format both columns as text; keep leading zeros. Supply a consistent ticket format in source files. Repeating the same pair in a later upload does not add a duplicate. Conflicting mappings or circular links reject the complete upload. One original may have multiple descendants.
+2. In **Reissue Pool**, select **Load reissue files**, check the coverage month and choose an Excel workbook (`.xlsx`, active sheet) or UTF-8 CSV. Use the first row for `ORIGINAL TICKET` and `REISSUED TICKET`. Format both columns as text; keep leading zeros. Supply a consistent ticket format in source files. Repeating the same pair in a later upload does not add a duplicate. Conflicting mappings or circular links reject the complete upload. One original may have multiple descendants.
 3. In **Exception Pool**, use **Show original ticket**, then refresh the view. The document number remains unchanged. A 10-digit number only links to a prefixed 13-digit number if the register identifies it uniquely. In **Reconciliation**, choose **Match by: Original ticket** to opt in; unmapped or ambiguous items stay open in this mode. Document number remains the default. Reconciliation never crosses subnominals. Only eligible Sale/Sale or Refund/Refund groups auto-clear; mixed-source matches remain proposals.
 4. One automatic run or one approved selection creates one common reconciliation code per subnominal. The batch sums signed residuals using Decimal after validating tolerance separately for each match. If the selected treatment is with impact and the net is nonzero, one linked Exchange Impact line uses the actual offset date. For net zero or without impact, no line is created; the batch still records the signed difference. No changes to OF or monthly release thresholds. The **Offset Pool** gives the batch summary; its Excel export links each match and moved item to the common code.
 5. In **Reports**, search any original or reissued ticket to see related ticket lines from both the Exception Pool and Offset Pool across subnominals. Existing exact document search remains available for unmatched references and exports retain the subnominal colors.

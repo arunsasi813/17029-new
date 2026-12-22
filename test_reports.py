@@ -29,7 +29,7 @@ class Reports(unittest.TestCase):
   self.assertEqual(data['rows'][0][15],'Check')
   self.assertEqual(r.scan(self.home,'1',0,25)['total'],0)
   with self.assertRaisesRegex(ValueError,'no longer editable'):r.save_line(self.home,self.ids[0],1,{'comment':'No'})
-  p=self.home/'document.xlsx';r.export(self.home,'document','','','00001',p);w=load_workbook(p);ws=w.active
+  p=self.home/'document.xlsx';r.export(self.home,'document','','','00001',p);w=load_workbook(p);ws=w['Document Scan']
   self.assertNotEqual(ws['A2'].fill.fgColor.rgb,ws['A4'].fill.fgColor.rgb);self.assertEqual(ws['R2'].data_type,'s');w.close()
   data=r.summary(self.home,'M164')['summary'][0];self.assertEqual(data[2:6],[1,'9.00',2,1]);self.assertEqual(data[7:],['1.00','0.00','0.00'])
  def test_bulk_preview_apply_clear_and_stale(self):
@@ -47,7 +47,7 @@ class Reports(unittest.TestCase):
   for day,idx in [('2026-04-30',0),('2026-05-01',1),('2026-07-31',1),('2026-08-01',2),('2027-01-31',2),('2027-02-01',3),('2026-01-30',4)]:
    self.assertEqual(r.bucket('2026-01-31','',date.fromisoformat(day))[0],r.BUCKETS[idx])
   self.assertEqual(r.bucket('','2026-09',date(2026,12,29))[1:],(date(2026,9,30),True))
-  p=self.home/'report.xlsx';r.export(self.home,'report','M164','','',p);w=load_workbook(p,read_only=True);self.assertEqual(w.sheetnames,['Monthly by Remarks','Reconciliation Summary','Ageing Summary','Open Items','Report Basis']);self.assertEqual(next(w['Open Items'].values)[0],'Line ID');w.close()
+  p=self.home/'report.xlsx';r.export(self.home,'report','M164','','',p);w=load_workbook(p,read_only=True);self.assertEqual(w.sheetnames,['Report','Monthly by Remarks','Reconciliation Summary','Ageing Summary','Open Items','Report Basis']);self.assertEqual(next(w['Open Items'].values)[0],'Line ID');w.close()
  def test_existing_database_migration(self):
   import sqlite3
   home=self.home/'legacy';home.mkdir();c=sqlite3.connect(home/'exception_pool.sqlite')

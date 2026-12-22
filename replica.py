@@ -12,7 +12,7 @@ Shared folder
                                              uploaded originals, generation runs, receivables files
   log/<dataset>/<shard>/<version>.chg.gz     change files 1, 2, 3, ... of each database
   snap/<dataset>/<version>.json + parts/     full copies a PC starts from (checkpoints)
-  lines/<table>/<sha256>.gz                  the CCD and LG/RAF lines of each upload (segments)
+  lines/<table>/<sha256>.gz                  the CCD, LG/RAF and EMD lines of each upload (segments)
 
 No file the app writes there is larger than PART (32 MB): full copies and the rare large change
 file are cut into parts named by their SHA-256, each checked when it is read, so a dropped
@@ -33,7 +33,7 @@ How a save travels
 
 Tables that are caches each PC builds from the originals (LOCAL_TABLES) are not shared.
 
-Input lines (SEGMENTED: the CCD lines and the LG/RAF lines, by far the largest tables) do not
+Input lines (SEGMENTED: the CCD, LG/RAF and EMD lines, by far the largest tables) do not
 travel in change files or full copies either. The PC that uploads a file publishes that upload's
 lines once, as compressed segment parts in lines/, and records them in the shared table
 line_segment in the same save. Every PC keeps those tables as a cache: a screen that needs
@@ -78,7 +78,7 @@ RETRY_FOR = 90.0         # seconds an operation keeps retrying after other PCs s
 WAIT_FOR_SAVE = 30.0     # seconds a save waits while another PC's long job holds the 'save' lock
 _ROW_BATCH = 2000
 PART = 32 * 1024 * 1024  # largest file the app writes to the shared folder
-SEGMENTED = {'ccd': 'file_id', 'ref_line': 'file'}  # input line tables (inputs data) -> their upload column
+SEGMENTED = {'ccd': 'file_id', 'ref_line': 'file', 'emd_row': 'file'}  # input line tables (inputs data) -> their upload column
 SEGMENTS, LOADED, PENDING, SEG_TRIGGER = 'line_segment', '_replica_lines', '_replica_pending', '_rs_'
 LINE_CACHE = 1024 * 1024 * 1024  # bytes of loaded lines a PC keeps before dropping the least recently used
 LINE_IDLE = 30 * 86400           # seconds after which an upload's lines not used are dropped from a PC

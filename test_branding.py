@@ -2,12 +2,12 @@ import struct, unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import branding, coord_ops
+import appearance, branding
 
 
 class BrandingTest(unittest.TestCase):
     def page(self):
-        return coord_ops.inject(Path(__file__).with_name('index.html').read_text(encoding='utf-8'))
+        return appearance.page(logo=Path('none.png'))
 
     def test_logo_added_once_with_embedded_images_allowed(self):
         html = branding.apply(self.page())
@@ -15,7 +15,7 @@ class BrandingTest(unittest.TestCase):
         self.assertIn('<div class="identity"><img class="app-logo" src="data:image/png;base64,', html)
         self.assertIn("default-src 'none'; img-src data:;", html)
         self.assertIn('connect-src \'none\'', html)  # nothing else is loosened
-        self.assertLess(html.index('id="branding"'), html.index('</head>'))
+        self.assertIn('.identity .app-logo{', html)
         self.assertEqual(branding.apply(html), html)
 
     def test_missing_logo_leaves_page_unchanged(self):

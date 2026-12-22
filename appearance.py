@@ -1,0 +1,42 @@
+"""The app's look: the page put together from its files, the themes, and the styles of Excel exports."""
+from pathlib import Path
+
+import branding
+import coord_ops
+
+FOLDER = Path(__file__).parent
+PAGE, SHEET, SHELL = 'index.html', 'ui.css', 'ui.js'
+FILES = (PAGE, SHEET, SHELL, coord_ops.UI_FILE)  # bundled in the EXE by build_windows.py
+SLOT = '<style id="ui-css"></style>'
+ROOT = '<html lang="en" data-theme="light" data-density="compact">'
+
+# theme: (name, description, scheme). ui.css has one token block for each.
+THEMES = {
+    'light': ('Pearl', 'Clean white and indigo', 'light'),
+    'dark': ('Midnight', 'Deep navy for long hours', 'dark'),
+    'glass': ('Frosted Glass', 'Translucent panels on soft colour', 'light'),
+    'aurora': ('Aurora Glass', 'Dark glass with a northern glow', 'dark'),
+    'titanium': ('Titanium', 'Brushed silver and steel blue', 'light'),
+    'gold': ('Graphite & Gold', 'Black metal with gold accents', 'dark'),
+    'copper': ('Rose Copper', 'Warm bronze and copper', 'light'),
+    'contrast': ('High contrast', 'Strongest contrast, no effects', 'light'),
+}
+
+
+def page(folder=FOLDER, logo=branding.LOGO):
+    """index.html with the stylesheet, the shell script, the Users & locks panel and the logo in it."""
+    folder = Path(folder)
+    html, css, js = ((folder / n).read_text(encoding='utf-8') for n in (PAGE, SHEET, SHELL))
+    if html.count(SLOT) != 1 or html.count(ROOT) != 1 or '</style' in css.lower() or '</script' in js.lower():
+        raise RuntimeError('The page files do not fit together.')
+    html = html.replace(SLOT, '<style id="ui-css">' + css + '</style>')
+    at = html.lower().rindex('</body>')
+    html = html[:at] + '<script id="ui-shell">' + js + '</script>' + html[at:]
+    return branding.apply(coord_ops.inject(html, folder), logo)
+
+
+def dress(html, prefs):
+    """The page in this PC's saved look, so it does not open in one theme and change to another."""
+    theme = prefs['theme']
+    return html.replace(ROOT, f'<html lang="en" data-wanted="{theme}" data-theme="{"light" if theme == "system" else theme}" data-density="{prefs["density"]}" '
+                              f'data-rail="{prefs["rail"]}" data-effects="{prefs["effects"]}">', 1)

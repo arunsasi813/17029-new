@@ -65,6 +65,15 @@ class TwoPCs(unittest.TestCase):
         self.addCleanup(bridge._close)
         return bridge
 
+    def load(self, b, role, *files):
+        """Pick register files and load each for its month, as the upload screens do."""
+        with mock.patch.object(desktop.Bridge, '_dialog', lambda *a, **k: [f for f, _ in files]):
+            picked = self.run_op(b, 'files-pick', {'role': role})['files']
+        items = [dict(id=x['id'], period=m) for x, (_, m) in zip(picked, files)]
+        done = self.run_op(b, 'files-load', {'role': role, 'items': json.dumps(items)})
+        self.assertEqual(done['failed'], 0, done)
+        return [r['text'] for r in done['files']]
+
     def run_op(self, b, op, q):
         r = b.call(op, q)
         self.assertTrue(r['ok'], r)
@@ -130,8 +139,7 @@ class TwoPCs(unittest.TestCase):
         lg = Path(self.tmp.name) / 'LG_OCT26.TXT'
         lg.write_text('Report preamble\n' + '|'.join(head) + '\n' + '\n'.join('|'.join((base | r).get(k, '') for k in head)
                       for r in ({}, {'Other Reference': '176-2858263651-1'})))
-        with mock.patch.object(desktop.Bridge, '_dialog', lambda *a, **k: lg):
-            self.assertEqual(self.run_op(self.a, 'ref-upload', {'role': 'LG', 'period': p})['inserted'], 2)
+        self.assertEqual(self.load(self.a, 'LG', (lg, p)), ['2 lines added, 0 already registered, 0 without a ticket.'])
         # The lines are in the shared folder as small files, not in a change file or a full copy.
         self.assertEqual(len(list((self.root / 'lines' / 'ccd').glob('*.gz'))), 1)
         self.assertEqual(len(list((self.root / 'lines' / 'ref_line').glob('*.gz'))), 1)
@@ -150,11 +158,26 @@ class TwoPCs(unittest.TestCase):
         # A duplicate LG line uploaded on PC B is still found, against the lines PC A uploaded.
         again = Path(self.tmp.name) / 'LG_OCT26_again.TXT'
         again.write_text(lg.read_text() + '\n' + '|'.join((base | {'Other Reference': '176-2858263652-1'}).get(k, '') for k in head))
-        with mock.patch.object(desktop.Bridge, '_dialog', lambda *a, **k: again):
-            r = self.run_op(self.b, 'ref-upload', {'role': 'LG', 'period': '2026-11'})
-        self.assertEqual((r['inserted'], r['duplicates']), (1, 2))
+        self.assertEqual(self.load(self.b, 'LG', (again, '2026-11')), ['1 lines added, 2 already registered, 0 without a ticket.'])
         self.a._sharing.sync()
         self.assertEqual(ticket360.reference(self.a._data, 'LG')['total'], 3)
+
+    def test_registers_loaded_on_one_pc_are_on_the_other(self):
+        base = Path(self.tmp.name)
+        def put(name, text):
+            (base / name).write_text(text); return base / name
+        emds = [(put(f'EMD {m}.csv', f'EMD Number,Associated Ticket,Currency,Amount\n176-820000000{i},176-240000000{i},EUR,1{i}.5\n'), p)
+                for i, (m, p) in enumerate((('SEP-26', '2026-09'), ('OCT-26', '2026-10')))]
+        self.assertEqual(len(self.load(self.a, 'EMD', *emds)), 2)
+        self.load(self.a, 'Exchange rates', (put('fx.csv', 'Currency,Month,Rate\nEUR,2026-09,4.3\n'), ''))
+        self.assertEqual(len(list((self.root / 'lines' / 'emd_row').glob('*.gz'))), 2)
+        self.b._sharing.sync()
+        self.assertEqual(self.run_op(self.b, 'rates-search', {'ccy': 'EUR'})['rows'][0][:3], ['2026-09', 'EUR', '4.3'])
+        found = self.run_op(self.b, 'emd-search', {'doc': '176-2400000001'})
+        self.assertEqual([r[:6] for r in found['rows']], [['1768200000001', '1762400000001', '2026-10', 'EUR', '11.50', None]])
+        self.load(self.b, 'EMD', (put('late.csv', 'EMD Number,Associated Ticket,Currency,Amount\n176-8200000000,176-2400000000,EUR,10.5\n176-8200000009,,EUR,1\n'), '2026-11'))
+        self.a._sharing.sync()
+        self.assertEqual(self.run_op(self.a, 'emd-search', {})['total'], 3)
 
     def test_admin_changes_and_access_are_shared(self):
         self.run_op(self.a, 'settings-group-save', {'name': 'Auditors', 'level': 'viewer', 'subs': '', 'release': '0', 'upload': '0'})

@@ -4,14 +4,12 @@ from contextlib import closing
 from decimal import Decimal, localcontext
 from hashlib import sha256
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 import json
-import os
 import re
-import sqlite3
 import engine as e
 import datastore
 import intake
+import report_style
 
 JV = 'pge exchange rate jv'
 ROLES = ('OF', 'SLP', 'CCD')
@@ -176,37 +174,11 @@ def detail(path,q):
     return dict(headers=headers,rows=rows,total=total,page=page)
 
 def export(path,dest):
-    from openpyxl import Workbook
-    from openpyxl.cell import WriteOnlyCell
-    from openpyxl.styles import Font, PatternFill
-    w=Workbook(write_only=True); temp=None
-    def sheet(name,heads,rows, numeric=()):
-        def begin(i):
-            ws=w.create_sheet(name if i==0 else f'{name} {i+1}');ws.freeze_panes='A2'
-            line=[]
-            for text in heads:
-                cell=WriteOnlyCell(ws,value=text);cell.font=Font(bold=True,color='FFFFFF');cell.fill=PatternFill('solid',fgColor='193B55');line.append(cell)
-            ws.append(line);return ws
-        ws=begin(0)
-        for i,row in enumerate(rows):
-            if i and i%1048575==0:ws=begin(i//1048575)
-            entries=[]
-            for j,v in enumerate(row):
-                if j in numeric and v is not None:
-                    d=Decimal(v)
-                    if len(d.normalize().as_tuple().digits)<=15:v=d
-                cell=WriteOnlyCell(ws,value=v)
-                if isinstance(v,str):cell.data_type='s'
-                if isinstance(v,Decimal):cell.number_format='0.00########' if 'rate' in heads[j].lower() else '#,##0.00;[Red](#,##0.00);0.00'
-                entries.append(cell)
-            ws.append(entries)
-    try:
-        with closing(connect(path)) as c:
-            m=json.loads(c.execute('SELECT data FROM meta').fetchone()[0]);sheet('Review basis',('Field','Value'),[('Scope',m['sub']+' / '+m['period']),('Basis',BASIS),('OF rows',m['of_rows']),('Out-of-scope CCD rows',m['skipped_ccd']),('Invoice discrepancies',m['invoice_issues'])]);sheet('Selected files',FILES,m['files']);sheet('Control summary',SUMMARY,m['summary'],(1,2,3));sheet('Invoice comparison',INVOICE,c.execute('SELECT * FROM inv ORDER BY inv,ccy'),range(2,8))
-            for role in ROLES:sheet(role+' source details',DETAIL,c.execute('SELECT * FROM detail WHERE role=? ORDER BY rowid',(role,)),(11,12,13))
-        with NamedTemporaryFile(dir=Path(dest).parent,suffix='.xlsx',delete=False) as f:temp=Path(f.name)
-        w.save(temp);os.replace(temp,dest)
-    finally:
-        w.close()
-        if temp:temp.unlink(missing_ok=True)
+    with closing(connect(path)) as c:
+        m=json.loads(c.execute('SELECT data FROM meta').fetchone()[0])
+        facts=[('Scope',m['sub']+' / '+m['period']),('Basis',BASIS),('OF rows',m['of_rows']),('Out-of-scope CCD rows',m['skipped_ccd']),('Invoice discrepancies',m['invoice_issues'])]
+        with report_style.Book(dest,'Input File Review',facts) as b:
+            b.sheet('Review basis',('Field','Value'),facts,listed=False);b.sheet('Selected files',FILES,m['files']);b.sheet('Control summary',SUMMARY,m['summary'],(1,2,3))
+            b.sheet('Invoice comparison',INVOICE,c.execute('SELECT * FROM inv ORDER BY inv,ccy'),range(2,8))
+            for role in ROLES:b.sheet(role+' source details',DETAIL,c.execute('SELECT * FROM detail WHERE role=? ORDER BY rowid',(role,)),(11,12,13))
     return Path(dest).name

@@ -2,7 +2,6 @@ import hashlib,json,getpass
 from datetime import date
 from contextlib import closing
 from decimal import Decimal
-from uuid import uuid4
 import engine as e
 import offsets as o
 import pool

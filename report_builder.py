@@ -3,16 +3,16 @@ import ast
 from contextlib import closing
 from decimal import Decimal, DecimalException
 import json
-import os
-from pathlib import Path
 import re
-import tempfile
 import time
 
 import engine as e
 import offsets
 import related
 import datastore
+import emd
+import rates
+import report_style
 
 OPEN_FILTER="i.state IN ('open','pending')"
 ITEM_FIELDS='line_uid sub period doc inv ofdoc ccy fc aed state branch tag gl_date comment remarks notes original_ticket next_source next_period reco_group filename line'
@@ -32,6 +32,8 @@ MODELS={
  'ccd':('CCD indexed invoice lines','feeds.ccd i','1=1',{k:'i.'+k for k in 'file_id line invoice currency amount carrier doc charge charge_ccy tag'.split()},'amount charge'),
  'reissue':('Reissue register','ticket_link i JOIN ticket_file t ON t.id=i.file','1=1',{'reissued':'i.reissued','original':'i.original','period':'t.period','source':'t.name','uploaded':'t.at'},''),
  'paid':('Paid Seat reference rows','feeds.paid_row i','1=1',{k:'i.'+k for k in 'file line ticket fc'.split()},'fc'),
+ 'emd':('EMD register rows','feeds.emd_row i JOIN feeds.emd_file f ON f.id=i.file','1=1',{'emd':'i.emd','ticket':'i.ticket','period':'f.period','ccy':'i.ccy','fc':'i.fc','aed':'i.aed','source_file':'f.name','source_line':'i.line'},'fc aed'),
+ 'rates':('Exchange rates to AED','feeds.fx_rate i','i.file=(SELECT max(file) FROM feeds.fx_rate x WHERE x.ccy=i.ccy AND x.period=i.period)',{'ccy':'i.ccy','period':'i.period','rate':'i.rate'},''),
  'paid_files':('Paid Seat file register','feeds.paid_file i','1=1',{k:'i.'+k for k in 'id period name at'.split()},''),
 }
 LABEL={'sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
@@ -51,7 +53,7 @@ LINEAGE=[
  ['Exception and Offset','One durable Line ID with state open, pending or offset; offset group child key joins to common code and group number. Reversal preserves original snapshot.','Production rule; read-only'],
  ['Next month','Document presence in the selected coverage month CCD or SLP; apply scope and official precedence.','Production rule; read-only'],
  ['Paid Seat and Reissue','Reference data; no posting. Report joins are separate from original-ticket reconciliation.','Report joins editable below'],
- ['Raw OF, SLP, Exchange IT and other archive inputs','Source register is reportable; full raw tables are not indexed into this report builder. RAF, LG, SOC and EMD remain inactive.','Catalog only'],
+ ['Raw OF, SLP, Exchange IT and other archive inputs','Source register is reportable; full raw tables are not indexed into this report builder. RAF, LG and Short / Over lines are available in Bulk Lookup and Ticket 360.','Catalog only'],
 ]
 
 def schema(c):
@@ -62,7 +64,7 @@ def schema(c):
 
 def connection(home):
  c=offsets.connect(home);schema(c)
- with closing(e.db(home)) as inputs:related.paid_schema(inputs)
+ with closing(e.db(home)) as inputs:related.paid_schema(inputs);emd.schema(inputs);rates.schema(inputs)
  datastore.attach(c,home,'inputs','feeds')
  return c
 
@@ -101,8 +103,13 @@ def assert_unique(c,target,right):
   raise ValueError('The target key has duplicates after transformation. A many-to-one join would duplicate amounts; choose another key or equation.')
 
 
+def load_lines(home,models):
+ if 'ccd' in models:datastore.need_lines(home,'ccd')
+ if 'emd' in models:emd.need(home)
+
+
 def relation_preview(home,key,change=None):
- if 'ccd' in REL.get(key,())[:2]:datastore.need_lines(home,'ccd')
+ load_lines(home,REL.get(key,())[:2])
  with closing(connection(home)) as c,c:
   c.execute('BEGIN');r=change or settings(c,key);left,right,target=link_parts(key,r);assert_unique(c,target,right)
   base=MODELS[REL[key][0]]
@@ -161,7 +168,7 @@ def config(raw):
 
 def execute(home,raw,dest=None):
  q=config(raw);a=q['model'];base=MODELS[a];link=q.get('relationship','');headers=[]
- if 'ccd' in (a,*(REL[link][:2] if link in REL else ())):datastore.need_lines(home,'ccd')
+ load_lines(home,(a,*(REL[link][:2] if link in REL else ())))
  with closing(connection(home)) as c,c:
   c.execute('BEGIN');stop=time.monotonic()+60;c.set_progress_handler(lambda:int(time.monotonic()>stop),20000)
   fields=base[3].copy();number=set(base[4].split());src=base[1];basis={}
@@ -236,26 +243,9 @@ def execute(home,raw,dest=None):
 
 
 def export(dest,headers,rows,basis):
- from openpyxl import Workbook
- from openpyxl.cell import WriteOnlyCell
- from openpyxl.styles import Font,PatternFill
- w=Workbook(write_only=True);s=w.create_sheet('Custom Report');s.freeze_panes='A2'
- def cells(sheet, row, header=False):
-  values=[]
-  for v in row:
-   if isinstance(v,Decimal) and len(v.normalize().as_tuple().digits)>15:v=format(v,'f')
-   a=WriteOnlyCell(sheet,value=v)
-   if isinstance(v,str):a.data_type='s'
-   if isinstance(v,Decimal):a.number_format='#,##0.00;[Red](#,##0.00);0.00'
-   if header:a.font=Font(bold=True,color='FFFFFF');a.fill=PatternFill('solid',fgColor='193B55')
-   values.append(a)
-  sheet.append(values)
- cells(s,headers,True)
- for row in rows:cells(s,row)
- m=w.create_sheet('Report Basis');cells(m,['Definition / applied model'],True);cells(m,[json.dumps(basis,ensure_ascii=False)])
- fd,temp=tempfile.mkstemp(dir=dest.parent,suffix='.xlsx');os.close(fd)
- try:w.save(temp);os.replace(temp,dest)
- finally:w.close();Path(temp).unlink(missing_ok=True)
+ with report_style.Book(dest,'Custom Report',[('Base table',MODELS[basis['definition']['model']][0]),('Report',basis['definition'].get('name',''))]) as b:
+  b.sheet('Custom Report',headers,rows)
+  b.sheet('Report Basis',('Definition / applied model',),[(json.dumps(basis,ensure_ascii=False),)],widths={0:120},listed=False)
  return dest.name
 
 

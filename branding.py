@@ -13,16 +13,6 @@ LOGO = ASSETS / 'logo.png'
 ICON = ASSETS / 'app.ico'
 HEADER = '<div class="identity">'
 POLICY = "default-src 'none';"
-CSS = """<style id="branding">
-.identity{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:11px;align-items:center}
-.identity::before{display:none}
-.identity .app-logo{grid-row:1/span 2;width:38px;height:38px;display:block}
-.identity strong{margin-top:0}
-.identity span{grid-column:2}
-@media (max-width:1000px){.identity{display:block}.identity .app-logo{width:30px;height:30px;margin-bottom:10px}}
-@media (min-width:1000px){html[data-density="compact"] .identity{display:block}html[data-density="compact"] .identity .app-logo{width:28px;height:28px;margin-bottom:8px}}
-@media (max-width:680px){.identity,html[data-density="compact"] .identity{display:grid}.identity .app-logo,html[data-density="compact"] .identity .app-logo{width:34px;height:34px;margin:0}}
-</style>"""
 
 
 def apply(html, logo=LOGO):
@@ -36,8 +26,7 @@ def apply(html, logo=LOGO):
     image = f'<img class="app-logo" src="data:image/png;base64,{data}" alt="" width="38" height="38">'
     html = html.replace(HEADER, HEADER + image, 1)
     # The page blocks all images; allow embedded ones only (nothing is fetched).
-    html = html.replace(POLICY, POLICY + ' img-src data:;', 1)
-    return html.replace('</head>', CSS + '</head>', 1)
+    return html.replace(POLICY, POLICY + ' img-src data:;', 1)
 
 
 PAGE_CSS = """:root{color-scheme:light dark;--bg:linear-gradient(150deg,#eef2f7,#dfe7f1 60%,#e9e4f3);--card:#fffffff0;--ink:#172033;--soft:#546178;--line:#c9d3e2;--mark:#1f5fae}

@@ -1,5 +1,5 @@
 """Local monthly pool with exact controls and transactional Receivables allocation."""
-import csv, getpass, json, re, sqlite3, hashlib, os, tempfile, zlib
+import csv, getpass, json, re, hashlib, os, tempfile, zlib
 from contextlib import closing, contextmanager
 from collections import defaultdict
 from pathlib import Path

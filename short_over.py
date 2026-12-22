@@ -3,7 +3,6 @@ import csv
 import io
 import json
 import re
-import os
 from contextlib import closing
 from datetime import date
 from decimal import Decimal
@@ -14,6 +13,7 @@ import datastore
 import engine
 import tickets
 import offsets
+import report_style
 from intake import reason_text
 
 POOL = 'Short / Over Collection'
@@ -155,23 +155,6 @@ def listing(home,q,dest=None):
 
 
 def _export(dest,head,rows):
-    from openpyxl import Workbook
-    from openpyxl.cell import WriteOnlyCell
-    w=Workbook(write_only=True); tmp=None
-    try:
-        for i,row in enumerate(rows,1):
-            if i==1 or (i-1)%1048575==0:
-                sheet=w.create_sheet('Short Over '+str(1+(i-1)//1048575));sheet.freeze_panes='A2';sheet.append(head)
-            cells=[]
-            for v in row:
-                cell=WriteOnlyCell(sheet,value=v)
-                if isinstance(v,str):cell.data_type='s'
-                cells.append(cell)
-            sheet.append(cells)
-        if not w.worksheets:w.create_sheet('Short Over').append(head)
-        with NamedTemporaryFile(dir=Path(dest).parent,suffix='.xlsx',delete=False) as f:tmp=Path(f.name)
-        w.save(tmp);os.replace(tmp,dest)
-    finally:
-        w.close()
-        if tmp:tmp.unlink(missing_ok=True)
+    with report_style.Book(dest,'Short / Over Collection') as b:
+        b.sheet('Short Over',head,rows,[i for i,h in enumerate(head) if h=='Accounted AED'])
     return Path(dest).name

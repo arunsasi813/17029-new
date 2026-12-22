@@ -11,10 +11,8 @@ import csv
 import datetime as dt
 import io
 import json
-import os
 import re
 import sqlite3
-import tempfile
 import time
 from collections import Counter
 from contextlib import closing
@@ -23,6 +21,7 @@ from pathlib import Path
 
 import datastore
 import report_builder as rb
+import report_style
 
 MAX_ROWS = 200_000
 MAX_COLUMNS = 60
@@ -49,7 +48,8 @@ LABELS = {
     'last': 'Latest released month', 'balance': 'Balance AED', 'net': 'Net AED', 'closing': 'Closing AED',
     'residual': 'Residual AED', 'impact': 'Exchange impact AED', 'unrepresented': 'Unrepresented AED',
     'tolerance': 'Tolerance AED', 'amount': 'Amount', 'currency': 'Currency', 'invoice': 'Invoice',
-    'row_count': 'Rows', 'coverage': 'Coverage',
+    'row_count': 'Rows', 'coverage': 'Coverage', 'emd': 'EMD number', 'rate': 'Rate to AED', 'charge': 'Charge amount',
+    'charge_ccy': 'Charge currency', 'tag': 'Tag', 'uploaded': 'Uploaded UTC',
 }
 
 
@@ -93,6 +93,8 @@ SOURCES = {
                 where='1=1', fields={**rb.MODELS['ccd'][3], 'source_file': 'f.name', 'coverage': 'f.coverage'},
                 numeric={'amount', 'charge'}, ident="i.file_id||'/'||i.line", default='doc', lines='CCD',
                 order='i.file_id, i.line'),  # lines are loaded per upload, so the table order differs between PCs
+    'emd': _model('emd', 'Registers', 'emd', ident="i.file||'/'||i.line", lines='EMD', order='i.file, i.line'),
+    'rates': _model('rates', 'Inputs', 'ccy', ident="i.ccy||'/'||i.period"),
     'input': _model('input', 'Inputs', 'name'),
     'offset_groups': _model('offset_groups', 'Reconciliation', 'doc'),
     'reversals': _model('reversals', 'Reconciliation', 'line_uid'),
@@ -201,7 +203,7 @@ def _table(records, header):
 
 
 def read_file(path, sheet=None):
-    """Read a list from an .xlsx workbook (first sheet, or the one named) or a CSV / text file. The first row names the columns."""
+    """Read a list from an .xlsx workbook (first sheet with data, or the one named) or a CSV / text file. The first row names the columns."""
     path = Path(path)
     ext = path.suffix.lower()
     if ext in ('.xlsx', '.xlsm'):
@@ -212,7 +214,7 @@ def read_file(path, sheet=None):
             raise ValueError(f'{path.name} could not be read as an Excel workbook ({exc}).') from None
         try:
             names = list(wb.sheetnames)
-            name = sheet if sheet in names else names[0]
+            name = sheet if sheet in names else report_style.data_sheet(wb)
             ws = wb[name]
             ws.reset_dimensions()  # some programs write a wrong sheet size
             data = _table(ws.iter_rows(values_only=True), True)
@@ -466,6 +468,9 @@ def run(home, data, raw, dest=None, actor=''):
     total = 0
     if source.get('lines') == 'CCD':
         datastore.need_lines(home, 'ccd')
+    elif source.get('lines') == 'EMD':
+        import emd
+        emd.need(home)
     elif source.get('lines'):
         import ticket360
         ticket360.need(home, source['lines'])
@@ -573,45 +578,9 @@ def _result(q, data, found, counts, looked, multi, started, dest, actor):
 
 
 def export(dest, head, rows, numeric, summary, basis):
-    from openpyxl import Workbook
-    from openpyxl.cell import WriteOnlyCell
-    from openpyxl.styles import Font, PatternFill
     if len(rows) >= 1_048_575:
         raise ValueError('The result has more rows than an Excel sheet holds. Leave out the values not found, or show only the first match.')
-    numeric = set(numeric)
-    w = Workbook(write_only=True)
-
-    def put(sheet, row, header=False, numbers=()):
-        cells = []
-        for i, v in enumerate(row):
-            if i in numbers and v not in (None, ''):
-                d = number(v)
-                v = d if d is not None and len(d.normalize().as_tuple().digits) <= 15 else v
-            cell = WriteOnlyCell(sheet, value=v)
-            if isinstance(v, str):
-                cell.data_type = 's'  # never read text as a formula
-            elif isinstance(v, Decimal):
-                cell.number_format = '#,##0.00;[Red](#,##0.00);0.00'
-            if header:
-                cell.font = Font(bold=True, color='FFFFFF')
-                cell.fill = PatternFill('solid', fgColor='193B55')
-            cells.append(cell)
-        sheet.append(cells)
-
-    s = w.create_sheet('Lookup result')
-    s.freeze_panes = 'A2'
-    put(s, head, True)
-    for row in rows:
-        put(s, row, numbers=numeric)
     result = head.index('Result')
-    missing = w.create_sheet('Not found')
-    missing.freeze_panes = 'A2'
-    put(missing, head[:result + 1], True)
-    for row in rows:
-        if row[result] != 'Found':
-            put(missing, row[:result + 1])
-    b = w.create_sheet('Lookup basis')
-    put(b, ['Item', 'Value'], True)
     q = basis['q']
     lines = [('Looked in', basis['table']),
              ('Values from', basis['name'] + (f' (sheet {basis["sheet"]})' if basis['sheet'] else '')),
@@ -625,17 +594,13 @@ def export(dest, head, rows, numeric, summary, basis):
              ('Values repeated in the list', summary['repeated']),
              ('Run by', basis['actor']), ('Run at (UTC)', dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M:%S')),
              ('Definition', json.dumps(q, ensure_ascii=False))]
-    for k, v in lines:
-        put(b, [k, v])
     dest.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(dir=dest.parent, suffix='.xlsx')
-    os.close(fd)
-    try:
-        w.save(temp)
-        os.replace(temp, dest)
-    finally:
-        w.close()
-        Path(temp).unlink(missing_ok=True)
+    facts = [('Looked in', basis['table']), ('Values from', basis['name']), ('Rows in the list', f'{summary["rows"]:,}'),
+             ('Found', f'{summary["found"]:,}'), ('Not found', f'{summary["not_found"]:,}')]
+    with report_style.Book(dest, 'Bulk Lookup', facts) as b:
+        b.sheet('Lookup result', head, rows, numeric)
+        b.sheet('Not found', head[:result + 1], (r[:result + 1] for r in rows if r[result] != 'Found'))
+        b.sheet('Lookup basis', ('Item', 'Value'), lines, listed=False, widths={0: 28, 1: 100})
     return dict(file=dest.name, rows=len(rows), summary=summary)
 
 # ---- saved setups -------------------------------------------------------------------------------

@@ -7,16 +7,15 @@ from decimal import Decimal
 from functools import lru_cache
 from hashlib import file_digest
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 import getpass
 import json
-import os
 import re
 
 import engine as e
 import offsets
 import tickets
 import pool
+import report_style
 
 META=('comment','remarks','notes')
 BULK=('Line ID','Comment','Remarks','Notes','Revision')
@@ -204,34 +203,11 @@ def color(index):
 
 
 def export(home,kind,sub,period,doc,dest,detailed=False,scope='legacy-both',view='all',next_status=False):
- from openpyxl import Workbook
- from openpyxl.cell import WriteOnlyCell
- from openpyxl.styles import Font, PatternFill
- from openpyxl.utils import get_column_letter
- sub=clip(sub);period=e.period_key(period) if period.strip() else '';today=date.today();tmp=None
- w=Workbook(write_only=True)
- def sheet(name,headers,rows,colors=None):
-  ws=None
-  def start(part):
-   ws=w.create_sheet(name if not part else f'{name} {part+1}');ws.freeze_panes='A2'
-   for i,h in enumerate(headers,1):ws.column_dimensions[get_column_letter(i)].width=min(39,max(16,len(h)+3))
-   cells=[]
-   for h in headers:
-    cell=WriteOnlyCell(ws,value=h);cell.fill=PatternFill('solid',fgColor='193B55');cell.font=Font(bold=True,color='FFFFFF');cells.append(cell)
-   ws.append(cells);return ws
-  for i,row in enumerate(rows):
-   if i%1048575==0:ws=start(i//1048575)
-   cells=[]
-   for v in row:
-    if isinstance(v,Decimal) and len(v.normalize().as_tuple().digits)>15:v=str(v)
-    cell=WriteOnlyCell(ws,value=v)
-    if isinstance(v,str):cell.data_type='s'
-    if isinstance(v,Decimal):cell.number_format='#,##0.00;[Red](#,##0.00);0.00'
-    if colors:cell.fill=colors[row[1]]
-    cells.append(cell)
-   ws.append(cells)
-  if ws is None:start(0)
- with closing(offsets.connect(home)) as c,c:
+ sub=clip(sub);period=e.period_key(period) if period.strip() else '';today=date.today()
+ titles=dict(template='Comment Template',report={'summary':'Reconciliation Summary','ageing':'Open-item Ageing','remarks':'Monthly by Remarks'}.get(view,'Reconciliation & Ageing'),document='Document Search')
+ if kind not in titles:raise ValueError('Unknown export.')
+ facts=[('Subnominal',sub or 'All subnominals'),('Period',period),('Document',doc if kind=='document' else ''),('Ageing date',today.isoformat() if kind=='report' else '')]
+ with report_style.Book(dest,titles[kind],facts,cover=kind!='template') as b, closing(offsets.connect(home)) as c,c:
   c.execute('BEGIN');args=[];f=''
   for col,val in (('sub',sub),('period',period)):
    if val:f+=f' AND {col}=?';args.append(val)
@@ -240,39 +216,32 @@ def export(home,kind,sub,period,doc,dest,detailed=False,scope='legacy-both',view
    # Do not silently put rows on tabs that the import does not read.
    n=c.execute("SELECT count(*) FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f,args).fetchone()[0]
    if n>1048575:raise ValueError('Filter by subnominal and period until the template fits one Excel sheet.')
-   sheet('Annotations',BULK,rows)
+   b.sheet('Annotations',BULK,rows,widths={0:18,1:40,2:40,3:40},text=(1,2,3))
    refs=c.execute("SELECT line_uid,sub,period,doc,inv,aed,comment,remarks,notes FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f+' ORDER BY item.id',args)
-   sheet('Line Reference',('Line ID','Subnominal','Period','Document','Invoice','Accounted AED','Current Comment','Current Remarks','Current Notes'),((*(tuple(ref)[:5]),Decimal(ref[5]),*(tuple(ref)[6:])) for ref in refs))
-   sheet('Instructions',('Field','Instructions'),[('Line ID and Revision','Do not edit. The revision prevents overwriting a newer update.'),('Comment, Remarks, Notes','Blank leaves unchanged. Type [CLEAR] to clear an existing value.'),('Line Reference','Read-only context and current annotations. Only the Annotations sheet is imported.'),('Upload','Preview the workbook and confirm Apply. Any error blocks the whole upload.')])
+   b.sheet('Line Reference',('Line ID','Subnominal','Period','Document','Invoice','Accounted AED','Current Comment','Current Remarks','Current Notes'),((*(tuple(ref)[:5]),Decimal(ref[5]),*(tuple(ref)[6:])) for ref in refs))
+   b.sheet('Instructions',('Field','Instructions'),[('Line ID and Revision','Do not edit. The revision prevents overwriting a newer update.'),('Comment, Remarks, Notes','Blank leaves unchanged. Type [CLEAR] to clear an existing value.'),('Line Reference','Read-only context and current annotations. Only the Annotations sheet is imported.'),('Upload','Preview the workbook and confirm Apply. Any error blocks the whole upload.')])
   elif kind=='report':
    if view not in ('all','summary','ageing','remarks'):raise ValueError('Choose a supported report.')
    s,a=snapshot(c,sub,today,detailed,next_status) if view!='remarks' else ([],[])
-   if view in ('all','remarks'):sheet('Monthly by Remarks',REMARKS_HEAD,remarks_month(c,sub))
-   if view in ('all','summary'):sheet('Reconciliation Summary',SUMMARY_HEAD,s)
-   if view in ('all','ageing'):sheet('Ageing Summary',AGE_HEAD,a)
+   if view in ('all','remarks'):b.sheet('Monthly by Remarks',REMARKS_HEAD,remarks_month(c,sub))
+   if view in ('all','summary'):b.sheet('Reconciliation Summary',SUMMARY_HEAD,s)
+   if view in ('all','ageing'):b.sheet('Ageing Summary',AGE_HEAD,a)
    only=' AND sub=?' if sub else '';args=(sub,) if sub else ()
    def lines():
     for r in c.execute("SELECT line_uid,sub,period,doc,inv,gl_date,aed,comment,remarks,notes,next_source,next_period FROM item WHERE state IN ('open','pending')"+only,args):
      b,d,fb=bucket(r[5],r[2],today,detailed);yield (*tuple(r)[:6],d.isoformat() if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable','Next month' if next_status and r[10] else b,Decimal(r[6]),*tuple(r)[7:10],'Yes' if r[10] else '',r[11],r[10])
-   if view in ('all','ageing'):sheet('Open Items',('Line ID','Subnominal','Period','Document','Invoice','OF GL Date','Age basis date','Date basis','Ageing bucket','Accounted AED','Comment','Remarks','Notes','Next month','Next month coverage','Next month source'),lines())
-   sheet('Report Basis',('Field','Value'),[('Ageing date',today.isoformat()),('Scope',sub or 'All subnominals'),('Population','Current local pool snapshot, not a historical as-of reconstruction.'),('Ageing','Single valid OF GL Date; else period-end (flagged). Net and gross values shown separately.')])
+   if view in ('all','ageing'):b.sheet('Open Items',('Line ID','Subnominal','Period','Document','Invoice','OF GL Date','Age basis date','Date basis','Ageing bucket','Accounted AED','Comment','Remarks','Notes','Next month','Next month coverage','Next month source'),lines())
+   b.sheet('Report Basis',('Field','Value'),listed=False,rows=[('Ageing date',today.isoformat()),('Scope',sub or 'All subnominals'),('Population','Current local pool snapshot, not a historical as-of reconstruction.'),('Ageing','Single valid OF GL Date; else period-end (flagged). Net and gross values shown separately.')])
   elif kind=='document':
    doc=document(doc);cond,scan_args,original=tickets.family_filter(c,doc);extra=scan_mode(scope)
    subs=[r[0] for r in c.execute("SELECT DISTINCT i.sub FROM item i WHERE "+cond+" AND i.state IN ('open','pending','offset') "+extra+" ORDER BY i.sub",scan_args)]
-   colors={k:PatternFill('solid',fgColor=color(i)) for i,k in enumerate(subs)} if len(subs)>1 else None
+   colors={k:color(i) for i,k in enumerate(subs)}
    def lines():
     for r in c.execute(SCAN_SQL.replace('i.doc=?',cond)+extra+' ORDER BY i.sub,i.period,i.id',scan_args):
      vals=list(r)
      for i in (10,11):
       if vals[i] is not None and vals[i]!='':vals[i]=Decimal(vals[i])
      yield vals
-   sheet('Document Scan',SCAN_HEAD,lines(),colors)
-   if original:sheet('Ticket Search',('Search reference','Original ticket'),[(doc,original)])
-  else:raise ValueError('Unknown export.')
- try:
-  with NamedTemporaryFile(dir=Path(dest).parent,suffix='.xlsx',delete=False) as f:tmp=Path(f.name)
-  w.save(tmp);os.replace(tmp,dest)
- finally:
-  w.close()
-  if tmp:tmp.unlink(missing_ok=True)
+   b.sheet('Document Scan',SCAN_HEAD,lines(),colors=(lambda row:colors[row[1]]) if len(subs)>1 else None)
+   if original:b.sheet('Ticket Search',('Search reference','Original ticket'),[(doc,original)])
  return Path(dest).name

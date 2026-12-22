@@ -6,20 +6,21 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import json
-import os
 import re
 import engine as e
 import datastore
 import close_tools as ct
 import offsets
 import related
+import report_style
 import tickets
+import emd
 import short_over
 
 DEFAULT={'LG':('41008-135','41008-148'),'RAF':('41061',)}
 REF_HEAD=('Ticket','Carrier','Coupon','Period','Account Code','Currency','Amount','Default AED','Source file','Source line','Other Reference','Reference No','JV Source')
 SUMMARY=('Ticket','Relationship','Pool','Scope','Lines','Signed AED','Currency or basis','Signed original amount')
-POOLS=('Exception Pool','Offset Pool','LG','RAF','Paid Seat','Reissue',short_over.POOL)
+POOLS=('Exception Pool','Offset Pool','LG','RAF','Paid Seat',emd.POOL,'Reissue',short_over.POOL)
 BASIS='Current workspace evidence. Pool totals are separate, not an amount to post. Original amounts are grouped by currency; Paid Seat has no supplied currency.'
 
 def rolekey(role):
@@ -155,9 +156,9 @@ def reference(home,role,doc='',period='',page=0,size=25):
 def snapshot(home,doc):
     key=tickets.ticket(doc)
     if not key:raise ValueError('Enter a 10-digit or carrier-prefixed ticket.')
-    need(home)
+    need(home);emd.need(home)
     with closing(offsets.connect(home)) as p, closing(e.db(home)) as c:
-        tickets.prepare(p);related.paid_schema(c);schema(c);short_over.schema(c)
+        tickets.prepare(p);related.paid_schema(c);schema(c);emd.schema(c);short_over.schema(c)
         p.execute('BEGIN');c.execute('BEGIN')
         root=tickets.resolve(p,key)
         if not root and len(key)==10:
@@ -198,6 +199,7 @@ def datasets(p,c,root,selected,family,variants):
     def paid():
         for r in c.execute('SELECT k.ticket,r.ticket,f.period,r.fc,f.name,r.line FROM family_lookup k JOIN paid_row r ON r.ticket=k.raw JOIN paid_file f ON f.id=r.file ORDER BY r.file,r.line'):yield list(r)
     yield 'Paid Seat',('Family ticket','Stored ticket','Period','Paid Seat FC','Source file','Source line'),paid
+    yield emd.POOL,('Family ticket',*emd.HEAD),lambda:emd.matched(c)
     def reissues():
         yield from (list(r) for r in p.execute('SELECT l.reissued,l.original,t.period,t.name,t.actor,t.at FROM ticket_link l JOIN ticket_file t ON t.id=l.file JOIN family_lookup f ON l.reissued=f.raw WHERE f.ticket=l.reissued ORDER BY l.original,l.reissued'))
     yield 'Reissue',('Family ticket','Direct original','Period','Source file','Actor','Uploaded'),reissues
@@ -220,6 +222,7 @@ def summarize(ds,root,selected,family):
                 if name in POOLS[:2]:scope,ccy,fc,aed=r[2],r[9],r[10],r[11]
                 elif name in DEFAULT:scope,ccy,fc,aed=name,r[6],r[7],r[8]
                 elif name==short_over.POOL:scope,ccy,fc,aed=r[1]+' / '+r[2],'AED (base)',None,r[6]
+                elif name==emd.POOL:scope,ccy,fc,aed=name,r[4],r[5],r[6]
                 elif name=='Paid Seat':scope,ccy,fc,aed=name,'Currency not supplied',r[3],None
                 else:scope,ccy,fc,aed=name,'',None,None
                 k=(r[0],name,scope,ccy or 'Not supplied')
@@ -254,40 +257,11 @@ def lookup(home,doc,pool='',ticket='',scope='',page=0,size=25):
         return dict(headers=headers,rows=rows,total=total,page=page)
 
 def export(home,doc,dest):
-    from openpyxl import Workbook
-    from openpyxl.cell import WriteOnlyCell
-    from openpyxl.styles import Font, PatternFill
-    w=Workbook(write_only=True);tmp=None
-    def write(name,headers,rows,numeric=()):
-        def start(i):
-            sh=w.create_sheet(name if not i else f'{name} {i+1}');sh.freeze_panes='A2'
-            out=[]
-            for h in headers:
-                cell=WriteOnlyCell(sh,value=h);cell.font=Font(bold=True,color='FFFFFF');cell.fill=PatternFill('solid',fgColor='193B55');out.append(cell)
-            sh.append(out);return sh
-        sh=start(0)
-        for i,row in enumerate(rows):
-            if i and i%1048575==0:sh=start(i//1048575)
-            out=[]
-            for j,x in enumerate(row):
-                if j in numeric and x not in (None,''):
-                    d=Decimal(x)
-                    if len(d.normalize().as_tuple().digits)<=15:x=d
-                cell=WriteOnlyCell(sh,value=x)
-                if isinstance(x,str):cell.data_type='s'
-                if isinstance(x,Decimal):cell.number_format='0.00########' if 'rate' in headers[j].lower() else '#,##0.00;[Red](#,##0.00);0.00'
-                out.append(cell)
-            sh.append(out)
-    try:
-        with snapshot(home,doc) as snap:
-            _,_,root,selected,family,_=snap;ds=list(datasets(*snap));main,cur=summarize(ds,root,selected,family)
-            write('Summary',SUMMARY[:6],main,(5,));write('Ticket family',('Ticket','Relationship'),((t,relationship(t,root,selected)) for t in family));write('Currency breakdown',SUMMARY,cur,(5,7));write('Report basis',('Field','Value'),[('Searched',selected),('Original',root),('Basis',BASIS),('Not available','EMD and Short / Over Collection are under development.')])
+    with snapshot(home,doc) as snap:
+        _,_,root,selected,family,_=snap;ds=list(datasets(*snap));main,cur=summarize(ds,root,selected,family)
+        with report_style.Book(dest,'Ticket 360',[('Searched',selected),('Original',root),('Tickets in the family',len(family)),('Basis',BASIS)]) as b:
+            b.sheet('Summary',SUMMARY[:6],main,(5,));b.sheet('Ticket family',('Ticket','Relationship'),((t,relationship(t,root,selected)) for t in family));b.sheet('Currency breakdown',SUMMARY,cur,(5,7));b.sheet('Report basis',('Field','Value'),[('Searched',selected),('Original',root),('Basis',BASIS)],listed=False)
             for name,header,rows in ds:
-                indices=(10,11) if name in POOLS[:2] else (7,8) if name in DEFAULT else (3,) if name=='Paid Seat' else (6,) if name==short_over.POOL else ()
-                write('Short Over Collection' if name==short_over.POOL else name,header,rows(),indices)
-        with NamedTemporaryFile(dir=Path(dest).parent,suffix='.xlsx',delete=False) as f:tmp=Path(f.name)
-        w.save(tmp);os.replace(tmp,dest)
-    finally:
-        w.close()
-        if tmp:tmp.unlink(missing_ok=True)
+                money=(10,11) if name in POOLS[:2] else (7,8) if name in DEFAULT else (5,6) if name==emd.POOL else (3,) if name=='Paid Seat' else (6,) if name==short_over.POOL else ()
+                b.sheet('Short Over Collection' if name==short_over.POOL else name,header,rows(),money)
     return Path(dest).name

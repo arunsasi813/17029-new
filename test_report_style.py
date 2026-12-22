@@ -1,0 +1,85 @@
+"""Every exported workbook: values exactly as stored, one look, and the Report page."""
+import tempfile
+import unittest
+from decimal import Decimal as D
+from pathlib import Path
+from unittest import mock
+
+from openpyxl import load_workbook
+
+import report_style as rs
+
+HEAD = ('Subnominal', 'Document', 'Accounted AED', 'Exchange Rate', 'Rate source', 'State', 'Source line')
+ROWS = [('M164', '00012', '-367.25', '3.6725', 'OF', 'open', 7), ('M164', '=1+1', '10.5', None, '', 'pending', 8), ('M692', 'x\x01y', '1234567890123456.78', '1', 'OF', 'open', None)]
+
+
+class Styles(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.home = Path(t.name); self.addCleanup(rs.use, rs.DEFAULT)
+
+    def save(self, name='a.xlsx', rows=ROWS, **kw):
+        with rs.Book(self.home / name, 'Exception Pool', [('Subnominal', 'M164'), ('Period', '')]) as b:
+            b.sheet('Items', HEAD, rows, (2, 3), **kw)
+        w = load_workbook(self.home / name); self.addCleanup(w.close); return w
+
+    def test_values_are_literal_and_amounts_are_numbers(self):
+        ws = self.save()['Items']
+        self.assertEqual([c.value for c in ws[1]], list(HEAD))
+        self.assertEqual([ws['B2'].value, ws['C2'].value, ws['D2'].value, ws['G2'].value], ['00012', -367.25, 3.6725, 7])
+        self.assertEqual((ws['B3'].value, ws['B3'].data_type), ('=1+1', 's'))  # text, never a formula
+        self.assertEqual((ws['C4'].value, ws['C4'].data_type), ('1234567890123456.78', 's'))  # more digits than Excel keeps
+        self.assertIsNone(ws['D3'].value)
+        self.assertEqual((ws['C2'].number_format, ws['D2'].number_format), (rs.MONEY, rs.RATE))
+        self.assertEqual((ws.freeze_panes, ws.auto_filter.ref), ('B2', 'A1:G4'))
+
+    def test_every_style(self):
+        for key, look in rs.STYLES.items():
+            rs.use(key); w = self.save(key + '.xlsx')
+            self.assertEqual(w.sheetnames, ['Report', 'Items'] if look['head'] else ['Items'])
+            if look['head']:
+                self.assertEqual(w['Items']['A1'].fill.fgColor.rgb, 'FF' + look['head'])
+                self.assertEqual(w['Report']['B2'].value, 'Exception Pool')
+        with self.assertRaisesRegex(ValueError, 'listed export style'):
+            rs.use('neon')
+
+    def test_report_page_lists_sheets_and_totals(self):
+        ws = self.save(rows=[('M164', str(i), '0.10', '1', 'OF', 'open', i) for i in range(7)], capacity=3)['Report']
+        cells = [[c.value for c in r][1:4] for r in ws.iter_rows()]
+        self.assertIn(['Items (and 2 more)', 7, 0.7], cells); self.assertIn(['Subnominal', 'M164', None], cells)
+        self.assertFalse(any(r[0] == 'Period' for r in cells))  # a fact without a value is left out
+
+    def test_a_total_row_is_not_added_again_and_generated_is_not_a_rate(self):
+        with rs.Book(self.home / 't.xlsx', 'T', [('A', 'b')]) as b:
+            b.sheet('S', ('Subnominal', 'Generated AED', 'Accounted AED'), [('M164', '5', '1.5'), ('M692', '6', '2'), ('Total', '11', '3.5')], (1, 2))
+        w = load_workbook(self.home / 't.xlsx'); self.addCleanup(w.close)
+        self.assertIn(['S', 2, 11], [[c.value for c in r][1:4] for r in w['Report'].iter_rows()])
+        self.assertEqual(w['S']['B2'].number_format, rs.MONEY); self.assertTrue(w['S']['C4'].font.bold)
+        for cell in ('B2', 'C2', 'E2', 'E3'):  # the title bar runs the whole width
+            self.assertEqual(w['Report'][cell].fill.fgColor.rgb, 'FF' + rs.STYLES[rs.DEFAULT]['title'])
+
+    def test_long_sheets_continue(self):
+        w = self.save(rows=[('M164', str(i), '1', '1', 'OF', 'open', i) for i in range(7)], capacity=3)
+        self.assertEqual(w.sheetnames, ['Report', 'Items', 'Items 2', 'Items 3'])
+        self.assertEqual([w[n].max_row for n in w.sheetnames[1:]], [4, 4, 2])
+        self.assertEqual(self.save('e.xlsx', rows=[])['Items'].max_row, 1)
+
+    def test_a_failed_export_leaves_nothing_behind(self):
+        (self.home / 'a.xlsx').write_text('old')
+        def rows():
+            yield ROWS[0]
+            raise ValueError('stop')
+        with self.assertRaisesRegex(ValueError, 'stop'):
+            self.save(rows=rows())
+        self.assertEqual([p.name for p in self.home.iterdir()], ['a.xlsx']); self.assertEqual((self.home / 'a.xlsx').read_text(), 'old')
+        with mock.patch.object(rs.os, 'replace', side_effect=PermissionError), self.assertRaisesRegex(ValueError, 'open in Excel'):
+            self.save()
+        self.assertEqual([p.name for p in self.home.iterdir()], ['a.xlsx'])
+
+    def test_money_without_a_listed_column(self):
+        with rs.Book(self.home / 'd.xlsx', 'T') as b:
+            b.sheet('S', ('A', 'B'), [('x', D('1.5'))])
+        self.assertEqual(load_workbook(self.home / 'd.xlsx')['S']['B2'].value, 1.5)
+
+
+if __name__ == '__main__':
+    unittest.main()

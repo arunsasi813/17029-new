@@ -1,633 +1,35 @@
-<!doctype html><html lang="en" data-density="compact"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"><title>Project 17029 | Reconciliation</title><style>
-/* ============================================================
-   Project 17029 — Reconciliation desktop
-   Visual system: tokens, layout, components, themes
-   ============================================================ */
-
-/* ---- 1. Design tokens ------------------------------------ */
-:root{
-  color-scheme:light;
-  --bg:#eef2f8;
-  --bg-tint-a:rgba(13,148,136,.13);
-  --bg-tint-b:rgba(99,102,241,.12);
-  --panel:#ffffff;
-  --panel-2:#f7f9fc;
-  --soft:#f2f6fa;
-  --ink:#0d1b2e;
-  --ink-strong:#060f1c;
-  --sub:#5a6b82;
-  --faint:#8695a9;
-  --line:#e2e9f1;
-  --line-strong:#cfd9e6;
-  --accent:#0d9488;
-  --accent-ink:#0b6b62;
-  --accent-soft:#e3f5f1;
-  --accent-2:#6366f1;
-  --selected:#e4f4f0;
-  --sidebar:#0e1b2c;
-  --sidebar-2:#132943;
-  --nav:#d8e3f0;
-  --nav-dim:#9fb3c9;
-  --danger:#c2410c;
-  --focus:#2563eb;
-
-  --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:22px; --r-pill:999px;
-  --sh-1:0 1px 2px rgba(13,27,46,.06), 0 1px 1px rgba(13,27,46,.04);
-  --sh-2:0 1px 2px rgba(13,27,46,.05), 0 8px 20px -10px rgba(13,27,46,.18);
-  --sh-3:0 2px 4px rgba(13,27,46,.05), 0 22px 46px -22px rgba(13,27,46,.35);
-  --sh-inset:inset 0 1px 0 rgba(255,255,255,.7);
-  --ring:0 0 0 3px var(--accent-24);
-
-  --font:"Inter var",Inter,system-ui,-apple-system,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
-  --mono:ui-monospace,"Cascadia Mono","SF Mono","Segoe UI Mono",Consolas,monospace;
-  --speed:.17s;
-  --btn-ink:#ffffff;
-  --accent-16:rgba(13,148,136,.16);--accent-22:rgba(13,148,136,.22);--accent-24:rgba(13,148,136,.24);--accent-28:rgba(13,148,136,.28);--accent-38:rgba(13,148,136,.4);--accent-45:#7cc9bf;--accent-60:#55b3a7;--accent-lit:#14b2a3;--accent-dark:#0a6c63;--row-hover:rgba(13,148,136,.055);--danger-lit:#d45418;--danger-dark:#8a2f08;
-}
-
-html[data-theme="dark"]{
-  color-scheme:dark;
-  --bg:#080e18;
-  --bg-tint-a:rgba(13,148,136,.2);
-  --bg-tint-b:rgba(99,102,241,.18);
-  --panel:#101b2b;
-  --panel-2:#142133;
-  --soft:#172638;
-  --ink:#e8eff8;
-  --ink-strong:#f7fafd;
-  --sub:#a3b4c8;
-  --faint:#7e90a6;
-  --line:#243448;
-  --line-strong:#32465f;
-  --accent:#2dd4bf;
-  --accent-ink:#7fe8db;
-  --accent-soft:#12302f;
-  --accent-2:#818cf8;
-  --selected:#113833;
-  --sidebar:#070d16;
-  --sidebar-2:#0d1a2a;
-  --nav:#cddbea;
-  --nav-dim:#7f93ab;
-  --danger:#fb923c;
-  --focus:#60a5fa;
-  --btn-ink:#04231f;
-  --sh-1:0 1px 2px rgba(0,0,0,.4);
-  --sh-2:0 1px 2px rgba(0,0,0,.4), 0 10px 24px -14px rgba(0,0,0,.8);
-  --sh-3:0 2px 6px rgba(0,0,0,.45), 0 26px 52px -24px rgba(0,0,0,.9);
-  --sh-inset:inset 0 1px 0 rgba(255,255,255,.05);
-  --accent-16:rgba(45,212,191,.16);--accent-22:rgba(45,212,191,.22);--accent-24:rgba(45,212,191,.26);--accent-28:rgba(45,212,191,.3);--accent-38:rgba(45,212,191,.42);--accent-45:#2a7a73;--accent-60:#2a9e92;--accent-lit:#4ae0cd;--accent-dark:#1b8c7f;--row-hover:rgba(45,212,191,.07);--danger-lit:#fda862;--danger-dark:#b4601f;
-}
-
-@media (prefers-color-scheme:dark){
-  html:not([data-theme]){
-    color-scheme:dark;
-    --bg:#080e18;--panel:#101b2b;--panel-2:#142133;--soft:#172638;
-    --ink:#e8eff8;--ink-strong:#f7fafd;--sub:#a3b4c8;--faint:#7e90a6;
-    --line:#243448;--line-strong:#32465f;--accent:#2dd4bf;--accent-ink:#7fe8db;
-    --accent-soft:#12302f;--accent-2:#818cf8;--selected:#113833;
-    --sidebar:#070d16;--sidebar-2:#0d1a2a;--nav:#cddbea;--nav-dim:#7f93ab;
-    --danger:#fb923c;--focus:#60a5fa;--btn-ink:#04231f;
-    --sh-1:0 1px 2px rgba(0,0,0,.4);
-    --sh-2:0 1px 2px rgba(0,0,0,.4), 0 10px 24px -14px rgba(0,0,0,.8);
-    --sh-3:0 2px 6px rgba(0,0,0,.45), 0 26px 52px -24px rgba(0,0,0,.9);
-    --sh-inset:inset 0 1px 0 rgba(255,255,255,.05);
-    --accent-16:rgba(45,212,191,.16);--accent-22:rgba(45,212,191,.22);--accent-24:rgba(45,212,191,.26);--accent-28:rgba(45,212,191,.3);--accent-38:rgba(45,212,191,.42);--accent-45:#2a7a73;--accent-60:#2a9e92;--accent-lit:#4ae0cd;--accent-dark:#1b8c7f;--row-hover:rgba(45,212,191,.07);--danger-lit:#fda862;--danger-dark:#b4601f;
-  }
-}
-
-html[data-theme="contrast"]{
-  color-scheme:light;
-  --bg:#ffffff;--bg-tint-a:transparent;--bg-tint-b:transparent;
-  --panel:#ffffff;--panel-2:#ffffff;--soft:#f2f2f2;
-  --ink:#000000;--ink-strong:#000000;--sub:#1a1a1a;--faint:#333333;
-  --line:#000000;--line-strong:#000000;
-  --accent:#00316a;--accent-ink:#00316a;--accent-soft:#dde9ff;--accent-2:#00316a;
-  --selected:#d8e6ff;--sidebar:#000000;--sidebar-2:#000000;
-  --nav:#ffffff;--nav-dim:#e6e6e6;--danger:#8a1c00;--focus:#00316a;--btn-ink:#ffffff;
-  --sh-1:none;--sh-2:none;--sh-3:none;--sh-inset:none;
-  --accent-16:#dde9ff;--accent-22:#c7daff;--accent-24:#c7daff;--accent-28:#c7daff;--accent-38:#00316a;--accent-45:#00316a;--accent-60:#00316a;--accent-lit:#00316a;--accent-dark:#000000;--row-hover:#eef4ff;--danger-lit:#8a1c00;--danger-dark:#000000;
-}
-html[data-theme="contrast"] *{box-shadow:none!important}
-html[data-theme="contrast"] .page,
-html[data-theme="contrast"] .close-panel,
-html[data-theme="contrast"] .module-cards button,
-html[data-theme="contrast"] input,
-html[data-theme="contrast"] select,
-html[data-theme="contrast"] textarea{border-width:2px}
-
-/* ---- 2. Base --------------------------------------------- */
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-html,body{margin:0;min-width:0}
-html{-webkit-text-size-adjust:100%}
-body{
-  background:var(--bg);
-  background-image:
-    radial-gradient(1100px 620px at 100% -10%, var(--bg-tint-a), transparent 62%),
-    radial-gradient(900px 540px at -8% 108%, var(--bg-tint-b), transparent 60%);
-  background-attachment:fixed;
-  color:var(--ink);
-  font:400 14px/1.55 var(--font);
-  letter-spacing:-.005em;
-  overflow-wrap:break-word;
-  -webkit-font-smoothing:antialiased;
-}
-h1,h2,h3{letter-spacing:-.022em;color:var(--ink-strong);text-wrap:balance}
-p{margin:4px 0 8px}
-strong{font-weight:650}
-::selection{background:var(--accent-28)}
-:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:6px}
-h1:focus,h2:focus{outline:none}
-::-webkit-scrollbar{width:11px;height:11px}
-::-webkit-scrollbar-thumb{background:var(--line-strong);border:3px solid transparent;background-clip:content-box;border-radius:9px}
-::-webkit-scrollbar-thumb:hover{background:var(--faint);background-clip:content-box}
-::-webkit-scrollbar-track{background:transparent}
-
-/* ---- 3. Shell & sidebar ---------------------------------- */
-.shell{display:grid;grid-template-columns:238px minmax(0,1fr);min-height:100vh}
-aside{
-  min-width:0;position:sticky;top:0;align-self:start;
-  height:100vh;overflow-y:auto;overscroll-behavior:contain;
-  padding:18px 12px 22px;
-  background:
-    linear-gradient(180deg, var(--sidebar-2) 0%, var(--sidebar) 46%, var(--sidebar) 100%);
-  color:var(--nav);
-  border-right:1px solid var(--accent-16);
-}
-.identity{
-  position:relative;margin:0 0 18px;padding:14px 14px 15px 14px;
-  border-bottom:none;border-radius:var(--r-md);
-  background:linear-gradient(140deg, rgba(255,255,255,.1), rgba(255,255,255,.03));
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);
-}
-.identity::before{
-  content:"";position:absolute;left:14px;top:14px;width:30px;height:4px;border-radius:var(--r-pill);
-  background:linear-gradient(90deg,var(--accent),var(--accent-2));
-}
-.identity strong{display:block;margin-top:14px;font-size:18px;font-weight:680;letter-spacing:-.02em;color:#fff}
-.identity span{display:block;margin-top:2px;font-size:11.5px;color:var(--nav-dim);letter-spacing:.01em}
-.nav-label{
-  margin:0 10px 8px;font-size:10px;font-weight:650;
-  letter-spacing:.16em;text-transform:uppercase;color:var(--nav-dim);
-}
-nav{display:grid;gap:2px}
-nav button{
-  position:relative;width:100%;text-align:left;display:flex;align-items:center;
-  background:transparent;color:var(--nav);border:1px solid transparent;
-  padding:9px 11px;border-radius:10px;font-size:13.2px;font-weight:500;
-  letter-spacing:-.008em;line-height:1.3;cursor:pointer;
-  transition:background var(--speed) ease,color var(--speed) ease,transform var(--speed) ease;
-}
-nav button:hover{background:rgba(255,255,255,.07);color:#fff}
-nav button:active{transform:translateX(1px)}
-nav button[aria-current=page]{
-  background:linear-gradient(100deg, var(--accent-24), rgba(255,255,255,.05));
-  color:#fff;font-weight:620;
-  box-shadow:inset 0 0 0 1px var(--accent-38);
-}
-nav button[aria-current=page]{padding-left:18px}
-nav button[aria-current=page]::after{
-  content:"";position:absolute;left:7px;top:50%;translate:0 -50%;
-  width:3px;height:17px;border-radius:3px;background:var(--accent);
-}
-html[data-theme="contrast"] nav button[aria-current=page]{background:#fff;color:#000}
-
-/* ---- 4. Main, toolbar, page ------------------------------ */
-main{min-width:0;max-width:1480px;width:100%;margin:0 auto;padding:clamp(14px,2.4vw,30px)}
-.toolbar{
-  display:flex;gap:12px;justify-content:space-between;align-items:center;
-  flex-wrap:wrap;margin:0 0 16px;padding:0 4px;
-}
-.toolbar>span{
-  font-size:10.5px;font-weight:650;color:var(--faint);
-  text-transform:uppercase;letter-spacing:.17em;
-}
-.toolbar label{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;color:var(--sub)}
-.toolbar select{width:auto;min-width:76px;padding:6px 9px;font-size:12.5px}
-
-.page{
-  min-width:0;background:var(--panel);border:1px solid var(--line);
-  border-radius:var(--r-xl);padding:clamp(16px,2.4vw,30px);
-  box-shadow:var(--sh-2),var(--sh-inset);
-}
-.intro{border-bottom:1px solid var(--line);margin:0 0 20px;padding:0 0 16px}
-.intro h1{
-  margin:0;font-size:clamp(22px,2.6vw,29px);font-weight:680;line-height:1.15;
-}
-.intro p,p.sub,.scope{color:var(--sub);margin:7px 0 0;max-width:80ch;font-size:13.4px}
-.intro p{font-size:14px}
-.page>.sub,.page>p{margin-bottom:14px}
-.page h2{font-size:15.5px;font-weight:650;margin:24px 0 9px;letter-spacing:-.015em}
-.page h3{font-size:13.5px;font-weight:650;margin:16px 0 6px;color:var(--sub);text-transform:uppercase;letter-spacing:.07em}
-.section-heading{
-  font-size:15.5px;margin:26px 0 10px;padding-top:4px;
-}
-.scope{margin-top:20px}
-.pending-pill{
-  display:inline-block;margin:0 0 10px;padding:5px 12px;border-radius:var(--r-pill);
-  background:var(--accent-soft);color:var(--accent-ink);
-  font-size:11.5px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;
-  box-shadow:inset 0 0 0 1px var(--accent-24);
-}
-
-/* ---- 5. Module cards ------------------------------------- */
-.module-grid,.forms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,208px),1fr));gap:12px}
-.module-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,186px),1fr));gap:11px}
-.module-cards button,.module-card{
-  display:grid;gap:3px;align-content:start;text-align:left;min-width:0;min-height:98px;
-  background:linear-gradient(165deg,var(--panel-2),var(--panel));
-  color:var(--ink);border:1px solid var(--line);border-radius:var(--r-lg);
-  padding:14px 14px 13px;font:inherit;cursor:pointer;width:100%;
-  box-shadow:var(--sh-1);
-  transition:transform var(--speed) ease,box-shadow var(--speed) ease,border-color var(--speed) ease;
-}
-.module-cards button:hover,.module-card:hover{
-  transform:translateY(-2px);border-color:var(--accent-45);
-  box-shadow:var(--sh-3);
-}
-.module-cards button:active{transform:translateY(0)}
-.module-cards strong{font-size:13.6px;font-weight:650;letter-spacing:-.012em;line-height:1.25}
-.module-cards small,.module-card span{font-size:12px;color:var(--faint);font-weight:400;line-height:1.35}
-.module-cards .module-icon{
-  width:26px;height:26px;margin:0 0 7px;padding:4px;box-sizing:content-box;
-  color:var(--accent-ink);background:var(--accent-soft);border-radius:9px;
-}
-
-/* ---- 6. Forms -------------------------------------------- */
-form,label{display:grid;gap:6px;min-width:0}
-form{gap:14px}
-#dry,#ccd{max-width:640px}
-label{font-weight:600;font-size:12.6px;color:var(--sub);letter-spacing:.004em}
-input,select,textarea,button{
-  font:inherit;min-width:0;max-width:100%;
-  border-radius:10px;padding:9px 11px;border:1px solid var(--line-strong);
-}
-input,select,textarea{
-  width:100%;background:var(--panel);color:var(--ink);
-  font-size:13.4px;font-weight:450;
-  transition:border-color var(--speed) ease,box-shadow var(--speed) ease,background var(--speed) ease;
-}
-input::placeholder,textarea::placeholder{color:var(--faint);font-weight:400}
-input:hover,select:hover,textarea:hover{border-color:var(--faint)}
-input:focus,select:focus,textarea:focus{
-  outline:none;border-color:var(--accent);box-shadow:var(--ring);
-}
-input[readonly],input:disabled,select:disabled,textarea:disabled{
-  background:var(--soft);color:var(--sub);cursor:not-allowed;border-style:dashed;
-}
-textarea{resize:vertical;line-height:1.5;min-height:62px}
-select{
-  appearance:none;padding-right:30px;cursor:pointer;
-  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);
-  background-position:calc(100% - 15px) calc(50% + 1px),calc(100% - 10px) calc(50% + 1px);
-  background-size:5px 5px,5px 5px;background-repeat:no-repeat;
-}
-html[data-theme] select,select{background-color:var(--panel)}
-fieldset{
-  border:1px solid var(--line);border-radius:var(--r-md);
-  padding:14px 16px;margin:0 0 4px;background:var(--soft);display:grid;gap:10px;
-}
-legend{padding:0 7px;font-size:12px;font-weight:650;color:var(--accent-ink);text-transform:uppercase;letter-spacing:.09em}
-
-button{
-  width:fit-content;cursor:pointer;
-  background:linear-gradient(180deg, var(--accent-lit), var(--accent));
-  color:var(--btn-ink);font-size:13.1px;font-weight:620;letter-spacing:-.005em;
-  border:1px solid var(--accent-dark);
-  padding:9px 15px;white-space:normal;
-  box-shadow:0 1px 2px rgba(13,27,46,.14), inset 0 1px 0 rgba(255,255,255,.22);
-  transition:filter var(--speed) ease,transform var(--speed) ease,box-shadow var(--speed) ease;
-}
-button:hover{filter:brightness(1.07)}
-button:active{transform:translateY(1px);box-shadow:0 1px 1px rgba(13,27,46,.2)}
-button:disabled{opacity:.45;cursor:default;filter:none;transform:none;box-shadow:none}
-
-/* secondary / quiet buttons */
-button[type=button][data-slot],
-button.lookup-quiet,
-.pager button[type=button],
-.module-cards button,
-.module-card,
-#manual-clear,#opening-edit-cancel,#proposal-cancel,#reco-refresh,
-button[id$="-export"],button[id$="-xlsx"],button[id$="-download"],button[id$="-template"],
-button[id$="-pack"],button[id$="-backup"],button[id$="-upload"],button[id$="-pick"],
-button[id$="-open"],button[id$="-cancel"],button[id$="-clear"],button[id$="-refresh"]{
-  background:var(--soft);color:var(--ink);
-  border:1px solid var(--line-strong);
-  box-shadow:var(--sh-1);text-shadow:none;
-}
-button[type=button][data-slot]:hover,button.lookup-quiet:hover:not(:disabled),.pager button[type=button]:hover:not(:disabled),
-button[id$="-export"]:hover,button[id$="-xlsx"]:hover,button[id$="-download"]:hover,
-button[id$="-template"]:hover,button[id$="-pack"]:hover,button[id$="-backup"]:hover,
-button[id$="-upload"]:hover,button[id$="-pick"]:hover,button[id$="-open"]:hover,
-button[id$="-cancel"]:hover,button[id$="-clear"]:hover,button[id$="-refresh"]:hover{
-  filter:none;background:var(--accent-soft);border-color:var(--accent-45);color:var(--accent-ink);
-}
-.pager button{padding:7px 13px;font-size:12.6px;font-weight:600;border-radius:9px}
-#annotation-apply,#opening-preview{background:linear-gradient(180deg,var(--accent-lit),var(--accent));color:var(--btn-ink);border-color:var(--accent-dark)}
-#opening-delete{
-  background:linear-gradient(180deg,var(--danger-lit),var(--danger));
-  border-color:var(--danger-dark);
-}
-
-.settings-check,.inline-switch{display:flex;align-items:center;gap:9px;font-weight:500;color:var(--ink);font-size:13.2px}
-.settings-check input,.inline-switch input{width:auto;min-width:auto}
-input[type=checkbox]{
-  appearance:none;width:17px;height:17px;flex:none;padding:0;border-radius:5px;
-  border:1.5px solid var(--line-strong);background:var(--panel);
-  display:inline-grid;place-content:center;cursor:pointer;
-}
-input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
-input[type=checkbox]:checked::after{
-  content:"";width:9px;height:5px;border:2px solid #fff;border-top:0;border-right:0;
-  rotate:-45deg;translate:0 -1px;
-}
-input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
-
-/* ---- 7. Status, results, metrics ------------------------- */
-[id^=picked-],.status{font-weight:450;color:var(--sub);font-size:12.8px;overflow-wrap:anywhere}
-.status{white-space:pre-wrap}
-.status:empty,.results:empty,#append-out:empty,#settings-status:empty,p:empty{display:none}
-.status:not(:empty){
-  margin-top:2px;padding:9px 12px;border-radius:10px;
-  background:var(--soft);border:1px solid var(--line);
-  border-left:3px solid var(--accent-60);
-}
-[role=status]:not(.status):not(:empty){color:var(--sub);font-size:12.8px;overflow-wrap:anywhere}
-#settings-status:not(:empty){
-  margin:0 0 14px;padding:9px 13px;border-radius:10px;
-  background:var(--accent-soft);color:var(--accent-ink);font-weight:550;
-}
-.results,#append-out{min-width:0;margin:16px 0}
-.metrics{display:flex;flex-wrap:wrap;gap:9px;margin:4px 0 12px}
-.metrics span{
-  border:1px solid var(--line);border-radius:var(--r-md);padding:9px 13px;margin:0;
-  background:linear-gradient(165deg,var(--panel-2),var(--panel));
-  font-size:12.6px;font-weight:550;color:var(--ink);
-  font-variant-numeric:tabular-nums;box-shadow:var(--sh-1);
-}
-
-/* ---- 8. Tables ------------------------------------------- */
-.scroll,.table-wrap{min-width:0;width:100%;max-width:100%}
-.table-wrap{
-  border:1px solid var(--line);border-radius:var(--r-lg);
-  background:var(--panel);box-shadow:var(--sh-1);overflow:hidden;
-}
-.table-wrap>p{margin:0;padding:10px 13px;font-size:12.2px;color:var(--faint);border-top:1px solid var(--line);background:var(--soft)}
-table{border-collapse:collapse;table-layout:fixed;width:100%;max-width:100%;font-size:12.4px}
-th,td{
-  overflow-wrap:anywhere;white-space:normal;text-align:left;vertical-align:top;
-  padding:9px 11px;border-bottom:1px solid var(--line);
-}
-th{
-  background:var(--soft);color:var(--sub);font-size:10.8px;font-weight:680;
-  text-transform:uppercase;letter-spacing:.08em;line-height:1.3;
-  border-bottom:1px solid var(--line-strong);
-}
-tbody tr{transition:background var(--speed) ease}
-tbody tr:hover{background:var(--row-hover)}
-tbody tr:last-child td{border-bottom:0}
-td.amount{text-align:right;font-variant-numeric:tabular-nums;font-feature-settings:"tnum";font-weight:550}
-.table-wrap td{font-size:12.4px}
-.table-wrap th{font-size:10.8px}
-.table-wrap .line-link{padding:2px 5px;min-height:0;font-size:11.6px}
-
-.pager{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:12px 0 14px}
-.pager>span,.pager [role=status]{font-size:12.4px;color:var(--sub);font-variant-numeric:tabular-nums}
-.table-wrap+.pager,.table-wrap .pager{margin:12px 0 0}
-
-.document-highlight td{background:var(--document-color)!important;color:#15212d!important}
-.document-legend-chip{
-  padding:5px 12px;border-radius:var(--r-pill);color:#15212d;
-  border:1px solid rgba(0,0,0,.14);font-size:11.6px;font-weight:650;
-}
-.line-link{
-  display:inline;text-align:left;max-width:100%;overflow-wrap:anywhere;
-  padding:2px 5px;font-family:var(--mono);font-size:11.6px;font-weight:550;
-  background:var(--accent-soft);color:var(--accent-ink);border:1px solid transparent;
-  border-radius:6px;box-shadow:none;width:auto;
-}
-.line-link:hover{filter:none;background:var(--accent-22);text-decoration:underline}
-#page-reports td,#pool-grid td{white-space:pre-wrap;overflow-wrap:anywhere}
-
-/* ---- 9. Details, panels ---------------------------------- */
-details{
-  margin:12px 0;border:1px solid var(--line);border-radius:var(--r-lg);
-  background:var(--panel-2);overflow:hidden;
-}
-details>summary{
-  cursor:pointer;padding:12px 15px;font-weight:600;font-size:13.2px;color:var(--ink);
-  list-style:none;display:flex;align-items:center;gap:9px;
-  transition:background var(--speed) ease;
-}
-details>summary:hover{background:var(--soft)}
-details>summary::-webkit-details-marker{display:none}
-details>summary::before{
-  content:"";width:6px;height:6px;flex:none;border-right:1.8px solid var(--accent);
-  border-bottom:1.8px solid var(--accent);rotate:-45deg;translate:1px -1px;
-  transition:rotate var(--speed) ease;
-}
-details[open]>summary::before{rotate:45deg;translate:0 -2px}
-details[open]>summary{border-bottom:1px solid var(--line);background:var(--soft)}
-details>*:not(summary){margin-left:15px;margin-right:15px}
-details>*:not(summary):first-of-type{margin-top:14px}
-details>*:not(summary):last-child{margin-bottom:15px}
-details>.table-wrap,details>div[id]{margin-bottom:15px}
-
-.row-detail{margin:0;border:0;background:transparent;overflow:visible}
-.row-detail>summary{padding:2px 0;font-size:12px;font-weight:600;color:var(--accent-ink)}
-.row-detail>summary:hover{background:transparent;text-decoration:underline}
-.row-detail[open]>summary{border-bottom:0;background:transparent}
-.row-detail>*:not(summary){margin:4px 0 0}
-.row-detail dl{display:grid;gap:3px;margin:5px 0}
-.row-detail dt{font-weight:650;font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.05em}
-.row-detail dd{margin:0 0 4px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.2px}
-
-.close-panel{
-  padding:clamp(14px,2vw,20px);margin:16px 0;
-  border:1px solid var(--line);border-radius:var(--r-lg);
-  background:linear-gradient(170deg,var(--panel-2),var(--panel));
-  box-shadow:var(--sh-1);
-}
-.close-panel h2:first-child{margin-top:0}
-.close-panel summary{cursor:pointer}
-details.close-panel{background:linear-gradient(170deg,var(--panel-2),var(--panel));padding:0}
-details.close-panel>summary{padding:14px 18px}
-details.close-panel>*:not(summary){margin-left:18px;margin-right:18px}
-#release-select-label{max-width:460px}
-#settings-admin h2{margin-top:28px}
-
-pre{
-  white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow-y:auto;
-  font:12px/1.55 var(--mono);background:var(--soft);color:var(--sub);
-  border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;margin:8px 0 0;
-}
-
-/* ---- 10. Icons & inline bits ----------------------------- */
-.module-icon{
-  width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;
-  stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex:none;
-  margin-inline-end:9px;
-}
-p .module-icon{margin-inline-end:5px}
-.proposal-select{display:flex;gap:9px;align-items:center;font-size:12.6px;padding:3px 0}
-.proposal-select input{width:auto}
-.proposal-select button{
-  background:transparent;color:var(--accent-ink);border:1px solid transparent;
-  box-shadow:none;padding:4px 8px;font-size:12.6px;font-weight:600;text-align:left;
-}
-.proposal-select button:hover{filter:none;background:var(--accent-soft);border-color:var(--accent-38)}
-#annotation-edit textarea{box-sizing:border-box;width:100%;max-width:100%;resize:vertical}
-
-/* ---- 11. Manual reco grid -------------------------------- */
-.manual-table input:not([type=checkbox]){min-width:0;width:100%;padding:4px 7px;font-size:12px;border-radius:7px}
-.manual-table input[type=checkbox]{width:17px;height:17px;flex:none;margin-top:2px}
-.manual-table thead tr:last-child td{background:var(--panel-2);padding:5px 7px}
-.manual-table td .inline-switch{flex-wrap:nowrap;align-items:flex-start;gap:8px;font-family:var(--mono);font-size:11.5px;font-weight:500}
-.manual-table td .inline-switch span{min-width:0;overflow-wrap:anywhere;line-height:1.45}
-.manual-table p{overflow-wrap:anywhere}
-.manual-table thead th:first-child{width:198px}
-.manual-table tbody td:first-child{font-variant-ligatures:none}
-
-/* ---- 12. Settings grids ---------------------------------- */
-[id^="settings-folder-"]{overflow-wrap:anywhere}
-#settings-folder-current{font-family:var(--mono);font-size:12.4px;color:var(--accent-ink)}
-
-/* ---- 13. Responsive -------------------------------------- */
-@media (max-width:1000px){
-  .shell{grid-template-columns:196px minmax(0,1fr)}
-  aside{padding:14px 9px}
-  nav button{font-size:12.6px;padding:8px 10px}
-}
-@media (max-width:680px){
-  .shell{grid-template-columns:minmax(0,1fr)}
-  aside{position:static;height:auto;max-height:none;padding:12px 10px;border-right:0;border-bottom:1px solid var(--line)}
-  .identity{margin-bottom:12px;padding:11px 12px}
-  .identity strong{font-size:16px;margin-top:12px}
-  nav{grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr))}
-  nav button{padding:7px 9px;font-size:12.2px}
-  nav button[aria-current=page]::after{display:none}
-  main{padding:12px}
-  .page{border-radius:var(--r-lg);padding:15px}
-  .manual-table thead{display:table-header-group;position:static;width:auto;height:auto;clip-path:none}
-  .manual-table thead tr{display:table-row;border:0;margin:0}
-  .manual-table thead td,.manual-table thead th{display:table-cell;font-size:10px;padding:3px;overflow-wrap:anywhere}
-  .manual-table thead td::before{content:none}
-}
-@media (max-width:760px){
-  table,tbody{display:block}
-  thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  tr{display:block;border:1px solid var(--line);border-radius:var(--r-md);margin:0 10px 9px;background:var(--panel)}
-  tbody tr:first-child{margin-top:10px}
-  td{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:9px;border-bottom:1px solid var(--line)}
-  td::before{content:attr(data-label);font-weight:650;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--faint)}
-  td.amount{text-align:left}
-  td:last-child{border:0}
-  tbody tr:last-child td{border-bottom:0}
-  .table-wrap{background:var(--soft)}
-}
-@media (max-width:760px){
-  .manual-table thead{display:table-header-group;position:static;width:auto;height:auto;clip-path:none}
-  .manual-table thead tr{display:table-row;border:0;margin:0}
-  .manual-table thead th,.manual-table thead td{display:table-cell;font-size:10px;padding:3px;overflow-wrap:anywhere}
-  .manual-table thead th:first-child{width:auto}
-  .manual-table thead td::before{content:none}
-}
-@media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{transition-duration:.001ms!important;animation-duration:.001ms!important}
-}
-
-.detail-expansion[hidden]{display:none!important}.detail-expansion>td{padding:12px 16px!important;background:var(--soft);white-space:normal!important}.detail-expansion>td::before{display:none!important}
-.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px;width:100%;text-align:left}.detail-section{min-width:0;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}.detail-section h3{margin:0 0 8px;font-size:13px}.detail-section dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(115px,100%),1fr));gap:10px;margin:0}.detail-field{min-width:0}.detail-field dt{font-size:11px;font-weight:600;color:var(--sub)}.detail-field dd{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.detail-section.detail-notes{grid-column:1/-1}.detail-toggle{white-space:normal;font-size:11px;padding:5px 8px}.related-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:14px}.related-grid button{min-height:68px;text-align:left}.related-grid small{display:block;margin-top:5px}
-
-.lookup-rule{margin:10px 0}
-.lookup-cond{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end}
-.lookup-cond>label{display:grid;gap:4px;flex:1 1 170px;min-width:0}
-.lookup-cond>label:nth-child(2){flex:1.4 1 240px}
-.lookup-cond>label:nth-child(3){flex:0 0 120px}
-.lookup-cond>label[hidden]{display:none}
-.lookup-actions{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0 4px}
-.lookup-or{font-weight:700;color:var(--accent-ink);margin:6px 0;letter-spacing:.08em}
-.lookup-and{font-size:11.5px;font-weight:650;color:var(--sub);letter-spacing:.08em;margin:2px 0}
-.lookup-checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px 14px}
-.lookup-checks label,.lookup-inline{display:flex;gap:8px;align-items:center;font-weight:500}
-.lookup-help{color:var(--sub);font-size:12.5px}
-.lookup-wrap{overflow-x:auto}
-.lookup-wrap table{table-layout:auto;width:max-content;min-width:100%}
-.lookup-wrap td,.lookup-wrap th{white-space:nowrap;overflow:visible;text-overflow:clip;max-width:none}
-.lookup-wrap tr.lookup-missing td{color:var(--sub);font-style:italic}
-</style><style>.report-designer{display:grid;grid-template-columns:minmax(170px,1fr) minmax(0,3fr);gap:12px;margin:12px 0}.report-zones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.report-drop{min-height:100px;max-height:382px;overflow:auto;border:1px dashed currentColor;border-radius:9px;padding:8px}.report-drop button{margin:2px;max-width:100%;overflow-wrap:anywhere}.report-drop input,.report-drop select{min-width:0;width:100%}.report-drop .field-entry{padding:6px 0;border-bottom:1px solid currentColor;overflow-wrap:anywhere}@media(max-width:920px){.report-designer,.report-zones{grid-template-columns:1fr}.report-drop{max-height:180px}}</style><style id="compact-density-rules">
-/* Density changes layout only. Comfortable keeps the supplied interface. */
-.toolbar{flex-wrap:wrap}.toolbar .view-options{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-html[data-density="compact"] main{max-width:none;padding:10px 14px}
-html[data-density="compact"] aside{padding:10px 8px}
-html[data-density="compact"] .identity{margin-bottom:12px;padding-bottom:8px}
-html[data-density="compact"] .identity strong{font-size:15px;margin-top:7px}
-html[data-density="compact"] .nav-label{margin-bottom:4px}
-html[data-density="compact"] nav button{padding-block:5px;min-height:30px;font-size:12px}
-html[data-density="compact"] .toolbar{margin-bottom:6px;padding:4px 7px;min-height:0;gap:4px 10px}
-html[data-density="compact"] .toolbar label{font-size:12px;gap:5px}
-html[data-density="compact"] .toolbar select{min-width:0;padding:3px 22px 3px 7px}
-html[data-density="compact"] .page{padding:12px;border-radius:10px}
-html[data-density="compact"] .intro{margin:0 0 9px;padding:0 0 7px}
-html[data-density="compact"] .intro h1{font-size:20px;line-height:1.2}
-html[data-density="compact"] .intro p,html[data-density="compact"] .page>.sub{font-size:12px;margin:3px 0 5px}
-html[data-density="compact"] .page h2{font-size:16px;margin-block:10px 5px}
-html[data-density="compact"] .page h3{font-size:14px;margin-block:8px 4px}
-html[data-density="compact"] form,html[data-density="compact"] fieldset{gap:6px}
-html[data-density="compact"] fieldset,html[data-density="compact"] .close-panel{padding:7px 9px;margin-block:4px 8px}
-html[data-density="compact"] .page button{min-height:26px;padding:4px 8px;font-size:12px;line-height:1.25;border-radius:6px}
-html[data-density="compact"] :is(input:not([type="checkbox"]):not([type="radio"]),select){min-height:27px;padding-block:3px;line-height:1.35;font-size:12px}
-html[data-density="compact"] textarea{min-height:48px;padding:5px 7px;font-size:12px}
-html[data-density="compact"] .pager{gap:5px;margin:6px 0}
-html[data-density="compact"] .table-wrap>p{padding:4px 7px}
-html[data-density="compact"] :is(th,td){padding:4px 6px;line-height:1.28}
-html[data-density="compact"] td{font-size:12px}
-html[data-density="compact"] td button,html[data-density="compact"] .table-wrap .line-link{min-height:24px;padding:2px 5px}
-html[data-density="compact"] .module-cards{gap:6px;margin-block:6px}
-html[data-density="compact"] .module-cards :is(button,.module-card){min-height:0;padding:8px 9px;gap:3px}
-html[data-density="compact"] .module-cards .module-icon{width:18px;height:18px;margin:0}
-html[data-density="compact"] .module-cards strong{font-size:13px;margin:0}
-html[data-density="compact"] .report-designer{gap:7px;margin-block:7px}
-html[data-density="compact"] .report-drop{min-height:70px}
-html[data-density="compact"] button:focus-visible,html[data-density="compact"] summary:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
-@media(min-width:1000px){html[data-density="compact"] .shell{grid-template-columns:186px minmax(0,1fr)}}
-</style></head><body><div class="shell"><aside><div class="identity"><strong>Project 17029</strong><span>Reconciliation desktop</span></div><p class="nav-label">Modules</p><nav aria-label="Reconciliation modules"><button type="button" data-page="home" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 11l9-7 9 7v9H3z M9 20v-5h6v5"/></svg>Overview</button><button type="button" data-page="inputs"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 15v5h16v-5 M12 16V4m-4 4 4-4 4 4"/></svg>Input Centre</button><button type="button" data-page="input-review"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M5 3h10l4 4v14H5z M8 12l2 2 4-4 M8 17h7"/></svg>Input File Review</button><button type="button" data-page="append"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 3h9l4 4v14H6z M9 14h7m-3.5-3.5v7"/></svg>Generate Exceptions</button><button type="button" data-page="pool"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 5h18v4H3z M5 9v11h14V9 M9 13h6"/></svg>Exception Pool</button><button type="button" data-page="reco"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 7h16l-3-3m3 3-3 3 M21 17H5l3-3m-3 3 3 3"/></svg>Reconciliation</button><button type="button" data-page="offsets"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 3h12v18H6z M8 13l3 3 5-6"/></svg>Offset Pool</button><button type="button" data-page="reports"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 4v16h16 M8 16v-4m4 4V8m4 8V5"/></svg>Reports</button><button type="button" data-page="lookup"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z M15.5 15.5 21 21"/></svg>Bulk Lookup</button><button type="button" data-page="related"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 6h7l2 2h9v12H3z M3 8v-3h7l2 2"/></svg>Related files</button><button type="button" data-page="paid">Paid Seat</button><button type="button" data-page="emd">EMD</button><button type="button" data-page="tickets"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4z M14 8v8"/></svg>Reissue Pool</button><button type="button" data-page="settings"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 6h16M4 12h16M4 18h16 M8 4v4m8 2v4m-6 2v4"/></svg>Settings</button><button type="button" data-page="ar"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M12 3a9 9 0 1 0 .01 0 M12 7v6l4 2"/></svg>Receivables Pending Clearing</button><button type="button" data-page="manual"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M5 4h9m-9 6h5m-5 6h3m4 2 8-8-3-3-8 8-1 4z"/></svg>Manual Reco</button><button type="button" data-page="raf"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 20 20 4m-8 0h8v8"/></svg>RAF Pool</button><button type="button" data-page="lg"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 5h16v14H4z M8 9h8m-8 5h8"/></svg>LG Pool</button><button type="button" data-page="admin"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 20h16V4H4z M8 8h8m-8 4h8m-8 4h4"/></svg>Opening &amp; Subnominals</button><button type="button" data-page="short"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 7h7m-3.5-3.5v7 M13 17h7 M18 5 6 19"/></svg>Short / Over Collection</button></nav></aside><main><div class="toolbar"><span>Reconciliation tools</span><div class="view-options"><label>Density <select id="view-density"><option value="compact">Compact</option><option value="comfortable">Comfortable</option></select></label><label>Rows per page <select id="page-size" disabled><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label></div></div><p id="bridge-status" role="status">Connecting to the desktop workspace…</p><p id="settings-status" role="status"></p><section class="page" id="page-home" aria-labelledby="heading-home"><div class="intro"><h1 id="heading-home" tabindex="-1">Reconciliation workspace</h1><p>Choose a module to continue. RAF, LG and Short / Over Collection are under development.</p></div><div class="module-cards"><button type="button" data-open="inputs"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 15v5h16v-5 M12 16V4m-4 4 4-4 4 4"/></svg><strong>Input Centre</strong><small>Open module</small></button><button type="button" data-open="append"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 3h9l4 4v14H6z M9 14h7m-3.5-3.5v7"/></svg><strong>Generate Exceptions</strong><small>Open module</small></button><button type="button" data-open="pool"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 5h18v4H3z M5 9v11h14V9 M9 13h6"/></svg><strong>Exception Pool</strong><small>Open module</small></button><button type="button" data-open="reco"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 7h16l-3-3m3 3-3 3 M21 17H5l3-3m-3 3 3 3"/></svg><strong>Reconciliation</strong><small>Open module</small></button><button type="button" data-open="manual"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M5 4h9m-9 6h5m-5 6h3m4 2 8-8-3-3-8 8-1 4z"/></svg><strong>Manual Reco</strong><small>Open module</small></button><button type="button" data-open="offsets"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 3h12v18H6z M8 13l3 3 5-6"/></svg><strong>Offset Pool</strong><small>Open module</small></button><button type="button" data-open="ar"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M12 3a9 9 0 1 0 .01 0 M12 7v6l4 2"/></svg><strong>Receivables Pending</strong><small>Open module</small></button><button type="button" data-open="reports"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 4v16h16 M8 16v-4m4 4V8m4 8V5"/></svg><strong>Reports</strong><small>Open module</small></button><button type="button" data-open="lookup"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z M15.5 15.5 21 21"/></svg><strong>Bulk Lookup</strong><small>Check a list against any table</small></button><button type="button" data-open="related"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 6h7l2 2h9v12H3z M3 8v-3h7l2 2"/></svg><strong>Related files</strong><span>Paid Seat, Reissue, RAF, LG, Short / Over Collection and EMD</span></button><button type="button" data-open="admin"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 20h16V4H4z M8 8h8m-8 4h8m-8 4h4"/></svg><strong>Opening &amp; Subnominals</strong><small>Opening balances and activation</small></button><button type="button" data-open="settings"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 6h16M4 12h16M4 18h16 M8 4v4m8 2v4m-6 2v4"/></svg><strong>Settings</strong><small>Open module</small></button></div></section><datalist id="sub-codes"></datalist>
+<!doctype html><html lang="en" data-theme="light" data-density="compact"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"><title>Project 17029 | Reconciliation</title><style id="ui-css"></style></head><body><div class="shell"><aside><div class="identity"><strong>Project 17029</strong><span>Reconciliation desktop</span></div><nav aria-label="Reconciliation modules"><button type="button" data-page="home" aria-current="page" title="Overview"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 11l9-7 9 7v9H3z M9 20v-5h6v5"/></svg><span>Overview</span></button><section class="nav-group" data-group="monthlyclose"><button type="button" class="nav-head" aria-expanded="true" aria-controls="nav-monthlyclose">Monthly close</button><div id="nav-monthlyclose"><button type="button" data-page="inputs" title="Input Centre"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 15v5h16v-5 M12 16V4m-4 4 4-4 4 4"/></svg><span>Input Centre</span></button><button type="button" data-page="input-review" title="Input File Review"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M5 3h10l4 4v14H5z M8 12l2 2 4-4 M8 17h7"/></svg><span>Input File Review</span></button><button type="button" data-page="rates" title="Exchange Rates"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M9 4a5.500 5.500 0 1 0 .01 0 M15.500 9.200a5.500 5.500 0 1 1-5.400 7.600 M9 7.500v4l2 1.500"/></svg><span>Exchange Rates</span></button><button type="button" data-page="append" title="Generate Exceptions"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 3h9l4 4v14H6z M9 14h7m-3.5-3.5v7"/></svg><span>Generate Exceptions</span></button></div></section><section class="nav-group" data-group="poolsmatching"><button type="button" class="nav-head" aria-expanded="true" aria-controls="nav-poolsmatching">Pools &amp; matching</button><div id="nav-poolsmatching"><button type="button" data-page="pool" title="Exception Pool"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 5h18v4H3z M5 9v11h14V9 M9 13h6"/></svg><span>Exception Pool</span></button><button type="button" data-page="reco" title="Reconciliation"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 7h16l-3-3m3 3-3 3 M21 17H5l3-3m-3 3 3 3"/></svg><span>Reconciliation</span></button><button type="button" data-page="manual" title="Manual Reco"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M5 4h9m-9 6h5m-5 6h3m4 2 8-8-3-3-8 8-1 4z"/></svg><span>Manual Reco</span></button><button type="button" data-page="offsets" title="Offset Pool"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 3h12v18H6z M8 13l3 3 5-6"/></svg><span>Offset Pool</span></button><button type="button" data-page="ar" title="Receivables Pending"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M12 3a9 9 0 1 0 .01 0 M12 7v6l4 2"/></svg><span>Receivables Pending</span></button></div></section><section class="nav-group" data-group="registers"><button type="button" class="nav-head" aria-expanded="true" aria-controls="nav-registers">Registers</button><div id="nav-registers"><button type="button" data-page="lg" title="LG Pool"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 5h16v14H4z M8 9h8m-8 5h8"/></svg><span>LG Pool</span></button><button type="button" data-page="raf" title="RAF Pool"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 20 20 4m-8 0h8v8"/></svg><span>RAF Pool</span></button><button type="button" data-page="paid" title="Paid Seat"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M6 4v9h9l3 7 M6 13H4 M10 13V8h5 M18 20h-6"/></svg><span>Paid Seat</span></button><button type="button" data-page="emd" title="EMD"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z M9 8h6 M9 12h6"/></svg><span>EMD</span></button><button type="button" data-page="tickets" title="Reissue Pool"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4z M14 8v8"/></svg><span>Reissue Pool</span></button><button type="button" data-page="short" title="Short / Over"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 7h7m-3.5-3.5v7 M13 17h7 M18 5 6 19"/></svg><span>Short / Over</span></button></div></section><section class="nav-group" data-group="insights"><button type="button" class="nav-head" aria-expanded="true" aria-controls="nav-insights">Insights</button><div id="nav-insights"><button type="button" data-page="reports" title="Reports"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 4v16h16 M8 16v-4m4 4V8m4 8V5"/></svg><span>Reports</span></button><button type="button" data-page="lookup" title="Bulk Lookup"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z M15.5 15.5 21 21"/></svg><span>Bulk Lookup</span></button></div></section><section class="nav-group" data-group="setup"><button type="button" class="nav-head" aria-expanded="true" aria-controls="nav-setup">Setup</button><div id="nav-setup"><button type="button" data-page="admin" title="Opening &amp; Subnominals"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 20h16V4H4z M8 8h8m-8 4h8m-8 4h4"/></svg><span>Opening &amp; Subnominals</span></button><button type="button" data-page="settings" title="Settings"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 6h16M4 12h16M4 18h16 M8 4v4m8 2v4m-6 2v4"/></svg><span>Settings</span></button></div></section></nav></aside><main><header class="topbar"><button type="button" id="nav-toggle" class="icon-button" aria-label="Show or hide the menu labels" title="Show or hide the menu labels"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 5h16v14H4z M9.5 5v14"/></svg></button><p class="crumbs"><span id="crumb-group"></span><strong id="crumb-page">Overview</strong></p><button type="button" id="jump-open" class="jump"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z M15.5 15.5 21 21"/></svg><span>Go to a screen or action</span><kbd>Ctrl K</kbd></button><div class="view-options"><label>Density <select id="view-density"><option value="compact">Compact</option><option value="comfortable">Comfortable</option></select></label><label>Rows <select id="page-size" aria-label="Rows per page" disabled><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label><button type="button" id="theme-open" class="icon-button" aria-haspopup="true" aria-expanded="false" aria-label="Change theme" title="Change theme"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M12 3a9 9 0 0 0 0 18c1.6 0 2-1 1.6-2-.6-1.500.4-2.500 1.900-2.500H18a3 3 0 0 0 3-3C21 7.600 17 3 12 3z M7.500 12h.01 M9.500 8h.01 M14.500 8h.01"/></svg></button></div></header><div id="theme-pop" hidden></div><p id="bridge-status" role="status">Connecting to the desktop workspace…</p><p id="settings-status" role="status"></p><section class="page" id="page-home" aria-labelledby="heading-home"><div class="hero"><div><p class="eyebrow">Project 17029</p><h1 id="heading-home" tabindex="-1">Reconciliation workspace</h1><p id="home-line">Exceptions, reconciliations and registers in one place.</p></div><div class="hero-actions"><button type="button" class="primary" data-open="inputs">Load monthly files</button><button type="button" data-open="append">Generate exceptions</button></div></div><div id="home-tiles" class="tiles" aria-live="polite"></div><h2 class="section-heading">Monthly close</h2><div class="steps"><button type="button" class="step" data-open="inputs"><b aria-hidden="true">1</b><strong>Load the inputs</strong><small id="step-inputs">OF, SLP, CCD and Exchange IT</small></button><button type="button" class="step" data-open="input-review"><b aria-hidden="true">2</b><strong>Review the files</strong><small id="step-input-review">Control checks before you generate</small></button><button type="button" class="step" data-open="append"><b aria-hidden="true">3</b><strong>Generate exceptions</strong><small id="step-append">Drafts compared to OF</small></button><button type="button" class="step" data-open="pool"><b aria-hidden="true">4</b><strong>Release to the pool</strong><small id="step-pool">Open lines for the month</small></button><button type="button" class="step" data-open="reco"><b aria-hidden="true">5</b><strong>Reconcile</strong><small id="step-reco">Automatic and manual matching</small></button><button type="button" class="step" data-open="reports"><b aria-hidden="true">6</b><strong>Report</strong><small id="step-reports">Balances, ageing and exports</small></button></div><h2 class="section-heading">Registers</h2><div id="home-registers" class="tiles small"></div><p id="home-status" role="status"></p></section><datalist id="sub-codes"></datalist>
 <section class="page" id="page-manual" hidden><div class="intro"><h1 id="heading-manual" tabindex="-1">Manual reconciliation</h1><p>Filter and select open lines from one active subnominal. Preview first; commit moves only the selected lines. A nonzero net difference waits in the manual reco impact pool below until you post it, together with others, as one Exchange Impact line.</p></div>
 <form id="manual-find"><label>Subnominal<input name="sub" list="sub-codes" required placeholder="M164"></label><div class="pager"><button>Find open lines</button><button type="button" id="manual-clear">Clear selection</button></div></form><div class="pager" id="manual-selection-bar"><button type="button" id="manual-select-all" disabled>Select all filtered lines</button><span id="manual-count" aria-live="polite"></span></div><div id="manual-grid"></div><div class="pager"><button id="manual-prev" type="button" disabled>Previous</button><button id="manual-next" type="button" disabled>Next</button></div>
 <form id="manual-commit"><label>Tolerance AED<input name="tolerance" id="manual-tolerance" inputmode="decimal" placeholder="0.01" maxlength="20" aria-describedby="manual-tolerance-help"></label><small id="manual-tolerance-help">Largest net difference allowed for this selection, at most 2 decimals. Maximum: AED <span id="manual-tolerance-max">1.00</span> (set by an administrator).</small><label>Reason<input name="reason" required maxlength="500"></label><div class="pager"><button id="manual-preview" type="button">Preview selection</button><button id="manual-apply" disabled>Confirm and move to Offset Pool</button></div><p id="manual-status" role="status"></p></form><section class="panel" id="manual-impact" aria-labelledby="manual-impact-title"><h2 id="manual-impact-title">Manual reco impact pool</h2><p>Differences of manual reconciliations wait here. Post all of them, or the ones you select, as one Exchange Impact line in the Exception Pool for this subnominal.</p><div class="pager"><button type="button" id="manual-impact-load">Show waiting differences</button></div><p id="manual-impact-total" aria-live="polite"></p><div id="manual-impact-grid"></div><form id="manual-impact-post"><label>Reason<input name="reason" required maxlength="500"></label><div class="pager"><button type="button" id="manual-impact-selected" disabled>Post selected as one line</button><button type="button" id="manual-impact-all" disabled>Post all waiting as one line</button></div><p id="manual-impact-status" role="status"></p></form><details><summary>Recently posted</summary><div id="manual-impact-posted"></div></details></section></section>
-<section class="page" id="page-related" hidden><h1 id="heading-related" tabindex="-1">Related files</h1><p>Reference files are separate from exception generation and posting.</p><div class="related-grid"><button type="button" data-open="raf"><strong>RAF</strong><small>Monthly SLP uploads and ticket lookup</small></button><button type="button" data-open="lg"><strong>LG</strong><small>Monthly SLP uploads and ticket lookup</small></button><button type="button" data-open="short"><strong>Short / Over Collection</strong><small>Under development</small></button><button type="button" data-open="paid"><strong>Paid Seat</strong><small>Upload and search reference data</small></button><button type="button" data-open="emd"><strong>EMD</strong><small>Under development</small></button><button type="button" data-open="tickets"><strong>Reissue</strong><small>Upload and search ticket links</small></button></div></section>
-<section class="page" id="page-emd" hidden><h1 id="heading-emd" tabindex="-1">EMD</h1><p class="pending-pill">Under development</p><p>Upload and matching are not enabled.</p></section>
-<section class="page" id="page-paid" hidden><h1 id="heading-paid" tabindex="-1">Paid Seat</h1><p>Search reference amounts as supplied. No conversion, posting or automatic offset is performed.</p><div class="close-panel"><form id="paid-search"><div class="forms"><label>Ticket (optional)<input name="doc" placeholder="Include leading zeros"></label><label>Coverage month (optional)<input name="period" type="month"></label></div><button>Search or browse Paid Seat</button></form><div class="pager"><button id="paid-prev" type="button" disabled>Previous</button><button id="paid-next" type="button" disabled>Next</button><span id="paid-info" role="status"></span></div><div id="paid-grid"></div></div><div class="close-panel"><h2>Register Paid Seat workbook</h2><p>One worksheet with <strong>Tickets</strong> and <strong>Paid Seat (FC)</strong>. Preserve leading zeros in text; paste amount values before uploading.</p><form id="paid-upload"><label>Coverage month<input name="period" type="month" required></label><button>Choose and register XLSX</button><span class="status" role="status"></span></form></div></section>
-<section class="page" id="page-raf" hidden aria-labelledby="heading-raf"><div class="intro"><h1 id="heading-raf" tabindex="-1">RAF Pool</h1><p>Monthly SLP evidence. No accounting entries are posted.</p></div>
-<section class="panel"><div class="forms"><label>Coverage month<input id="raf-month" type="month"></label><button id="raf-upload" type="button">Upload RAF SLP file</button><button type="button" id="raf-settings" aria-expanded="false">&#9881; RAF settings</button></div><p id="raf-message" role="status"></p>
-<form id="raf-config" hidden><div class="forms"><label>Allowed accounts (comma-separated)<input name="codes" required maxlength="1200"></label><label>Reason<input name="reason" required maxlength="500"></label><button>Save allowed accounts</button></div><p>Administrator only. Changes apply to future uploads.</p></form></section>
-<section class="panel"><form id="raf-search"><div class="forms"><label>Ticket<input name="doc" maxlength="14" placeholder="Optional"></label><label>Coverage month<input name="period" type="month"></label><button>Search lines and uploads</button></div></form><div class="pager"><button id="raf-prev" disabled>Previous</button><span id="raf-count" role="status"></span><button id="raf-next" disabled>Next</button></div><div id="raf-rows"></div><details><summary>Recent uploads</summary><div id="raf-files"></div></details></section></section>
+<section class="page" id="page-emd" hidden aria-labelledby="heading-emd"><div class="intro"><div><h1 id="heading-emd" tabindex="-1">EMD</h1><p>EMD numbers with the ticket each belongs to. Reference only: nothing is converted or posted.</p></div><div class="intro-actions"><button type="button" class="primary" data-files="EMD">Load EMD files</button></div></div><section class="panel"><form id="emd-search"><div class="forms"><label>EMD or linked ticket<input name="doc" maxlength="16" placeholder="Optional"></label><label>Coverage month<input name="period" type="month"></label><button>Search or browse</button></div></form><div class="pager"><button id="emd-prev" type="button" disabled>Previous</button><span id="emd-info" role="status"></span><button id="emd-next" type="button" disabled>Next</button></div><div id="emd-grid"></div><details><summary>Recent uploads</summary><div id="emd-files"></div></details></section></section>
+<section class="page" id="page-rates" hidden aria-labelledby="heading-rates"><div class="intro"><div><h1 id="heading-rates" tabindex="-1">Exchange Rates</h1><p>Monthly rates to AED. Generation keeps the OF rate when it ties to the amount OF booked, and uses these rates when it does not, or when the OF rate is missing, invalid or conflicting.</p></div><div class="intro-actions"><button type="button" class="primary" data-files="Exchange rates">Load rate files</button></div></div><section class="panel"><form id="rates-search"><div class="forms"><label>Currency<input name="ccy" maxlength="3" placeholder="All, or e.g. USD"></label><label>Month<input name="period" type="month"></label><button>Search rates</button></div></form><div class="pager"><button id="rates-prev" type="button" disabled>Previous</button><span id="rates-info" role="status"></span><button id="rates-next" type="button" disabled>Next</button></div><div id="rates-grid"></div></section><p class="sub">The file needs the columns Currency and Rate (AED for one unit), and Month unless the whole file is for one month. A rate loaded again replaces the earlier one for generations from then on.</p></section>
+<section class="page" id="page-paid" hidden aria-labelledby="heading-paid"><div class="intro"><div><h1 id="heading-paid" tabindex="-1">Paid Seat</h1><p>Reference amounts as supplied. No conversion, posting or automatic offset is performed.</p></div><div class="intro-actions"><button type="button" class="primary" data-files="Paid Seat">Load Paid Seat files</button></div></div><section class="panel"><form id="paid-search"><div class="forms"><label>Ticket<input name="doc" placeholder="Optional, include leading zeros"></label><label>Coverage month<input name="period" type="month"></label><button>Search or browse</button></div></form><div class="pager"><button id="paid-prev" type="button" disabled>Previous</button><span id="paid-info" role="status"></span><button id="paid-next" type="button" disabled>Next</button></div><div id="paid-grid"></div></section><p class="sub">Each workbook has one sheet with <strong>Tickets</strong> and <strong>Paid Seat (FC)</strong>. Keep leading zeros by storing tickets as text; paste amounts as values.</p></section>
+<section class="page" id="page-raf" hidden aria-labelledby="heading-raf"><div class="intro"><div><h1 id="heading-raf" tabindex="-1">RAF Pool</h1><p>Monthly SLP evidence. No accounting entries are posted.</p></div><div class="intro-actions"><button type="button" class="primary" data-files="RAF">Load RAF files</button></div></div>
+<section class="panel"><form id="raf-search"><div class="forms"><label>Ticket<input name="doc" maxlength="14" placeholder="Optional"></label><label>Coverage month<input name="period" type="month"></label><button>Search lines and uploads</button></div></form><div class="pager"><button id="raf-prev" disabled>Previous</button><span id="raf-count" role="status"></span><button id="raf-next" disabled>Next</button></div><div id="raf-rows"></div><details><summary>Recent uploads</summary><div id="raf-files"></div></details></section><details id="raf-settings"><summary>RAF accounts (administrator)</summary><form id="raf-config"><div class="forms"><label>Allowed accounts (comma-separated)<input name="codes" required maxlength="1200"></label><label>Reason<input name="reason" required maxlength="500"></label><button>Save allowed accounts</button></div><p>Administrator only. Changes apply to future uploads.</p></form><p id="raf-message" role="status"></p></details></section>
 <section class="page" id="page-admin" hidden><div class="intro"><h1 id="heading-admin" tabindex="-1">Opening &amp; Subnominals</h1><p>Set up subnominals and manage cutover opening balances.</p></div><section class="panel"><h2>Registered opening balances</h2><p>Balances, editable lines, cleared lines and distinct cleared groups at cutover.</p><button id="oc-refresh">Refresh opening register</button><p id="oc-register-status" role="status"></p><div id="oc-register"></div></section>
 <section class="panel"><h2>Amend opening breakup</h2><p>Download the current editable rows. Existing cleared rows and split roots are kept. Leave Line ID blank for new rows; omitted editable rows are retired. The revised breakup must tie exactly.</p>
 <div class="forms"><label>Subnominal<input id="oc-sub" placeholder="M164"></label><button id="oc-template">Download editable opening</button><button id="oc-upload">Choose workbook and preview</button></div>
 <label>Amendment reason<input id="oc-reason" maxlength="500"></label><button id="oc-apply" disabled>Confirm and apply amendment</button><p id="oc-status" role="status"></p></section>
-<section class="panel"><h2>Reverse an opening reconciliation group</h2><p>Reopens the whole group, including any non-opening counterpart. Sibling groups stay cleared. Preview before confirming.</p><div class="forms"><label>Reconciliation code and group<input id="oc-key" placeholder="000001/G002"></label><button id="oc-prepare">Preview group reversal</button><label>Reversal reason<input id="oc-reason-rev" maxlength="500"></label><button id="oc-reverse" disabled>Confirm group reversal</button></div><p id="oc-rev-status" role="status"></p><div id="oc-rev-grid"></div></section><details><summary>Subnominal setup and status</summary><div id="sub-status-grid"></div><form id="sub-state"><div class="forms"><label>Subnominal<input name="sub" required list="sub-codes"></label><label>Status<select name="active"><option value="1">Active</option><option value="0">Inactive (read-only)</option></select></label><label>Reason<input name="reason" required maxlength="500"></label></div><button>Save subnominal status</button><p id="sub-state-msg" role="status"></p></form></details><details><summary>Register opening pool (one time per subnominal)</summary><form id="pool-opening"><fieldset id="opening-edit-mode" hidden><legend>Replace existing opening</legend><p>Upload the corrected workbook. It replaces all opening rows for the selected subnominal only after validation.</p><label>Reason for replacement<input name="reason" maxlength="500"></label><button id="opening-edit-cancel" type="button">Cancel replacement</button></fieldset><div class="forms"><label>Subnominal<input name="sub" placeholder="e.g. M164" required></label><label>Cutover month<input name="period" placeholder="YYYY-MM" required></label><label>Independent OF closing (AED)<input name="closing" placeholder="0.00" required></label></div><p class="sub">The opening pool contains the items still open at the last closed month. Download a template with any setup details entered above, fill it, and upload it for preview.</p><div class="pager"><button type="button" id="opening-template">Download Excel template</button><button type="button" id="opening-preview">Upload and preview opening file</button></div><p id="opening-file" role="status">No opening file selected</p><button type="submit" disabled>Register opening pool</button><div class="status" aria-live="polite"></div></form></details><details><summary>Manage existing opening</summary><form id="opening-manage"><div class="forms"><label>Subnominal<input name="sub" required placeholder="e.g. M164"></label></div><button type="submit">Check registered opening</button><p id="opening-managed" role="status"></p><div id="opening-actions" hidden><div class="pager"><button type="button" id="opening-edit">Edit opening in Excel</button></div><div class="forms"><label>Delete reason<input name="reason" maxlength="500"></label><label>Type subnominal to confirm<input name="confirm" autocomplete="off"></label></div><button type="button" id="opening-delete">Delete opening</button></div><div class="status" aria-live="polite"></div></form></details></section><section class="page" id="page-short" hidden>
-<div class="panel"><h2>Short / Over Collection</h2><p>Import one complete CSV snapshot per account. Only the selected Nominal and Sub Nom are replaced.</p>
+<section class="panel"><h2>Reverse an opening reconciliation group</h2><p>Reopens the whole group, including any non-opening counterpart. Sibling groups stay cleared. Preview before confirming.</p><div class="forms"><label>Reconciliation code and group<input id="oc-key" placeholder="000001/G002"></label><button id="oc-prepare">Preview group reversal</button><label>Reversal reason<input id="oc-reason-rev" maxlength="500"></label><button id="oc-reverse" disabled>Confirm group reversal</button></div><p id="oc-rev-status" role="status"></p><div id="oc-rev-grid"></div></section><details><summary>Subnominal setup and status</summary><div id="sub-status-grid"></div><form id="sub-state"><div class="forms"><label>Subnominal<input name="sub" required list="sub-codes"></label><label>Status<select name="active"><option value="1">Active</option><option value="0">Inactive (read-only)</option></select></label><label>Reason<input name="reason" required maxlength="500"></label></div><button>Save subnominal status</button><p id="sub-state-msg" role="status"></p></form></details><details><summary>Register opening pool (one time per subnominal)</summary><form id="pool-opening"><fieldset id="opening-edit-mode" hidden><legend>Replace existing opening</legend><p>Upload the corrected workbook. It replaces all opening rows for the selected subnominal only after validation.</p><label>Reason for replacement<input name="reason" maxlength="500"></label><button id="opening-edit-cancel" type="button">Cancel replacement</button></fieldset><div class="forms"><label>Subnominal<input name="sub" placeholder="e.g. M164" required></label><label>Cutover month<input name="period" placeholder="YYYY-MM" required></label><label>Independent OF closing (AED)<input name="closing" placeholder="0.00" required></label></div><p class="sub">The opening pool contains the items still open at the last closed month. Download a template with any setup details entered above, fill it, and upload it for preview.</p><div class="pager"><button type="button" id="opening-template">Download Excel template</button><button type="button" id="opening-preview">Upload and preview opening file</button></div><p id="opening-file" role="status">No opening file selected</p><button type="submit" disabled>Register opening pool</button><div class="status" aria-live="polite"></div></form></details><details><summary>Manage existing opening</summary><form id="opening-manage"><div class="forms"><label>Subnominal<input name="sub" required placeholder="e.g. M164"></label></div><button type="submit">Check registered opening</button><p id="opening-managed" role="status"></p><div id="opening-actions" hidden><div class="pager"><button type="button" id="opening-edit">Edit opening in Excel</button></div><div class="forms"><label>Delete reason<input name="reason" maxlength="500"></label><label>Type subnominal to confirm<input name="confirm" autocomplete="off"></label></div><button type="button" id="opening-delete">Delete opening</button></div><div class="status" aria-live="polite"></div></form></details></section><section class="page" id="page-short" hidden aria-labelledby="heading-short"><div class="intro"><div><h1 id="heading-short" tabindex="-1">Short / Over Collection</h1><p>Import one complete CSV snapshot per account. Only the selected Nominal and Sub Nom are replaced.</p></div></div>
+<div class="panel">
 <div class="forms"><label>Nominal<input id="so-n" placeholder="16064"></label><label>Sub Nom<input id="so-s" placeholder="00000"></label><label>Extract date<input id="so-day" type="date"></label><button id="so-preview">Choose CSV and preview</button></div>
 <p id="so-preview-text" role="status"></p><div id="so-confirm" hidden><div class="forms"><label><input type="checkbox" id="so-full"> Complete, unfiltered extract for this account</label><label><input type="checkbox" id="so-aed"> Base Amount is AED</label><label><input type="checkbox" id="so-empty"> Explicitly allow zero open lines</label><label>Reason<input id="so-reason" maxlength="300"></label><button id="so-save">Confirm snapshot</button></div></div>
 <details><summary>Eligible account settings (administrator)</summary><div class="forms"><label>State<select id="so-active"><option value="1">Active</option><option value="0">Inactive</option></select></label><label>Reason<input id="so-config-reason" maxlength="300"></label><button id="so-config">Save setting for account above</button></div></details></div>
-<div class="panel"><div class="forms"><label>View<select id="so-view"><option value="open">Open lines</option><option value="archive">Inferred-cleared archive</option><option value="history">Snapshot history</option><option value="accounts">Eligible accounts</option></select></label><label>Document / Primary Reco Code<input id="so-doc"></label><label><input type="checkbox" id="so-filter"> Filter to account above</label><button id="so-load">Refresh</button><button id="so-export">Export Excel</button></div><p id="so-list-status" role="status"></p><div id="so-results"></div><button id="so-prev" disabled>Previous</button> <button id="so-next" disabled>Next</button></div></section><section class="page" id="page-lg" hidden aria-labelledby="heading-lg"><div class="intro"><h1 id="heading-lg" tabindex="-1">LG Pool</h1><p>Monthly SLP evidence. No accounting entries are posted.</p></div>
-<section class="panel"><div class="forms"><label>Coverage month<input id="lg-month" type="month"></label><button id="lg-upload" type="button">Upload LG SLP file</button><button type="button" id="lg-settings" aria-expanded="false">&#9881; LG settings</button></div><p id="lg-message" role="status"></p>
-<form id="lg-config" hidden><div class="forms"><label>Allowed accounts (comma-separated)<input name="codes" required maxlength="1200"></label><label>Reason<input name="reason" required maxlength="500"></label><button>Save allowed accounts</button></div><p>Administrator only. Changes apply to future uploads.</p></form></section>
-<section class="panel"><form id="lg-search"><div class="forms"><label>Ticket<input name="doc" maxlength="14" placeholder="Optional"></label><label>Coverage month<input name="period" type="month"></label><button>Search lines and uploads</button></div></form><div class="pager"><button id="lg-prev" disabled>Previous</button><span id="lg-count" role="status"></span><button id="lg-next" disabled>Next</button></div><div id="lg-rows"></div><details><summary>Recent uploads</summary><div id="lg-files"></div></details></section></section><section class="page" id="page-inputs" aria-labelledby="heading-inputs" hidden><div class="intro"><h1 tabindex="-1" id="heading-inputs">Input Centre</h1><p>Upload source files and review registered coverage.</p></div><p class="sub">Upload OF or SLP for the same selected period. Official CCD can be added for any historical month. Interim CCD is stored separately in the manifest and excluded from the official lookup.</p><form id="upload"><div class="forms"><label>Source role<select name="role"><option>OF</option><option>SLP</option><option value="CCD">CCD4009 (.dlt)</option><option>Exchange IT</option></select></label><label>Source type<select name="kind"><option value="official">Official</option><option value="interim">Interim CCD or SLP</option></select></label><label>Coverage periods<input name="period" placeholder="2026-09, 2026-10" required></label><label>Local file<button type="button" data-slot="upload">Choose files (.dlt for CCD4009)</button><span id="picked-upload">Not selected</span></label></div><div class="forms"><label>Applicable subnominals<select name="scope_mode"><option value="all">All</option><option value="include">Include only</option><option value="exclude">All except</option></select></label><label>Subnominal codes<input name="scope_subs" placeholder="M164, M692" list="sub-codes"></label></div><details><summary>Duplicate and replacement controls</summary><div class="forms"><label>Replace unprocessed file ID<input name="replace" type="number" min="1"></label><label>Reason<input name="reason" maxlength="500"></label></div><label class="inline-switch"><input type="checkbox" name="override" value="yes">Keep a distinct SLP part despite its scope warning</label></details><button>Validate and store input</button><div class="status" aria-live="polite"></div></form><h2 class="section-heading">Registered files</h2><details><summary>Choose the active version when a source was uploaded more than once</summary><form id="activate"><label>Official file ID<input name="id" required type="number" min="1"></label><button>Use this version</button><div class="status" aria-live="polite"></div></form></details><div class="results" id="files"></div><form id="source-remove"><div class="forms"><label>Unprocessed file ID<input name="id" type="number" min="1" required></label><label>Reason<input name="reason" required maxlength="500"></label></div><button>Remove from inputs</button><p id="remove-status" role="status"></p></form></section><section class="page" id="page-input-review" aria-labelledby="heading-input-review" hidden>
+<div class="panel"><div class="forms"><label>View<select id="so-view"><option value="open">Open lines</option><option value="archive">Inferred-cleared archive</option><option value="history">Snapshot history</option><option value="accounts">Eligible accounts</option></select></label><label>Document / Primary Reco Code<input id="so-doc"></label><label><input type="checkbox" id="so-filter"> Filter to account above</label><button id="so-load">Refresh</button><button id="so-export">Export Excel</button></div><p id="so-list-status" role="status"></p><div id="so-results"></div><button id="so-prev" disabled>Previous</button> <button id="so-next" disabled>Next</button></div></section><section class="page" id="page-lg" hidden aria-labelledby="heading-lg"><div class="intro"><div><h1 id="heading-lg" tabindex="-1">LG Pool</h1><p>Monthly SLP evidence. No accounting entries are posted.</p></div><div class="intro-actions"><button type="button" class="primary" data-files="LG">Load LG files</button></div></div>
+<section class="panel"><form id="lg-search"><div class="forms"><label>Ticket<input name="doc" maxlength="14" placeholder="Optional"></label><label>Coverage month<input name="period" type="month"></label><button>Search lines and uploads</button></div></form><div class="pager"><button id="lg-prev" disabled>Previous</button><span id="lg-count" role="status"></span><button id="lg-next" disabled>Next</button></div><div id="lg-rows"></div><details><summary>Recent uploads</summary><div id="lg-files"></div></details></section><details id="lg-settings"><summary>LG accounts (administrator)</summary><form id="lg-config"><div class="forms"><label>Allowed accounts (comma-separated)<input name="codes" required maxlength="1200"></label><label>Reason<input name="reason" required maxlength="500"></label><button>Save allowed accounts</button></div><p>Administrator only. Changes apply to future uploads.</p></form><p id="lg-message" role="status"></p></details></section><section class="page" id="page-inputs" aria-labelledby="heading-inputs" hidden><div class="intro"><h1 tabindex="-1" id="heading-inputs">Input Centre</h1><p>Upload source files and review registered coverage.</p></div><div class="chip-row"><span>Other files</span><button type="button" data-files="Exchange rates">Exchange rates</button><button type="button" data-files="LG">LG</button><button type="button" data-files="RAF">RAF</button><button type="button" data-files="Paid Seat">Paid Seat</button><button type="button" data-files="Reissue">Reissue</button><button type="button" data-files="EMD">EMD</button></div><p class="sub">Upload OF or SLP for the same selected period. Official CCD can be added for any historical month. Interim CCD is stored separately in the manifest and excluded from the official lookup.</p><form id="upload"><div class="forms"><label>Source role<select name="role"><option>OF</option><option>SLP</option><option value="CCD">CCD4009 (.dlt)</option><option>Exchange IT</option></select></label><label>Source type<select name="kind"><option value="official">Official</option><option value="interim">Interim CCD or SLP</option></select></label><label>Coverage periods<input name="period" placeholder="2026-09, 2026-10" required></label><label>Local file<button type="button" data-slot="upload">Choose files (.dlt for CCD4009)</button><span id="picked-upload">Not selected</span></label></div><div class="forms"><label>Applicable subnominals<select name="scope_mode"><option value="all">All</option><option value="include">Include only</option><option value="exclude">All except</option></select></label><label>Subnominal codes<input name="scope_subs" placeholder="M164, M692" list="sub-codes"></label></div><details><summary>Duplicate and replacement controls</summary><div class="forms"><label>Replace unprocessed file ID<input name="replace" type="number" min="1"></label><label>Reason<input name="reason" maxlength="500"></label></div><label class="inline-switch"><input type="checkbox" name="override" value="yes">Keep a distinct SLP part despite its scope warning</label></details><button>Validate and store input</button><div class="status" aria-live="polite"></div></form><h2 class="section-heading">Registered files</h2><details><summary>Choose the active version when a source was uploaded more than once</summary><form id="activate"><label>Official file ID<input name="id" required type="number" min="1"></label><button>Use this version</button><div class="status" aria-live="polite"></div></form></details><div class="results" id="files"></div><form id="source-remove"><div class="forms"><label>Unprocessed file ID<input name="id" type="number" min="1" required></label><label>Reason<input name="reason" required maxlength="500"></label></div><button>Remove from inputs</button><p id="remove-status" role="status"></p></form></section><section class="page" id="page-input-review" aria-labelledby="heading-input-review" hidden>
 <div class="intro"><h1 id="heading-input-review" tabindex="-1">Input File Review</h1><p>Review selected OF, SLP and CCD files before or after generation. No data is posted or marked processed.</p></div>
 <section class="panel"><form id="ir-form"><div class="forms"><label>Subnominal<input name="sub" required placeholder="M164"></label><label>Accounting month<input name="period" type="month" required></label><button id="ir-files" type="button">Load registered files</button></div><div class="forms"><label>OF version<select id="ir-of" required></select></label><label>SLP files or parts<select id="ir-slp" multiple size="4" required></select></label><label>CCD files (one per coverage month)<select id="ir-ccd" multiple size="4" required></select></label></div><p class="sub">Choose the exact file versions, including processed or archived versions. Use Ctrl or Shift to select more than one SLP or CCD file. Choose additional CCD months explicitly. Interim files are labelled.</p><div class="forms"><button id="ir-run" type="submit">Run control checks</button><button id="ir-export" type="button" disabled>Export review to Excel</button></div></form><p id="ir-status" role="status"></p></section>
 <section id="ir-results" class="panel" hidden><h2>Control results</h2><p id="ir-basis"></p><div class="table-wrap" id="ir-summary"></div><details><summary>File versions reviewed</summary><div class="table-wrap" id="ir-manifest"></div></details></section>
 <section id="ir-details" class="panel" hidden><h2 id="ir-title">Source details</h2><div class="forms"><label id="ir-filter"><input id="ir-issues" type="checkbox"> Show discrepancies only</label><button id="ir-back" type="button" hidden>Back to invoices</button><button id="ir-prev" type="button">Previous</button><button id="ir-next" type="button">Next</button></div><p id="ir-detail-status" role="status"></p><div class="table-wrap" id="ir-lines"></div></section></section>
 <section class="page" id="page-append" aria-labelledby="heading-append" hidden>
 <div class="intro"><h1 tabindex="-1" id="heading-append">Generate Exceptions</h1><p>Generate document-level drafts from uploaded originals and compare each scope to OF.</p></div>
-<p>Register the monthly OF, SLP3209 and Exchange IT files in <button type="button" data-open="inputs"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 15v5h16v-5 M12 16V4m-4 4 4-4 4 4"/></svg>Input Centre</button>. Where CCD invoices are present, also upload official CCD4009 <strong>.dlt</strong> when applicable. CCD conversion uses the matched OF Currency Conv Rate. No separate FX workbook or prepared query CSV is needed.</p>
-<form id="append"><div class="forms"><label>Subnominals<input name="subs" placeholder="e.g. M164, M692" required></label><label>From accounting period<input type="month" name="from_period" required></label><label>To accounting period<input type="month" name="to_period" required></label></div><p class="sub">Separate subnominals with commas. The month range is inclusive; use the same month in both fields for one period. All subnominals use the same procedure. The Receivables breakup is not needed for generation.</p><label class="inline-switch"><input type="checkbox" name="slp_missing_doc" value="1" autocomplete="off">Use 123456789 for missing SLP documents (this run only)</label><div class="pager"><button type="submit">Generate exceptions</button><button type="button" id="export-xlsx" disabled>Export to Excel</button></div><div class="status" aria-live="polite"></div></form><div id="append-out" aria-live="polite"></div><section id="release-box" class="close-panel" hidden><h2>Add to Exception Pool</h2><p id="release-note" role="status"></p><label id="release-select-label">Next eligible subnominal and period<select id="release-target"></select></label><form id="pool-release"><div class="forms"><label>Subnominal<input readonly name="sub" placeholder="e.g. M164" required></label><label>Period<input readonly name="period" placeholder="YYYY-MM" required></label><label>Independent OF closing (AED)<input name="closing" placeholder="0.00" required></label><input type="hidden" name="run"></div><label>Variance treatment<select name="mode"><option value="exact">Require exact tie</option><option value="exchange">Accept with Exchange Impact line</option><option value="no-line">Accept without exchange line</option></select></label><label>Reason for accepting a variance<input name="reason" maxlength="500" placeholder="Required for either acceptance option"></label><p class="sub">Only an isolated OF tie-out variance of up to AED 10.00 in either direction can be reviewed. Without a line, the difference remains visible in the pool.</p><label class="settings-check"><input type="checkbox" name="confirmed" value="yes" required> Confirm posting to the local Exception Pool</label><button type="submit">Release to local Exception Pool</button><div class="status" aria-live="polite"></div></form></section></section><section class="page" id="page-pool" aria-labelledby="heading-pool" hidden><div class="intro"><h1 id="heading-pool" tabindex="-1">Exception Pool</h1><p>Released items only. Generation and draft Excel export are separate.</p></div><h2 class="section-heading">Open exceptions</h2><details id="next-tag-panel"><summary>Next Month Tagging</summary><p>Register interim CCD (All) and SLP (Include this subnominal) under the next coverage month in Input Centre. Registered official files take precedence for their feed. This refreshes presence for earlier open and pending documents only.</p><form id="next-tag"><div class="forms"><label>Subnominal<input name="sub" required placeholder="M164"></label><label>Next coverage month<input name="period" type="month" required></label></div><button>Run Next Month Tagging</button><span class="status" role="status"></span></form></details><form id="pool-filter"><div class="forms"><label>Subnominal<input name="sub" placeholder="e.g. M164" ></label><label>Period<input name="period" placeholder="YYYY-MM" ></label></div><p class="sub">Leave filters blank to include all released items.</p><button type="submit">Refresh results</button> <button type="button" id="pool-export">Download Exception Pool (.xlsx)</button><p id="pool-export-status" role="status"></p><label class="inline-switch"><input type="checkbox" name="original" value="yes" checked>Show original ticket</label></form><div class="pager"><button id="pool-prev" type="button">Previous</button><span id="pool-info" role="status"></span><button id="pool-next" type="button">Next</button></div><details id="annotation-panel"><summary>Comments, remarks and notes</summary><p>Click a Line ID in the Exception Pool table or paste it below. For bulk updates, the template uses the pool filters above.</p><form id="annotation-lookup"><div class="forms"><label>Line ID<input name="uid" required placeholder="e.g. L000000001" maxlength="34"></label></div><button type="submit">Load line</button></form><p id="annotation-status" role="status"></p><form id="annotation-edit" hidden><p id="annotation-context"></p><div class="forms"><label>Comment<textarea name="comment" maxlength="2000" rows="3"></textarea></label><label>Remarks<textarea name="remarks" maxlength="2000" rows="3"></textarea></label><label>Notes<textarea name="notes" maxlength="2000" rows="3"></textarea></label></div><button type="submit">Save annotations</button></form><h3>Bulk update with Excel</h3><p>Keep Line ID and Revision unchanged. Blank cells leave values unchanged. Use [CLEAR] to remove a value.</p><div class="pager"><button type="button" id="annotation-template">Download Excel template</button><button type="button" id="annotation-upload">Upload and preview</button><button type="button" id="annotation-apply" disabled>Apply bulk updates</button></div><p id="annotation-bulk-status" role="status"></p></details><details><summary>Recalculate reissues</summary><p>Reads the Reissue Pool and saves the Original Ticket for one active subnominal. The document number, amounts and cleared history do not change.</p><form id="ticket-recalculate"><div class="forms"><label>Subnominal<input name="sub" list="sub-codes" required placeholder="M164"></label><label>Accounting period (optional)<input type="month" name="period"></label></div><button>Recalculate reissues</button><p id="ticket-recalculate-status" role="status"></p></form></details><div id="pool-grid"></div></section><section class="page" id="page-reco" hidden aria-labelledby="heading-reco"><div class="intro"><h1 id="heading-reco" tabindex="-1">Reconciliation</h1><p>Match open items for a document within a single subnominal. Same-type Sale or Refund groups move immediately; mixed-source matches wait for your approval.</p></div>
-<form id="reco-form"><label>Match by<select name="basis"><option value="document">Document number</option><option value="original">Original ticket</option></select></label><div class="forms"><label>Subnominal<input name="sub" required placeholder="e.g. M164"></label><label>Absolute tolerance (AED)<input name="tolerance" value="0.01" required inputmode="decimal"></label><label>Automatic offset residual treatment<select name="mode" required><option value="">Choose treatment</option><option value="exchange">Create Exchange Impact line</option><option value="no-line">No line; record the difference</option></select></label></div><button type="submit">Run automatic offsets and generate proposals</button> <button type="button" id="reco-refresh">Show pending proposals</button><p id="reco-status" role="status"></p></form>
+<p>Register the monthly OF, SLP3209 and Exchange IT files in <button type="button" data-open="inputs"><svg aria-hidden="true" viewBox="0 0 24 24" class="module-icon"><path d="M4 15v5h16v-5 M12 16V4m-4 4 4-4 4 4"/></svg>Input Centre</button>. Where CCD invoices are present, also upload official CCD4009 <strong>.dlt</strong> when applicable. CCD is converted at the OF rate when it ties to the amount OF booked; otherwise the monthly rate from <button type="button" data-open="rates">Exchange Rates</button> is used. The Rate source column of the export says which.</p>
+<form id="append"><div class="forms"><label>Subnominals<input name="subs" placeholder="e.g. M164, M692" required></label><label>From accounting period<input type="month" name="from_period" required></label><label>To accounting period<input type="month" name="to_period" required></label></div><p class="sub">Separate subnominals with commas. The month range is inclusive; use the same month in both fields for one period. All subnominals use the same procedure. The Receivables breakup is not needed for generation.</p><label class="inline-switch"><input type="checkbox" name="slp_missing_doc" value="1" autocomplete="off">Use 123456789 for missing SLP documents (this run only)</label><div class="pager"><button type="submit">Generate exceptions</button><button type="button" id="export-xlsx" disabled>Export to Excel</button></div><div class="status" aria-live="polite"></div></form><div id="append-out" aria-live="polite"></div><section id="release-box" class="close-panel" hidden><h2>Add to Exception Pool</h2><p id="release-note" role="status"></p><label id="release-select-label">Next eligible subnominal and period<select id="release-target"></select></label><form id="pool-release"><div class="forms"><label>Subnominal<input readonly name="sub" placeholder="e.g. M164" required></label><label>Period<input readonly name="period" placeholder="YYYY-MM" required></label><label>Independent OF closing (AED)<input name="closing" placeholder="0.00" required></label><input type="hidden" name="run"></div><label>Variance treatment<select name="mode"><option value="exact">Require exact tie</option><option value="exchange">Accept with Exchange Impact line</option><option value="no-line">Accept without exchange line</option></select></label><label>Reason for accepting a variance<input name="reason" maxlength="500" placeholder="Required for either acceptance option"></label><p class="sub">Only an isolated OF tie-out variance of up to AED 10.00 in either direction can be reviewed. Without a line, the difference remains visible in the pool.</p><label class="settings-check"><input type="checkbox" name="confirmed" value="yes" required> Confirm posting to the local Exception Pool</label><button type="submit">Release to local Exception Pool</button><div class="status" aria-live="polite"></div></form></section></section><section class="page" id="page-pool" aria-labelledby="heading-pool" hidden><div class="intro"><h1 id="heading-pool" tabindex="-1">Exception Pool</h1><p>Released items only. Generation and draft Excel export are separate.</p></div><h2 class="section-heading">Open exceptions</h2><details id="next-tag-panel"><summary>Next Month Tagging</summary><p>Register interim CCD (All) and SLP (Include this subnominal) under the next coverage month in Input Centre. Registered official files take precedence for their feed. This refreshes presence for earlier open and pending documents only.</p><form id="next-tag"><div class="forms"><label>Subnominal<input name="sub" required placeholder="M164"></label><label>Next coverage month<input name="period" type="month" required></label></div><button>Run Next Month Tagging</button><span class="status" role="status"></span></form></details><form id="pool-filter"><div class="filters"><label>Subnominal<input name="sub" placeholder="All subnominals"></label><label>Period<input name="period" placeholder="YYYY-MM, or all"></label><button type="submit">Refresh results</button><button type="button" id="pool-export">Download Exception Pool (.xlsx)</button><label class="inline-switch"><input type="checkbox" name="original" value="yes" checked>Show original ticket</label></div><p id="pool-export-status" role="status"></p></form><div class="pager"><button id="pool-prev" type="button">Previous</button><span id="pool-info" role="status"></span><button id="pool-next" type="button">Next</button></div><details id="annotation-panel"><summary>Comments, remarks and notes</summary><p>Click a Line ID in the Exception Pool table or paste it below. For bulk updates, the template uses the pool filters above.</p><form id="annotation-lookup"><div class="forms"><label>Line ID<input name="uid" required placeholder="e.g. L000000001" maxlength="34"></label></div><button type="submit">Load line</button></form><p id="annotation-status" role="status"></p><form id="annotation-edit" hidden><p id="annotation-context"></p><div class="forms"><label>Comment<textarea name="comment" maxlength="2000" rows="3"></textarea></label><label>Remarks<textarea name="remarks" maxlength="2000" rows="3"></textarea></label><label>Notes<textarea name="notes" maxlength="2000" rows="3"></textarea></label></div><button type="submit">Save annotations</button></form><h3>Bulk update with Excel</h3><p>Keep Line ID and Revision unchanged. Blank cells leave values unchanged. Use [CLEAR] to remove a value.</p><div class="pager"><button type="button" id="annotation-template">Download Excel template</button><button type="button" id="annotation-upload">Upload and preview</button><button type="button" id="annotation-apply" disabled>Apply bulk updates</button></div><p id="annotation-bulk-status" role="status"></p></details><details><summary>Recalculate reissues</summary><p>Reads the Reissue Pool and saves the Original Ticket for one active subnominal. The document number, amounts and cleared history do not change.</p><form id="ticket-recalculate"><div class="forms"><label>Subnominal<input name="sub" list="sub-codes" required placeholder="M164"></label><label>Accounting period (optional)<input type="month" name="period"></label></div><button>Recalculate reissues</button><p id="ticket-recalculate-status" role="status"></p></form></details><div id="pool-grid"></div></section><section class="page" id="page-reco" hidden aria-labelledby="heading-reco"><div class="intro"><h1 id="heading-reco" tabindex="-1">Reconciliation</h1><p>Match open items for a document within a single subnominal. Same-type Sale or Refund groups move immediately; mixed-source matches wait for your approval.</p></div>
+<form id="reco-form"><label>Match by<select name="basis"><option value="document">Document number</option><option value="original">Original ticket</option></select></label><div class="forms"><label>Subnominal<input name="sub" required placeholder="e.g. M164"></label><label>Absolute tolerance (AED)<input name="tolerance" value="0.01" required inputmode="decimal"></label><label>Automatic offset residual treatment<select name="mode" required><option value="">Choose treatment</option><option value="exchange">Create Exchange Impact line</option><option value="no-line">No line; record the difference</option></select></label></div><div class="actions"><button type="submit">Run automatic offsets and generate proposals</button><button type="button" id="reco-refresh">Show pending proposals</button></div><p id="reco-status" role="status"></p></form>
 <h2 class="section-heading">Pending proposals</h2><div class="pager"><button id="reco-select-all" type="button">Select all proposals</button><button id="reco-prev" type="button">Previous</button><span id="reco-info" role="status"></span><button id="reco-next" type="button">Next</button></div><div id="reco-grid"></div>
-<form id="reco-review" hidden><h2 id="proposal-review-title">Review proposal</h2><p id="reco-summary" role="status"></p><div id="proposal-detail-pager" class="pager"><button id="detail-prev" type="button">Previous items</button><span id="detail-info"></span><button id="detail-next" type="button">Next items</button></div><div id="detail-grid"></div><div class="forms"><label>Residual treatment<select name="mode" required><option value="">Choose treatment</option><option value="exchange">Create Exchange Impact line</option><option value="no-line">No line; record the difference</option></select></label><label>Reason<input name="reason" maxlength="500" required></label></div><button type="submit">Accept and move to Offset Pool</button> <button id="proposal-cancel" type="button">Clear selection</button><p id="review-status" role="status"></p></form></section>
-<section class="page" id="page-tickets" hidden aria-labelledby="heading-tickets"><div class="intro"><h1 id="heading-tickets" tabindex="-1">Reissue Pool</h1><p>Browse or search the registered ticket links independently of either accounting pool. Repeated links are skipped; conflicting links stop the upload.</p></div><div class="close-panel"><h2>Search reissue register</h2><form id="ticket-search"><div class="forms"><label>Original or reissued ticket<input name="doc" placeholder="Include leading zeros"></label><label>Coverage month (optional)<input type="month" name="period"></label></div><button>Search or browse links</button></form><div class="pager"><button id="tickets-prev" type="button" disabled>Previous</button><button id="tickets-next" type="button" disabled>Next</button><span id="tickets-info" role="status"></span></div><div id="tickets-grid"></div></div><details><summary>Upload ticket links</summary><form id="ticket-upload"><div class="forms"><label>Coverage month<input name="period" placeholder="YYYY-MM" required></label></div><p class="sub">Use CSV or the first active sheet of an Excel workbook. The headers are ORIGINAL TICKET and Document. Keep ticket numbers as text.</p><button type="submit">Choose file and import</button><p id="ticket-status" role="status"></p></form></details></section><section class="page" id="page-offsets" hidden aria-labelledby="heading-offsets"><div class="intro"><h1 id="heading-offsets" tabindex="-1">Offset Pool</h1><p>Completed offsets, signed differences and Exchange Impact treatment. The Excel export contains both groups and their original lines.</p></div><details class="close-panel"><summary>Document details by reconciliation code or group</summary><form id="detail-form"><div class="forms"><label>Reconciliation code<input name="key" required placeholder="000001 or 000001/G002"></label><label>Subnominal<input name="sub" placeholder="All subnominals"></label></div><div class="pager"><button type="submit">View documents</button><button type="button" id="detail-xlsx">Download document details (.xlsx)</button></div></form><p id="detail-status" role="status"></p><div id="detail-rows"></div></details><form id="offset-filter"><div class="forms"><label>Subnominal<input name="sub" placeholder="All subnominals"></label></div><button type="submit">Refresh offsets</button> <button id="offset-export" type="button">Download Offset Pool (.xlsx)</button><p id="offset-export-status" role="status"></p></form><div class="pager"><button id="offsets-prev" type="button">Previous</button><span id="offsets-info" role="status"></span><button id="offsets-next" type="button">Next</button></div><div id="offsets-grid"></div></section><section class="page" id="page-reports" hidden aria-labelledby="heading-reports"><div class="intro"><h1 id="heading-reports" tabindex="-1">Reports</h1><p>Choose a report to open.</p></div><div id="report-menu" class="module-cards"><button type="button" data-report-open="relationships"><strong>Relationships</strong><br>Inspect source rules and edit approved report joins.</button><button type="button" data-report-open="custom"><strong>Custom reports</strong><br>Build a table from fields, filters and measures.</button><button type="button" data-report-open="period"><strong>Period transactions and files</strong><small>View or download by accounting period</small></button><button type="button" data-report-open="summary"><strong>Reconciliation summary</strong><small>Review closing and pool balances</small></button><button type="button" data-report-open="remarks"><strong>Monthly by Remarks</strong><small>Review open items grouped by remarks</small></button><button type="button" data-report-open="ageing"><strong>Open-item ageing</strong><small>Choose standard or detailed buckets</small></button><button type="button" data-report-open="document"><strong>Document search</strong><small>Exception Pool or 360 View</small></button></div><div class="pager" id="report-back-bar" hidden><button type="button" id="report-back">Back to reports</button></div><section data-report-panel="custom" hidden class="panel"><h2>Build a custom report</h2>
+<form id="reco-review" hidden><h2 id="proposal-review-title">Review proposal</h2><p id="reco-summary" role="status"></p><div id="proposal-detail-pager" class="pager"><button id="detail-prev" type="button">Previous items</button><span id="detail-info"></span><button id="detail-next" type="button">Next items</button></div><div id="detail-grid"></div><div class="forms"><label>Residual treatment<select name="mode" required><option value="">Choose treatment</option><option value="exchange">Create Exchange Impact line</option><option value="no-line">No line; record the difference</option></select></label><label>Reason<input name="reason" maxlength="500" required></label></div><div class="actions"><button type="submit">Accept and move to Offset Pool</button><button id="proposal-cancel" type="button">Clear selection</button></div><p id="review-status" role="status"></p></form></section>
+<section class="page" id="page-tickets" hidden aria-labelledby="heading-tickets"><div class="intro"><div><h1 id="heading-tickets" tabindex="-1">Reissue Pool</h1><p>Registered ticket links. Repeated links are skipped; a conflicting link stops its file.</p></div><div class="intro-actions"><button type="button" class="primary" data-files="Reissue">Load reissue files</button></div></div><div class="panel"><form id="ticket-search"><div class="forms"><label>Original or reissued ticket<input name="doc" placeholder="Include leading zeros"></label><label>Coverage month (optional)<input type="month" name="period"></label><button>Search or browse links</button></div></form><div class="pager"><button id="tickets-prev" type="button" disabled>Previous</button><button id="tickets-next" type="button" disabled>Next</button><span id="tickets-info" role="status"></span></div><div id="tickets-grid"></div></div><p class="sub">Use CSV or the first sheet of an Excel workbook, with the headers ORIGINAL TICKET and Document. Keep ticket numbers as text.</p></section><section class="page" id="page-offsets" hidden aria-labelledby="heading-offsets"><div class="intro"><h1 id="heading-offsets" tabindex="-1">Offset Pool</h1><p>Completed offsets, signed differences and Exchange Impact treatment. The Excel export contains both groups and their original lines.</p></div><details class="close-panel"><summary>Document details by reconciliation code or group</summary><form id="detail-form"><div class="forms"><label>Reconciliation code<input name="key" required placeholder="000001 or 000001/G002"></label><label>Subnominal<input name="sub" placeholder="All subnominals"></label></div><div class="pager"><button type="submit">View documents</button><button type="button" id="detail-xlsx">Download document details (.xlsx)</button></div></form><p id="detail-status" role="status"></p><div id="detail-rows"></div></details><form id="offset-filter"><div class="filters"><label>Subnominal<input name="sub" placeholder="All subnominals"></label><button type="submit">Refresh offsets</button><button id="offset-export" type="button">Download Offset Pool (.xlsx)</button></div><p id="offset-export-status" role="status"></p></form><div class="pager"><button id="offsets-prev" type="button">Previous</button><span id="offsets-info" role="status"></span><button id="offsets-next" type="button">Next</button></div><div id="offsets-grid"></div></section><section class="page" id="page-reports" hidden aria-labelledby="heading-reports"><div class="intro"><h1 id="heading-reports" tabindex="-1">Reports</h1><p>Choose a report to open.</p></div><div id="report-menu" class="module-cards"><button type="button" data-report-open="relationships"><strong>Relationships</strong><br>Inspect source rules and edit approved report joins.</button><button type="button" data-report-open="custom"><strong>Custom reports</strong><br>Build a table from fields, filters and measures.</button><button type="button" data-report-open="period"><strong>Period transactions and files</strong><small>View or download by accounting period</small></button><button type="button" data-report-open="summary"><strong>Reconciliation summary</strong><small>Review closing and pool balances</small></button><button type="button" data-report-open="remarks"><strong>Monthly by Remarks</strong><small>Review open items grouped by remarks</small></button><button type="button" data-report-open="ageing"><strong>Open-item ageing</strong><small>Choose standard or detailed buckets</small></button><button type="button" data-report-open="document"><strong>Document search</strong><small>Exception Pool or 360 View</small></button></div><div class="pager" id="report-back-bar" hidden><button type="button" id="report-back">Back to reports</button></div><section data-report-panel="custom" hidden class="panel"><h2>Build a custom report</h2>
 <p>Choose a base table and optionally one approved lookup. Drag a field or select it below and use the Add buttons.</p>
 <div class="forms"><label>Base table<select id="cr-model"></select></label><label>Relationship<select id="cr-link"></select></label><label>Field<select id="cr-field"></select></label></div>
 <div class="forms"><button id="cr-add-rows">Add row field</button><button id="cr-add-values">Add value</button><button id="cr-add-filters">Add filter</button></div>
@@ -655,10 +57,10 @@ html[data-density="compact"] button:focus-visible,html[data-density="compact"] s
 <p id="lookup-status" class="status" role="status"></p></div>
 <div class="close-panel" id="lookup-results" hidden><h2>Result</h2><p id="lookup-summary"></p><ul id="lookup-rule-text" class="lookup-help"></ul><div id="lookup-grid"></div></div>
 </section>
-<section class="page" id="page-settings" hidden aria-labelledby="heading-settings"><div class="intro"><h1 id="heading-settings" tabindex="-1">Settings</h1><p id="settings-account" role="status">Loading workspace access...</p></div><div class="close-panel"><h2>Appearance</h2><label>Theme<select id="app-theme"><option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option><option value="contrast">High contrast</option></select></label><p id="theme-status" role="status"></p></div><div id="settings-admin" hidden><div class="close-panel"><h2>Backup</h2><p>Close other instances before backing up. Save outside the live workspace in an approved location.</p><button id="workspace-backup" type="button">Create workspace backup (.zip)</button><p id="backup-status" role="status"></p></div><div class="close-panel" id="tolerance-panel"><h2>Manual Reco tolerance</h2><p>The largest tolerance a user can choose in Manual Reco. Each change is kept with your account and reason.</p><form id="tolerance-form"><div class="forms"><label>Maximum tolerance AED<input name="maximum" required inputmode="decimal" maxlength="20" placeholder="1.00"></label><label>Reason<input name="reason" required maxlength="500"></label><button>Save maximum</button></div></form><p id="tolerance-status" role="status"></p><details><summary>Change history</summary><div id="tolerance-history"></div></details></div>
-<h2>User groups and levels</h2><p>All enabled users can view all subnominals. Operators can change their assigned subnominals only. Reviewers can work across active subnominals. Administrators also manage setup and opening data.</p><form id="settings-group"><label>Load an existing group<select id="settings-group-select"><option value="">New group</option></select></label><div class="forms"><label>Group name<input name="name" maxlength="48" required placeholder="e.g. M164 Operators"></label><label>Access level<select name="level"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="reviewer">Reviewer</option><option value="admin">Administrator</option></select></label><label>Assigned subnominals<input name="subs" placeholder="e.g. M164, M692" maxlength="1200"></label></div><label class="settings-check"><input type="checkbox" name="release" value="1"> Allow monthly release</label><label class="settings-check"><input type="checkbox" name="upload" value="1"> Allow workspace-wide source uploads and activation</label><button type="submit">Save group</button><p id="settings-group-status" role="status"></p></form><div id="settings-group-grid"></div>
-<h2>Users</h2><form id="settings-user"><label>Load an existing user<select id="settings-user-select"><option value="">New user</option></select></label><div class="forms"><label>Windows account<input name="account" required maxlength="180" placeholder="DOMAIN\username"></label><label>Group<select name="group_name" required></select></label></div><label class="settings-check"><input type="checkbox" name="enabled" value="1" checked> Enabled</label><button type="submit">Save user</button><p id="settings-user-status" role="status"></p></form><div id="settings-user-grid"></div>
-<h2>Data folder</h2><p><strong>Current:</strong> <span id="settings-folder-current"></span></p><p id="settings-folder-pending" role="status"></p><div class="pager"><button id="settings-folder-open" type="button">Open in File Explorer</button><button id="settings-folder-pick" type="button">Browse for folder</button></div><form id="settings-folder"><label>Selected folder<input name="folder" readonly></label><label>Folder use<select name="new"><option value="0">Use an existing Project 17029 workspace</option><option value="1">Set up a new workspace in an empty folder</option></select></label><p>A local folder: restart after saving; this changes the location only and no files are copied, moved or merged. A network folder (for example \\server\share\17029data) shares the data with other PCs: the first PC copies its data there, every other PC chooses the same folder and joins it, and each PC keeps its own local copy, so the databases are never opened on the network drive. Do not use OneDrive or other sync folders.</p><button type="submit" disabled>Save folder for next launch</button></form><p id="settings-folder-status" role="status"></p></div></section><section class="page" id="page-ar" aria-labelledby="heading-ar" hidden><div class="intro"><h1 id="heading-ar" tabindex="-1">Receivables Pending Clearing</h1><p>Released invoice-level lines awaiting document breakup.</p></div><form id="ar-clear"><p class="sub">Uses the filters below. Complete breakups replace the original open invoice in this local pool only. No offset or OF posting is created.</p><p><button type="button" data-slot="Receivables breakup">Choose Receivables breakup file</button> <span id="picked-Receivables breakup">Not selected</span></p><button type="submit">Run Receivables Clearing</button><div class="status" aria-live="polite"></div></form><form id="ar-filter"><div class="forms"><label>Subnominal<input name="sub" placeholder="e.g. M164" ></label><label>Period<input name="period" placeholder="YYYY-MM" ></label></div><p class="sub">Leave filters blank to include all released items.</p><button type="submit">Refresh results</button></form><div class="pager"><button id="ar-prev" type="button">Previous</button><span id="ar-info" role="status"></span><button id="ar-next" type="button">Next</button></div><div id="ar-grid"></div></section></main></div><script>
+<section class="page" id="page-settings" hidden aria-labelledby="heading-settings"><div class="intro"><h1 id="heading-settings" tabindex="-1">Settings</h1><p id="settings-account" role="status">Loading workspace access...</p></div><div class="close-panel" id="appearance"><h2>Appearance</h2><p>Saved for this PC. The quick button at the top right changes the theme from any screen.</p><div id="theme-grid" class="theme-grid" role="group" aria-label="Theme"></div><label class="settings-check"><input type="checkbox" id="effects"> Glass blur, metal sheen and motion (turn off on a slow or remote connection)</label><h3>Style of Excel exports</h3><p>Every workbook the app saves uses this style.</p><div id="style-grid" class="style-grid" role="group" aria-label="Export style"></div><p id="theme-status" role="status"></p></div><div id="settings-admin" hidden><div class="close-panel"><h2>Backup</h2><p>Close other instances before backing up. Save outside the live workspace in an approved location.</p><button id="workspace-backup" type="button">Create workspace backup (.zip)</button><p id="backup-status" role="status"></p></div><div class="close-panel" id="storage-panel"><h2>Storage</h2><p>What the workspace keeps, and drafts that were generated but never released. A released month always keeps its run.</p><div class="pager"><button type="button" id="storage-load">Check storage</button><button type="button" id="storage-compact" disabled>Compress stored files</button></div><div id="storage-grid"></div><form id="storage-clean" hidden><div class="filters"><label>Unreleased drafts older than (days)<input name="days" type="number" min="1" max="3650" value="30" required></label><button type="button" id="storage-recheck">Check again</button><button id="storage-remove" class="danger" disabled>Remove old drafts</button></div></form><p id="storage-status" role="status"></p></div><div class="close-panel" id="tolerance-panel"><h2>Manual Reco tolerance</h2><p>The largest tolerance a user can choose in Manual Reco. Each change is kept with your account and reason.</p><form id="tolerance-form"><div class="forms"><label>Maximum tolerance AED<input name="maximum" required inputmode="decimal" maxlength="20" placeholder="1.00"></label><label>Reason<input name="reason" required maxlength="500"></label><button>Save maximum</button></div></form><p id="tolerance-status" role="status"></p><details><summary>Change history</summary><div id="tolerance-history"></div></details></div>
+<div class="close-panel"><h2>User groups and levels</h2><p>All enabled users can view all subnominals. Operators can change their assigned subnominals only. Reviewers can work across active subnominals. Administrators also manage setup and opening data.</p><form id="settings-group"><label>Load an existing group<select id="settings-group-select"><option value="">New group</option></select></label><div class="forms"><label>Group name<input name="name" maxlength="48" required placeholder="e.g. M164 Operators"></label><label>Access level<select name="level"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="reviewer">Reviewer</option><option value="admin">Administrator</option></select></label><label>Assigned subnominals<input name="subs" placeholder="e.g. M164, M692" maxlength="1200"></label></div><label class="settings-check"><input type="checkbox" name="release" value="1"> Allow monthly release</label><label class="settings-check"><input type="checkbox" name="upload" value="1"> Allow workspace-wide source uploads and activation</label><button type="submit">Save group</button><p id="settings-group-status" role="status"></p></form><div id="settings-group-grid"></div></div>
+<div class="close-panel"><h2>Users</h2><form id="settings-user"><label>Load an existing user<select id="settings-user-select"><option value="">New user</option></select></label><div class="forms"><label>Windows account<input name="account" required maxlength="180" placeholder="DOMAIN\username"></label><label>Group<select name="group_name" required></select></label></div><label class="settings-check"><input type="checkbox" name="enabled" value="1" checked> Enabled</label><button type="submit">Save user</button><p id="settings-user-status" role="status"></p></form><div id="settings-user-grid"></div></div>
+<div class="close-panel"><h2>Data folder</h2><p><strong>Current:</strong> <span id="settings-folder-current"></span></p><p id="settings-folder-pending" role="status"></p><div class="pager"><button id="settings-folder-open" type="button">Open in File Explorer</button><button id="settings-folder-pick" type="button">Browse for folder</button></div><form id="settings-folder"><label>Selected folder<input name="folder" readonly></label><label>Folder use<select name="new"><option value="0">Use an existing Project 17029 workspace</option><option value="1">Set up a new workspace in an empty folder</option></select></label><p>A local folder: restart after saving; this changes the location only and no files are copied, moved or merged. A network folder (for example \\server\share\17029data) shares the data with other PCs: the first PC copies its data there, every other PC chooses the same folder and joins it, and each PC keeps its own local copy, so the databases are never opened on the network drive. Do not use OneDrive or other sync folders.</p><button type="submit" disabled>Save folder for next launch</button></form><p id="settings-folder-status" role="status"></p></div></div></section><section class="page" id="page-ar" aria-labelledby="heading-ar" hidden><div class="intro"><h1 id="heading-ar" tabindex="-1">Receivables Pending Clearing</h1><p>Released invoice-level lines awaiting document breakup.</p></div><form id="ar-clear"><p class="sub">Uses the filters below. Complete breakups replace the original open invoice in this local pool only. No offset or OF posting is created.</p><div class="actions"><button type="button" data-slot="Receivables breakup">Choose Receivables breakup file</button><span id="picked-Receivables breakup">Not selected</span><button type="submit">Run Receivables Clearing</button></div><div class="status" aria-live="polite"></div></form><form id="ar-filter"><div class="filters"><label>Subnominal<input name="sub" placeholder="All subnominals"></label><label>Period<input name="period" placeholder="YYYY-MM, or all"></label><button type="submit">Refresh results</button></div></form><div class="pager"><button id="ar-prev" type="button">Previous</button><span id="ar-info" role="status"></span><button id="ar-next" type="button">Next</button></div><div id="ar-grid"></div></section></main></div><script>
 const el=id=>document.getElementById(id);
 const make=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
 const bridgeUnavailable='Desktop connection unavailable. Close this window and run Run_From_Source.cmd from the extracted app folder, or start the rebuilt Project 17029 EXE. Do not open index.html directly.';
@@ -694,6 +96,7 @@ function expansion(headers,row,fields,colspan,label='View details'){
  const button=make('button',label),tr=make('tr'),cell=make('td');button.type='button';button.className='detail-toggle';tr.className='detail-expansion';tr.hidden=true;tr.id='line-detail-'+(++detailSerial);cell.colSpan=colspan;tr.append(cell);button.setAttribute('aria-controls',tr.id);button.setAttribute('aria-expanded','false');
  button.onclick=()=>{tr.hidden=!tr.hidden;button.setAttribute('aria-expanded',String(!tr.hidden));button.textContent=tr.hidden?label:'Hide details';if(!tr.hidden&&!cell.firstChild)cell.append(sectionDetails(headers,row,fields));};return [button,tr];
 }
+function chip(text){const n=make('span',text);n.className='chip';n.dataset.tone=/error|fail|block|varian|inactive|removed|mismatch|cancel|not /i.test(text)?'bad':/pending|waiting|unprocessed|draft|proposal|interim/i.test(text)?'wait':/tied|active|open|ok|pass|done|protected|stored|saved|offset|posted/i.test(text)?'good':'';return n;}
 function table(headers,rows,options={}){
  const compact=headers.length>=11;
  const primary=new Set(compact?headers.map((h,i)=>[h,i]).filter(([h])=>/^(pool|line id|subnominal|period|document(?: number)?|original ticket|group id|branch|accounted aed|accounted value(?: \(aed\))?|reconciliation id|exchange impact aed|signed difference aed|actual offset date|next month|state)$/i.test(h)).map(([,i])=>i):headers.map((_,i)=>i));
@@ -703,15 +106,15 @@ function table(headers,rows,options={}){
  const host=make('div');host.className='table-wrap';let page=0;
  if(!rows.length){host.append(make('p','No records to display.'));return host;}
  const t=make('table'),h=make('thead'),tr=make('tr'),b=make('tbody');
- for(const [i,x] of [...headers,...(hidden.length?['Details']:[])].entries()){if(i<headers.length&&!primary.has(i))continue;const th=make('th',x);th.scope='col';tr.append(th);}h.append(tr);t.append(h,b);
+ for(const [i,x] of [...headers,...(hidden.length?['Details']:[])].entries()){if(i<headers.length&&!primary.has(i))continue;const th=make('th',x);th.scope='col';if(headers.length<9&&/^(description|observation|basis|comment|message)$/i.test(x))th.className='wide';tr.append(th);}h.append(tr);t.append(h,b);
  const controls=make('div');controls.className='pager';const prev=make('button','Previous'),next=make('button','Next'),info=make('span');prev.type=next.type='button';info.setAttribute('aria-live','polite');controls.append(prev,info,next);host.append(t,controls);
- function draw(){const pages=Math.ceil(rows.length/pageSize);page=Math.min(page,pages-1);b.replaceChildren();const first=page*pageSize,last=Math.min(first+pageSize,rows.length);for(const row of rows.slice(first,last)){const l=make('tr');if(options.rowColor){const c=options.rowColor(row);if(c)l.classList.add('document-highlight'),l.style.setProperty('--document-color',c);}row.forEach((x,i)=>{if(!primary.has(i))return;const monetary=asAmount(headers[i])&&x!==null&&x!==''&&Number.isFinite(Number(x));const ident=/^(?:line id|reconciliation id|proposal id|group id|id)$/i.test(headers[i]);const td=make('td',monetary?amount(x):ident?shortID(x):x??'—');if(monetary)td.className='amount';if(ident)td.title=x??'';td.dataset.label=headers[i];if(options.onID && headers[i]==='Line ID' && x){const edit=make('button',shortID(x));edit.title=x;edit.setAttribute('aria-label','Edit '+x);edit.type='button';edit.className='line-link';edit.addEventListener('click',()=>options.onID(x));td.replaceChildren(edit);}if(options.onReco&&headers[i]==='Reconciliation ID'&&x){const link=make('button',shortID(x));link.type='button';link.title=x;link.className='line-link';link.onclick=()=>options.onReco(row);td.replaceChildren(link);}l.append(td);});if(hidden.length){const td=make('td');td.dataset.label='Details';const [btn,details]=expansion(headers,row,[...hidden,...[...primary].filter(i=>/^(line id|reconciliation id|document(?: number)?|accounted aed|state)$/i.test(headers[i]))],primary.size+1);td.append(btn);l.append(td);b.append(l,details);}else b.append(l);}info.textContent=`${first+1}–${last} of ${rows.length}`;prev.disabled=page===0;next.disabled=page===pages-1;controls.hidden=pages===1;}
+ function draw(){const pages=Math.ceil(rows.length/pageSize);page=Math.min(page,pages-1);b.replaceChildren();const first=page*pageSize,last=Math.min(first+pageSize,rows.length);for(const row of rows.slice(first,last)){const l=make('tr');if(options.rowColor){const c=options.rowColor(row);if(c)l.classList.add('document-highlight'),l.style.setProperty('--document-color',c);}row.forEach((x,i)=>{if(!primary.has(i))return;const monetary=asAmount(headers[i])&&x!==null&&x!==''&&Number.isFinite(Number(x));const ident=/^(?:line id|reconciliation id|proposal id|group id|id)$/i.test(headers[i]);const td=make('td',monetary?amount(x):ident?shortID(x):x??'—');if(monetary)td.className=Number(x)<0?'amount neg':'amount';else if(/^(?:state|status)$/i.test(headers[i])&&typeof x==='string'&&x.length<34&&x)td.replaceChildren(chip(x));if(ident)td.title=x??'';td.dataset.label=headers[i];if(options.onID && headers[i]==='Line ID' && x){const edit=make('button',shortID(x));edit.title=x;edit.setAttribute('aria-label','Edit '+x);edit.type='button';edit.className='line-link';edit.addEventListener('click',()=>options.onID(x));td.replaceChildren(edit);}if(options.onReco&&headers[i]==='Reconciliation ID'&&x){const link=make('button',shortID(x));link.type='button';link.title=x;link.className='line-link';link.onclick=()=>options.onReco(row);td.replaceChildren(link);}l.append(td);});if(hidden.length){const td=make('td');td.dataset.label='Details';const [btn,details]=expansion(headers,row,[...hidden,...[...primary].filter(i=>/^(line id|reconciliation id|document(?: number)?|accounted aed|state)$/i.test(headers[i]))],primary.size+1);td.append(btn);l.append(td);b.append(l,details);}else b.append(l);}info.textContent=`${first+1}–${last} of ${rows.length}`;prev.disabled=page===0;next.disabled=page===pages-1;controls.hidden=pages===1;}
  prev.addEventListener('click',()=>{if(!prev.disabled){page--;draw();}});next.addEventListener('click',()=>{if(!next.disabled){page++;draw();}});host.addEventListener('page-size',()=>{page=0;draw();});draw();return host;
 }
 function ccdAudit(a){if(!a)return ''; const m=Object.entries(a.process_months).map(([k,v])=>k+': '+v).join(', ');return a.outside+' outside coverage | Process months: '+m+(a.blank_sale_refund?' | Blank Sale/Refund: '+a.blank_sale_refund+' (lines '+a.blank_sale_refund_lines.join(', ')+')':'')+(a.examples.length?' | '+a.examples.map(i=>'line '+i.line+' ('+i.process_date+')').join(', '):'');}
 async function refresh(){const items=await call('files');el('files').replaceChildren(table(['ID','Role','Type','Coverage','File','Scope','Rows','State','CCD process-date audit'],items.map(x=>[x.id,x.role,x.kind,x.months?JSON.parse(x.months).join(', '):x.coverage,x.name,x.mode&&x.mode!=='all'?x.mode+' '+JSON.parse(x.subs).join(', '):'All',x.row_count,x.removed?'Removed':x.used?'Protected':'Unprocessed',ccdAudit(x.ccd_audit)])));}
 el('upload').addEventListener('submit',async ev=>{ev.preventDefault();const f=ev.currentTarget,b=f.querySelector('button:not([type=button])'),status=f.querySelector('.status'),fd=new FormData(f);const q=new URLSearchParams(fd);q.set('scope_mode',f.elements.scope_mode.value);b.disabled=true;status.textContent='Validating upload…';try{const d=await call('upload?'+q);const u=await poll(d.id,status);status.textContent=u.map(x=>x.name+': '+(x.error||(x.duplicate?'Already registered as ':'Stored as ')+x.id+' ('+x.row_count+' rows)'+(x.ccd_audit?' | '+ccdAudit(x.ccd_audit):''))).join('\n');await refresh();}catch(e){status.textContent=e.message;}finally{b.disabled=false;}});
-async function poll(id,status){for(let i=0;i<1200;i++){const j=await call('job?id='+id);if(j.state==='done')return j.result;status.textContent='Working…';await new Promise(r=>setTimeout(r,700));}throw Error('Still running; check the output after completion.');}
+async function poll(id,status){const end=Date.now()+5400000;let wait=90;while(Date.now()<end){const j=await call('job?id='+id);if(j.state==='done')return j.result;status.textContent=j.step||'Working…';await new Promise(r=>setTimeout(r,wait));wait=Math.min(700,wait*1.5);}throw Error('Still running; check the output after completion.');}
 function initDesktop(){document.querySelectorAll('[data-slot]').forEach(b=>b.addEventListener('click',async()=>{const s=el('picked-'+b.dataset.slot);try{const api=await waitForBridge();const r=await api.pick(b.dataset.slot==='upload'?el('upload').elements.role.value:b.dataset.slot);if(!r.ok)throw Error(r.error);if(r.value)s.textContent=r.value;}catch(e){s.textContent=e.message;}}));loadSettings();initPreferences();refresh().catch(e=>el('files').textContent=e.message);}
 
 let latestRun=null;
@@ -928,19 +331,15 @@ el('settings-folder-open').onclick=async()=>{try{el('settings-folder-status').te
 el('settings-folder-pick').onclick=async()=>{const b=el('settings-folder-pick');b.disabled=true;try{settingsFolder.elements.folder.value=await call('settings-folder-pick');el('settings-folder-status').textContent='';}catch(err){settingsFolder.elements.folder.value='';el('settings-folder-status').textContent=err.message;}finally{b.disabled=false;settingsFolder.querySelector('[type=submit]').disabled=!settingsFolder.elements.folder.value;}};
 
 const pageButtons=[...document.querySelectorAll('[data-page]')];
-const navGroups=[['inputs','input-review','append'],['pool','reco','manual','offsets','ar'],['related','tickets','paid','raf','lg','short','emd'],['reports','lookup'],['settings','admin']];
-function contextNav(id){const group=navGroups.find(a=>a.includes(id))||[];for(const b of pageButtons)b.hidden=b.dataset.page!=='home'&&!group.includes(b.dataset.page);}
-function navigate(id){contextNav(id);if(!el('page-'+id))return;for(const page of document.querySelectorAll('.page'))page.hidden=page.id!=='page-'+id;for(const b of pageButtons){if(b.dataset.page===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}if(id in localPages)loadLocal(id);if(id==='reco'||id==='offsets')getReco(id);if(id==='reports')openReport('');if(id==='lookup')window.lookupOpen?.();if(id==='tickets')loadTickets();if(id==='settings')loadSettings();if(['inputs','manual','settings','append','admin','pool'].includes(id))loadSubCodes();window.scrollTo(0,0);el('heading-'+id).focus({preventScroll:true});}
+function navigate(id){if(!el('page-'+id))return;for(const page of document.querySelectorAll('.page'))page.hidden=page.id!=='page-'+id;for(const b of pageButtons){if(b.dataset.page===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}if(id in localPages)loadLocal(id);if(id==='reco'||id==='offsets')getReco(id);if(id==='reports')openReport('');if(id==='lookup')window.lookupOpen?.();if(id==='tickets')loadTickets();if(id==='settings')loadSettings();window.shellOpen?.(id);if(['inputs','manual','settings','append','admin','pool'].includes(id))loadSubCodes();window.scrollTo(0,0);el('heading-'+id).focus({preventScroll:true});}
 for(const b of pageButtons)b.addEventListener('click',()=>navigate(b.dataset.page));
 for(const b of document.querySelectorAll('[data-open]'))b.addEventListener('click',()=>navigate(b.dataset.open));
 const sizeSelect=el('page-size'),settingsStatus=el('settings-status');
 function applySize(n){pageSize=sizes.includes(n)?n:25;sizeSelect.value=String(pageSize);for(const t of document.querySelectorAll('.table-wrap'))t.dispatchEvent(new Event('page-size'));for(const key of ['pool','ar'])if(!el('page-'+key).hidden)loadLocal(key);for(const key of ['reco','offsets'])if(!el('page-'+key).hidden)getReco(key);if(!reviewForm.hidden)loadProposal();if(!el('page-paid').hidden)void browsePaid(0);if(!el('page-reports').hidden && reportView==='document' && scanForm.elements.scope.value==='exception' && scanForm.elements.doc.value.trim())scanDocument();if(!el('page-tickets').hidden)loadTickets();}
-async function initPreferences(){try{const p=await call('preferences');applySize(p.page_size);el('app-theme').value=p.theme||'system';applyTheme(el('app-theme').value);}catch{settingsStatus.textContent='Could not load saved display preferences.';}finally{sizeSelect.disabled=false;}}
+async function initPreferences(){try{const p=await call('preferences');applySize(p.page_size);window.shellPreferences?.(p);}catch{settingsStatus.textContent='Could not load saved display preferences.';}finally{sizeSelect.disabled=false;}}
 sizeSelect.addEventListener('change',async()=>{applySize(Number(sizeSelect.value));sizeSelect.disabled=true;try{await call('save-preferences?size='+pageSize);settingsStatus.textContent='';}catch{settingsStatus.textContent='Rows per page changed, but could not be saved.';}finally{sizeSelect.disabled=false;}});
 
-el('ticket-upload').addEventListener('submit',async ev=>{ev.preventDefault();const f=ev.currentTarget,b=f.querySelector('button'),status=el('ticket-status');b.disabled=true;try{const j=await route('ticket-upload',formValues(f));if(j){const r=await poll(j.id,status);status.textContent=`${r.added} links added, ${r.duplicates} duplicates skipped. ${r.total} links in the register.`;await loadTickets();}}catch(err){status.textContent=err.message;}finally{b.disabled=false;}});
 
-contextNav('home');
 const sourceForm=el('upload');
 function sourceRole(){const f=sourceForm.elements;const c=f.role.value==='CCD',s=f.role.value==='SLP';if(c){f.scope_mode.value='all';f.scope_subs.value='';}else if(s)f.scope_mode.value='include';f.scope_mode.disabled=c||s;f.scope_subs.disabled=c||f.scope_mode.value==='all';if(f.scope_subs.disabled)f.scope_subs.value='';}
 sourceForm.elements.role.addEventListener('change',sourceRole);sourceForm.elements.scope_mode.addEventListener('change',sourceRole);sourceRole();
@@ -1035,10 +434,6 @@ el('manual-impact-load').onclick=miLoad;el('manual-impact-selected').onclick=()=
 mf.elements.sub.addEventListener('input',()=>{mi={sub:'',selected:new Set()};el('manual-impact-grid').replaceChildren();el('manual-impact-total').textContent='';el('manual-impact-posted').replaceChildren();miButtons();});
 call('manual-tolerance').then(t=>{el('manual-tolerance-max').textContent=amount(t.maximum);mtol.placeholder=t.default;}).catch(()=>{});
 
-const themeMedia=matchMedia('(prefers-color-scheme: dark)');
-function applyTheme(v){document.documentElement.dataset.theme=v==='system'?(themeMedia.matches?'dark':'light'):v;}
-themeMedia.addEventListener('change',()=>applyTheme(el('app-theme').value));
-el('app-theme').onchange=async()=>{const b=el('app-theme'),msg=el('theme-status');try{applyTheme(b.value);await call('save-theme?'+new URLSearchParams({theme:b.value}));msg.textContent='Theme saved.';}catch(e){msg.textContent=e.message;}};
 function setReleaseTarget(){const f=el('pool-release'),v=el('release-target').value;const [sub='',period='']=v.split('|');f.elements.sub.value=sub;f.elements.period.value=period;f.elements.closing.value='';f.elements.mode.value='exact';f.elements.reason.value='';f.elements.confirmed.checked=false;}
 el('release-target').onchange=setReleaseTarget;
 async function syncRelease(run,message=''){
@@ -1075,8 +470,9 @@ waitForBridge().then(()=>{el('bridge-status').hidden=true;initDesktop();}).catch
 let paidQuery={},paidPage=0;
 async function browsePaid(page){const info=el('paid-info');try{const r=await route('paid-search',{...paidQuery,page,size:pageSize});paidPage=r.page;el('paid-prev').disabled=paidPage===0;el('paid-next').disabled=(paidPage+1)*pageSize>=r.total;info.textContent=r.total?`${paidPage*pageSize+1} to ${paidPage*pageSize+r.rows.length} of ${r.total}`:'No matching rows';el('paid-grid').replaceChildren(table(['Coverage month','Ticket','Paid Seat (FC)','Source workbook','Source row'],r.rows.map(row=>[row[0],row[1],amount(row[2]),...row.slice(3)])));}catch(e){info.textContent=e.message;}}
 el('paid-search').onsubmit=e=>{e.preventDefault();paidQuery=formValues(e.currentTarget);void browsePaid(0);};
+document.addEventListener('files-loaded',e=>{if(e.detail==='Paid Seat')void browsePaid(0);if(e.detail==='Reissue')void loadTickets();});
 el('paid-prev').onclick=()=>browsePaid(paidPage-1);el('paid-next').onclick=()=>browsePaid(paidPage+1);
-for(const id of ['paid-upload','next-tag'])el(id).onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,status=f.querySelector('.status'),btn=f.querySelector('button');btn.disabled=true;try{const j=await route(id,formValues(f));if(!j)return;const r=await poll(j.id,status);if(id==='paid-upload'){status.textContent=`Registered ${r.rows} rows for ${r.month}.`;await browsePaid(0);}else{status.textContent=`${r.sub} / ${r.period}: tagged ${r.matched} of ${r.checked} lines. Run ${r.run}. CCD ${r.sources.CCD.join(', ')}; SLP ${r.sources.SLP.join(', ')}.`;await loadLocal('pool');}}catch(err){status.textContent=err.message;}finally{btn.disabled=false;}};
+for(const id of ['next-tag'])el(id).onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,status=f.querySelector('.status'),btn=f.querySelector('button');btn.disabled=true;try{const j=await route(id,formValues(f));if(!j)return;const r=await poll(j.id,status);status.textContent=`${r.sub} / ${r.period}: tagged ${r.matched} of ${r.checked} lines. Run ${r.run}. CCD ${r.sources.CCD.join(', ')}; SLP ${r.sources.SLP.join(', ')}.`;await loadLocal('pool');}catch(err){status.textContent=err.message;}finally{btn.disabled=false;}};
 ;(() => {
 const $=id=>document.getElementById(id);
 const enc=(op,q={})=>call(op+'?'+new URLSearchParams(q));
@@ -1123,15 +519,7 @@ bind('rl-save','rl-status',async()=>{if(!approved||!val('rl-reason').trim())thro
 for(const name of ['custom','relationships']){document.querySelector(`[data-report-open="${name}"]`).addEventListener('click',async()=>{const status=name==='custom'?'cr-status':'rl-status';try{const fresh=await enc('custom-catalog');if(!model){model=fresh;opts('cr-model',Object.entries(model.models).map(([k,m])=>[k,m.label]));showLinks();showFields();}else model=fresh;if(name==='custom'){await getSaved();}else{render('rl-catalog',['From / to','Rule or equation','Mode'],model.lineage);opts('rl-key',Object.entries(model.relationships).map(([k,r])=>[k,`${model.models[r.base].label} to ${model.models[r.target].label}`]));showRelation();}}catch(e){msg(status,e.message);}});}
 })();
 
-</script><script>(()=>{
- const control=document.getElementById('view-density');
- const key='project17029-view-density';
- let mode='compact';
- try{if(localStorage.getItem(key)==='comfortable')mode='comfortable';}catch{}
- function apply(value){document.documentElement.dataset.density=value;control.value=value;}
- apply(mode);
- control.addEventListener('change',()=>{apply(control.value);try{localStorage.setItem(key,control.value);}catch{}});
-})();
+</script><script>
 const irForm=el('ir-form'),irStatus=el('ir-status'),irRoles=['of','slp','ccd'];
 let irCatalog=[],irReview='',irCheck=0,irInvoice=null,irSeq=0,irBusy=false;
 function irOptions(){const month=irForm.elements.period.value,sub=irForm.elements.sub.value.trim().toUpperCase();for(const role of irRoles){const select=el('ir-'+role), selected=new Set([...select.selectedOptions].map(x=>x.value));select.replaceChildren();if(role==='of')select.append(new Option('Choose a file',''));for(const f of irCatalog){if(f.role.toLowerCase()!==role)continue;if(role!=='ccd'&&((month&&!f.months.includes(month))||(sub&&((f.mode==='include'&&!f.subs.includes(sub))||(f.mode==='exclude'&&f.subs.includes(sub))))))continue;const o=new Option('#'+f.id+' | '+f.name+' | '+f.months.join(', ')+' | '+f.kind+' | '+f.status,String(f.id));select.append(o);o.selected=selected.has(o.value);}if(role==='of'&&!select.value)select.selectedIndex=0;}}
@@ -1146,18 +534,18 @@ el('ir-back').onclick=()=>{irInvoice=null;irLoad(0);};el('ir-issues').onchange=(
 el('ir-export').onclick=async()=>{const b=el('ir-export');b.disabled=true;try{const j=await route('input-review-export',{review:irReview});if(j)irStatus.textContent='Saved '+await poll(j.id,irStatus);}catch(e){irStatus.textContent=e.message;}finally{b.disabled=!irReview;}};
 
 for(const key of ['lg','raf']){
- const role=key.toUpperCase(),status=el(key+'-message'),form=el(key+'-search'),cfg=el(key+'-config');let page=0,seq=0;
- async function browse(n=0){const v=++seq;try{const r=await route('ref-search',{role,...formValues(form),page:n,size:pageSize});if(v!==seq)return;page=r.page;el(key+'-rows').replaceChildren(table(r.headers,r.rows));el(key+'-files').replaceChildren(table(['Period','File','Imported','Duplicate rows','No ticket','Uploaded'],r.files));el(key+'-count').textContent=r.total+' matched lines';el(key+'-prev').disabled=!page;el(key+'-next').disabled=(page+1)*pageSize>=r.total;}catch(e){status.textContent=e.message;}}
+ const role=key.toUpperCase(),status=el(key+'-message'),info=el(key+'-count'),form=el(key+'-search'),cfg=el(key+'-config');let page=0,seq=0;
+ async function browse(n=0){const v=++seq;try{const r=await route('ref-search',{role,...formValues(form),page:n,size:pageSize});if(v!==seq)return;page=r.page;el(key+'-rows').replaceChildren(table(r.headers,r.rows));el(key+'-files').replaceChildren(table(['Period','File','Imported','Duplicate rows','No ticket','Uploaded'],r.files));el(key+'-count').textContent=r.total+' matched lines';el(key+'-prev').disabled=!page;el(key+'-next').disabled=(page+1)*pageSize>=r.total;}catch(e){if(v===seq)info.textContent=e.message;}}
+ document.addEventListener('files-loaded',e=>{if(e.detail===role)browse();});
  form.onsubmit=e=>{e.preventDefault();browse();};el(key+'-prev').onclick=()=>browse(page-1);el(key+'-next').onclick=()=>browse(page+1);
- el(key+'-settings').onclick=async()=>{const b=el(key+'-settings');if(!cfg.hidden){cfg.hidden=true;b.setAttribute('aria-expanded','false');return;}try{cfg.elements.codes.value=(await route('ref-codes',{role})).join(', ');cfg.hidden=false;b.setAttribute('aria-expanded','true');}catch(e){status.textContent=e.message;}};
+ el(key+'-settings').addEventListener('toggle',async()=>{if(!el(key+'-settings').open)return;try{cfg.elements.codes.value=(await route('ref-codes',{role})).join(', ');}catch(e){status.textContent=e.message;}});
  cfg.onsubmit=async e=>{e.preventDefault();try{const codes=await route('ref-configure',{role,...formValues(cfg)});cfg.elements.codes.value=codes.join(', ');cfg.elements.reason.value='';status.textContent='Allowed accounts saved for future imports.';}catch(e){status.textContent=e.message;}};
- el(key+'-upload').onclick=async()=>{const b=el(key+'-upload'),period=el(key+'-month').value;if(!period){status.textContent='Choose the coverage month first.';return;}b.disabled=true;try{const j=await route('ref-upload',{role,period});if(j){const r=await poll(j.id,status);status.textContent=`Imported ${r.inserted} lines; skipped ${r.duplicates} duplicates; ${r.unlinked} imported lines had no usable ticket.`;browse();}}catch(e){status.textContent=e.message;}finally{b.disabled=false;}};
 }
 async function searchTicket360(){
  clearDocument();const seq=scanSeq,doc=scanForm.elements.doc.value.trim(),info=el('document-info');info.textContent='Searching ticket family...';
  try{const j=await route('360-search',{doc}),r=await poll(j.id,info);if(seq!==scanSeq)return;
  info.textContent='Original: '+(r.original||'Not in the Reissue register')+' | '+r.family.length+' ticket(s)';
- const host=el('document-grid'),family=make('p','Ticket family: '+r.family.join(', '));const note=make('p',r.basis+' EMD is under development.');
+ const host=el('document-grid'),family=make('p','Ticket family: '+r.family.join(', '));const note=make('p',r.basis);
  const wrap=make('div');wrap.className='table-wrap';const t=make('table'),head=make('thead'),hr=make('tr'),body=make('tbody');
  for(const h of [...r.headers,'Source lines'])hr.append(make('th',h));head.append(hr);t.append(head,body);
  const subs=[...new Set(r.rows.filter(row=>['Exception Pool','Offset Pool'].includes(row[2])).map(row=>row[3]))];

@@ -1,7 +1,6 @@
 import intake
 """Generate document detail from archived originals, without mutating the pool."""
-import json, re, sqlite3, tempfile, os
-from pathlib import Path
+import json, re, sqlite3
 from contextlib import closing, nullcontext
 from collections import defaultdict
 from datetime import date, datetime
@@ -10,6 +9,7 @@ import engine as e
 import datastore
 import inputs as line_store
 import rates
+import report_style
 
 PROFILE='shared-append-v6'  # v6: exchange rate file used when the OF rate does not tie; older runs must be regenerated
 REVIEW_LIMIT=Decimal('10.00')
@@ -335,54 +335,18 @@ batch.saves_itself=True  # desktop.Bridge does not wrap it in one long shared sa
 
 
 def export(home,runid,dest,capacity=1048575):
-    from openpyxl import Workbook
-    from openpyxl.cell import WriteOnlyCell
-    from openpyxl.styles import Font, PatternFill
-    from openpyxl.utils import get_column_letter
     if not re.fullmatch(r'[0-9a-f]{32}',runid): raise ValueError('Invalid generation run ID.')
     folder=datastore.area(home,'exception-runs')/runid
     summary_path=folder/'summary.json'
     if not summary_path.is_file(): raise ValueError('Generate a batch before exporting.')
-    b=Workbook(write_only=True)
-    def literal(ws,x):
-        cell=WriteOnlyCell(ws,value=x)
-        if isinstance(x,str): cell.data_type='s'
-        return cell
-    def sheet(base,columns,records,numeric):
-        def begin(page):
-            ws=b.create_sheet(base if page==1 else f'{base} {page}');ws.freeze_panes='C2' if len(columns)>5 else 'A2'
-            for j,h in enumerate(columns,1):
-                ws.column_dimensions[get_column_letter(j)].width=min(52,max(16,len(h)+4,48 if h in ('Description','Source file') else 0))
-            cells=[]
-            for h in columns:
-                cell=literal(ws,h); cell.font=Font(bold=True,color='FFFFFF');cell.fill=PatternFill('solid',fgColor='193B55');cells.append(cell)
-            ws.append(cells)
-            return ws
-        def finish(ws,lines): ws.auto_filter.ref=f'A1:{get_column_letter(len(columns))}{lines+1}'
-        page=1; lines=0; ws=begin(page)
-        for r in records:
-            if lines==capacity:
-                finish(ws,lines);page+=1;lines=0;ws=begin(page)
-            cells=[]
-            for j,v in enumerate(r):
-                cell=literal(ws,Decimal(v) if j in numeric and v is not None else v)
-                # Amounts show 2 decimals; exchange rates keep every decimal.
-                if j in numeric: cell.number_format='0.00########' if 'Rate' in columns[j] else '#,##0.00;[Red](#,##0.00);0.00'
-                cells.append(cell)
-            ws.append(cells); lines+=1
-        finish(ws,lines)
     def records(name):
         with datastore.open_text(datastore.run_file(folder,name),'utf-8') as f:
             for line in f: yield json.loads(line)
-    sheet('Run Summary',SUMMARY,json.loads(summary_path.read_text(encoding='utf-8')),{5,6,7})
-    sheet('Exception Detail',DETAIL,records('detail.jsonl'),{9,10,11,17})
-    sheet('Issues',ISSUES,records('issues.jsonl'),set())
-    if datastore.run_file(folder,'ccd-unmatched.jsonl').exists(): sheet('Unmatched CCD',UNMATCHED,records('ccd-unmatched.jsonl'),{8,9,11,12,13})
-    temp=None
-    try:
-        with tempfile.NamedTemporaryFile(dir=dest.parent,suffix='.xlsx',delete=False) as f: temp=Path(f.name)
-        b.save(temp);os.replace(temp,dest)
-    finally:
-        b.close()
-        if temp: temp.unlink(missing_ok=True)
+    summary=json.loads(summary_path.read_text(encoding='utf-8'))
+    span=lambda k:', '.join(sorted({r[k] for r in summary}))
+    with report_style.Book(dest,'Generated Exceptions',[('Subnominals',span(0)),('Periods',span(1)),('Run',runid)]) as b:
+        b.sheet('Run Summary',SUMMARY,summary,(5,6,7),capacity=capacity)
+        b.sheet('Exception Detail',DETAIL,records('detail.jsonl'),(9,10,11,17),freeze=2,capacity=capacity)
+        b.sheet('Issues',ISSUES,records('issues.jsonl'),capacity=capacity)
+        if datastore.run_file(folder,'ccd-unmatched.jsonl').exists(): b.sheet('Unmatched CCD',UNMATCHED,records('ccd-unmatched.jsonl'),(8,9,11,12,13),capacity=capacity)
     return {'name':dest.name}

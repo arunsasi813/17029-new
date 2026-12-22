@@ -1,17 +1,17 @@
 """Read-only period evidence, reconciled lines, and local backup utilities."""
-import json, os, re, shutil, sqlite3
+import json, os, re, shutil
 from contextlib import closing
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory, NamedTemporaryFile
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 import engine as e
-import generation as gen
 import intake
 import offsets as o
 import pool
 import datastore
+import report_style
 import tickets
 
 
@@ -81,37 +81,15 @@ def transactions(home,period,sub='',state='all',page=0,size=25,key=''):
 
 
 def workbook(home,dest,period='',sub='',state='all',key=''):
- from openpyxl import Workbook
- from openpyxl.cell import WriteOnlyCell
- from openpyxl.styles import Font, PatternFill
- from decimal import Decimal
  if not key:e.period_key(period)
- where,args=row_query(period,sub,key,state);w=Workbook(write_only=True);tmp=None
- def add(name,headers,rows):
-  def start(i):
-   ws=w.create_sheet(name if i==0 else f'{name} {i+1}');ws.freeze_panes='A2'
-   cells=[]
-   for text in headers:
-    c=WriteOnlyCell(ws,value=text);c.font=Font(bold=True,color='FFFFFF');c.fill=PatternFill('solid',fgColor='193B55');cells.append(c)
-   ws.append(cells);return ws
-  ws=start(0)
-  for i,row in enumerate(rows):
-   if i and i%1048575==0:ws=start(i//1048575)
-   cells=[]
-   for n,v in enumerate(row):
-    if name in ('Pool transactions','Reconciled lines') and n in (9,10) and v not in ('',None):
-     d=Decimal(v)
-     if len(d.normalize().as_tuple().digits)<=15:v=d
-    cell=WriteOnlyCell(ws,value=v)
-    if isinstance(v,str):cell.data_type='s'
-    if isinstance(v,Decimal):cell.number_format='#,##0.00;[Red](#,##0.00);0.00'
-    cells.append(cell)
-   ws.append(cells)
- try:
+ where,args=row_query(period,sub,key,state)
+ facts=[('Subnominal',sub or 'All subnominals'),('Accounting period',period or 'All member periods'),('Reconciliation code',key),('Status',state)]
+ with report_style.Book(dest,'Reconciled Detail' if key else 'Period Transactions',facts) as b:
+  def add(name,headers,rows):b.sheet(name,headers,rows,(9,10) if name in ('Pool transactions','Reconciled lines') else [i for i,h in enumerate(headers) if h.endswith('AED')],listed=name!='Report basis')
   with closing(o.connect(home)) as c,c:
    c.execute('BEGIN')
    if key and c.execute('SELECT 1 FROM item WHERE '+where+' LIMIT 1',args).fetchone() is None:raise ValueError('No reconciled lines found for that code.')
-   add('Report basis',('Field','Value'),[('Scope',sub or 'All subnominals'),('Accounting period',period or 'All member periods'),('Reconciliation code',key),('Status',state),('Basis','Current stored state; not a historical closing snapshot. Original Document is resolved against the current ticket register.')])
+   add('Report basis',('Field','Value'),[*facts,('Basis','Current stored state; not a historical closing snapshot. Original Document is resolved against the current ticket register.')])
    if key:
     code,group=split_key(key)
     if not group:add('Reconciliation',o.GROUP_HEAD,c.execute('SELECT * FROM offset_batch WHERE id=? UNION ALL SELECT * FROM offset_group WHERE id=?',(code,code)))
@@ -122,11 +100,6 @@ def workbook(home,dest,period='',sub='',state='all',key=''):
    else:
     add('Period releases',('Subnominal','Period','Run','Net OF AED','Independent closing AED','Released at'),c.execute('SELECT * FROM release WHERE period=? AND (? = \'\' OR sub=?) ORDER BY sub',(period,sub,sub)))
    add('Reconciled lines' if key else 'Pool transactions',HEAD,values(c,where,args))
-  with NamedTemporaryFile(dir=Path(dest).parent,suffix='.xlsx',delete=False) as f:tmp=Path(f.name)
-  w.save(tmp);os.replace(tmp,dest)
- finally:
-  w.close()
-  if tmp:tmp.unlink(missing_ok=True)
  return Path(dest).name
 
 

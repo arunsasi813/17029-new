@@ -15,12 +15,12 @@ import offsets
 import tickets
 import reports
 import workspace
-import json
 import opening_control as oc
 import report_builder as rb
 import lookup
 import intake, operations, close_tools, input_review
 import coord, coord_ops, shared_root, branding
+import appearance, emd, overview, rates, report_style, storage, uploads
 import datastore
 from contextlib import closing
 
@@ -30,23 +30,29 @@ def valid_size(width,height):
     return None
 
 
+# How the app looks on this PC: preference -> (default, allowed values).
+LOOK={'theme':('system',{'system',*appearance.THEMES}),'density':('compact',{'compact','comfortable'}),'rail':('0',{'0','1'}),
+      'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
+
+
 def read_preferences(path):
     try: data=json.loads(path.read_text(encoding='utf-8'))
     except (OSError,ValueError): data={}
     if not isinstance(data,dict): data={}
     w,h=valid_size(data.get('width'),data.get('height')) or (1180,780)
     size=data.get('page_size')
-    return dict(width=w,height=h,theme=data.get('theme') if data.get('theme') in ('light','dark','contrast','system') else 'system',page_size=size if type(size) is int and size in (10,25,50,100) else 25)
+    look={k:data[k] if isinstance(data.get(k),str) and data[k] in allowed else default for k,(default,allowed) in LOOK.items()}
+    return dict(width=w,height=h,page_size=size if type(size) is int and size in (10,25,50,100) else 25,**look)
 
 
 class Bridge:
     def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None, defer=False):
         self._actor=workspace.account();self._profile=profile;self._selected_folder=None
         data.mkdir(parents=True,exist_ok=True)
-        self._data=data; self._window=None; self._files={}; self._jobs={}; self._sharing=None
+        self._data=data; self._window=None; self._files={}; self._jobs={}; self._steps={}; self._sharing=None
         if not defer: self._open()
         self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
-        self._prefs=read_preferences(self._prefs_path)
+        self._prefs=read_preferences(self._prefs_path); report_style.use(self._prefs['report_style'])
         self._lock=Lock(); self._pool=ThreadPoolExecutor(max_workers=1)
         # Write locks and presence heartbeat; see coord.py and coord_ops.py.
         root=Path(lock_folder) if lock_folder else data/'coord'
@@ -97,8 +103,6 @@ class Bridge:
         import webview
         filters={
             'Short / Over':('CSV extracts (*.csv)',),
-            'Paid Seat':('Excel workbooks (*.xlsx)',),
-            'Original tickets':('Ticket lists (*.xlsx;*.csv)',),
             'Annotations':('Excel workbooks (*.xlsx)',),
             'Opening pool':('Opening pool files (*.xlsx;*.csv)',),
             'Receivables breakup':('Receivables workbook (*.xlsx)',),
@@ -106,8 +110,8 @@ class Bridge:
             'OF':('OF data files (*.tsv;*.txt)',),
             'SLP':('SLP3209 text files (*.txt;*.dlt)',),
             'Exchange IT':('Excel workbooks (*.xlsx)',),
-            'Exchange rates':('Exchange rate files (*.xlsx;*.csv)',),
             'Lookup list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),
+            **{role:(text,) for role,(text,_) in uploads.ROLES.items()},
         }
         values=self._window.create_file_dialog(webview.SAVE_DIALOG if save else webview.OPEN_DIALOG,
               save_filename=(filename or '17029_Exception_Run.xlsx') if save else '',
@@ -135,8 +139,48 @@ class Bridge:
             if self._sharing and not getattr(fn,'saves_itself',False):
                 # A background job runs on the latest shared data and keeps other PCs' saves back once it saves.
                 fn=self._shared_job(fn,getattr(self._tl,'op','') or 'job')
-            ident=uuid4().hex; self._jobs[ident]=self._pool.submit(coord_ops.bind(self,fn),*args)
+            ident=uuid4().hex; bound=coord_ops.bind(self,fn)
+            def job(*args):
+                self._tl.job=ident
+                try: return bound(*args)
+                finally: self._tl.job=None; self._steps.pop(ident,None)
+            self._jobs[ident]=self._pool.submit(job,*args)
         return {'id':ident}
+
+    def _say(self, text):
+        """What the running job is doing; the page shows it while it waits."""
+        ident=getattr(self._tl,'job',None)
+        if ident: self._steps[ident]=text
+
+    def _files_pick(self,role):
+        """Let the user pick register files and list them, each with the month its name suggests."""
+        if role not in uploads.ROLES: raise ValueError('Choose a listed file type.')
+        paths=self._dialog(slot=role,multiple=True)
+        if not paths: return None
+        if len(paths)>uploads.MAX_FILES: raise ValueError(f'Pick at most {uploads.MAX_FILES} files at a time.')
+        def look():
+            out=[]; kept={}
+            for i,path in enumerate(paths,1):
+                self._say(f'Reading {i} of {len(paths)}: {path.name}')
+                ident=uuid4().hex[:12]; kept[ident]=path; out.append(dict(uploads.look(self._data,role,path),id=ident))
+            with self._lock: self._files['files '+role]=kept
+            return dict(role=role,files=out)
+        return self._start(look)
+
+    def _files_load(self,q):
+        role=q.get('role'); items=json.loads(q.get('items','[]'))
+        if role not in uploads.ROLES or not isinstance(items,list) or not items: raise ValueError('Pick the files first.')
+        with self._lock: kept=self._files.get('files '+role) or {}
+        if any(not isinstance(x,dict) or x.get('id') not in kept for x in items): raise ValueError('The list of files changed. Pick the files again.')
+        for x in items:
+            if x.get('period'): engine.period_key(str(x['period']))
+        todo=[(kept[x['id']],str(x.get('period') or ''),x.get('columns') if isinstance(x.get('columns'),dict) else None) for x in items]
+        return self._start(self._load_files,role,todo)
+
+    def _load_files(self,role,todo):
+        save=self._sharing.run if self._sharing else (lambda label,fn:fn())
+        return uploads.load_all(self._data,role,todo,self._actor,save,self._say)
+    _load_files.saves_itself=True  # each file is a save of its own
 
     def _shared_job(self, fn, label):
         sharing=self._sharing
@@ -258,10 +302,13 @@ class Bridge:
             if sys.platform!='win32':raise ValueError('Open in Explorer is available on Windows.')
             os.startfile(str(self._data));return 'Opened the current workspace in File Explorer.'
 
-        if op=='save-theme':
-            theme=q.get('theme')
-            if theme not in ('light','dark','contrast','system'):raise ValueError('Choose a supported theme.')
-            self._write_preferences(theme=theme);return theme
+        if op=='appearance':
+            return dict(themes=[[k,name,note] for k,(name,note,_) in appearance.THEMES.items()],styles=[dict(v,key=k) for k,v in report_style.STYLES.items()])
+        if op=='save-appearance':
+            changes={k:q[k] for k in LOOK if k in q}
+            if not changes or any(not isinstance(v,str) or v not in LOOK[k][1] for k,v in changes.items()):raise ValueError('Choose a listed option.')
+            self._write_preferences(**changes); report_style.use(self._prefs['report_style']);return changes
+        if op=='overview':return overview.read(self._data)
         if op in ('period-transactions','reconciled-detail'):
             return close_tools.transactions(self._data,q.get('period',''),q.get('sub',''),q.get('state','all'),q.get('page',0),q.get('size',25),q['key'] if op=='reconciled-detail' else '')
         if op in ('period-pack','workspace-backup','period-export','reconciled-export'):
@@ -344,9 +391,13 @@ class Bridge:
         if op=='ref-codes':return ticket360.settings(self._data,q['role'])
         if op=='ref-configure':return ticket360.configure(self._data,q['role'],q['codes'],q['reason'],self._actor)
         if op=='ref-search':return ticket360.reference(self._data,q['role'],q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
-        if op=='ref-upload':
-            role=ticket360.rolekey(q['role']); path=self._dialog(slot='SLP')
-            return self._start(ticket360.upload,self._data,role,path,q['period'],self._actor) if path else None
+        if op=='storage-status':return self._start(storage.status,self._data,q.get('days',storage.KEEP_DAYS))
+        if op=='storage-compact':return self._start(storage.pack,self._data,self._say)
+        if op=='storage-clean':return self._start(storage.clean,self._data,q['days'],q['count'],self._say)
+        if op=='files-pick':return self._files_pick(q.get('role'))
+        if op=='files-load':return self._files_load(q)
+        if op=='emd-search':return emd.search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
+        if op=='rates-search':return rates.search(self._data,q.get('ccy',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='360-search':return self._start(ticket360.lookup,self._data,q['doc'])
         if op=='360-detail':return ticket360.lookup(self._data,q['doc'],q['pool'],q['ticket'],q.get('scope',''),q.get('page',0),q.get('size',25))
         if op=='360-export':
@@ -356,14 +407,8 @@ class Bridge:
             if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
             return self._start(ticket360.export,self._data,q['doc'],dest)
         if op=='paid-search':return related.paid_search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
-        if op=='paid-upload':
-            path=self._dialog(slot='Paid Seat')
-            return self._start(related.paid_upload,self._data,path,q['period'],self._actor) if path else None
         if op=='ticket-search':return tickets.search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='ticket-recalculate':return self._start(tickets.recalculate,self._data,q['sub'],q.get('period',''),allowed,self._actor)
-        if op=='ticket-upload':
-            path=self._dialog(slot='Original tickets')
-            return self._start(tickets.upload,self._data,path,q['period']) if path else None
         if op=='reco-generate':return self._start(offsets.generate,self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'))
         if op=='reco-approve':return self._start(offsets.approve,self._data,q['key'].split(',') if isinstance(q['key'],str) and ',' in q['key'] else q['key'],q['mode'],q['reason'],allowed)
         if op=='reco-all-preview':return self._start(offsets.preview_all,self._data,q['sub'],allowed)
@@ -488,7 +533,7 @@ class Bridge:
         if op=='job':
             with self._lock: f=self._jobs.get(q.get('id'))
             if not f: raise ValueError('Unknown or expired job.')
-            return {'state':'done','result':f.result()} if f.done() else {'state':'running'}
+            return {'state':'done','result':f.result()} if f.done() else {'state':'running','step':self._steps.get(q.get('id'),'')}
         if op=='upload':
             with self._lock: path=self._files.get(q.get('role'))
             if not path: raise ValueError('Choose an input file first.')
@@ -575,9 +620,10 @@ def main():
     if args.share_test:
         import share_test
         return share_test.cli(args.share_test,min(args.clients,8),args.seconds)
-    html=branding.apply(coord_ops.inject(Path(__file__).with_name('index.html').read_text(encoding='utf-8')))
+    html=appearance.page()
     if args.self_test:
         if 'function waitForBridge' not in html or 'Generate Exceptions' not in html or 'id="coord-ui"' not in html: raise RuntimeError('Wrong bundled desktop UI')
+        if 'id="ui-shell"' not in html or '[data-theme="glass"]' not in html: raise RuntimeError('Stylesheet or shell script missing from the bundled UI')
         if 'class="app-logo"' not in html or 'img-src data:' not in html: raise RuntimeError('App logo missing from the bundled UI')
         with TemporaryDirectory() as temp:
             b=Bridge(Path(temp))
@@ -687,7 +733,7 @@ def main():
                 logging.exception('The storage upgrade failed')
                 window.load_html(message_page('This data folder could not be prepared for this version',f'{exc} Your data was not changed. Close any other window of the app, check the free space on the drive, and start the app again. Details are in desktop.log.'))
                 return
-        window.load_html(html)
+        window.load_html(appearance.dress(html,b._prefs))
         for kind,message in messages:
             if message: b._coord._notify(kind,message)
         notices()
@@ -697,7 +743,7 @@ def main():
             screen=webview.screens[0]
             w=min(w,max(420,screen.width-40)); h=min(h,max(360,screen.height-75))
         except (IndexError,AttributeError,RuntimeError): pass
-        first=branding.page(*(branding.JOINING if joining else branding.UPGRADING),busy=True) if joining or upgrading else html
+        first=branding.page(*(branding.JOINING if joining else branding.UPGRADING),busy=True) if joining or upgrading else appearance.dress(html,b._prefs)
         b._window=webview.create_window('Project 17029 | Reconciliation',html=first,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
         b._window.events.closing += b._save_size_on_close
         if joining or upgrading: webview.start(opening,b._window,gui='edgechromium', debug=False, http_server=False)

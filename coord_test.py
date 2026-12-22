@@ -15,7 +15,6 @@ releasing, as a crashed or sleeping PC would. Another must take over within 60 s
 and the stopped one must detect that it lost the lock.
 The plan's gate is no violation, no lost or duplicate publish, and takeover within 60 seconds.
 """
-import json
 import os
 import random
 import re

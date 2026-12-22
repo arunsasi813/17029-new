@@ -1,0 +1,258 @@
+"""One look for every Excel workbook the app saves.
+
+    with report_style.Book(dest, 'Exception Pool', facts=[('Subnominal', 'M164')]) as b:
+        b.sheet('Exception Pool', headers, rows, money=(9, 10))
+
+The workbook opens on a Report page: title, what it covers, and each sheet with its rows and AED
+total. Data sheets keep the column names in row 1 with nothing above them, so filters, pivots and
+other tools work as before. The chosen style is a preference of this PC (Settings > Appearance).
+
+Rows are streamed: memory stays flat however long a sheet is, and shading is one rule per sheet
+instead of a format on every cell, so it adds nothing to the size of the file.
+"""
+import getpass
+import os
+import re
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+ROWS = 1_048_575  # data rows an Excel sheet holds below its headings
+MONEY = '#,##0.00;[Red](#,##0.00);0.00'
+RATE = '0.00########'
+SAMPLE = 300      # rows looked at for the column widths
+# head/ink: heading row; band: shaded rows; title/title_ink: title of the Report page; line: accent.
+STYLES = {
+    'executive': dict(name='Executive Navy', head='1F3A5F', ink='FFFFFF', band='F2F5FA', title='14263F', title_ink='FFFFFF', line='C9A24B'),
+    'indigo': dict(name='Pearl Indigo', head='4338CA', ink='FFFFFF', band='F5F4FE', title='2E2690', title_ink='FFFFFF', line='14B8A6'),
+    'titanium': dict(name='Titanium', head='4B5763', ink='FFFFFF', band='F3F5F7', title='2B343D', title_ink='F4F6F8', line='5B86A6'),
+    'gold': dict(name='Graphite & Gold', head='26282C', ink='F0D791', band='FAF7EE', title='17181B', title_ink='F0D791', line='D9B45B'),
+    'emerald': dict(name='Emerald', head='0F5C4A', ink='FFFFFF', band='F0F8F5', title='0A4235', title_ink='FFFFFF', line='6CC3A0'),
+    'copper': dict(name='Rose Copper', head='8F4122', ink='FFFFFF', band='FCF5F0', title='5A2914', title_ink='FFE9DA', line='D98D65'),
+    'plain': dict(name='Plain', head='', ink='', band='', title='', title_ink='', line=''),
+}
+DEFAULT = 'executive'
+REPORT, APP = 'Report', 'Project 17029 reconciliation'  # the first page, and the line that marks it
+TOTAL = re.compile(r'(?i)^(accounted aed|accounted value \(aed\)|amount in default currency|default aed|amount aed|generated aed|signed aed|signed open aed|open pool aed)$')
+RATES = re.compile(r'(?i)\brate\b(?! source)')
+STATUS = re.compile(r'(?i)^(status|state|result)$')
+_current = DEFAULT
+
+
+def use(key):
+    """Set the style for the workbooks saved from now on."""
+    global _current
+    _current = check(key)
+
+
+def current():
+    return _current
+
+
+def check(key):
+    if key not in STYLES:
+        raise ValueError('Choose a listed export style.')
+    return key
+
+
+def _shown(value):
+    """How many characters a value takes in its cell."""
+    return len(f'{value:,.2f}') if isinstance(value, Decimal) else len(str(value))
+
+
+class Book:
+    """A workbook written to dest when the with block ends without an error."""
+
+    def __init__(self, dest, title, facts=(), cover=True, style=None):
+        import xlsxwriter
+        self.dest, self.title, self.facts = Path(dest), title, list(facts)
+        self.look = STYLES[check(style or _current)]
+        self.coloured = bool(self.look['head'])
+        with NamedTemporaryFile(dir=self.dest.parent, suffix='.xlsx', delete=False) as f:
+            self.temp = Path(f.name)
+        self.book = xlsxwriter.Workbook(str(self.temp), {'constant_memory': True, 'strings_to_formulas': False, 'strings_to_urls': False, 'strings_to_numbers': False})
+        self.book.set_properties({'title': title, 'comments': 'Saved by Project 17029'})
+        self.book.set_calc_mode('auto')
+        self.formats = {}
+        self.sheets = []
+        self.cover = self.book.add_worksheet(REPORT) if cover and self.coloured else None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, value, tb):
+        try:
+            if kind is None:
+                if self.cover:
+                    self._cover()
+                self.book.close()
+                try:
+                    os.replace(self.temp, self.dest)
+                except PermissionError as exc:
+                    raise ValueError(f'{self.dest.name} cannot be replaced. If it is open in Excel, close it and export again.') from exc
+            else:
+                for sheet in self.book.worksheets():  # let go of the files the rows are streamed through
+                    if getattr(sheet, 'row_data_fh', None):
+                        sheet.row_data_fh.close()
+                        Path(sheet.row_data_filename).unlink(missing_ok=True)
+                self.book.fileclosed = 1
+        finally:
+            self.temp.unlink(missing_ok=True)
+
+    def format(self, **props):
+        key = tuple(sorted(props.items()))
+        if key not in self.formats:
+            self.formats[key] = self.book.add_format(props)
+        return self.formats[key]
+
+    def sheet(self, name, headers, rows, money=(), colors=None, widths=None, freeze=1, capacity=ROWS, listed=True, text=()):
+        """Write rows below headers, continued on '<name> 2' and so on when a sheet is full.
+
+        money: columns holding amounts (or rates, by their heading) as text; Decimals are always numbers.
+        colors: a function giving the fill of a row, or None.  text: columns formatted as text for typing in.
+        """
+        headers, money = [str(h) for h in headers], set(money)
+        kinds = [RATE if RATES.search(h) else MONEY for h in headers]
+        total = next((i for i, h in enumerate(headers) if TOTAL.match(h)), None)
+        rows, part, count, aed = iter(rows), 0, 0, Decimal(0)
+        first = next(rows, None)
+        while part == 0 or first is not None:
+            part += 1
+            title = name if part == 1 else f'{name} {part}'
+            ws = self.book.add_worksheet(title[:31])
+            self._head(ws, headers, money)
+            sized, n, row = [0] * len(headers), 0, first
+            while row is not None and n < capacity:
+                n += 1
+                fill = colors(row) if colors else None
+                closing = row[0] == 'Total'  # a total the sheet itself ends with: bold, and not added again
+                props = {**({'bg_color': '#' + fill} if fill else {}), **({'bold': True, 'top': 1} if closing else {})}
+                plain = self.format(**props) if props else None
+                for j, v in enumerate(row):
+                    if v is None or v == '':
+                        continue
+                    if j in money and not isinstance(v, Decimal):
+                        v = _number(v)
+                    if isinstance(v, Decimal):
+                        if j == total and not closing:
+                            aed += v
+                        if len(v.normalize().as_tuple().digits) > 15:
+                            v = format(v, 'f')  # more digits than Excel keeps
+                    if n <= SAMPLE and j < len(sized):
+                        sized[j] = max(sized[j], _shown(v))
+                    if isinstance(v, Decimal):
+                        ws.write_number(n, j, v, self.format(num_format=kinds[j] if j < len(kinds) else MONEY, **props))
+                    elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                        ws.write_number(n, j, v, plain)
+                    else:
+                        ws.write_string(n, j, str(v)[:32767], plain)
+                count += not closing
+                row = next(rows, None)
+            first = row
+            self._finish(ws, headers, n, sized, widths, freeze, text, bool(colors))
+        if listed:
+            self.sheets.append((name, count, aed if total is not None and count else None, part))
+        return count
+
+    def _head(self, ws, headers, money):
+        props = dict(bold=True, valign='vcenter', text_wrap=True)
+        if self.coloured:
+            props.update(font_color='#' + self.look['ink'], bg_color='#' + self.look['head'], bottom=2, bottom_color='#' + self.look['line'])
+        else:
+            props.update(bottom=1)
+        lines = max(-(-len(h) // 17) for h in headers)  # headings wrap in columns of about 20 characters
+        ws.set_row(0, max(30 if self.coloured else 15, min(4, lines) * 15))
+        for j, h in enumerate(headers):
+            ws.write_string(0, j, h, self.format(**props, **({'align': 'right'} if j in money else {})))
+
+    def _finish(self, ws, headers, n, sized, widths, freeze, text, filled):
+        last = len(headers) - 1
+        for j, h in enumerate(headers):
+            words = max((len(w) for w in h.split()), default=0)
+            width = (widths or {}).get(j) or min(48, max(10, words + 4, min(len(h) + 3, 20), sized[j] + 2))
+            ws.set_column(j, j, width, self.format(num_format='@') if j in text else None)
+        ws.freeze_panes(1, freeze if len(headers) > 5 else 0)
+        ws.autofilter(0, 0, max(n, 1), last)
+        ws.set_landscape()
+        ws.fit_to_pages(1, 0)
+        ws.repeat_rows(0)
+        ws.set_footer('&L' + self.title.replace('&', '&&') + '&R&P / &N')
+        if not self.coloured:
+            return
+        ws.hide_gridlines(2)
+        ws.set_tab_color('#' + self.look['head'])
+        if not n:
+            return
+        for j, h in enumerate(headers):
+            if STATUS.match(h):
+                for words, ink in ((('VARIANCE', 'BLOCK', 'DIFFER', 'ERROR', 'Not found'), 'B3261E'), (('TIED', 'Tied', 'Found', 'open'), '0B6B4F'), (('pending', 'Pending'), '96590A')):
+                    for word in words:
+                        ws.conditional_format(1, j, n, j, dict(type='text', criteria='begins with', value=word, format=self.format(font_color='#' + ink, bold=True)))
+        if not filled:
+            ws.conditional_format(1, 0, n, last, dict(type='formula', criteria='=MOD(ROW(),2)=1', format=self.format(bg_color='#' + self.look['band'])))
+
+    def _cover(self):
+        ws, look = self.cover, self.look
+        ws.hide_gridlines(2)
+        ws.set_tab_color('#' + look['line'])
+        ws.set_landscape()
+        ws.fit_to_pages(1, 0)
+        for col, width in ((0, 3), (1, 34), (2, 16), (3, 22), (4, 46)):
+            ws.set_column(col, col, width)
+        bar = dict(bg_color='#' + look['title'], font_color='#' + look['title_ink'], valign='vcenter', indent=1)
+        rule = self.format(bg_color='#' + look['line'])
+        plain, label = self.format(valign='top', text_wrap=True), self.format(font_color='#5B6472', valign='top')
+        for r, height, text, font in ((1, 38, self.title, dict(bold=True, font_size=18)), (2, 20, APP, dict(font_size=10.5))):
+            ws.set_row(r, height)  # each row in turn: a row already streamed cannot be added to
+            ws.write_string(r, 1, text, self.format(**font, **bar))
+            for col in (2, 3, 4):
+                ws.write_blank(r, col, None, self.format(**bar))
+        ws.set_row(3, 3)
+        for col in (1, 2, 3, 4):
+            ws.write_blank(3, col, None, rule)
+        row = 5
+        for k, v in [*self.facts, ('Saved', datetime.now().strftime('%d %b %Y, %H:%M')), ('Saved by', getpass.getuser())]:
+            if v in (None, ''):
+                continue
+            ws.write_string(row, 1, str(k), label)
+            ws.merge_range(row, 2, row, 4, str(v)[:2000], plain)
+            if len(str(v)) > 80:
+                ws.set_row(row, 15 * (1 + len(str(v)) // 80))
+            row += 1
+        row += 1
+        head = dict(bold=True, font_color='#' + look['ink'], bg_color='#' + look['head'], valign='vcenter')
+        ws.set_row(row, 22)
+        for col, text in ((1, 'Sheet'), (2, 'Rows'), (3, 'Total AED')):
+            ws.write_string(row, col, text, self.format(**head, **({'align': 'right'} if col > 1 else {'indent': 1})))
+        for i, (name, count, aed, parts) in enumerate(self.sheets):
+            row += 1
+            shade = {'bg_color': '#' + look['band']} if i % 2 else {}
+            ws.write_url(row, 1, "internal:'" + name[:31].replace("'", "''") + "'!A1", self.format(font_color='#' + look['head'], underline=1, indent=1, **shade), name + (f' (and {parts - 1} more)' if parts > 1 else ''))
+            ws.write_number(row, 2, count, self.format(num_format='#,##0', **shade))
+            if aed is None:
+                ws.write_blank(row, 3, None, self.format(**shade))
+            else:
+                ws.write_number(row, 3, aed, self.format(num_format=MONEY, **shade))
+        ws.activate()
+
+
+def data_sheet(book):
+    """The name of the first sheet with data in an open workbook: past the Report page of an export of this app."""
+    names = book.sheetnames
+    if names[0] == REPORT and len(names) > 1 and book[REPORT]['B3'].value == APP:
+        return names[1]
+    return names[0]
+
+
+def _number(value):
+    try:
+        d = Decimal(str(value))
+        return d if d.is_finite() else value
+    except InvalidOperation:
+        return value
+
+
+def grid(rows):
+    """Field and value pairs as rows of text, for basis sheets."""
+    return [(str(k), v if isinstance(v, (int, Decimal)) or v is None else str(v)) for k, v in rows]

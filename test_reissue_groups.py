@@ -55,4 +55,4 @@ class ReissueGroupTest(unittest.TestCase):
   out=self.home/'doc.xlsx';reports.export(self.home,'document','','','0000000001',out,scope='exception')
   with closing(load_workbook(out,read_only=True)) as w:self.assertEqual({r[0] for r in list(w['Document Scan'].values)[1:]},{'Exception Pool'})
   out=self.home/'remarks.xlsx';reports.export(self.home,'report','','','',out,view='remarks')
-  with closing(load_workbook(out,read_only=True)) as w:self.assertEqual(w.sheetnames,['Monthly by Remarks','Report Basis'])
+  with closing(load_workbook(out,read_only=True)) as w:self.assertEqual(w.sheetnames,['Report','Monthly by Remarks','Report Basis'])

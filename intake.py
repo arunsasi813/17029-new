@@ -1,5 +1,4 @@
 import json, getpass
-from pathlib import Path
 from contextlib import closing
 import engine as e
 import datastore

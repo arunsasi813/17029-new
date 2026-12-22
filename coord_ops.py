@@ -27,13 +27,13 @@ GROUP = {'manual-commit': 'manual', 'reco-all-approve': 'reco', 'reco-approve': 
 # Workspace-wide activities.
 GLOBAL = {
     'upload': ('inputs', 'Input upload'), 'activate': ('inputs', 'Input activation'),
-    'source-remove': ('inputs', 'Input removal'), 'paid-upload': ('inputs', 'Paid Seat upload'),
-    'ticket-upload': ('inputs', 'Original tickets upload'), 'ref-upload': ('inputs', 'LG/RAF reference upload'),
+    'source-remove': ('inputs', 'Input removal'), 'files-load': ('inputs', 'Register upload'),
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
     'settings-group-save': ('settings', 'Access settings'), 'settings-user-save': ('settings', 'Access settings'),
     'settings-folder-save': ('settings', 'Data folder setting'),
+    'storage-compact': ('settings', 'Storage clean-up'), 'storage-clean': ('settings', 'Storage clean-up'),
 }
 UI_FILE = 'coord_ui.js'
 

@@ -8,9 +8,11 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 
 import datastore
+import emd
 import engine as e
 import lookup
 import offsets
+import rates
 import related
 import ticket360
 import tickets
@@ -74,7 +76,7 @@ class Matching(unittest.TestCase):
         ticket360.upload(self.home, 'RAF', self.slp('raf', [{'Account Code': '41061', 'Other Reference': '176-2858263651-',
                                                              'Amount in Default Currency': '-3.75'}]), '2026-09', 'tester')
         with closing(e.db(self.home)) as db, db:
-            related.paid_schema(db)
+            related.paid_schema(db); emd.schema(db); rates.schema(db)
             f = db.execute("INSERT INTO paid_file(period,sha,name,actor) VALUES('2026-09','hash','paid.xlsx','tester')").lastrowid
             db.execute('INSERT INTO paid_row VALUES(?,?,?,?)', (f, 2, self.a, '20'))
         with closing(offsets.connect(self.home)) as db, db:
@@ -181,13 +183,15 @@ class Matching(unittest.TestCase):
         self.assertEqual((r['file'], r['rows']), ('lookup.xlsx', 3))
         w = load_workbook(dest)
         try:
-            self.assertEqual(w.sheetnames, ['Lookup result', 'Not found', 'Lookup basis'])
+            self.assertEqual(w.sheetnames, ['Report', 'Lookup result', 'Not found', 'Lookup basis'])
             rows = list(w['Lookup result'].values)
             self.assertEqual(rows[1][-1], -18.36)
             self.assertEqual(rows[3][1], '=HYPERLINK("x")')
             self.assertEqual(w['Lookup result'].cell(4, 2).data_type, 's')
             self.assertEqual(list(w['Not found'].values)[1][:3], (2, '=HYPERLINK("x")', 'Not found'))
             basis = dict(r[:2] for r in w['Lookup basis'].values)
+            again = lookup.read_file(dest)  # an export of the app used as the list: its Report page is passed over
+            self.assertEqual((again['sheet'], again['headers'][0]), ('Lookup result', 'Input row'))
             self.assertEqual((basis['Looked in'], basis['Found'], basis['Run by']), ('Pool lines in any state', 1, 'tester'))
         finally:
             w.close()

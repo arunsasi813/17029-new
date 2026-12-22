@@ -1,16 +1,12 @@
 """Native desktop workbook contract for opening balances."""
 from contextlib import contextmanager
 from datetime import date
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile
 import hashlib
-import os
 
-from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
+from openpyxl import load_workbook
 import engine as e
+import report_style
 
 HEADERS=('Document Number','Invoice Number','OF DOC','Currency','Entered Value','Accounted Value (AED)','Branch','OF GL Date')
 EXTRA=('Sale / Refund','Comment','Remarks','Notes','Line ID')
@@ -45,37 +41,31 @@ def fields(q, required=False):
 
 
 def save(path,q,rows=()):
+    """The Setup and Opening Items sheets, empty for a new opening or filled from a registered one."""
     values=fields(q)
-    w=Workbook();s=w.active;s.title='Setup';d=w.create_sheet('Opening Items')
-    def banner(ws, row, last):
-        for cell in ws[row][:last]:
-            cell.fill=PatternFill('solid',fgColor='193B55');cell.font=Font(color='FFFFFF',bold=True)
-        ws.row_dimensions[row].height=24
-    s.merge_cells('A1:C1');s['A1']='PROJECT 17029  |  OPENING POOL';banner(s,1,3)
-    s.append([]);s.append(['Setup field','Value','Instructions']);banner(s,3,3)
-    help_text=('One OF subnominal per workbook. Example: M164.', 'YYYY-MM. Use the last closed month, not the first month to generate.', 'Use the signed independent OF ledger closing balance. Do not copy the sum of Opening Items.')
-    for n,(k,label,help_) in enumerate(zip(KEYS,LABELS,help_text),4):
-        s.append([label,values[k] or None,help_]);s[f'B{n}'].number_format='@';s[f'B{n}'].fill=PatternFill('solid',fgColor='E4F4EF');s[f'C{n}'].alignment=Alignment(wrap_text=True,vertical='center');s.row_dimensions[n].height=34
-    for col,width in zip('ABC',(34,23,66)):s.column_dimensions[col].width=width
-    for n,t in enumerate(('Add one row per exception still open at the cutover. Do not include cleared items.','Signed Accounted Value must total the independent OF closing exactly.','For unsplit Receivables, leave Document Number blank and set Branch to Receivables.','Use one of the existing branch labels, e.g. SLP, CCD, Spreadsheet, Manual invoice or Receivables.','Leave Opening Items empty only if there are no open items and the closing is zero.','Upload the workbook, review its values and confirm Register opening pool.'),8):
-        s.merge_cells(start_row=n,start_column=1,end_row=n,end_column=3);s.cell(n,1,t);s.row_dimensions[n].height=20
-    if q.get('revision'):
-        s['A15']='Opening revision (do not edit)';s['B15']=q['revision'];s['A16']='Amend: retain Line IDs; blank ID adds a line. Omitted editable lines are retired.'
-    d.append(HEADERS+EXTRA);banner(d,1,len(HEADERS+EXTRA));d.freeze_panes='A2'
-    for j,width in enumerate((22,24,22,14,22,28,24,19,18,32,32,36,18),1):
-        col=d.column_dimensions[get_column_letter(j)];col.width=width
-        col.number_format='@' if j not in (5,6) else '#,##0.00;[Red](#,##0.00);0.00'
-    for row in rows:
-        d.append(tuple(row))
-        for cell in d[d.max_row]:
-            if cell.value is not None:cell.data_type="s"
-    tmp=None
-    try:
-        with NamedTemporaryFile(dir=path.parent,suffix='.xlsx',delete=False) as f: tmp=Path(f.name)
-        w.save(tmp);os.replace(tmp,path)
-    finally:
-        w.close()
-        if tmp:tmp.unlink(missing_ok=True)
+    with report_style.Book(path,'Opening Pool',cover=False) as b:
+        s,look=b.book.add_worksheet('Setup'),b.look
+        colour=dict(font_color='#'+look['title_ink'],bg_color='#'+look['title']) if b.coloured else {}
+        head=dict(font_color='#'+look['ink'],bg_color='#'+look['head']) if b.coloured else {}
+        entry=b.format(num_format='@',border=1,border_color='#B8C2D0',valign='vcenter',bold=True,**({'bg_color':'#'+look['band']} if b.coloured else {}))
+        plain,wrap=b.format(valign='vcenter'),b.format(valign='vcenter',text_wrap=True)
+        for col,width in enumerate((34,23,66)):s.set_column(col,col,width)
+        s.set_landscape();s.fit_to_pages(1,0)
+        s.set_row(0,34);s.merge_range(0,0,0,2,'PROJECT 17029  |  OPENING POOL',b.format(bold=True,font_size=15,valign='vcenter',indent=1,**colour))
+        s.set_row(2,24)
+        for col,t in enumerate(('Setup field','Value','Instructions')):s.write_string(2,col,t,b.format(bold=True,valign='vcenter',**head))
+        help_text=('One OF subnominal per workbook. Example: M164.', 'YYYY-MM. Use the last closed month, not the first month to generate.', 'Use the signed independent OF ledger closing balance. Do not copy the sum of Opening Items.')
+        for n,(k,label,help_) in enumerate(zip(KEYS,LABELS,help_text),3):
+            s.set_row(n,34);s.write_string(n,0,label,plain)
+            if values[k]:s.write_string(n,1,values[k],entry)
+            else:s.write_blank(n,1,None,entry)
+            s.write_string(n,2,help_,wrap)
+        for n,t in enumerate(('Add one row per exception still open at the cutover. Do not include cleared items.','Signed Accounted Value must total the independent OF closing exactly.','For unsplit Receivables, leave Document Number blank and set Branch to Receivables.','Use one of the existing branch labels, e.g. SLP, CCD, Spreadsheet, Manual invoice or Receivables.','Leave Opening Items empty only if there are no open items and the closing is zero.','Upload the workbook, review its values and confirm Register opening pool.'),7):
+            s.set_row(n,20);s.merge_range(n,0,n,2,t,plain)
+        if q.get('revision'):
+            s.write_string(14,0,'Opening revision (do not edit)',plain);s.write_string(14,1,q['revision'],b.format(num_format='@'));s.write_string(15,0,'Amend: retain Line IDs; blank ID adds a line. Omitted editable lines are retired.')
+        b.sheet('Opening Items',HEADERS+EXTRA,rows,(4,5),widths=dict(enumerate((22,24,22,14,22,28,24,19,18,32,32,36,18))),freeze=0,text=(0,1,2,3,6,7,8,9,10,11,12))
+        s.activate()
     return path.name
 
 

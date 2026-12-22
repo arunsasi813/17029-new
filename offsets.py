@@ -4,17 +4,16 @@ from datetime import date
 from decimal import Decimal
 from itertools import groupby
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from uuid import uuid4
 import getpass
 from hashlib import sha256
 import json
-import os
 import re
 
 import engine as e
 import datastore
 import pool
+import report_style
 import tickets
 
 TAGS={'Sale','Refund'}
@@ -261,32 +260,9 @@ def listing(home,kind,sub,page,size):
 
 
 def export_data(home,kind,sub,period,dest):
- # Stream through the same installed Excel library as the desktop's existing exports.
- from openpyxl import Workbook
- from openpyxl.cell import WriteOnlyCell
- from openpyxl.styles import Font, PatternFill
  sub=e.normalize_sub(sub) if sub.strip() else '';period=e.period_key(period) if period.strip() else ''
- w=Workbook(write_only=True);tmp=None
- def sheet(title,headers,rows):
-  ws=None
-  for i,row in enumerate(rows):
-   if i%1048575==0:ws=begin(title,headers,i//1048575)
-   parts=[]
-   for col,value in enumerate(row):
-    if isinstance(value,str) and col in {'Exception Pool':{9,10},'Offset Items':{9,10},'Offset Groups':{5,6,7,8},'Offset No-Line Differences':{5,6,7,8},'Monthly No-Line Variances':{2}}.get(title,()) and value:
-     d=Decimal(value)
-     if len(d.normalize().as_tuple().digits)<=15:value=d
-    cell=WriteOnlyCell(ws,value=value)
-    if isinstance(value,Decimal):cell.number_format='#,##0.00;[Red](#,##0.00);0.00'
-    if isinstance(value,str):cell.data_type='s'
-    parts.append(cell)
-   ws.append(parts)
-  if ws is None:begin(title,headers,0)
- def begin(title,headers,idx):
-  ws=w.create_sheet(title if idx==0 else f'{title} {idx+1}');ws.freeze_panes='A2';cells=[]
-  for h in headers:
-   c=WriteOnlyCell(ws,value=h);c.fill=PatternFill('solid',fgColor='193B55');c.font=Font(bold=True,color='FFFFFF');cells.append(c)
-  ws.append(cells);return ws
+ if kind not in ('pool','offsets'):raise ValueError('Invalid pool export.')
+ money={'Exception Pool':(9,10),'Offset Items':(9,10),'Offset Groups':(5,6,7,8),'Offset No-Line Differences':(5,6,7,8),'Reconciliation Batches':(5,6,7,8),'Group Reversals':(5,),'Monthly No-Line Variances':(2,)}
  def with_original(c,rows,next_fields=False):
   from functools import lru_cache
   resolve=lru_cache(maxsize=8192)(lambda doc:tickets.resolve(c,doc) if doc else '')
@@ -298,7 +274,8 @@ def export_data(home,kind,sub,period,dest):
   for col,value in clauses:
    if value:sql+=' AND '+col+'=?';params.append(value)
   return c.execute(sql,params)
- try:
+ with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods')]) as b:
+  sheet=lambda name,headers,rows:b.sheet(name,headers,rows,money[name])
   with closing(connect(home)) as c,c:
    c.execute('BEGIN')
    if kind=='pool':
@@ -306,17 +283,11 @@ def export_data(home,kind,sub,period,dest):
     sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source'),with_original(c,query(c,f"SELECT {keys},reco_group,line_uid,comment,remarks,notes,CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END,next_period,next_source FROM item WHERE state IN ('open','pending')",(('sub',sub),('period',period))),True))
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))
-   elif kind=='offsets':
+   else:
     sheet('Reconciliation Batches',GROUP_HEAD,query(c,'SELECT * FROM offset_batch WHERE 1=1',(('sub',sub),)))
     if c.execute('SELECT 1 FROM group_reversal LIMIT 1').fetchone():
      sheet('Group Reversals',('Group ID','Subnominal','Reversed on','Actor','Reason','Reversal AED','Impact Line ID','Reopened lines'),query(c,'SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal WHERE 1=1',(('sub',sub),)))
     sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),query(c,f"SELECT g.*,coalesce(m.code,g.id),{group_ref('g.id')} FROM offset_group g LEFT JOIN offset_batch_member m ON m.child=g.id WHERE 1=1",(('sub',sub),)))
     keys=','.join(ITEM_KEYS)
     sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Group ID','Original Document'),with_original(c,query(c,f"SELECT {keys},coalesce((SELECT code FROM offset_batch_member WHERE child=item.reco_group),reco_group),line_uid,comment,remarks,notes,{group_ref('item.reco_group')} FROM item WHERE state='offset'",(('sub',sub),))))
-   else:raise ValueError('Invalid pool export.')
-  with NamedTemporaryFile(dir=Path(dest).parent,suffix='.xlsx',delete=False) as f:tmp=Path(f.name)
-  w.save(tmp);os.replace(tmp,dest)
- finally:
-  w.close()
-  if tmp:tmp.unlink(missing_ok=True)
  return Path(dest).name
