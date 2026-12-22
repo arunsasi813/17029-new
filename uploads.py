@@ -80,6 +80,8 @@ def look_any(home, path):
         out = dict(look(home, role, path), role=role, subs='')
         if found.get('note'):
             out['note'] = found['note'] + (f', month {how}' if named else '')
+        elif named and out['note'] == how:
+            out['note'] = f'month {how}'
         return out
     period = named if role in ('SLP', 'CCD') and named else found.get('period') or named
     note = found.get('note', '')

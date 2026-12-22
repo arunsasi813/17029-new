@@ -400,7 +400,7 @@ dialog::backdrop{background:rgba(10,14,28,.46);backdrop-filter:var(--blur-back,n
 .files-list tr[data-state=done] td{background:var(--good-14)}
 .files-list tr[data-state=failed] td{background:var(--danger-12)}
 .files-list td>input+input{margin-top:6px}
-.files-list td>select,.files-list td>input[type=text]{width:100%}
+.files-list td>select,.files-list td>input:is([type=text],[type=month]){width:100%;max-width:none}
 .row-actions{white-space:nowrap}
 .row-actions button+button{margin-left:6px}
 th.amount{text-align:right}
