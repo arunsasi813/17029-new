@@ -55,6 +55,7 @@ def tag(home, sub, month, actor):
         datastore.attach(c, home, 'inputs', 'feed')
         guard(c)
         feeds = sources(c, sub, month)
+        datastore.need_lines(home, 'ccd', [ident for ident, _, _ in feeds['CCD']])
         c.execute('CREATE TEMP TABLE next_seen(doc TEXT PRIMARY KEY,flags INTEGER NOT NULL) WITHOUT ROWID')
         def tokens():
             for role, batch in feeds.items():

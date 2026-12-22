@@ -102,6 +102,7 @@ def assert_unique(c,target,right):
 
 
 def relation_preview(home,key,change=None):
+ if 'ccd' in REL.get(key,())[:2]:datastore.need_lines(home,'ccd')
  with closing(connection(home)) as c,c:
   c.execute('BEGIN');r=change or settings(c,key);left,right,target=link_parts(key,r);assert_unique(c,target,right)
   base=MODELS[REL[key][0]]
@@ -160,6 +161,7 @@ def config(raw):
 
 def execute(home,raw,dest=None):
  q=config(raw);a=q['model'];base=MODELS[a];link=q.get('relationship','');headers=[]
+ if 'ccd' in (a,*(REL[link][:2] if link in REL else ())):datastore.need_lines(home,'ccd')
  with closing(connection(home)) as c,c:
   c.execute('BEGIN');stop=time.monotonic()+60;c.set_progress_handler(lambda:int(time.monotonic()>stop),20000)
   fields=base[3].copy();number=set(base[4].split());src=base[1];basis={}

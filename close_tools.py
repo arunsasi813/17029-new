@@ -190,7 +190,8 @@ def backup(home,dest):
     if datastore.sharing(home):
      # A backup of a shared workspace restores as a plain local workspace.
      import replica
-     with closing(datastore.scratch(copy)) as c:replica.detach(c);c.commit()
+     # Input lines this PC has not loaded are added from the shared folder, so the backup is complete.
+     with closing(datastore.scratch(copy)) as c:datastore.sharing(home).fill(c);replica.detach(c);c.commit()
     z.write(copy,name)
    for name in ('objects','exception-runs','receivables-input','display-preferences.json','exception-profiles.json'):
     # On a shared workspace the file areas are in the shared folder.

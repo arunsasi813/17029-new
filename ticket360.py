@@ -63,6 +63,7 @@ def upload(home,role,path,period,actor):
                 if size>e.MAX_BYTES:raise ValueError('File exceeds the 150 MiB upload limit.')
                 h.update(chunk);out.write(chunk)
         sha=h.hexdigest(); accepted=dups=unlinked=total=0
+        need(home,role)  # duplicates are found against every earlier upload of this role
         with closing(e.db(home)) as c,c:
             schema(c);c.execute('BEGIN IMMEDIATE');codes=get_codes(c,role)
             if c.execute('SELECT 1 FROM ref_upload WHERE role=? AND sha=?',(role,sha)).fetchone():raise ValueError(f'{role}: this exact file has already been uploaded.')
@@ -86,6 +87,14 @@ def upload(home,role,path,period,actor):
     finally:
         if tmp:tmp.unlink(missing_ok=True)
 
+def need(home,role=None):
+    """On a shared workspace, load the LG/RAF lines of role (None: both) before reading or adding to them."""
+    if not datastore.sharing(home):return
+    with closing(e.db(home)) as c:
+        schema(c)
+        files=[r[0] for r in c.execute('SELECT id FROM ref_upload'+(' WHERE role=?' if role else ''),(role,) if role else ())]
+    datastore.need_lines(home,'ref_line',files)
+
 def reader(c,role,where='',args=(),tail=''):
     sql='SELECT l.doc,l.carrier,l.coupon,f.period,l.account,l.ccy,l.fc,l.aed,f.name,l.line,l.raw FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE l.role=? '+where+' ORDER BY l.file,l.line '+tail
     for r in c.execute(sql,(role,*args)):
@@ -100,6 +109,7 @@ def reference(home,role,doc='',period='',page=0,size=25):
         if len(t)==13:filt+=' AND l.carrier=?';args.append(t[:3])
     if period:filt+=' AND f.period=?';args.append(e.period_key(period))
     page,size=offsets.paging(page,size)
+    need(home,role)
     with closing(e.db(home)) as c:
         schema(c);c.execute('BEGIN')
         total=c.execute('SELECT count(*) FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE l.role=?'+filt,(role,*args)).fetchone()[0]
@@ -111,6 +121,7 @@ def reference(home,role,doc='',period='',page=0,size=25):
 def snapshot(home,doc):
     key=tickets.ticket(doc)
     if not key:raise ValueError('Enter a 10-digit or carrier-prefixed ticket.')
+    need(home)
     with closing(offsets.connect(home)) as p, closing(e.db(home)) as c:
         tickets.prepare(p);related.paid_schema(c);schema(c);short_over.schema(c)
         p.execute('BEGIN');c.execute('BEGIN')

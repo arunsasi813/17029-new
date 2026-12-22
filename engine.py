@@ -240,6 +240,7 @@ def ccd_lookup(home,invoice,currency,period,expected):
  y,m=map(int,period.split('-')); i=y*12+m-1
  month=lambda j:f'{j//12:04}-{j%12+1:02}'
  near=[month(i),month(i-1),month(i+1)]; results=[]
+ datastore.need_lines(home,'ccd')
  with closing(db(home)) as c:
   old=[r[0] for r in c.execute("SELECT DISTINCT f.coverage FROM ccd d JOIN files f ON f.id=d.file_id WHERE f.kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=f.id AND removed=1) AND d.invoice=? AND d.currency=? AND f.coverage<? ORDER BY f.coverage DESC",(invoice,currency,near[1]))]
   for p in near+old:

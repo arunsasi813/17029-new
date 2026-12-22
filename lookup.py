@@ -69,7 +69,7 @@ def _ref(role):
               'ccy': 'i.ccy', 'fc': 'i.fc', 'aed': 'i.aed', 'source_file': 'f.name', 'source_line': 'i.line',
               'other_reference': raw('Other Reference'), 'reference_no': raw('Reference No'), 'jv_source': raw('JV Source')}
     return dict(label=f'{role} Pool lines', group='Registers', frm='feeds.ref_line i JOIN feeds.ref_upload f ON f.id=i.file',
-                where=f"i.role='{role}'", fields=fields, numeric={'fc', 'aed'}, ident='i.digest', default='ticket')
+                where=f"i.role='{role}'", fields=fields, numeric={'fc', 'aed'}, ident='i.digest', default='ticket', lines=role)
 
 
 SOURCES = {
@@ -91,7 +91,8 @@ SOURCES = {
                        numeric={'aed'}, ident="i.batch||'/'||i.ref", default='doc'),
     'ccd': dict(label='CCD indexed invoice lines', group='Inputs', frm='feeds.ccd i LEFT JOIN feeds.files f ON f.id=i.file_id',
                 where='1=1', fields={**rb.MODELS['ccd'][3], 'source_file': 'f.name', 'coverage': 'f.coverage'},
-                numeric={'amount'}, ident='i.rowid', default='doc'),
+                numeric={'amount'}, ident="i.file_id||'/'||i.line", default='doc', lines='CCD',
+                order='i.file_id, i.line'),  # lines are loaded per upload, so the table order differs between PCs
     'input': _model('input', 'Inputs', 'name'),
     'offset_groups': _model('offset_groups', 'Reconciliation', 'doc'),
     'reversals': _model('reversals', 'Reconciliation', 'line_uid'),
@@ -463,6 +464,11 @@ def run(home, data, raw, dest=None, actor=''):
     seen = set()          # (row, line) already counted, when only the first match is kept
     looked = set()        # input rows with a value to look up
     total = 0
+    if source.get('lines') == 'CCD':
+        datastore.need_lines(home, 'ccd')
+    elif source.get('lines'):
+        import ticket360
+        ticket360.need(home, source['lines'])
     with closing(_connect(home)) as c:
         stop = started + TIME_LIMIT
         c.set_progress_handler(lambda: int(time.monotonic() > stop), 100_000)
@@ -492,7 +498,8 @@ def run(home, data, raw, dest=None, actor=''):
                     where.append(_narrow(x['how'], fields[x['field']], other, x['n']))
                 select = ', '.join(fields[k] for k in q['columns'])
                 sql = (f'SELECT lk.rid, {source["ident"]}, {select} FROM {source["frm"]} CROSS JOIN temp.{t} lk'
-                       + (' JOIN temp.lk_in ln ON ln.rid=lk.rid' if joined else '') + ' WHERE ' + ' AND '.join(where))
+                       + (' JOIN temp.lk_in ln ON ln.rid=lk.rid' if joined else '') + ' WHERE ' + ' AND '.join(where)
+                       + (f' ORDER BY {source["order"]}' if source.get('order') else ''))
                 for row in c.execute(sql):
                     rid, line, values = row[0], row[1], row[2:]
                     if q['mode'] == 'all':

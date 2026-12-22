@@ -5,9 +5,12 @@ shared_root.py) holds a shared workspace (17029-shared.json, see replica.py). It
 then a private copy in %LOCALAPPDATA%\\Project17029\\shared\\<id>, filled once from the shared
 folder and kept up to date from it. Without that file the PC works on its own data folder.
 """
+import getpass
 import json
 import os
 import re
+import time
+import uuid
 from contextlib import closing
 from pathlib import Path
 
@@ -70,14 +73,127 @@ def detect(shared_dir):
         notice = (f'This app now works on the shared workspace in {root}, set up by {info.get("account")} on {info.get("pc")}. '
                   'Everyone using this shared folder sees the same uploads, pool and reports. This PC\'s own data folder '
                   'is no longer used and was left unchanged.')
+    if info.get('app') == replica.PREVIOUS_APP:
+        # Saved by the previous version (whole database copies): converted when the app opens (convert()).
+        new = uuid.uuid4().hex
+        return dict(root=root, id=new, old_id=info['id'], home=replica.replica_home(base(), new), online=True, need_join=True,
+                    convert=True, notice=f'The shared data in {root} was converted to the format of this version: files of at most '
+                    f'{replica.PART // 1048576} MB, and input lines that each PC loads only when a screen needs them. The previous '
+                    'files were kept in a folder named .previous-version-... there; delete it once everything works. '
+                    'Every PC needs this version of the app now.')
     if info.get('app') != replica.APP:
         raise replica.Unshared(f'The shared workspace in {root} was set up by another version of the app. '
                                'Use the same version of the app on every PC.')
     return dict(root=root, id=info['id'], home=home, online=True, need_join=not replica.ready(home, info['id']), notice=notice)
 
 
+def _others_active(root, account, wait=None):
+    """Sessions of the app on other PCs that are still running (their presence file keeps changing)."""
+    import coord
+    folder = Path(root) / 'coord' / 'presence'
+
+    def read():
+        out = {}
+        try:
+            names = [n for n in os.listdir(folder) if n.endswith('.json')]
+        except OSError:
+            return out
+        for name in names:
+            try:
+                obj = json.loads((folder / name).read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if isinstance(obj, dict) and not (obj.get('account') == account and obj.get('pid') == os.getpid()):
+                out[name] = obj
+        return out
+    first = read()
+    if not first:
+        return []
+    time.sleep(coord.HEARTBEAT * 1.5 if wait is None else wait)
+    second = read()
+    return [o for k, o in second.items() if k in first and first[k].get('counter') != o.get('counter')]
+
+
+def convert(plan, account, progress=None):
+    """Bring a shared folder saved by the previous version to this version's format, once.
+
+    This PC's copy of the old shared data is brought up to date (or downloaded, if it has none),
+    turned into a plain workspace, and shared again in plan['root'] under plan['id']. The old
+    change files, full copies and the old marker are moved into .previous-version-<time>; the
+    uploaded originals and generation runs stay where they are. Refused unless the account is an
+    administrator of that data and no other PC has the app open.
+    """
+    import shutil
+    import tempfile
+    import time as clock
+    import workspace
+    root, old = Path(plan['root']), plan['old_id']
+    say = progress or (lambda text: None)
+    say('Checking that no other PC has the app open')
+    busy = _others_active(root, account)
+    if busy:
+        who = ', '.join(sorted({f"{o.get('account') or 'someone'} on {o.get('pc') or 'another PC'}" for o in busy}))
+        raise replica.Unshared(f'The shared data in {root} was saved by the previous version of the app and must be converted once. '
+                               f'Close the app on the other PCs first ({who}), then start this version again.')
+    base().mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=base()) as tmpdir:
+        work = Path(tmpdir)
+        mine = replica.replica_home(base(), old)
+        if replica.ready(mine, old, app=replica.PREVIOUS_APP):
+            copy = mine
+        else:
+            copy = work / 'old'
+            say('Downloading the shared data saved by the previous version')
+            replica.join(root, copy, old, app=replica.PREVIOUS_APP, progress=say)
+        say('Applying the last changes saved by the previous version')
+        replica.Sharing(root, copy, old, account=account, app=replica.PREVIOUS_APP).sync()
+        level = workspace.permissions(copy, account)['level']
+        if level != 'admin':
+            raise replica.Unshared(f'The shared data in {root} was saved by the previous version of the app and must be converted '
+                                   'once, by an administrator. Ask an administrator to start this version first; then start it again here.')
+        say('Preparing the data for the new format')
+        local = work / 'local'
+        local.mkdir()
+        for dataset in replica.DATASETS:
+            if datastore.exists(copy, dataset):
+                target = datastore.snapshot(copy, dataset, datastore.path(local, dataset))
+                with closing(datastore.scratch(target)) as c:
+                    replica.detach(c)
+                    c.commit()
+        aside = root / f'.previous-version-{clock.strftime("%Y%m%d-%H%M%S")}'
+        aside.mkdir()
+        moved = []
+        try:
+            for name in (replica.MARKER, 'log', 'snap'):  # the marker first: the old data is no longer offered
+                if (root / name).exists():
+                    os.rename(root / name, aside / name)
+                    moved.append(name)
+        except OSError as exc:
+            for name in reversed(moved):
+                os.rename(aside / name, root / name)
+            raise replica.Unshared(f'The previous version\'s files in {root} could not be moved aside ({exc.strerror or exc}). '
+                                   'Close the app on every other PC and try again.') from exc
+        try:
+            replica.share(local, root, replica_base=base(), account=account, progress=say, ident=plan['id'])
+        except BaseException:
+            for name in ('log', 'snap', 'lines'):
+                shutil.rmtree(root / name, ignore_errors=True)
+            (root / replica.MARKER).unlink(missing_ok=True)
+            for name in reversed(moved):
+                os.rename(aside / name, root / name)
+            try:
+                aside.rmdir()
+            except OSError:
+                pass
+            raise
+    plan.update(need_join=False, convert=False)
+    return plan
+
+
 def open_shared(plan, account=None, progress=None):
     """Download the private copy if needed, catch up, and route the app's saves through it."""
+    if plan.get('convert'):
+        convert(plan, account or getpass.getuser(), progress)
     if plan['need_join']:
         replica.join(plan['root'], plan['home'], plan['id'], progress=progress)
     sharing = replica.Sharing(plan['root'], plan['home'], plan['id'], account=account)
@@ -158,7 +274,8 @@ def status(bridge, detail=False):
         out = dict(mode='offline' if info['error'] else 'shared', root=info['root'], id=info['id'], versions=info['versions'],
                    checked=info['checked'], error=info['error'], last_from=info['last_from'], checkpoint=info['checkpoint'])
         if detail:
-            out.update(cache=str(s.home), cache_mb=round(local_size(s.home) / 1048576))
+            out.update(cache=str(s.home), cache_mb=round(local_size(s.home) / 1048576), lines=s.lines_info(),
+                       idle_days=replica.LINE_IDLE // 86400, part_mb=replica.PART // 1048576)
         return out
     out = dict(mode='local', can_share=False)
     where = getattr(bridge, '_coord_where', None) or {}
@@ -243,7 +360,7 @@ def use_folder(bridge, folder, new=False):
         raise ValueError(f'{folder} cannot be reached ({exc.strerror or exc}). Check the path and the network.') from exc
     if found:
         info = replica.marker(found)
-        if info.get('app') != replica.APP:
+        if info.get('app') not in (replica.APP, replica.PREVIOUS_APP):
             raise ValueError(f'The shared workspace in {found} was set up by another version of the app. '
                              'Use the same version of the app on every PC.')
         shared_root.save(str(found))
