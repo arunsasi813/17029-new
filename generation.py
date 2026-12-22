@@ -159,16 +159,24 @@ def scopes(subs,periods):
     return [(s,p) for p in pp for s in ss]
 
 
-def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None):
+SLP_PLACEHOLDER='123456789'
+SLP_PLACEHOLDER_TYPE='SLP (missing document)'
+SLP_PLACEHOLDER_WARNING='SLP_DOCUMENT_PLACEHOLDER'
+
+def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False):
     count=0; net=e.ZERO; total=e.ZERO; nout=0; errors=0
     def problem(code,ref,description):
         nonlocal errors
         errors+=1;issue((sub,period,code,ref,description))
     def row(branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f,line,gl_date='',billing_ccy='',rate=None):
         nonlocal total,nout
-        if not doc and not ofdoc and branch!='Receivables': problem('MISSING_DOCUMENT',f['name'],f'Line {line} has no document reference.')
+        slp_fallback=branch=='SLP' and not doc and not ofdoc and allow_missing_slp_doc is True
+        if slp_fallback:
+            doc=SLP_PLACEHOLDER
+            issue((sub,period,SLP_PLACEHOLDER_WARNING,f['name'],f'Line {line}: missing SLP document; {doc} is a display placeholder only.'))
+        elif not doc and not ofdoc and branch!='Receivables': problem('MISSING_DOCUMENT',f['name'],f'Line {line} has no document reference.')
         total+=aed;nout+=1
-        emit((sub,period,'SLP' if branch in ('Manual invoice','Spreadsheet') else branch,branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f['name'],f['coverage'],str(line),gl_date,billing_ccy,rate))
+        emit((sub,period,SLP_PLACEHOLDER_TYPE if slp_fallback else 'SLP' if branch in ('Manual invoice','Spreadsheet') else branch,branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f['name'],f['coverage'],str(line),gl_date,billing_ccy,rate))
     try:
         of=required(c,'OF',period,sub)[0]
         # Manual grouping follows the original OF query; spreadsheet branch remains row-level.
@@ -284,7 +292,7 @@ def activate(home,ident):
         return f"Using {f['name']} for {f['role']} / {f['coverage']}."
 
 
-def batch(home,selection,runid):
+def batch(home,selection,runid,allow_missing_slp_doc=False):
     folder=Path(home)/'exception-runs'/runid; folder.mkdir(parents=True,exist_ok=False)
     claimed=set(); summary=[]; samples=[]; problems=[]; missing=[]
     def sink(stream,preview,limit):
@@ -297,7 +305,7 @@ def batch(home,selection,runid):
         c.execute('CREATE TABLE IF NOT EXISTS active_generation_input(role TEXT,period TEXT,file INTEGER REFERENCES files(id),PRIMARY KEY(role,period))')
         c.execute('BEGIN IMMEDIATE');c.execute('CREATE TEMP TABLE current_run(run TEXT)');c.execute('INSERT INTO current_run VALUES(?)',(runid,))
         for sub,period in selection:
-            summary.append([str(v) if isinstance(v,Decimal) else v for v in generate(c,home,sub,period,PROFILE,sink(d,samples,200),sink(i,problems,200),claimed,sink(u,missing,200))])
+            summary.append([str(v) if isinstance(v,Decimal) else v for v in generate(c,home,sub,period,PROFILE,sink(d,samples,200),sink(i,problems,200),claimed,sink(u,missing,200),allow_missing_slp_doc=allow_missing_slp_doc)])
     with (folder/'summary.json').open('w',encoding='utf-8') as f: json.dump(summary,f)
     return dict(run=runid,summary=summary,detail=samples,issues=problems,unmatched=missing,unmatched_headers=UNMATCHED)
 

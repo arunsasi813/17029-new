@@ -207,7 +207,7 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
  if residual:
   if summary[2]!='VARIANCE REVIEW' or summary[8]!=1 or abs(residual)>g.REVIEW_LIMIT: raise ValueError('Only an isolated OF tie-out difference of up to AED 10.00 (inclusive, either direction) may be accepted. Resolve other blockers first.')
   with (folder/'issues.jsonl').open(encoding='utf-8') as f:
-   problems=[r for line in f if (r:=json.loads(line))[:2]==[sub,p]]
+   problems=[r for line in f if (r:=json.loads(line))[:2]==[sub,p] and r[2]!=g.SLP_PLACEHOLDER_WARNING]
   if len(problems)!=1 or problems[0][2]!='OF_TIE_OUT': raise ValueError('Other blocking issues must be resolved first.')
   if mode not in ('exchange','no-line') or not 1<=len(reason.strip())<=500: raise ValueError('Select a variance treatment and provide a reason (1 to 500 characters).')
  elif summary[2]!='TIED TO OF (draft)' or summary[8] or mode!='exact': raise ValueError('Use exact release for a tied scope without blockers.')
@@ -222,7 +222,8 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
     r=json.loads(line)
     if r[:2]!=[sub,p]: continue
     count+=1;total+=Decimal(r[11]);pending=r[3]=='Receivables' and not r[4]
-    insert(c,sub,p,r[3],r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else '',gl_date=r[15],tag=r[7])
+    slp_fallback=(r[2]==g.SLP_PLACEHOLDER_TYPE and r[3]=='SLP' and r[4]==g.SLP_PLACEHOLDER)
+    insert(c,sub,p,r[3],'' if slp_fallback else r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else f'SLP document missing: {g.SLP_PLACEHOLDER} display placeholder' if slp_fallback else '',gl_date=r[15],tag=r[7])
   if total!=generated or count!=summary[4]: raise ValueError('Stored detail does not tie to the run summary.')
   if residual:
    c.execute('INSERT INTO variance_release(sub,period,run,mode,residual,reason,actor) VALUES(?,?,?,?,?,?,?)',(sub,p,run,mode,str(residual),reason.strip(),getpass.getuser()))

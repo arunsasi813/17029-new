@@ -1,3 +1,13 @@
+# Manual Reco selection
+
+Use header filters and select all filtered lines across pages. Selected count, positive and negative Accounted AED, and net difference update above the table. Individual lines can still be deselected. A different subnominal or filter clears the selection. More than 500 matches are not selected; narrow the filters first. Existing Preview, reason, tolerance and confirmation checks still apply.
+
+# Opening import update
+
+Opening Currency cells may be blank. Entered Value may also be blank when not known. Accounted Value (AED) is required, and the signed opening total must tie exactly to the Independent OF Closing (AED). Do not fill a guessed currency. Use the editable opening amendment workbook to complete uncleared lines later. Currency-dependent Receivables splits still require verified currency and Entered Value.
+
+The opening importer accepts up to 16 decimal places and 20 digits after redundant fractional zeros are removed, without rounding. The row-level error identifies the amount column. If workbook formulas contain precision residue, reconcile the actual values to the independent control; formatting the cells alone does not change stored values. Enter particularly precise amounts as text to preserve their exact digits. Existing OF feed precision and accounting controls are unchanged.
+
 # Group references, Reissue Pool and report menu
 
 - **Offset Pool:** click a reconciliation code to view all member lines. Enter the code plus the shown Group ID, for example `000001/G002`, to view or export only that group. Group IDs are local to the code; existing codes and line IDs stay valid. Old batches get stable group IDs when first accessed. A batch-level Exchange Impact is still one line, not one per group.
@@ -166,7 +176,9 @@ The saved selection is per Windows profile, shared by the normal source launcher
 
 This is the **local SQLite build**, not shared production access control. Do not place its live databases in a network share, OneDrive, or another synced folder. Windows file permissions must protect the workspace separately; direct filesystem or database access is outside these in-app controls. A centrally hosted service/database and managed identity are needed for production multiuser access. Local backend tests cover group permissions, cross-subnominal safeguards, account disabling and non-destructive folder switching. The Windows picker/Explorer and compiled EXE have not been run here.
 
-## Original tickets and batch offsets
+#
+
+# Original tickets and batch offsets
 
 See [Original tickets and batch reconciliation](docs/ORIGINAL_TICKETS_AND_OFFSETS.md). The `docs/Original_Tickets_Template.csv` file contains the required import headers.
 
@@ -187,11 +199,17 @@ See [Original tickets and batch reconciliation](docs/ORIGINAL_TICKETS_AND_OFFSET
 - Reissue upload uses ORIGINAL TICKET and Document, formatted as text. Legacy REISSUED TICKET files are still accepted.
 
 Use a backup of a local workspace. Do not put the live SQLite database on the shared folder.
-# Opening import update
+# Project 17029 desktop update: Short / Over Collection
 
-Opening Currency cells may be blank. Entered Value may also be blank when not known. Accounted Value (AED) is required, and the signed opening total must tie exactly to the Independent OF Closing (AED). Do not fill a guessed currency. Use the editable opening amendment workbook to complete uncleared lines later. Currency-dependent Receivables splits still require verified currency and Entered Value.
+This is the full existing desktop source app rebuilt from the supplied modules. No patch, Parquet Pilot, live database or input extracts are included. No server is required. This is source, not a compiled EXE.
 
-The opening importer accepts up to 16 decimal places and 20 digits after redundant fractional zeros are removed, without rounding. The row-level error identifies the amount column. If workbook formulas contain precision residue, reconcile the actual values to the independent control; formatting the cells alone does not change stored values. Enter particularly precise amounts as text to preserve their exact digits. Existing OF feed precision and accounting controls are unchanged.
+1. Close the old app and back up its data folder. Unzip to a new local folder. Double-click `Run_From_Source.cmd` inside `Project_17029`. On first launch use a local copy of your workspace under Settings, not the live database on a mapped drive.
+2. Go to Related files > Short / Over Collection. In Eligible account settings, an administrator adds or activates the exact Nominal and Sub Nom pair, with a reason. Preserve leading zeros such as `00000`.
+3. Enter the extract date and preview the CSV. Required headers: Nominal, Sub Nom, System Ref No, Primary Reco Code, Base Amount. Only the selected account is updated, even for a multi-account CSV. Use the full unfiltered extract and confirm that Base Amount is AED. Review the retained, new and missing counts, enter a reason and confirm. For zero open items, use a header-only extract and explicitly acknowledge zero.
+4. Review Open lines, Inferred-cleared archive or Snapshot history. Missing lines are inferred cleared as of the replacement extract, not assigned an actual clearing date. Active accounts' latest open lines are used in Ticket 360 via Primary Reco Code, not a separate Document No column. The Exception and Offset Pools are not changed by this feature.
+
+Validated: Python regressions, desktop source self-test, inline JavaScript syntax. Windows WebView2 rendering and mapped-drive concurrent operation are not verified. Existing local SQLite storage is retained; this package does not migrate it to shared Parquet. Use your approved Windows environment for the bundled EXE build script if needed.
+
 # Project 17029 | Full functional and technical specification
 
 **Deliverable:** Implementation reference for the Python reconciliation module and HTML application. No application was created.  
@@ -548,6 +566,7 @@ Finance signs off source contribution totals, opening cutover, monthly OF moveme
 | Exchange Impact settlement/reversal, correction authority and reviewer segregation | Controls balance preservation and audit trail after sign-off. | No GL posting, correction overwrite or implicit re-clearing; require explicit approval workflow. |
 | Interim retention, overlap and trade-off when one source is absent | Clearing previous tags against incomplete input can erase evidence incorrectly. | Validate required coverage for the requested scope; preserve previous snapshot on input failure. |
 | Production sizing and Credit workflow | Neither capability has been validated. | Measure at realistic volumes before rollout; keep Credit out of Exception processing. |
+
 # Project 17029 Desktop | Subnominal Append preview
 
 Source and Windows build kit, not a prebuilt executable. Python hosts the bundled HTML in pywebview with a JS/Python bridge, without launching a browser or listening on an HTTP port. On Windows the rendering dependency is Microsoft Edge WebView2 Runtime.
@@ -594,9 +613,3 @@ CCD rows with blank Sale/Refund retain the supplied Billed Amount sign, matching
 5. In **Reports**, search any original or reissued ticket to see related ticket lines from both the Exception Pool and Offset Pool across subnominals. Existing exact document search remains available for unmatched references and exports retain the subnominal colors.
 
 Displayed monetary amounts in the tables use two decimals. This does not alter source amounts or the tolerance calculation. Wide tables show key columns and a Details control; the full identifiers remain in the detail view and exports.
-# Manual Reco selection
-
-Use header filters and select all filtered lines across pages. Selected count, positive and negative Accounted AED, and net difference update above the table. Individual lines can still be deselected. A different subnominal or filter clears the selection. More than 500 matches are not selected; narrow the filters first. Existing Preview, reason, tolerance and confirmation checks still apply.
-# Manual Reco selection
-
-Use header filters and select all filtered lines across pages. Selected count, positive and negative Accounted AED, and net difference update above the table. Individual lines can still be deselected. A different subnominal or filter clears the selection. More than 500 matches are not selected; narrow the filters first. Existing Preview, reason, tolerance and confirmation checks still apply.

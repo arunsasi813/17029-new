@@ -13,9 +13,9 @@ from tempfile import NamedTemporaryFile
 import engine
 
 ROLES=('viewer','operator','reviewer','admin')
-READ=set('opening-dashboard custom-catalog custom-run custom-export custom-list custom-save relation-preview paid-search ticket-search release-options period-transactions period-export reconciled-detail reconciled-export save-theme subnominals preferences save-preferences job files dry ccd pool-list ar-pending annotation-read report-summary report-scan report-export reco-detail reco-proposals reco-offsets export-pool export-offsets opening-status export'.split())
-ADMIN=set('opening-amend-template opening-amend-preview opening-amend opening-reverse-preview opening-reverse relation-save period-pack workspace-backup subnominal-save settings-users settings-group-save settings-user-save settings-folder-pick settings-folder-save settings-folder-open opening-delete opening-current opening-template opening-preview pool-opening'.split())
-WRITE=set('paid-upload next-tag ticket-recalculate source-remove manual-search manual-preview manual-commit ticket-upload annotation-save annotation-preview annotation-apply reco-generate reco-approve reco-all-preview reco-all-approve ar-clear pool-release generate upload activate'.split())
+READ=set('short-list short-export ref-codes ref-search 360-search 360-detail 360-export input-review-files input-review-run input-review-detail input-review-export opening-dashboard custom-catalog custom-run custom-export custom-list custom-save relation-preview paid-search ticket-search release-options period-transactions period-export reconciled-detail reconciled-export save-theme subnominals preferences save-preferences job files dry ccd pool-list ar-pending annotation-read report-summary report-scan report-export reco-detail reco-proposals reco-offsets export-pool export-offsets opening-status export'.split())
+ADMIN=set('short-configure ref-configure opening-amend-template opening-amend-preview opening-amend opening-reverse-preview opening-reverse relation-save period-pack workspace-backup subnominal-save settings-users settings-group-save settings-user-save settings-folder-pick settings-folder-save settings-folder-open opening-delete opening-current opening-template opening-preview pool-opening'.split())
+WRITE=set('short-preview short-commit ref-upload paid-upload next-tag ticket-recalculate source-remove manual-search manual-preview manual-commit ticket-upload annotation-save annotation-preview annotation-apply reco-generate reco-approve reco-all-preview reco-all-approve ar-clear pool-release generate upload activate'.split())
 
 
 def account():
@@ -137,7 +137,7 @@ def authorize(p,op,q):
   return
  if op not in WRITE:raise ValueError('Unknown operation.')
  if p['level']=='viewer':raise ValueError('Viewer access is read-only.')
- if op in ('upload','activate','ticket-upload','paid-upload','source-remove') and not p['upload']:raise ValueError('Your group cannot upload or activate workspace-wide inputs.')
+ if op in ('upload','activate','ticket-upload','paid-upload','ref-upload','short-preview','short-commit','source-remove') and not p['upload']:raise ValueError('Your group cannot upload or activate workspace-wide inputs.')
  if op=='pool-release' and not p['release']:raise ValueError('Monthly release is disabled for your group.')
  if op in ('next-tag','ticket-recalculate','reco-generate','reco-all-preview','reco-all-approve','ar-clear','pool-release'):require_scope(p,q.get('sub',''))
 

@@ -6,6 +6,8 @@ from threading import Lock
 from uuid import uuid4
 import engine
 import related
+import ticket360
+import short_over
 import generation as gen
 import pool
 import opening_workbook as ow
@@ -16,7 +18,7 @@ import workspace
 import json
 import opening_control as oc
 import report_builder as rb
-import intake, operations, close_tools
+import intake, operations, close_tools, input_review
 from contextlib import closing
 
 def valid_size(width,height):
@@ -75,6 +77,7 @@ class Bridge:
     def _dialog(self, save=False, slot=None, filename=None, multiple=False):
         import webview
         filters={
+            'Short / Over':('CSV extracts (*.csv)',),
             'Paid Seat':('Excel workbooks (*.xlsx)',),
             'Original tickets':('Ticket lists (*.xlsx;*.csv)',),
             'Annotations':('Excel workbooks (*.xlsx)',),
@@ -240,6 +243,44 @@ class Bridge:
             if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
             return self._start(reports.export,self._data,kind,q.get('sub',''),q.get('period',''),q.get('doc',''),dest,q.get('age_mode')=='detailed','exception' if q.get('scope','exception')!='360' else '360',q.get('view','all'),q.get('age_status')=='next-month')
         if op=='next-tag':return self._start(related.tag,self._data,q['sub'],q['period'],self._actor)
+        if op=='short-list':return short_over.listing(self._data,q)
+        if op=='short-configure':return self._start(short_over.configure,self._data,q,self._actor)
+        if op=='short-preview':
+            with self._lock:self._files.pop('Short / Over preview',None)
+            path=self._dialog(slot='Short / Over')
+            if path:
+                def prepare_short():
+                    result=short_over.replace(self._data,path,q,self._actor)
+                    with self._lock:self._files['Short / Over preview']=(path,result['proof'])
+                    return result
+                return self._start(prepare_short)
+            return None
+        if op=='short-commit':
+            with self._lock:entry=self._files.get('Short / Over preview')
+            if not entry or entry[1]!=q.get('proof'):raise ValueError('Preview the current CSV first.')
+            return self._start(short_over.replace,self._data,entry[0],q,self._actor,entry[1])
+        if op=='short-export':
+            if q.get('view') not in ('open','archive','history'):raise ValueError('Select open lines, archive or history.')
+            dest=self._dialog(save=True,filename='17029_Short_Over.xlsx')
+            if dest:
+                dest=self._xlsx_path(dest)
+                if dest.resolve().is_relative_to(self._data.resolve()):raise ValueError('Save outside the live workspace.')
+                return self._start(short_over.listing,self._data,q,dest)
+            return None
+        if op=='ref-codes':return ticket360.settings(self._data,q['role'])
+        if op=='ref-configure':return ticket360.configure(self._data,q['role'],q['codes'],q['reason'],self._actor)
+        if op=='ref-search':return ticket360.reference(self._data,q['role'],q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
+        if op=='ref-upload':
+            role=ticket360.rolekey(q['role']); path=self._dialog(slot='SLP')
+            return self._start(ticket360.upload,self._data,role,path,q['period'],self._actor) if path else None
+        if op=='360-search':return self._start(ticket360.lookup,self._data,q['doc'])
+        if op=='360-detail':return ticket360.lookup(self._data,q['doc'],q['pool'],q['ticket'],q.get('scope',''),q.get('page',0),q.get('size',25))
+        if op=='360-export':
+            dest=self._dialog(save=True,filename='17029_Ticket_360.xlsx')
+            if not dest:return None
+            if not dest.suffix:dest=dest.with_suffix('.xlsx')
+            if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
+            return self._start(ticket360.export,self._data,q['doc'],dest)
         if op=='paid-search':return related.paid_search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='paid-upload':
             path=self._dialog(slot='Paid Seat')
@@ -336,6 +377,32 @@ class Bridge:
         if op=='manual-commit':
             if not q.get('proof'):raise ValueError('Preview selection before committing.')
             return self._start(operations.check,self._data,q['sub'],q['ids'],allowed,q['proof'],q['reason'])
+        if op=='input-review-files':return input_review.catalog(self._data)
+        if op=='input-review-run':
+            with self._lock:
+                if not hasattr(self,'_review_dir'):self._review_dir=TemporaryDirectory(prefix='project17029-review-')
+            ident=uuid4().hex
+            def review_job():
+                directory=Path(self._review_dir.name)
+                report=input_review.run(self._data,directory/(ident+'.sqlite'),q)
+                with self._lock:
+                    self._review_latest=ident
+                    for old in directory.glob('*.sqlite'):
+                        if old.stem!=ident:
+                            try:old.unlink()
+                            except PermissionError:pass
+                return dict(report,review=ident)
+            return self._start(review_job)
+        if op in ('input-review-detail','input-review-export'):
+            ident=getattr(self,'_review_latest',None)
+            if not ident or q.get('review')!=ident:raise ValueError('Run Input File Review again.')
+            path=Path(self._review_dir.name)/(ident+'.sqlite')
+            if op=='input-review-detail':return input_review.detail(path,q)
+            dest=self._dialog(save=True,filename='17029_Input_File_Review.xlsx')
+            if not dest:return None
+            dest=self._xlsx_path(dest)
+            if dest.resolve().is_relative_to(self._data.resolve()):raise ValueError('Save outside the live workspace.')
+            return self._start(input_review.export,path,dest)
         if op=='files': return engine.inventory(self._data)
         if op=='job':
             with self._lock: f=self._jobs.get(q.get('id'))
@@ -366,7 +433,7 @@ class Bridge:
             with closing(pool.db(self._data)) as c:
                 for sub in {sub for sub,_ in selection}:
                     if not operations.enabled(c,sub):raise ValueError(f'{sub} is inactive and read-only.')
-            return self._start(gen.batch,self._data,selection,uuid4().hex)
+            return self._start(gen.batch,self._data,selection,uuid4().hex,q.get('slp_missing_doc')=='1')
         if op=='export':
             dest=self._dialog(save=True)
             if dest:

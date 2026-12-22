@@ -1,0 +1,254 @@
+"""LG/RAF evidence registers and read-only ticket-family reporting."""
+from collections import defaultdict
+from contextlib import closing, contextmanager
+from decimal import Decimal, localcontext
+from hashlib import sha256
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+import json
+import os
+import re
+import engine as e
+import close_tools as ct
+import offsets
+import related
+import tickets
+import short_over
+
+DEFAULT={'LG':('41008-135','41008-148'),'RAF':('41061',)}
+REF_HEAD=('Ticket','Carrier','Coupon','Period','Account Code','Currency','Amount','Default AED','Source file','Source line','Other Reference','Reference No','JV Source','All source columns')
+SUMMARY=('Ticket','Relationship','Pool','Scope','Lines','Signed AED','Currency or basis','Signed original amount')
+POOLS=('Exception Pool','Offset Pool','LG','RAF','Paid Seat','Reissue',short_over.POOL)
+BASIS='Current workspace evidence. Pool totals are separate, not an amount to post. Original amounts are grouped by currency; Paid Seat has no supplied currency.'
+
+def rolekey(role):
+    if role not in DEFAULT:raise ValueError('Choose LG or RAF.')
+    return role
+
+def schema(c):
+    c.execute('CREATE TABLE IF NOT EXISTS ref_settings(role TEXT PRIMARY KEY, codes TEXT NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS ref_audit(role,before,after,reason,actor,at DEFAULT CURRENT_TIMESTAMP)')
+    c.execute('CREATE TABLE IF NOT EXISTS ref_upload(id INTEGER PRIMARY KEY,role TEXT,period TEXT,name TEXT,sha TEXT,actor TEXT,codes TEXT,accepted INTEGER,duplicates INTEGER,unlinked INTEGER,at DEFAULT CURRENT_TIMESTAMP,UNIQUE(role,sha))')
+    c.execute('CREATE TABLE IF NOT EXISTS ref_line(role TEXT,digest TEXT,file INTEGER REFERENCES ref_upload(id),line INTEGER,doc TEXT,carrier TEXT,coupon TEXT,account TEXT,ccy TEXT,fc TEXT,aed TEXT,raw TEXT,PRIMARY KEY(role,digest)) WITHOUT ROWID')
+    c.execute('CREATE INDEX IF NOT EXISTS ref_doc ON ref_line(role,doc,carrier,file,line)')
+    c.execute('CREATE INDEX IF NOT EXISTS ref_file ON ref_line(file,line)')
+
+def get_codes(c,role):
+    row=c.execute('SELECT codes FROM ref_settings WHERE role=?',(rolekey(role),)).fetchone()
+    return json.loads(row[0]) if row else list(DEFAULT[role])
+
+def settings(home,role):
+    with closing(e.db(home)) as c:schema(c);return get_codes(c,role)
+
+def configure(home,role,text,reason,actor):
+    codes=list(dict.fromkeys(x.strip() for x in re.split(r'[,\n]',text) if x.strip()))
+    if not 1<=len(codes)<=100 or any(not re.fullmatch(r'[0-9]{5}(?:-[0-9]{3})?',x) for x in codes):raise ValueError('Enter exact account codes, separated by commas.')
+    if not str(reason).strip() or len(reason)>500:raise ValueError('Enter a reason (up to 500 characters).')
+    with closing(e.db(home)) as c,c:
+        schema(c);c.execute('BEGIN IMMEDIATE');old=get_codes(c,role)
+        c.execute('INSERT OR REPLACE INTO ref_settings VALUES(?,?)',(role,json.dumps(codes)))
+        c.execute('INSERT INTO ref_audit(role,before,after,reason,actor) VALUES(?,?,?,?,?)',(role,json.dumps(old),json.dumps(codes),reason.strip(),actor))
+    return codes
+
+def upload(home,role,path,period,actor):
+    rolekey(role); period=e.period_key(period); path=Path(path); objects=Path(home)/'objects';objects.mkdir(parents=True,exist_ok=True)
+    if path.suffix.lower() not in ('.txt','.dlt'):raise ValueError('Select a native pipe-delimited SLP TXT or DLT file.')
+    tmp=None
+    try:
+        with path.open('rb') as src, NamedTemporaryFile(dir=objects,delete=False) as out:
+            tmp=Path(out.name); h=sha256(); size=0
+            while chunk:=src.read(1024*1024):
+                size+=len(chunk)
+                if size>e.MAX_BYTES:raise ValueError('File exceeds the 150 MiB upload limit.')
+                h.update(chunk);out.write(chunk)
+        sha=h.hexdigest(); accepted=dups=unlinked=total=0
+        with closing(e.db(home)) as c,c:
+            schema(c);c.execute('BEGIN IMMEDIATE');codes=get_codes(c,role)
+            if c.execute('SELECT 1 FROM ref_upload WHERE role=? AND sha=?',(role,sha)).fetchone():raise ValueError(f'{role}: this exact file has already been uploaded.')
+            f=c.execute('INSERT INTO ref_upload(role,period,name,sha,actor,codes) VALUES(?,?,?,?,?,?)',(role,period,path.name,sha,actor,json.dumps(codes))).lastrowid
+            for n,r in e.rows(tmp,'SLP'):
+                total+=1;code=r['Account Code'];ccy=r['Currency Code'].upper();ref=r['Other Reference']
+                if code not in codes:raise ValueError(f'{role} line {n}: account {code or "(blank)"} is not allowed. Check the file or update {role} settings before retrying. Nothing imported.')
+                try:fc=e.val(r['Amount']);aed=e.val(r['Amount in Default Currency'])
+                except ValueError as ex:raise ValueError(f'{role} line {n}: {ex}') from ex
+                if not re.fullmatch(r'[A-Z]{3}',ccy):raise ValueError(f'{role} line {n}: missing or invalid Currency Code.')
+                m=re.fullmatch(r'([0-9]{3})\s*-\s*([0-9]{10})(?:\s*-\s*([0-9]*))?',ref)
+                carrier,doc,coupon=(m[1],m[2],m[3] or '') if m else ('','','')
+                raw=json.dumps(r,sort_keys=True,ensure_ascii=False,separators=(',',':'));digest=sha256(raw.encode()).hexdigest()
+                count=c.execute('INSERT INTO ref_line VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(role,digest) DO NOTHING',(role,digest,f,n,doc,carrier,coupon,code,ccy,str(fc),str(aed),raw)).rowcount
+                accepted+=count;dups+=1-count;unlinked+=bool(count and not doc)
+            if not total:raise ValueError('No SLP data rows found.')
+            c.execute('UPDATE ref_upload SET accepted=?,duplicates=?,unlinked=? WHERE id=?',(accepted,dups,unlinked,f))
+            dest=objects/sha
+            if not dest.exists():os.replace(tmp,dest)
+        return dict(file=f,inserted=accepted,duplicates=dups,unlinked=unlinked)
+    finally:
+        if tmp:tmp.unlink(missing_ok=True)
+
+def reader(c,role,where='',args=(),tail=''):
+    sql='SELECT l.doc,l.carrier,l.coupon,f.period,l.account,l.ccy,l.fc,l.aed,f.name,l.line,l.raw FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE l.role=? '+where+' ORDER BY l.file,l.line '+tail
+    for r in c.execute(sql,(role,*args)):
+        raw=json.loads(r[-1]);yield [*r[:-1],raw['Other Reference'],raw['Reference No'],raw['JV Source'],r[-1]]
+
+def reference(home,role,doc='',period='',page=0,size=25):
+    rolekey(role);args=[]; filt=''
+    if doc.strip():
+        t=tickets.ticket(doc)
+        if not t:raise ValueError('Enter a 10-digit or carrier-prefixed ticket.')
+        filt+=' AND l.doc=?';args.append(t[-10:])
+        if len(t)==13:filt+=' AND l.carrier=?';args.append(t[:3])
+    if period:filt+=' AND f.period=?';args.append(e.period_key(period))
+    page,size=offsets.paging(page,size)
+    with closing(e.db(home)) as c:
+        schema(c);c.execute('BEGIN')
+        total=c.execute('SELECT count(*) FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE l.role=?'+filt,(role,*args)).fetchone()[0]
+        rows=list(reader(c,role,filt,(*args,size,page*size),'LIMIT ? OFFSET ?'))
+        files=[list(r) for r in c.execute('SELECT period,name,accepted,duplicates,unlinked,at FROM ref_upload WHERE role=? ORDER BY id DESC LIMIT 20',(role,))]
+        return dict(headers=REF_HEAD,rows=rows,total=total,page=page,files=files)
+
+@contextmanager
+def snapshot(home,doc):
+    key=tickets.ticket(doc)
+    if not key:raise ValueError('Enter a 10-digit or carrier-prefixed ticket.')
+    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c:
+        tickets.prepare(p);related.paid_schema(c);schema(c);short_over.schema(c)
+        p.execute('BEGIN');c.execute('BEGIN')
+        root=tickets.resolve(p,key)
+        if not root and len(key)==10:
+            candidates=p.execute('SELECT reissued FROM ticket_link WHERE length(reissued)=13 AND substr(reissued,4)=? UNION SELECT original FROM ticket_link WHERE length(original)=13 AND substr(original,4)=? UNION SELECT reissued FROM ticket_link WHERE reissued=? UNION SELECT original FROM ticket_link WHERE original=? LIMIT 2',(key,key,key,key)).fetchall()
+            if len(candidates)>1:raise ValueError('This short ticket has multiple register matches. Enter the full carrier-prefixed ticket.')
+        family=[r[0] for r in p.execute('WITH RECURSIVE f(t) AS (VALUES(?) UNION SELECT l.reissued FROM ticket_link l JOIN f ON l.original=f.t) SELECT t FROM f ORDER BY t',(root,))] if root else [key]
+        if len(key)==10 and root:
+            selected=next((t for t in family if t.endswith(key) and (len(t)==10 or tickets.resolve(p,key)==root)),key)
+        else:selected=key
+        short=defaultdict(set)
+        for t in family:short[t[-10:]].add(t)
+        variants={}
+        for t in family:
+            variants[t]=t
+            if len(t)==13:
+                variants[t[:3]+'-'+t[3:]]=t
+                if len(short[t[-10:]])==1 and (not root or tickets.resolve(p,t[-10:])==root):variants[t[-10:]]=t
+        for db in (p,c):
+            db.execute('CREATE TEMP TABLE family_lookup(raw TEXT PRIMARY KEY, ticket TEXT NOT NULL)')
+            db.executemany('INSERT INTO family_lookup VALUES(?,?)',variants.items())
+        c.execute('CREATE TEMP TABLE family_reference(doc,carrier,ticket,PRIMARY KEY(doc,carrier)) WITHOUT ROWID')
+        for t in family:
+            c.execute('INSERT INTO family_reference VALUES(?,?,?)',(t[-10:],t[:3] if len(t)==13 else '',t))
+        yield p,c,root,selected,family,variants
+
+def datasets(p,c,root,selected,family,variants):
+    for name,state in [('Exception Pool',"IN ('open','pending')"),('Offset Pool',"='offset'")]:
+        def finance(state=state):
+            for r in ct.values(p,'item.state '+state+' AND item.doc IN (SELECT raw FROM family_lookup)',()):
+                yield [variants[r[3]],*r]
+        yield name,('Family ticket',*ct.HEAD),finance
+    for role in DEFAULT:
+        def refs(role=role):
+            for r in reader(c,role," AND l.doc IN (SELECT doc FROM family_reference) AND EXISTS (SELECT 1 FROM family_reference k WHERE k.doc=l.doc AND k.carrier IN (l.carrier,''))"):
+                full=r[1]+r[0]; matched=full if full in family else r[0]
+                yield [matched,*r]
+        yield role,('Family ticket',*REF_HEAD),refs
+    def paid():
+        for r in c.execute('SELECT k.ticket,r.ticket,f.period,r.fc,f.name,r.line FROM family_lookup k JOIN paid_row r ON r.ticket=k.raw JOIN paid_file f ON f.id=r.file ORDER BY r.file,r.line'):yield list(r)
+    yield 'Paid Seat',('Family ticket','Stored ticket','Period','Paid Seat FC','Source file','Source line'),paid
+    def reissues():
+        yield from (list(r) for r in p.execute('SELECT l.reissued,l.original,l.period,l.source,l.actor,l.uploaded FROM ticket_link l JOIN family_lookup f ON l.reissued=f.raw WHERE f.ticket=l.reissued ORDER BY l.original,l.reissued'))
+    yield 'Reissue',('Family ticket','Direct original','Period','Source file','Actor','Uploaded'),reissues
+
+    def short_rows():
+        yield from (list(r) for r in short_over.matched(c))
+    yield short_over.POOL,('Family ticket',*short_over.HEAD),short_rows
+
+
+def relationship(t,root,selected):
+    if t==selected:return 'Searched / original' if t==root else 'Searched'
+    return 'Original' if t==root else 'Reissued'
+
+def summarize(ds,root,selected,family):
+    totals={}
+    with localcontext() as ctx:
+        ctx.prec=50
+        for name,header,rows in ds:
+            for r in rows():
+                if name in POOLS[:2]:scope,ccy,fc,aed=r[2],r[9],r[10],r[11]
+                elif name in DEFAULT:scope,ccy,fc,aed=name,r[6],r[7],r[8]
+                elif name==short_over.POOL:scope,ccy,fc,aed=r[1]+' / '+r[2],'AED (base)',None,r[6]
+                elif name=='Paid Seat':scope,ccy,fc,aed=name,'Currency not supplied',r[3],None
+                else:scope,ccy,fc,aed=name,'',None,None
+                k=(r[0],name,scope,ccy or 'Not supplied')
+                n,ad,fd=totals.get(k,(0,None,None))
+                if aed not in ('',None):ad=(ad or Decimal(0))+Decimal(aed)
+                if fc not in ('',None):fd=(fd or Decimal(0))+Decimal(fc)
+                totals[k]=(n+1,ad,fd)
+    out=[[t,relationship(t,root,selected),pool,scope,n,format(ad,'f') if ad is not None else None,ccy,format(fd,'f') if fd is not None else None] for (t,pool,scope,ccy),(n,ad,fd) in sorted(totals.items())]
+    # Supply unduplicated ticket/pool AED totals even when the lines use multiple currencies.
+    combined={}
+    with localcontext() as ctx:
+        ctx.prec=50
+        for t,rel,pool,scope,n,ad,ccy,fd in out:
+            n0,a0=combined.get((t,rel,pool,scope),(0,None))
+            combined[t,rel,pool,scope]=(n0+n, (a0 or Decimal(0))+Decimal(ad) if ad is not None else a0)
+    main=[[t,rel,pool,scope,n,format(a,'f') if a is not None else None] for (t,rel,pool,scope),(n,a) in combined.items()]
+    return main,out
+
+def lookup(home,doc,pool='',ticket='',scope='',page=0,size=25):
+    with snapshot(home,doc) as snap:
+        _,_,root,selected,family,_=snap;ds=list(datasets(*snap))
+        if not pool:
+            rows,by_currency=summarize(ds,root,selected,family)
+            return dict(headers=SUMMARY[:6],rows=rows,original=root,selected=selected,family=family,basis=BASIS)
+        if pool not in POOLS or ticket not in family:raise ValueError('Select a ticket and pool from the current 360 results.')
+        page,size=offsets.paging(page,size)
+        _,headers,data=next(x for x in ds if x[0]==pool);rows=[];total=0
+        for r in data():
+            if r[0]!=ticket or (pool in POOLS[:2] and scope and r[2]!=scope) or (pool==short_over.POOL and scope and r[1]+' / '+r[2]!=scope):continue
+            if page*size<=total<(page+1)*size:rows.append(r)
+            total+=1
+        return dict(headers=headers,rows=rows,total=total,page=page)
+
+def export(home,doc,dest):
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+    from openpyxl.styles import Font, PatternFill
+    w=Workbook(write_only=True);tmp=None
+    def write(name,headers,rows,numeric=()):
+        def start(i):
+            sh=w.create_sheet(name if not i else f'{name} {i+1}');sh.freeze_panes='A2'
+            out=[]
+            for h in headers:
+                cell=WriteOnlyCell(sh,value=h);cell.font=Font(bold=True,color='FFFFFF');cell.fill=PatternFill('solid',fgColor='193B55');out.append(cell)
+            sh.append(out);return sh
+        sh=start(0)
+        for i,row in enumerate(rows):
+            if i and i%1048575==0:sh=start(i//1048575)
+            out=[]
+            for j,x in enumerate(row):
+                if j in numeric and x not in (None,''):
+                    d=Decimal(x)
+                    if len(d.normalize().as_tuple().digits)<=15:x=d
+                cell=WriteOnlyCell(sh,value=x)
+                if isinstance(x,str):cell.data_type='s'
+                if isinstance(x,Decimal):cell.number_format='0.00########'
+                out.append(cell)
+            sh.append(out)
+    try:
+        with snapshot(home,doc) as snap:
+            _,_,root,selected,family,_=snap;ds=list(datasets(*snap));main,cur=summarize(ds,root,selected,family)
+            write('Summary',SUMMARY[:6],main,(5,));write('Ticket family',('Ticket','Relationship'),((t,relationship(t,root,selected)) for t in family));write('Currency breakdown',SUMMARY,cur,(5,7));write('Report basis',('Field','Value'),[('Searched',selected),('Original',root),('Basis',BASIS),('Not available','EMD and Short / Over Collection are under development.')])
+            for name,header,rows in ds:
+                if name in DEFAULT:
+                    raw_columns=sorted({key for r in rows() for key in json.loads(r[-1])})
+                    def expanded(rows=rows,cols=raw_columns):
+                        for r in rows():
+                            raw=json.loads(r[-1]);yield [*r[:-1],*(raw.get(k,'') for k in cols)]
+                    write(name,(*header[:-1],*('Source: '+key for key in raw_columns)),expanded(),(7,8))
+                    continue
+                indices=(10,11) if name in POOLS[:2] else (7,8) if name in DEFAULT else (3,) if name=='Paid Seat' else (6,) if name==short_over.POOL else ()
+                write('Short Over Collection' if name==short_over.POOL else name,header,rows(),indices)
+        with NamedTemporaryFile(dir=Path(dest).parent,suffix='.xlsx',delete=False) as f:tmp=Path(f.name)
+        w.save(tmp);os.replace(tmp,dest)
+    finally:
+        w.close()
+        if tmp:tmp.unlink(missing_ok=True)
+    return Path(dest).name
