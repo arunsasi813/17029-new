@@ -22,7 +22,7 @@ META=('comment','remarks','notes')
 BULK=('Line ID','Comment','Remarks','Notes','Revision')
 BUCKETS=('Up to 3 months','Over 3 to 6 months','Over 6 to 12 months','Over 1 year','Future date','Date unavailable')
 AGE_HEAD=('Subnominal','Ageing bucket','Open lines','Signed open AED','Gross open AED','Period fallback lines')
-SUMMARY_HEAD=('Subnominal','OF closing AED','Open lines','Open pool AED','Offset lines','Offset groups','Monthly no-line (OF minus pool) AED','Offset no-line (OF minus pool) AED','Unexplained (OF minus pool) AED')
+SUMMARY_HEAD=('Subnominal','OF closing AED','Open lines','Open pool AED','Offset lines','Offset groups','Monthly no-line (OF minus pool) AED','Offset no-line (OF minus pool) AED','Manual reco impact waiting (OF minus pool) AED','Unexplained (OF minus pool) AED')
 SCAN_HEAD=('Pool','Subnominal','Line ID','Document','Period','Sale / Refund','Branch','OF DOC','Invoice','Currency','Entered Value','Accounted AED','OF GL Date','Reconciliation ID','Offset date','Comment','Remarks','Notes')
 SCAN_SQL="""SELECT CASE WHEN i.state='offset' THEN 'Offset Pool' ELSE 'Exception Pool' END,i.sub,i.line_uid,i.doc,i.period,i.tag,i.branch,i.ofdoc,i.inv,i.ccy,i.fc,i.aed,i.gl_date,coalesce(m.code,i.reco_group),g.day,i.comment,i.remarks,i.notes FROM item i LEFT JOIN offset_group g ON g.id=i.reco_group LEFT JOIN offset_batch_member m ON m.child=i.reco_group WHERE i.doc=? AND i.state IN ('open','pending','offset')"""
 
@@ -156,9 +156,12 @@ def snapshot(c,sub,today,detailed=False,next_status=False):
   v=Decimal(v);x[0]+=1;x[1]+=v;label,_,fallback=bucket(gl,p,today,detailed);label='Next month' if next_status and next_source else label;a=ageing[k,label];a[0]+=1;a[1]+=v;a[2]+=abs(v);a[3]+=fallback
  for k,v in c.execute("SELECT sub,residual FROM variance_release WHERE mode='no-line'"+f,args):out[k][4]+=Decimal(v)
  for k,v in c.execute('SELECT sub,unrepresented FROM offset_group WHERE NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)'+f,args):out[k][3]+=1;out[k][5]+=Decimal(v)
+ import operations
+ waits=operations.waiting(c,sub)
  summary=[];ages=[]
  for k,balance in sorted(scopes.items()):
-  n,total,m,ng,monthly,offset=out[k];summary.append([k,balance,n,total,m,ng,monthly,offset,balance-total-monthly-offset])
+  n,total,m,ng,monthly,offset=out[k];wait=waits.get(k,e.ZERO);r=e.round2
+  summary.append([k,r(balance),n,r(total),m,ng,r(monthly),r(offset),r(wait),r(balance-total-monthly-offset-wait)])
   for label in (('Next month',) if next_status else ())+tuple(age_labels(detailed)):
    if (k,label) in ageing:ages.append([k,label,*ageing[k,label]])
  if summary:summary.append(['Total',*(sum(r[i] for r in summary) for i in range(1,len(SUMMARY_HEAD)))])

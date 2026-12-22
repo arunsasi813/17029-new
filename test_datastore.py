@@ -73,7 +73,9 @@ class MeasureTest(unittest.TestCase):
             with closing(pool.db(home)) as c, c:
                 c.execute("INSERT INTO scope VALUES('M164','2026-09',1,'0')")
                 pool.insert(c, 'M164', '2026-09', 'SLP', 'D1', '', 'I1', 'USD', '10.5', '-38.5625', 'f', 1, 'open', '')
-                pool.insert(c, 'M164', '2026-09', 'SLP', 'D2', '', 'I2', 'USD', None, '1.12345678901', 'f', 2, 'open', '')
+                # A value saved by an older version, before amounts were rounded to 2 decimals.
+                c.execute("INSERT INTO item(sub,period,branch,doc,ofdoc,inv,ccy,fc,aed,filename,line,state,reason) "
+                          "VALUES('M164','2026-09','SLP','D2','','I2','USD',NULL,'1.12345678901','f','2','open','')")
             report = measure.run(home)
             body = measure.text(report)
             self.assertIn('item', body); self.assertIn('M164', body)

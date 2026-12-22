@@ -138,7 +138,7 @@ def paid_upload(home, path, month, actor):
                         if isinstance(ticket,(int,float)) and not isinstance(ticket,bool) and ticket==int(ticket) and 10**9<=ticket<10**13:ticket=str(int(ticket))
                         if not isinstance(ticket,str) or not re.fullmatch(r'(?:[0-9]{10}|[0-9]{13}|[0-9]{3}-[0-9]{10})',ticket.strip()):
                             raise ValueError(f'Row {n}: use a 10- or 13-digit ticket; store IDs with leading zeros as text.')
-                        try: value=e.val(str(amount))
+                        try: value=e.money(str(amount))
                         except ValueError as ex:raise ValueError(f'Row {n}: enter a signed Paid Seat (FC) value, not a formula.') from ex
                         yield n,ticket.strip().replace('-',''),str(value)
                 count=c.executemany('INSERT INTO paid_stage VALUES (?,?,?)',parsed()).rowcount

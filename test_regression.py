@@ -29,7 +29,7 @@ class Changes(unittest.TestCase):
    w=csv.DictWriter(f,sorted(engine.SPECS['OF'][1]),delimiter='\t'); w.writeheader(); b={'Nominal':'17029','Financial Period':'SEP-26','Sub Nominal':'M164','Accounted Value':'12.25'}
    w.writerow(b); w.writerow(b|{'Sub Nominal':'M692','Accounted Value':'15'}); w.writerow(b|{'Financial Period':'AUG-26','Accounted Value':'90'})
   self.assertEqual(a.run(paths,of,'SEP-26','m164','legacy-five-prepared',out)['of_aed'],'12.25')
-  self.assertEqual(a.run(paths,of,'SEP-26','M692','legacy-five-prepared',out)['of_aed'],'15')
+  self.assertEqual(a.run(paths,of,'SEP-26','M692','legacy-five-prepared',out)['of_aed'],'15.00')
   with self.assertRaisesRegex(ValueError,'profile'): a.run(paths,of,'SEP-26','M164','other',out)
 
  def test_native_file_picker_filter(self):

@@ -1,4 +1,5 @@
 import io, json, tempfile, unittest
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 from openpyxl import Workbook, load_workbook
@@ -40,7 +41,7 @@ class RawGeneration(unittest.TestCase):
         self.assertEqual(before['summary'][0][2],'BLOCKED')
         missing=before['unmatched'][0]
         self.assertEqual((missing[2],missing[5],missing[6]),('3950992627R','000111','09/18/2026'))
-        self.assertEqual(missing[11:14],['-100','-60','-40'])
+        self.assertEqual(missing[11:14],['-100.00','-60.00','-40.00'])
         self.assertIn('2026-10: not uploaded',missing[14])
         path=self.home/'missing.xlsx'; g.export(self.home,before['run'],path)
         book=load_workbook(path,read_only=True)
@@ -51,8 +52,8 @@ class RawGeneration(unittest.TestCase):
         self.assertEqual(len(result['summary']),4)
         self.assertEqual([(x[5],x[15]) for x in result['detail'] if x[3]=='CCD'],[('000111','09/18/2026')]*2)
         self.assertEqual(result['issues'],[])
-        self.assertTrue(all(x[7]=='0' for x in result['summary']))
-        self.assertEqual([(x[13],x[11]) for x in result['detail'] if x[3]=='CCD'],[(sep,'-120'),('2026-11','-80')])
+        self.assertTrue(all(Decimal(x[7])==0 for x in result['summary']))
+        self.assertEqual([(x[13],x[11]) for x in result['detail'] if x[3]=='CCD'],[(sep,'-120.00'),('2026-11','-80.00')])
         x=self.home/'report.xlsx';g.export(self.home,result['run'],x,capacity=3)
         book=load_workbook(x,read_only=True)
         try:
@@ -83,7 +84,7 @@ class RawGeneration(unittest.TestCase):
         pool.release(self.home,r['run'],'M164',p,'25')
         with self.assertRaisesRegex(ValueError,'consecutive'):pool.release(self.home,r['run'],'M164',p,'25')
         before=pool.list_rows(self.home)['rows'][0]
-        self.assertEqual(before[3:8],['00123','000111','AED','20','20'])
+        self.assertEqual(before[3:8],['00123','000111','AED','20.00','20.00'])
         def breakup(rows):
             path=self.home/'breakup.xlsx';b=Workbook();ws=b.active;ws.append(pool.FIELDS)
             for row in rows:ws.append(row)
@@ -97,7 +98,7 @@ class RawGeneration(unittest.TestCase):
         self.assertEqual(pool.clear(self.home,path)['document_rows'],2)
         self.assertEqual(pool.list_rows(self.home)['total'],0)
         rows=pool.list_rows(self.home,pending=False)['rows']
-        self.assertEqual([(x[4],x[9]) for x in rows if x[3]=='Receivables'],[('0000000001','8'),('0000000002','12')])
+        self.assertEqual([(x[4],x[9]) for x in rows if x[3]=='Receivables'],[('0000000001','8.00'),('0000000002','12.00')])
         self.assertEqual(pool.clear(self.home,path)['split'],0)
 
     def test_non_aed_requires_document_aed(self):
@@ -113,9 +114,9 @@ class RawGeneration(unittest.TestCase):
         for sub, mode in [('M164','exchange'),('M692','no-line')]:
             with self.subTest(mode=mode):
                 run=uuid4().hex; period='2026-09'; directory=self.home/'exception-runs'/run; directory.mkdir(parents=True)
-                directory.joinpath('summary.json').write_text(json.dumps([[sub,period,'VARIANCE REVIEW',1,1,'185150.56','185150.465','-0.095',1,g.PROFILE]]))
+                directory.joinpath('summary.json').write_text(json.dumps([[sub,period,'VARIANCE REVIEW',1,1,'185150.56','185150.47','-0.09',1,g.PROFILE]]))
                 directory.joinpath('issues.jsonl').write_text(json.dumps([sub,period,'OF_TIE_OUT',sub,'difference']))
-                directory.joinpath('detail.jsonl').write_text(json.dumps([sub,period,'SLP','Spreadsheet','123','456','','Spreadsheet','AED','185150.465',None,'185150.465','OF','2026-09','2','09/18/2026']))
+                directory.joinpath('detail.jsonl').write_text(json.dumps([sub,period,'SLP','Spreadsheet','123','456','','Spreadsheet','AED','185150.47',None,'185150.47','OF','2026-09','2','09/18/2026']))
                 opening=self.home/'opening.csv';opening.write_text(','.join(pool.OPEN)+'\n')
                 pool.opening(self.home,sub,'2026-08','0',opening)
                 with self.assertRaisesRegex(ValueError,'reason'):pool.release(self.home,run,sub,period,'185150.56',mode)
@@ -126,8 +127,8 @@ class RawGeneration(unittest.TestCase):
                 pool.release(self.home,run,sub,period,'185150.56',mode,'Reviewed')
                 result=pool.list_rows(self.home,sub,pending=False)
                 self.assertEqual(result['rows'][0][-1],'09/18/2026')
-                self.assertEqual([r[9] for r in result['rows'] if r[3]=='Exchange Impact'],['0.095'] if mode=='exchange' else [])
-                self.assertEqual(result['accepted_gap'],'0' if mode=='exchange' else '-0.095')
+                self.assertEqual([r[9] for r in result['rows'] if r[3]=='Exchange Impact'],['0.09'] if mode=='exchange' else [])
+                self.assertEqual(result['accepted_gap'],'0' if mode=='exchange' else '-0.09')
 
     def test_release_limit_inclusive_both_signs(self):
         from decimal import Decimal

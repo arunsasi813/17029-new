@@ -386,10 +386,16 @@ class Bridge:
         if op=='subnominal-save':return self._start(operations.status,self._data,q['sub'],q['active'],q['reason'])
         if op=='source-remove':return self._start(intake.remove,self._data,int(q['id']),q['reason'])
         if op=='manual-search':return operations.search(self._data,q,allowed)
-        if op=='manual-preview':return operations.check(self._data,q['sub'],q['ids'],allowed)
+        if op=='manual-preview':return operations.check(self._data,q['sub'],listed(q.get('ids')),allowed,tol=q.get('tolerance'))
         if op=='manual-commit':
             if not q.get('proof'):raise ValueError('Preview selection before committing.')
-            return self._start(operations.check,self._data,q['sub'],q['ids'],allowed,q['proof'],q['reason'])
+            return self._start(operations.check,self._data,q['sub'],listed(q.get('ids')),allowed,q['proof'],q['reason'],q.get('tolerance'))
+        if op=='manual-impact-list':return operations.impacts(self._data,q.get('sub',''))
+        if op=='manual-impact-post':
+            codes=None if q.get('codes')=='all' else listed(q.get('codes'))
+            return self._start(operations.post_impacts,self._data,q.get('sub',''),codes,q.get('reason',''),allowed)
+        if op=='manual-tolerance':return operations.tolerance_info(self._data)
+        if op=='manual-tolerance-save':return operations.save_maximum(self._data,q.get('maximum',''),q.get('reason',''),self._actor)
         if op=='input-review-files':return input_review.catalog(self._data)
         if op=='input-review-run':
             with self._lock:
@@ -459,6 +465,12 @@ class Bridge:
     def call(self, op, q): return self._guard(self._call,op,q)
 
 
+def listed(value):
+    """A list sent by the page: the page joins arrays with commas (Line IDs and codes have none)."""
+    if isinstance(value,str):return [x for x in value.split(',') if x] if value else []
+    return value
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--data-dir',type=Path,help='Explicit override; disables saving a folder change')
@@ -500,8 +512,9 @@ def main():
             st=b.call('coord-status',{'page':'page-home'})
             if not st['ok'] or not st['value']['sessions'] or not st['value']['sessions'][0]['me']: raise RuntimeError('Lock status failure')
             b._close()
-            import inputs
+            import inputs, amounts
             inputs.self_check(Path(temp)/'parquet-check')
+            if amounts.migrate(Path(temp)) is not None: raise RuntimeError('Amount rounding check failure')
         if sys.platform=='win32': import webview
         return
     import webview
@@ -514,16 +527,29 @@ def main():
     try: lock_folder,lock_source=shared_root.location(path,args.shared_folder)
     except ValueError as exc:
         logging.warning('%s Locks stay in the data folder.',exc); lock_folder,lock_source=path/'coord','data folder (shared folder setting unreadable)'
+    import amounts
+    rounding=amounts.needed(path)
     b=Bridge(path,profile,lock_folder,lock_source,shared_root.profile_file())
+    def round_once(window):
+        # Older data folders keep amounts with more decimals: round them once (after a backup)
+        # before the app opens, then show what happened.
+        try:
+            message=amounts.migrate(path); kind='notice'
+        except Exception as exc:
+            logging.exception('Rounding stored amounts failed')
+            message=f'Stored amounts could not be rounded to 2 decimals ({exc}). Nothing was changed; new amounts are still rounded. Contact support with desktop.log.'; kind='lost'
+        window.load_html(html)
+        if message: b._coord._notify(kind,message)
     try:
         w,h=b._prefs['width'],b._prefs['height']
         try:
             screen=webview.screens[0]
             w=min(w,max(420,screen.width-40)); h=min(h,max(360,screen.height-75))
         except (IndexError,AttributeError,RuntimeError): pass
-        b._window=webview.create_window('Project 17029 | Reconciliation',html=html,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
+        b._window=webview.create_window('Project 17029 | Reconciliation',html=amounts.WAIT_PAGE if rounding else html,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
         b._window.events.closing += b._save_size_on_close
-        webview.start(gui='edgechromium', debug=False, http_server=False)
+        if rounding: webview.start(round_once,b._window,gui='edgechromium', debug=False, http_server=False)
+        else: webview.start(gui='edgechromium', debug=False, http_server=False)
     finally: b._close()
 
 if __name__=='__main__': sys.exit(main())

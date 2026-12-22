@@ -1,4 +1,5 @@
 import hashlib,json,getpass
+from datetime import date
 from contextlib import closing
 from decimal import Decimal
 from uuid import uuid4
@@ -9,6 +10,13 @@ import pool
 def prepare(c):
  c.execute('CREATE TABLE IF NOT EXISTS subnominal_status(sub TEXT PRIMARY KEY,active INTEGER NOT NULL)')
  c.execute('CREATE TABLE IF NOT EXISTS subnominal_audit(sub TEXT,active INTEGER,actor TEXT,reason TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP)')
+ # Manual Reco tolerance: the maximum a user may choose, set by an administrator (latest row wins).
+ c.execute('CREATE TABLE IF NOT EXISTS manual_tolerance(id INTEGER PRIMARY KEY,maximum TEXT NOT NULL,actor TEXT NOT NULL,reason TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP)')
+ # Differences of manual reconciliations wait here until a user posts them, all or selected,
+ # as one Exchange Impact line (state waiting -> posted, or cancelled by a reversal).
+ c.execute("CREATE TABLE IF NOT EXISTS manual_impact(code TEXT PRIMARY KEY,sub TEXT NOT NULL,period TEXT NOT NULL,amount TEXT NOT NULL,tolerance TEXT NOT NULL,lines INTEGER NOT NULL,actor TEXT NOT NULL,reason TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP,state TEXT NOT NULL DEFAULT 'waiting',settled_by TEXT NOT NULL DEFAULT '')")
+ c.execute('CREATE INDEX IF NOT EXISTS manual_impact_state ON manual_impact(sub,state)')
+ c.execute('CREATE TABLE IF NOT EXISTS manual_impact_post(code TEXT PRIMARY KEY,sub TEXT NOT NULL,period TEXT NOT NULL,amount TEXT NOT NULL,count INTEGER NOT NULL,line_uid TEXT NOT NULL,actor TEXT NOT NULL,reason TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP)')
 
 def enabled(c,sub):
  r=c.execute('SELECT active FROM subnominal_status WHERE sub=? UNION ALL SELECT active FROM scope WHERE sub=? LIMIT 1',(sub,sub)).fetchone()
@@ -28,7 +36,40 @@ def status(home,sub,active,reason):
 
 FIELDS=('period','doc','tag','branch','ofdoc','inv','ccy','remarks')
 HEAD=('Line ID','Period','Document','Sale / Refund','Branch','OF DOC','Invoice','Currency','Remarks','Accounted AED')
-LIMIT=Decimal('0.01')
+LIMIT=Decimal('0.01')  # tolerance used when the user leaves it blank
+MAXIMUM=Decimal('1.00')  # maximum tolerance until an administrator sets one
+IMPACT_HEAD=('Reconciliation ID','Period','Date','Lines','Tolerance AED','Difference AED','Local account','Reason')
+POST_HEAD=('Impact ID','Period','Date','Differences (count)','Exchange Impact AED','Line ID','Local account','Reason')
+
+
+def maximum(c):
+ r=c.execute('SELECT maximum FROM manual_tolerance ORDER BY id DESC LIMIT 1').fetchone()
+ return Decimal(r[0]) if r else MAXIMUM
+
+
+def tolerance(c,value):
+ """The tolerance chosen for one manual reconciliation: at most the administrator's maximum."""
+ top=maximum(c)
+ tol=min(LIMIT,top) if value in (None,'') else e.typed_money(value,'tolerance')
+ if tol<0:raise ValueError('Enter a tolerance of zero or more.')
+ if tol>top:raise ValueError(f'The tolerance can be at most AED {top}, the maximum set by an administrator in Settings.')
+ return tol
+
+
+def tolerance_info(home):
+ with closing(pool.db(home)) as c:
+  top=maximum(c)
+  history=[list(r) for r in c.execute('SELECT at,maximum,actor,reason FROM manual_tolerance ORDER BY id DESC LIMIT 20')]
+ return dict(maximum=str(top),default=str(min(LIMIT,top)),history=history,headers=['Changed','Maximum AED','Local account','Reason'])
+
+
+def save_maximum(home,value,reason,actor):
+ from intake import reason_text
+ top=e.typed_money(value,'maximum tolerance');reason=reason_text(reason)
+ if top<0:raise ValueError('Enter a maximum of zero or more.')
+ with closing(pool.db(home)) as c,c:
+  c.execute('BEGIN IMMEDIATE');c.execute('INSERT INTO manual_tolerance(maximum,actor,reason) VALUES(?,?,?)',(str(top),actor,reason))
+ return f'Manual Reco tolerance can now be up to AED {top}.'
 
 def search(home,q,allowed=None):
  sub=e.normalize_sub(q.get('sub',''));page,size=o.paging(q.get('page',0),q.get('size',25));where="sub=? AND state='open' AND branch<>'Exchange Impact'";args=[sub]
@@ -48,7 +89,7 @@ def search(home,q,allowed=None):
   rows=[list(r) for r in c.execute(select+' LIMIT ? OFFSET ?',(*args,size,page*size))]
  return dict(rows=rows,headers=HEAD,total=total,page=page,limit=str(LIMIT))
 
-def check(home,sub,ids,allowed=None,token=None,reason=''):
+def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
  sub=e.normalize_sub(sub)
  if allowed is not None and sub not in allowed:raise ValueError('Subnominal is outside your assignments.')
  if not isinstance(ids,list) or not 2<=len(ids)<=500 or not all(isinstance(x,str) and 1<=len(x)<=100 for x in ids) or len(set(ids))!=len(ids):raise ValueError('Select 2 to 500 distinct lines.')
@@ -56,11 +97,56 @@ def check(home,sub,ids,allowed=None,token=None,reason=''):
   c.execute('BEGIN IMMEDIATE' if token is not None else 'BEGIN');period=o.active(c,sub)
   rows=list(c.execute("SELECT * FROM item WHERE sub=? AND state='open' AND branch<>'Exchange Impact' AND line_uid IN ("+','.join('?' for _ in ids)+') ORDER BY id',(sub,*ids)))
   if len(rows)!=len(ids):raise ValueError('Some selected lines are no longer open and eligible. Refresh your selection.')
-  net=o.eligible(rows,LIMIT)
-  if net is None:raise ValueError('Select both positive and negative lines with absolute difference no more than AED 0.01.')
-  proof=hashlib.sha256(json.dumps([(r['line_uid'],r['row_token'],r['aed'],r['annotation_version']) for r in rows]).encode()).hexdigest()
-  if token is None:return dict(proof=proof,net=str(net),count=len(rows),limit=str(LIMIT))
-  if token!=proof:raise ValueError('Selection changed. Preview again.')
+  tol=tolerance(c,tol);net=o.eligible(rows,tol)
+  if net is None:raise ValueError(f'Select both positive and negative lines whose net difference is at most AED {tol}.')
+  proof=hashlib.sha256(json.dumps([[(r['line_uid'],r['row_token'],r['aed'],r['annotation_version']) for r in rows],str(tol)]).encode()).hexdigest()
+  if token is None:return dict(proof=proof,net=str(net),count=len(rows),limit=str(tol),maximum=str(maximum(c)))
+  if token!=proof:raise ValueError('Selection or tolerance changed. Preview again.')
   from intake import reason_text
-  code=o.next_code(c);o.move(c,sub,'Manual selection',rows,net,LIMIT,'exchange',reason_text(reason),False,period,code);o.post_batch(c,code,sub,period,'exchange',net)
-  return dict(code=code,net=str(net),count=len(rows))
+  reason=reason_text(reason)
+  code=o.next_code(c);o.move(c,sub,'Manual selection',rows,net,tol,'exchange',reason,False,period,code)
+  # No line per reconciliation: the difference waits to be posted with others as one line.
+  o.post_batch(c,code,sub,period,'exchange',net,line=False,note='Exchange Impact waits in the manual reco impact pool' if net else 'See match details')
+  if net:c.execute('INSERT INTO manual_impact(code,sub,period,amount,tolerance,lines,actor,reason) VALUES(?,?,?,?,?,?,?,?)',(code,sub,period,str(net),str(tol),len(rows),getpass.getuser(),reason))
+  return dict(code=code,net=str(net),count=len(rows),waiting=bool(net))
+
+
+def waiting(c,sub=''):
+ """Total of manual reco differences not yet posted (for one subnominal, or by subnominal)."""
+ q="SELECT sub,amount FROM manual_impact WHERE state='waiting'"+(' AND sub=?' if sub else '')
+ out={}
+ for k,v in c.execute(q,(sub,) if sub else ()):out[k]=out.get(k,e.ZERO)+Decimal(v)
+ return out
+
+
+def impacts(home,sub):
+ sub=e.normalize_sub(sub)
+ with closing(o.connect(home)) as c:
+  rows=[[r['code'],r['period'],r['at'][:10],r['lines'],r['tolerance'],r['amount'],r['actor'],r['reason']] for r in c.execute("SELECT * FROM manual_impact WHERE sub=? AND state='waiting' ORDER BY rowid",(sub,))]
+  posted=[list(r) for r in c.execute('SELECT code,period,substr(at,1,10),count,amount,line_uid,actor,reason FROM manual_impact_post WHERE sub=? ORDER BY rowid DESC LIMIT 20',(sub,))]
+ total=sum((Decimal(r[5]) for r in rows),e.ZERO)
+ return dict(sub=sub,rows=rows,total=str(total),headers=IMPACT_HEAD,posted=posted,post_headers=POST_HEAD)
+
+
+def post_impacts(home,sub,codes,reason,allowed=None):
+ """Post waiting differences (all when codes is None) as one Exchange Impact line."""
+ from intake import reason_text
+ sub=e.normalize_sub(sub);reason=reason_text(reason)
+ if allowed is not None and sub not in allowed:raise ValueError('Subnominal is outside your assignments.')
+ if codes is not None and (not isinstance(codes,list) or not 1<=len(codes)<=5000 or len(set(codes))!=len(codes) or not all(isinstance(x,str) and 1<=len(x)<=40 for x in codes)):
+  raise ValueError('Select 1 to 5,000 waiting differences.')
+ with closing(o.connect(home)) as c,c:
+  c.execute('BEGIN IMMEDIATE');period=o.active(c,sub)
+  rows=list(c.execute("SELECT * FROM manual_impact WHERE sub=? AND state='waiting' ORDER BY rowid",(sub,)))
+  if codes is not None:
+   wanted=set(codes);rows=[r for r in rows if r['code'] in wanted]
+   if len(rows)!=len(wanted):raise ValueError('Some selected differences were already posted or reversed. Refresh the list.')
+  if not rows:raise ValueError('No manual reco differences are waiting for this subnominal.')
+  total=sum((Decimal(r['amount']) for r in rows),e.ZERO);code=o.next_code(c);uid=''
+  if total:
+   i=pool.insert(c,sub,period,'Exchange Impact','','','','AED',None,total,'Manual impact '+code,'','open',reason,gl_date=date.today().isoformat(),reco_group=code)
+   uid=c.execute('SELECT line_uid FROM item WHERE id=?',(i,)).fetchone()[0]
+  c.execute('INSERT INTO manual_impact_post(code,sub,period,amount,count,line_uid,actor,reason) VALUES(?,?,?,?,?,?,?,?)',(code,sub,period,str(total),len(rows),uid,getpass.getuser(),reason))
+  c.executemany("UPDATE manual_impact SET state='posted',settled_by=? WHERE code=? AND state='waiting'",((code,r['code']) for r in rows))
+  c.executemany('UPDATE offset_batch SET reason=? WHERE id=?',((f'Exchange Impact posted in {code}',r['code']) for r in rows))
+ return dict(code=code,count=len(rows),amount=str(total),line=uid)

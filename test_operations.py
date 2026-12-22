@@ -34,8 +34,13 @@ class Operations(unittest.TestCase):
   preview=op.check(self.home,'M164',ids)
   with self.assertRaises(ValueError):op.check(self.home,'M164',ids,token='stale',reason='Reviewed')
   r=op.check(self.home,'M164',ids,token=preview['proof'],reason='Reviewed')
+  self.assertTrue(r['waiting'])
+  with closing(pool.db(self.home)) as c:  # no line per reconciliation: the difference waits
+   self.assertIsNone(c.execute("SELECT 1 FROM item WHERE branch='Exchange Impact'").fetchone())
+  self.assertEqual([(x[0],x[5]) for x in op.impacts(self.home,'M164')['rows']],[(r['code'],'0.01')])
+  posted=op.post_impacts(self.home,'M164',None,'Month-end impact')
   with closing(pool.db(self.home)) as c:
-   self.assertEqual(tuple(c.execute("SELECT aed,reco_group FROM item WHERE branch='Exchange Impact'").fetchone()),('0.01',r['code']))
+   self.assertEqual(tuple(c.execute("SELECT aed,reco_group FROM item WHERE branch='Exchange Impact'").fetchone()),('0.01',posted['code']))
   with self.assertRaises(ValueError):op.check(self.home,'M164',ids,token=preview['proof'],reason='Reviewed again')
   op.status(self.home,'M164','0','Freeze for review');self.assertEqual(op.registry(self.home)[0][1],0)
  def test_manual_select_all_filtered(self):

@@ -31,7 +31,7 @@ class Reports(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'no longer editable'):r.save_line(self.home,self.ids[0],1,{'comment':'No'})
   p=self.home/'document.xlsx';r.export(self.home,'document','','','00001',p);w=load_workbook(p);ws=w.active
   self.assertNotEqual(ws['A2'].fill.fgColor.rgb,ws['A4'].fill.fgColor.rgb);self.assertEqual(ws['R2'].data_type,'s');w.close()
-  data=r.summary(self.home,'M164')['summary'][0];self.assertEqual(data[2:6],[1,'9',2,1]);self.assertEqual(data[7:],['1','0'])
+  data=r.summary(self.home,'M164')['summary'][0];self.assertEqual(data[2:6],[1,'9.00',2,1]);self.assertEqual(data[7:],['1.00','0.00','0.00'])
  def test_bulk_preview_apply_clear_and_stale(self):
   r.save_line(self.home,self.ids[0],0,{'comment':'Old','notes':'Retain'})
   p=self.workbook();w=load_workbook(p);ws=w['Annotations'];ws['B2']='[CLEAR]';ws['C2']='Bulk remark';w.save(p);w.close()

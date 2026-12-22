@@ -104,7 +104,7 @@ def workbook(home,dest,period='',sub='',state='all',key=''):
      if len(d.normalize().as_tuple().digits)<=15:v=d
     cell=WriteOnlyCell(ws,value=v)
     if isinstance(v,str):cell.data_type='s'
-    if isinstance(v,Decimal):cell.number_format='0.00;[Red](0.00);0.00'
+    if isinstance(v,Decimal):cell.number_format='#,##0.00;[Red](#,##0.00);0.00'
     cells.append(cell)
    ws.append(cells)
  try:

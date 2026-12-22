@@ -107,12 +107,13 @@ def next_code(c):
  return ''.join(reversed(digits))
 
 
-def post_batch(c,code,sub,period,mode,net):
+def post_batch(c,code,sub,period,mode,net,line=True,note='See match details'):
+ # line=False: Manual Reco keeps the difference waiting in manual_impact instead of a line now.
  if not code:return
  impact=net if mode=='exchange' else e.ZERO
  n=c.execute('SELECT count(*) FROM offset_batch_member WHERE code=?',(code,)).fetchone()[0]
- c.execute('INSERT INTO offset_batch VALUES(?,?,?,?,?,?,?,?,?,?,?)',(code,sub,f'{n} group(s)',date.today().isoformat(),mode,str(net),str(impact),str(net-impact),'','See match details',getpass.getuser()))
- if impact:
+ c.execute('INSERT INTO offset_batch VALUES(?,?,?,?,?,?,?,?,?,?,?)',(code,sub,f'{n} group(s)',date.today().isoformat(),mode,str(net),str(impact),str(net-impact),'',note,getpass.getuser()))
+ if impact and line:
   pool.insert(c,sub,period,'Exchange Impact','','','','AED',None,net,'Offset '+code,'','open',gl_date=date.today().isoformat(),reco_group=code)
 
 
@@ -129,14 +130,14 @@ def recover_tags(c,home,sub):
    for line in f:
     r=json.loads(line)
     if len(r)>=16 and r[:2]==[sub,period] and r[3] in ('SLP','CCD','Exch docs-IT'):
-     yield (period,r[3],r[4],r[5],(r[6] or '').upper(),(r[8] or '').upper(),str(r[11]),r[12],str(r[14]),r[15],r[7] or '')
+     yield (period,r[3],r[4],r[5],(r[6] or '').upper(),(r[8] or '').upper(),str(e.round2(r[11])),r[12],str(r[14]),r[15],r[7] or '')
   with path.open(encoding='utf-8') as f:c.executemany('INSERT INTO tag_source VALUES(?,?,?,?,?,?,?,?,?,?,?)',values(f))
  c.execute('CREATE INDEX tag_source_lookup ON tag_source(period,branch,doc,filename,line)')
  c.execute("""UPDATE item AS i SET tag=COALESCE((SELECT CASE WHEN COUNT(DISTINCT t.tag)=1 THEN MIN(t.tag) END FROM tag_source t WHERE t.period=i.period AND t.branch=i.branch AND t.doc=i.doc AND t.ofdoc=i.ofdoc AND t.inv=i.inv AND t.ccy=i.ccy AND t.aed=i.aed AND t.filename=i.filename AND t.line=i.line AND t.gl_date=i.gl_date),'') WHERE i.sub=? AND i.tag='' AND i.state='open' AND i.branch IN ('SLP','CCD','Exch docs-IT')""",(sub,))
 
 
 def generate(home,sub,tolerance,mode,basis='document'):
- sub=e.normalize_sub(sub);tol=e.val(tolerance)
+ sub=e.normalize_sub(sub);tol=e.typed_money(tolerance,'tolerance')
  if tol<0 or mode not in ('exchange','no-line'):raise ValueError('Use a nonnegative AED tolerance and select a treatment.')
  out=dict(auto=0,proposed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO)
  with closing(connect(home)) as c,c:

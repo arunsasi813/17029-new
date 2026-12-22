@@ -9,7 +9,7 @@ from decimal import Decimal
 import engine as e
 import inputs as line_store
 
-PROFILE='shared-append-v4'
+PROFILE='shared-append-v5'  # v5: amounts at 2 decimals, half up; older runs must be regenerated
 REVIEW_LIMIT=Decimal('10.00')
 DETAIL = ('Subnominal','Period','Type','Branch','Document Number','OF DOC','Invoice Number','Sale/Refund','Currency','Charged amount-final','Billed amount (signed)','Amount in Default Currency','Source file','Source coverage','Source line(s)','OF GL Date','CCD Billing Currency','OF Currency Conv Rate')
 SUMMARY = ('Subnominal','Period','Status','OF rows','Detail rows','Net OF Accounted Value (AED)','Generated AED','Generated minus OF (AED)','Blocking checks','Profile')
@@ -40,7 +40,7 @@ AUX={'Exchange IT':('Select slpmoptrn',EXCHANGE),'FX rates':('Sheet1',RATES)}
 
 def money(x):
     if x is None: raise ValueError('Missing amount')
-    return e.val(format(Decimal(str(x)), 'f') if isinstance(x,(int,float,Decimal)) else str(x))
+    return e.money(format(Decimal(str(x)), 'f') if isinstance(x,(int,float,Decimal)) else str(x))
 
 
 def month(x):
@@ -97,7 +97,7 @@ def prepare_ccd(c,home,files):
                     keys=('Carrier Numeric Code','Document Number','Payment Reference Number','Order Number (Acquirer Name/Credit Card Company/Order No)','Payment Method','Transaction Date','Acquirer Account')
                     if any(k not in r for k in (*keys,'Charge Amount','Charge Currency')): raise ValueError('Native CCD4009 transaction identity and charge columns required.')
                     identity=json.dumps([r[k] for k in keys],ensure_ascii=False,separators=(',',':'))
-                    buf.append((f['id'],n,e.ccd_ref(r['Invoice/Credit Note']),r['Billing Currency'].upper(),r['Document Number'],str(sign*e.val(r['Charge Amount'])),str(sign*e.val(r['Billed Amount'])),tag,r['Charge Currency'],identity))
+                    buf.append((f['id'],n,e.ccd_ref(r['Invoice/Credit Note']),r['Billing Currency'].upper(),r['Document Number'],str(sign*e.money(r['Charge Amount'])),str(sign*e.money(r['Billed Amount'])),tag,r['Charge Currency'],identity))
                     if len(buf)==2500:
                         c.executemany('INSERT INTO gen_ccd VALUES(?,?,?,?,?,?,?,?,?,?)',buf);buf.clear()
                 except ValueError as err: raise ValueError(f"{f['name']} line {n}: {err}") from err
@@ -137,13 +137,13 @@ def picked_ccd(c,by_month,order,inv,ccy,expected,trace=None,find=None):
         if len(hits)>1: raise ValueError(f'Multiple official files contain the invoice in {period}. Choose one active version.')
         f,rr=hits[0]; local={}
         for r in rr:
-            k=r['identity']; payload=(Decimal(r['billed']),Decimal(r['charge']),r['tag'],r['charge_ccy'])
+            k=r['identity']; payload=(e.round2(r['billed']),e.round2(r['charge']),r['tag'],r['charge_ccy'])
             if k in local: raise ValueError(f'Repeated CCD payment identity within {period}; not allocating automatically.')
             local[k]=(r,f,payload)
             if k in combined and combined[k][2]!=payload: raise ValueError(f'CCD payment identity has conflicting values in {period}.')
-        standalone=sum((Decimal(a[0]['billed']) for a in local.values()),e.ZERO)
+        standalone=sum((e.round2(a[0]['billed']) for a in local.values()),e.ZERO)
         for k,v in local.items():
-            if k not in combined: combined[k]=v; total+=Decimal(v[0]['billed'])
+            if k not in combined: combined[k]=v; total+=e.round2(v[0]['billed'])
         trace['found']=total
         trace['coverage'][-1]=f'{period}: {len(local)} rows, signed {standalone}'
         if standalone==expected and total==expected and set(local)!=set(combined):
@@ -192,7 +192,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             if r['Sub Nominal'].upper()!=sub: continue
             if any(k not in r for k in ('Invoice Number','Document Seq Name','Document Number','Invoice Date')):
                 raise ValueError('OF must include Invoice Number, Invoice Date, Document Seq Name and Document Number.')
-            av=e.val(r['Accounted Value']); ev=e.val(r['Entered Value']); count+=1;net+=av
+            av=e.money(r['Accounted Value']); ev=e.money(r['Entered Value']); count+=1;net+=av
             seq=r['Document Seq Name']; source=r['Batch Source']; doc=r['Document Number']; dt=r['Invoice Date']
             gl=r.get('GL Date','')
             is_ccd=(source.casefold()=='receivables' and seq.upper().startswith('RAP')) or (source.casefold()!='receivables' and seq.upper() in ('RAPPSI','RAPPSC'))
@@ -228,11 +228,11 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                             if seen and seen[0]!=f['id']:
                                 problem('SLP_OVERLAP',f['name'],f'Line {n} repeats another SLP file; consolidate or replace inputs.');continue
                             if not seen:c.execute('INSERT INTO slp_seen VALUES(?,?)',(sig,f['id']))
-                            v=e.val(r['Amount in Default Currency']);parts=r['Other Reference'].split('-');doc=parts[1] if len(parts)>1 and parts[1].isdigit() else ''
+                            v=e.money(r['Amount in Default Currency']);parts=r['Other Reference'].split('-');doc=parts[1] if len(parts)>1 and parts[1].isdigit() else ''
                             tag=('Sale' if v>0 else 'Refund') if r['JV Source']=='PAX Level2' and v else 'Others'
                             key=tuple(r.get(k,'') for k in ('Reference No','Fin. Year','Cost Centre','Currency Code','Reco. Code'))
                             linked=feeder_dates.get(key,set())
-                            row('SLP',doc,'','',tag,r['Currency Code'],e.val(r['Amount']),None,v,f,n,next(iter(linked)) if len(linked)==1 else '')
+                            row('SLP',doc,'','',tag,r['Currency Code'],e.money(r['Amount']),None,v,f,n,next(iter(linked)) if len(linked)==1 else '')
                     else:
                         for n,r in excel_rows(path,*AUX[role]):
                             if str(r['ACCCOD'] or '').strip()!='17029-'+sub[1:] or month(r['FTNDAT'])!=period: continue
@@ -272,8 +272,8 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                     claimed.update(ids)
                     ofdocs=sorted({r[0] for r in refs if r[0]});gls=sorted({r[1] for r in refs if r[1]})
                     for r,f,_ in matches:
-                        billed=Decimal(r['billed'])
-                        row('CCD',r['doc'],', '.join(ofdocs),inv,r['tag'],r['charge_ccy'],Decimal(r['charge']),billed,billed*rate,f,r['line'],', '.join(gls),ccy,rate)
+                        billed=e.round2(r['billed'])  # a saved index from an older version may hold more decimals
+                        row('CCD',r['doc'],', '.join(ofdocs),inv,r['tag'],r['charge_ccy'],e.round2(r['charge']),billed,e.round2(billed*rate),f,r['line'],', '.join(gls),ccy,rate)
                 except ValueError as err:
                     problem(code,inv or refs[0][0],str(err))
                     found=trace.get('found')
@@ -349,7 +349,8 @@ def export(home,runid,dest,capacity=1048575):
             cells=[]
             for j,v in enumerate(r):
                 cell=literal(ws,Decimal(v) if j in numeric and v is not None else v)
-                if j in numeric: cell.number_format='#,##0.00######;[Red](#,##0.00######);0.00'
+                # Amounts show 2 decimals; exchange rates keep every decimal.
+                if j in numeric: cell.number_format='0.00########' if 'Rate' in columns[j] else '#,##0.00;[Red](#,##0.00);0.00'
                 cells.append(cell)
             ws.append(cells); lines+=1
         finish(ws,lines)

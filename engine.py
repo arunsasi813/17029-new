@@ -2,7 +2,7 @@ import csv, codecs, hashlib, json, re, sqlite3, tempfile
 from collections import defaultdict, Counter
 from datetime import date
 from contextlib import closing
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 import datastore
 
@@ -12,6 +12,7 @@ SPECS={
  'CCD': ('|', {'Invoice/Credit Note','Carrier Numeric Code','Document Number','Billing Currency','Billed Amount','Sale/Refund','Process Date','File Name'})}
 MAX_BYTES=150*1024*1024
 ZERO=Decimal(0)
+CENT=Decimal('0.01')  # every amount is stored and shown with 2 decimals
 MONTHS='JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split()
 
 def period_key(v):
@@ -48,6 +49,22 @@ def val(s):
  except InvalidOperation as exc: raise ValueError('Invalid amount') from exc
  if len(d.as_tuple().digits)>20 or d.as_tuple().exponent < -8: raise ValueError('Amount exceeds pilot precision')
  return d
+
+def round2(d):
+ """An amount at 2 decimals, rounded half up: 0.125 -> 0.13, -0.125 -> -0.13 (never -0.00)."""
+ d=Decimal(d).quantize(CENT,rounding=ROUND_HALF_UP)
+ return d if d else CENT-CENT
+
+def money(s):
+ """An amount from an uploaded file: read like val(), then rounded to 2 decimals (half up).
+ Exchange rates are not amounts: read them with val() so they keep every decimal."""
+ return round2(val(s))
+
+def typed_money(s,what='amount'):
+ """An amount a user types: refused, not rounded, when it has more than 2 decimals."""
+ d=val(str(s))
+ if d!=round2(d): raise ValueError(f'Enter the {what} with at most 2 decimals.')
+ return round2(d)
 
 def rows(path,role):
  sep,required=SPECS[role]; header=None
@@ -134,7 +151,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
       if proc[:7]!=coverage:
        outside+=1
        if len(examples)<5: examples.append({'line':n,'process_date':proc})
-      b=val(r['Billed Amount']); cls=r['Sale/Refund'].upper()
+      b=money(r['Billed Amount']); cls=r['Sale/Refund'].upper()
       if not cls:
        blank_class+=1
        if len(class_examples)<5: class_examples.append(n)
@@ -143,8 +160,8 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
       buf.append((ident,n,ccd_ref(r['Invoice/Credit Note']),r['Billing Currency'].upper(),str(-b if cls=='SALE' else b),r['Carrier Numeric Code'],r['Document Number'],r['File Name']))
       if len(buf)==2500: c.executemany('INSERT INTO ccd VALUES(?,?,?,?,?,?,?,?)',buf); buf=[]
      elif role=='OF':
-      val(r['Entered Value']); val(r['Accounted Value']); observed.add(period_key(r['Financial Period'])); of_in_coverage|=(coverage in observed)
-     elif role=='SLP': accounts.add(r['Account Code']);val(r['Amount']); val(r['Amount in Default Currency'])
+      money(r['Entered Value']); money(r['Accounted Value']); observed.add(period_key(r['Financial Period'])); of_in_coverage|=(coverage in observed)
+     elif role=='SLP': accounts.add(r['Account Code']);money(r['Amount']); money(r['Amount in Default Currency'])
     except (ValueError,IndexError) as exc: raise ValueError(f'{role} line {n}: {exc}') from exc
    if not count and role not in AUX: raise ValueError(f'{role}: no data rows')
    if role=='OF' and not of_in_coverage: raise ValueError('OF has no rows for the declared period')
@@ -183,14 +200,14 @@ def dry_run(home,of_id,slp_id,period,sub):
   if r['Nominal']!='17029' or r['Sub Nominal'].upper()!=sub or period_key(r['Financial Period'])!=period: continue
   selected+=1
   if selected>200000: raise ValueError('Pilot diagnostic is limited to 200,000 selected OF rows')
-  total+=val(r['Accounted Value'])
+  total+=money(r['Accounted Value'])
   if r['Source Module']=='GL' and r['Category']=='RAPPSJ' and r['Batch Source']=='RAPID' and r.get('Description','').upper().startswith('PAX DXB L2'):
    ref=re.fullmatch(r'(\d{6})(\d{2})(\d{2})',r['Feeder Ref No.']); key=None
    if ref and r['Financial Year'].isdigit() and int(ref[3])==int(r['Financial Year'])%100 and (int(ref[2])+1)%100==int(ref[3]):
     key=(ref[1],ref[2]+'-'+ref[3],r['Cost Center'],r['Currency'],r['Reconciliation Code'])
    entry=(n,r,key); all_lines.append(entry)
    if key: pax[key].append(entry)
-   pax_total+=val(r['Accounted Value'])
+   pax_total+=money(r['Accounted Value'])
  if not selected: raise ValueError('No OF postings for selected nominal, period and subnominal; not a zero balance')
  if selected>200000: raise ValueError('Pilot diagnostic is limited to 200,000 selected OF rows')
  agg={}; account_seen=False
@@ -200,12 +217,12 @@ def dry_run(home,of_id,slp_id,period,sub):
   if r['JV Source']!='PAX Level2': continue
   key=(r['Reference No'],r['Fin. Year'],r['Cost Centre'],r['Currency Code'],r['Reco. Code'])
   if key not in pax: continue
-  a=agg.setdefault(key,[0,ZERO,ZERO,0,[]]); a[0]+=1; a[1]+=val(r['Amount']); a[2]+=val(r['Amount in Default Currency'])
+  a=agg.setdefault(key,[0,ZERO,ZERO,0,[]]); a[0]+=1; a[1]+=money(r['Amount']); a[2]+=money(r['Amount in Default Currency'])
   doc=re.fullmatch(r'(\d{3})-(\d{10})-.*',r['Other Reference']); a[3]+=int(doc is None)
   if len(a[4])<5: a[4].append({'slp_line':n,'document':doc[1]+'-'+doc[2] if doc else None,'entered':r['Amount'],'default':r['Amount in Default Currency']})
  if not account_seen: raise ValueError('Selected SLP file has no rows for this subnominal')
  for n,r,k in all_lines:
-  e=val(r['Entered Value']); av=val(r['Accounted Value']); a=agg.get(k); de=da=None
+  e=money(r['Entered Value']); av=money(r['Accounted Value']); a=agg.get(k); de=da=None
   if not k: status='INVALID_FEEDER'
   elif len(pax[k])!=1: status='AMBIGUOUS_OF_KEY'
   elif not a: status='NO_SLP_DETAIL'
@@ -217,7 +234,7 @@ def dry_run(home,of_id,slp_id,period,sub):
  return dict(period=period,subnominal=sub,of_rows=selected,net_of_aed=str(total),diagnostic_of_rows=len(all_lines),diagnostic_of_aed=str(pax_total),out_of_diagnostic_aed=str(total-pax_total),statuses=dict(statuses),preview=detail,preview_limit=200,release_enabled=False,mode='M164-style feeder diagnostic only. Not the M692 Append or full monthly tie-out.')
 
 def ccd_lookup(home,invoice,currency,period,expected):
- invoice=invoice.strip().upper(); currency=currency.strip().upper(); period=period_key(period); expected=val(expected)
+ invoice=invoice.strip().upper(); currency=currency.strip().upper(); period=period_key(period); expected=money(expected)
  if '/' in invoice: invoice=ccd_ref(invoice)
  if not re.fullmatch(r'\d{5,25}R',invoice) or not re.fullmatch('[A-Z]{3}',currency): raise ValueError('Enter a CCD-style invoice reference and three-letter currency')
  y,m=map(int,period.split('-')); i=y*12+m-1

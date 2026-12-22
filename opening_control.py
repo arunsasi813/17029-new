@@ -113,8 +113,12 @@ def reversal(home,key,actor,apply=False,reason='',proof=''):
   active_impact=list(c.execute("SELECT * FROM item WHERE (reco_group=? OR filename=?) AND branch='Exchange Impact' AND sub=?",(original_code,'Offset '+original_code,sub)))
   if any(x['state']!='open' for x in active_impact):raise ValueError('The original Exchange Impact is no longer open.')
   impact=-Decimal(g['impact']);link=f'{code}/G{num:03}'
+  # A manual reconciliation whose difference still waits to be posted: cancel it instead of
+  # posting a reversing line (once posted in a combined line, a reversing line is needed).
+  waiting=c.execute("SELECT amount FROM manual_impact WHERE code=? AND sub=? AND state='waiting'",(original_code,sub)).fetchone()
+  if waiting:impact=e.ZERO
   token=hashlib.sha256(json.dumps([dict(g),[dict(x) for x in members],[dict(x) for x in active_impact]],sort_keys=True).encode()).hexdigest()
-  result=dict(group=link,sub=sub,lines=len(members),impact=str(impact),proof=token,headers=['Line ID','Accounting period','Document','Accounted AED'],rows=[[x['line_uid'],x['period'],x['doc'],x['aed']] for x in members[:100]])
+  result=dict(group=link,sub=sub,lines=len(members),impact=str(impact),waiting_cancelled=waiting[0] if waiting else '',proof=token,headers=['Line ID','Accounting period','Document','Accounted AED'],rows=[[x['line_uid'],x['period'],x['doc'],x['aed']] for x in members[:100]])
   if not apply:return result
   workspace.authorize(workspace.permissions(home,actor),'opening-reverse',{})
   if token!=proof or not 1<=len(reason.strip())<=500:raise ValueError('Preview again and enter a reason (1 to 500 characters).')
@@ -122,6 +126,7 @@ def reversal(home,key,actor,apply=False,reason='',proof=''):
   if impact:
    i=pool.insert(c,sub,day[:7],'Exchange Impact','','','','AED',None,impact,'Reversal '+link,'','open',reason.strip(),gl_date=day,reco_group='REV-'+child)
    new_uid=c.execute('SELECT line_uid FROM item WHERE id=?',(i,)).fetchone()[0]
+  if waiting:c.execute("UPDATE manual_impact SET state='cancelled',settled_by=? WHERE code=? AND state='waiting'",('Reversal '+link,original_code))
   c.execute('INSERT INTO group_reversal VALUES (?,?,?,?,?,?,?,?,?)',(child,link,sub,day,actor,reason.strip(),str(impact),new_uid,len(members)))
   c.executemany('INSERT INTO group_reversal_item VALUES (?,?,?)',((child,x['line_uid'],json.dumps(dict(x))) for x in members))
   c.execute("UPDATE item SET state='open',reco_group='',next_source='',next_period='' WHERE reco_group=? AND sub=? AND state='offset'",(child,sub))

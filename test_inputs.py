@@ -134,7 +134,8 @@ def month_of_data(home, scale=1, seed=7):
         for piece in pieces:
             ccd[rnd.choice(('2026-10', '2026-10', '2026-09'))].append(ccd_line(ref, f'{next(doc)}', str(piece)))
         of.append(base('M600', **{'Batch Source': 'Receivables', 'Source Module': 'AR', 'Document Seq Name': 'RAPXYZ', 'Invoice Number': inv,
-                                  'Currency Conv Rate': '3.6725', 'Entered Value': f'-{sum(pieces)}', 'Accounted Value': str(-sum(pieces) * Decimal('3.6725'))}))
+                                  # A rate that converts every piece exactly, so the clean scope ties at 2 decimals.
+                                  'Currency Conv Rate': '3.5', 'Entered Value': f'-{sum(pieces)}', 'Accounted Value': str(-sum(pieces) * Decimal('3.5'))}))
     # Lines the generator must skip: another nominal and another period.
     of += [base('M692', Nominal='18000'), base('M164', **{'Financial Period': '2026-09'})]
     rnd.shuffle(of)

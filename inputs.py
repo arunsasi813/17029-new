@@ -124,7 +124,7 @@ def _ccd_records(path):
                 raise ValueError('Native CCD4009 transaction identity and charge columns required.')
             identity = json.dumps([r[k] for k in CCD_IDENTITY], ensure_ascii=False, separators=(',', ':'))
             row = (e.ccd_ref(r['Invoice/Credit Note']), r['Billing Currency'].upper(), r['Document Number'],
-                   str(sign * e.val(r['Charge Amount'])), str(sign * e.val(r['Billed Amount'])), tag, r['Charge Currency'], identity)
+                   str(sign * e.money(r['Charge Amount'])), str(sign * e.money(r['Billed Amount'])), tag, r['Charge Currency'], identity)
         except ValueError as err:
             raise RowError(n, str(err)) from err
         yield n, row, (), None

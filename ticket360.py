@@ -69,7 +69,7 @@ def upload(home,role,path,period,actor):
             for n,r in e.rows(tmp,'SLP'):
                 total+=1;code=r['Account Code'];ccy=r['Currency Code'].upper();ref=r['Other Reference']
                 if code not in codes:raise ValueError(f'{role} line {n}: account {code or "(blank)"} is not allowed. Check the file or update {role} settings before retrying. Nothing imported.')
-                try:fc=e.val(r['Amount']);aed=e.val(r['Amount in Default Currency'])
+                try:fc=e.money(r['Amount']);aed=e.money(r['Amount in Default Currency'])
                 except ValueError as ex:raise ValueError(f'{role} line {n}: {ex}') from ex
                 if not re.fullmatch(r'[A-Z]{3}',ccy):raise ValueError(f'{role} line {n}: missing or invalid Currency Code.')
                 m=re.fullmatch(r'([0-9]{3})\s*-\s*([0-9]{10})(?:\s*-\s*([0-9]*))?',ref)
@@ -229,7 +229,7 @@ def export(home,doc,dest):
                     if len(d.normalize().as_tuple().digits)<=15:x=d
                 cell=WriteOnlyCell(sh,value=x)
                 if isinstance(x,str):cell.data_type='s'
-                if isinstance(x,Decimal):cell.number_format='0.00########'
+                if isinstance(x,Decimal):cell.number_format='0.00########' if 'rate' in headers[j].lower() else '#,##0.00;[Red](#,##0.00);0.00'
                 out.append(cell)
             sh.append(out)
     try:

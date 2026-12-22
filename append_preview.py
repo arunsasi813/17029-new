@@ -40,7 +40,7 @@ def run(inputs, of, period, subnominal, profile, target):
         total=of_total=engine.ZERO
         for n,r in engine.rows(of,'OF'):
             if r['Nominal']=='17029' and r['Sub Nominal'].upper()==sub and engine.period_key(r['Financial Period'])==month:
-                of_count+=1; of_total+=engine.val(r['Accounted Value'])
+                of_count+=1; of_total+=engine.money(r['Accounted Value'])
         if not of_count: raise ValueError(f'No OF postings for nominal 17029, {sub} and {month}.')
         try:
             with NamedTemporaryFile(mode='w',encoding='utf-8-sig',newline='',dir=target.parent,suffix='.partial',delete=False) as f:
@@ -54,8 +54,8 @@ def run(inputs, of, period, subnominal, profile, target):
                                 excluded+=1; continue
                             r[T]='CCD' if not j else ('Exch docs-IT' if j=='exch-IT' else 'SLP')
                         try:
-                            fc=format(engine.val(r[F]),'f') if r.get(F,'').strip() else ''
-                            aed=engine.val(r[A]) if r[A].strip() else None
+                            fc=format(engine.money(r[F]),'f') if r.get(F,'').strip() else ''
+                            aed=engine.money(r[A]) if r[A].strip() else None
                         except ValueError as e:
                             raise ValueError(f'{role} line {n}: {e}') from e
                         doc=r[D] if i!=3 else ''

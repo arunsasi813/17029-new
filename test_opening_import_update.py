@@ -17,7 +17,7 @@ class OpeningImportUpdate(unittest.TestCase):
             pool.opening(home,'M164','2026-08','125.50',path,preview['sha'])
             with closing(pool.db(home)) as c:
                 rows=c.execute('SELECT ccy,fc,aed FROM item ORDER BY id').fetchall()
-                self.assertEqual([tuple(r) for r in rows],[('',None,'100.12345678901234'),('',None,'25.37654321098766')])
+                self.assertEqual([tuple(r) for r in rows],[('',None,'100.12'),('',None,'25.38')])
 
     def test_no_rounding_or_guessed_currency(self):
         row=('123','','','','','1.0000000000000000','Others','')

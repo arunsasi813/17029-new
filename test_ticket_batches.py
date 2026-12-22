@@ -27,9 +27,9 @@ class TicketBatches(unittest.TestCase):
   with closing(offsets.connect(self.home)) as c:self.assertEqual(tickets.resolve(c,'0000000003'),'1760000000001')
  def test_original_reconciliation_and_family_search(self):
   self.upload('1760000000001,1760000000002\n1760000000001,1760000000003\n')
-  self.row('0000000001','100');self.row('176-0000000002','-99.995');self.row('1760000000003','2',sub='M692')
+  self.row('0000000001','100');self.row('176-0000000002','-99.99');self.row('1760000000003','2',sub='M692')
   result=offsets.generate(self.home,'M164','0.01','exchange','original');self.assertEqual(result['auto'],1)
-  self.assertEqual(self.sql("SELECT aed,reco_group FROM item WHERE branch='Exchange Impact'"),[('0.005',result['code'])])
+  self.assertEqual(self.sql("SELECT aed,reco_group FROM item WHERE branch='Exchange Impact'"),[('0.01',result['code'])])
   found=reports.scan(self.home,'176-0000000003',0,10);self.assertEqual((found['original'],found['total'],found['subnominals']),('1760000000001',3,['M164','M692']))
   self.assertEqual({r[0] for r in found['rows']},{'Offset Pool','Exception Pool'})
   self.assertTrue(all(r[13]==result['code'] for r in found['rows'] if r[0]=='Offset Pool'))

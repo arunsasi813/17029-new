@@ -111,18 +111,18 @@ def _run(home, target, q):
                     if grp=='Receivables':
                         if inv: invs.add(inv)
                         rates[inv,currency].add(conv)
-                    add(f,n,grp,r['Document Number']+' | '+seq+' | '+src,rawinv,inv,currency,raw,e.val(r['Entered Value']) if grp=='Receivables' else None,e.val(raw),conv,'Missing invoice or currency' if grp=='Receivables' and not (inv and currency) else '')
+                    add(f,n,grp,r['Document Number']+' | '+seq+' | '+src,rawinv,inv,currency,raw,e.money(r['Entered Value']) if grp=='Receivables' else None,e.money(raw),conv,'Missing invoice or currency' if grp=='Receivables' and not (inv and currency) else '')
                 elif role=='SLP':
                     if r['Account Code']!='17029-'+sub[1:]: continue
                     grp='FX JV' if r['JV Source'].casefold()==JV else 'Non-FX JV'
                     dup=repeated(f,r)
-                    add(f,n,grp,r['Reference No']+' | '+r['JV Source']+' | '+r['Other Reference'],ccy=r['Currency Code'],raw=r['Amount'],aed=None if dup else e.val(r['Amount in Default Currency']),note='Repeated across selected SLP parts; excluded' if dup else '')
+                    add(f,n,grp,r['Reference No']+' | '+r['JV Source']+' | '+r['Other Reference'],ccy=r['Currency Code'],raw=r['Amount'],aed=None if dup else e.money(r['Amount in Default Currency']),note='Repeated across selected SLP parts; excluded' if dup else '')
                 else:
                     rawinv=r['Invoice/Credit Note']; inv=key(rawinv)
                     if inv not in invs: skipped+=1;continue
                     currency=r['Billing Currency'].upper();raw=r['Billed Amount']; tag=r['Sale/Refund'].upper()
                     if tag not in ('SALE','REFUND'): raise ValueError(f'Invalid CCD sale/refund at file #{f["id"]}, line {n}.')
-                    signed=e.val(raw)*(-1 if tag=='SALE' else 1)
+                    signed=e.money(raw)*(-1 if tag=='SALE' else 1)
                     choices=rates.get((inv,currency),set()); conv=next(iter(choices)) if len(choices)==1 else None
                     dup=repeated(f,r,('File Name','Process Date'))
                     note='Repeated across selected CCD files; excluded' if dup else 'Currency not present on eligible OF invoice' if not choices else 'Missing or conflicting OF rate' if conv is None else ''
@@ -197,7 +197,7 @@ def export(path,dest):
                     if len(d.normalize().as_tuple().digits)<=15:v=d
                 cell=WriteOnlyCell(ws,value=v)
                 if isinstance(v,str):cell.data_type='s'
-                if isinstance(v,Decimal):cell.number_format='0.00########'
+                if isinstance(v,Decimal):cell.number_format='0.00########' if 'rate' in heads[j].lower() else '#,##0.00;[Red](#,##0.00);0.00'
                 entries.append(cell)
             ws.append(entries)
     try:

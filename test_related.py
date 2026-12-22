@@ -32,7 +32,7 @@ class RelatedTests(unittest.TestCase):
   self.assertEqual((result['checked'],result['matched']),(4,3))
   with closing(pool.db(self.home)) as c:
    self.assertEqual([r[0] for r in c.execute('SELECT next_source FROM item ORDER BY id')], ['CCD','SLP','CCD + SLP','','','',''])
-   self.assertEqual([tuple(r) for r in c.execute('SELECT DISTINCT fc,aed FROM item')],[('1','1')])
+   self.assertEqual([tuple(r) for r in c.execute('SELECT DISTINCT fc,aed FROM item')],[('1.00','1.00')])
   self.assertEqual(pool.list_rows(self.home,'M164','2026-09',pending=False,include_next=True)['rows'][0][-3:],['Yes','2026-10','CCD'])
   self.assertEqual(reports.summary(self.home,'M164',next_status=True)['ageing'][0][:3],['M164','Next month',3])
   self.assertNotIn('Next month',[r[1] for r in reports.summary(self.home,'M164')['ageing']])

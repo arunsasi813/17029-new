@@ -16,6 +16,7 @@ SUB = {
     'pool-release': 'Monthly release', 'pool-opening': 'Opening register', 'opening-delete': 'Opening delete',
     'next-tag': 'Next month tagging', 'ticket-recalculate': 'Reissue recalculation',
     'manual-preview': 'Manual reconciliation', 'manual-commit': 'Manual reconciliation',
+    'manual-impact-post': 'Manual reco impact posting',
     'reco-generate': 'Reconciliation', 'reco-all-preview': 'Reconciliation', 'reco-all-approve': 'Reconciliation',
     'subnominal-save': 'Subnominal status',
 }
@@ -30,7 +31,7 @@ GLOBAL = {
     'ticket-upload': ('inputs', 'Original tickets upload'), 'ref-upload': ('inputs', 'LG/RAF reference upload'),
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
-    'relation-save': ('config', 'Report relationships'),
+    'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
     'settings-group-save': ('settings', 'Access settings'), 'settings-user-save': ('settings', 'Access settings'),
     'settings-folder-save': ('settings', 'Data folder setting'),
 }

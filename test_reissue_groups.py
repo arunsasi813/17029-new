@@ -47,7 +47,7 @@ class ReissueGroupTest(unittest.TestCase):
   with self.assertRaises(ValueError):tickets.recalculate(self.home,'M692','',None,'tester')
   with self.assertRaises(ValueError):tickets.recalculate(self.home,'M164','',{'M692'},'tester')
   rows=pool.list_rows(self.home,pending=False,include_original=True)['rows'];self.assertEqual([r[-1] for r in rows],['0000000001','',''])
-  self.assertEqual([r[9] for r in rows],['15','20','30'])
+  self.assertEqual([r[9] for r in rows],['15.00','20.00','30.00'])
  def test_exception_search_and_report_workbooks(self):
   self.offset();self.items('M692','0000000001',[5]);self.items('M164','0000000001',[10]);
   self.assertEqual(reports.scan(self.home,'0000000001',0,25,'exception')['total'],2)

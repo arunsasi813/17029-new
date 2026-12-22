@@ -1,3 +1,26 @@
+# Amounts with 2 decimals, Manual Reco tolerance and impact pool
+
+**Two decimals everywhere.** Every amount is stored and shown with 2 decimals, rounded half up (2.345 becomes 2.35, -2.345 becomes -2.35).
+- Uploads: OF, SLP, CCD, opening pools, Short / Over, Paid Seat and RAF/LG amounts are rounded as they are read. The uploaded files themselves are kept as supplied.
+- Conversion: each converted CCD line is rounded after multiplying by the OF rate. Exchange rates are never rounded.
+- Typed amounts (closing balance, tolerance) with more than 2 decimals are refused rather than rounded, so nothing typed changes silently.
+- Screens and Excel exports show 2 decimals. Exchange rate columns and the Input File Review "Raw amount" column (the text as it appears in the source file) are the exceptions.
+- Generation runs made before this version are refused at release (profile `shared-append-v5`): generate them again.
+
+**One-time rounding of stored amounts.** The first time this version opens a data folder that holds amounts with more than 2 decimals, it shows "Updating amounts to 2 decimals" and:
+1. saves a copy of each database it will change in `backups\before-2-decimals-<date-time>\`;
+2. rounds every stored amount (rates are untouched); recomputes each offset group's and batch's difference from its rounded lines, and sets each open Exchange Impact line to the difference it represents; supersedes pending automatic proposals (generate them again);
+3. writes `17029-two-decimals-<date-time>.txt` in the data folder, which lists what changed and each subnominal's open pool and unexplained difference before and after.
+A data folder with nothing to round is only marked as done. The rounding runs once per data folder; restore the backup only if the result is not acceptable.
+
+**Manual Reco tolerance.** Manual Reco has a **Tolerance AED** box: the largest net difference allowed for the selection, at most 2 decimals. Blank means AED 0.01. The maximum a user can enter is set by an administrator in **Settings > Manual Reco tolerance** (default AED 1.00). Each change is kept with the account and reason. The Reconciliation screen is unchanged.
+
+**Manual reco impact pool.** A manual reconciliation no longer posts an Exchange Impact line by itself. Its difference waits in the **Manual reco impact pool** on the Manual Reco screen. From there a user posts all waiting differences of the subnominal, or the selected ones, as **one** Exchange Impact line in the Exception Pool, with a reason (this takes the subnominal's write lock). If they net to zero, no line is needed.
+- The Reports summary has a column **Manual reco impact waiting**, and the unexplained difference excludes it. The Exception Pool screen also shows the amount still waiting.
+- Reversing a manual reconciliation whose difference is still waiting removes that difference from the pool. Once it has been posted, the reversal posts its own reversing line, as before.
+
+Also fixed: Manual Reco preview always answered "Select 2 to 500 distinct lines" in the desktop app, because the page sends the selected lines as one comma-separated value. The bridge now turns it back into a list.
+
 # Multi-user write locks (coordination phase)
 
 This build adds the coordination part of the multi-user architecture plan: write locks per subnominal, heartbeats, takeover from a PC that stopped responding, requests for access and an audit of lock events. Data storage is unchanged: the workspace still uses its SQLite files, and the data folder must still be on a fixed local drive. Until data moves to the shared drive, the locks coordinate the apps that open the same workspace folder, for example several users signed in to one terminal server, or one user with two windows open. Moving data to the shared drive as Parquet with a catalog is a later phase. The lock test below checks your share for that phase now.

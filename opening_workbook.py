@@ -19,8 +19,8 @@ KEYS=('sub','period','closing')
 
 
 def opening_amount(value):
-    # Opening files can contain historical values beyond the OF feed limit.
-    # Strip only redundant zeros; never round an imported financial value.
+    # Opening files can contain historical values with many decimals. Like every uploaded
+    # amount, they are rounded to 2 decimals, half up (engine.round2).
     from decimal import Decimal
     import re
     value=str(value).strip()
@@ -31,13 +31,13 @@ def opening_amount(value):
     if '.' in value:value=value.rstrip('0').rstrip('.')
     d=Decimal(value)
     if len(d.as_tuple().digits)>20 or d.as_tuple().exponent < -16:
-        raise ValueError('Enter at most 20 digits and 16 decimal places; no amount was rounded')
-    return d
+        raise ValueError('Enter at most 20 digits and 16 decimal places.')
+    return e.round2(d)
 
 
 def fields(q, required=False):
     result={}
-    for k, parse in zip(KEYS,(e.normalize_sub,e.period_key,lambda v:format(opening_amount(v),'f'))):
+    for k, parse in zip(KEYS,(e.normalize_sub,e.period_key,lambda v:format(e.typed_money(v,'closing balance'),'f'))):
         v=q.get(k,'').strip()
         if not v and required: raise ValueError(f'Complete {LABELS[KEYS.index(k)]} in the Setup sheet.')
         result[k]=parse(v) if v else ''
@@ -64,7 +64,7 @@ def save(path,q,rows=()):
     d.append(HEADERS+EXTRA);banner(d,1,len(HEADERS+EXTRA));d.freeze_panes='A2'
     for j,width in enumerate((22,24,22,14,22,28,24,19,18,32,32,36,18),1):
         col=d.column_dimensions[get_column_letter(j)];col.width=width
-        col.number_format='@' if j not in (5,6) else '#,##0.00########;[Red](#,##0.00########);0.00'
+        col.number_format='@' if j not in (5,6) else '#,##0.00;[Red](#,##0.00);0.00'
     for row in rows:
         d.append(tuple(row))
         for cell in d[d.max_row]:

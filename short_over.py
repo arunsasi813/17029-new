@@ -73,7 +73,7 @@ def parse(path,n,s):
             if not ref or len(ref)>160 or ref in result:raise ValueError(f'CSV line {line}: missing, overlong or duplicate System Ref No.')
             if not re.fullmatch(r'[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|[+-]?\.[0-9]+',amount) or len(amount)>32:
                 raise ValueError(f'CSV line {line}: invalid Base Amount.')
-            aed=format(Decimal(amount.replace(',','')),'f')
+            aed=str(engine.round2(Decimal(amount.replace(',',''))))  # stored with 2 decimals, half up
             result[ref]=(ref,code,tickets.ticket(code) or '',aed,line,json.dumps(dict(zip(head,row)),ensure_ascii=False))
     except csv.Error as ex:raise ValueError(f'Invalid CSV near line {r.line_num}: {ex}') from ex
     return sha256(raw).hexdigest(),result,other

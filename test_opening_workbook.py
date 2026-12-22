@@ -47,5 +47,5 @@ class OpeningWorkbook(unittest.TestCase):
         ow.save(self.xlsx,{'sub':'M164','period':'','closing':''})
         with self.assertRaisesRegex(ValueError,'Cutover month'):pool.preview_opening(self.xlsx)
         ow.save(self.xlsx,self.q|{'closing':'0'});p=pool.preview_opening(self.xlsx)
-        self.assertEqual(p['rows'],0);self.assertEqual(p['difference'],'0')
+        self.assertEqual(p['rows'],0);self.assertEqual(p['difference'],'0.00')
         self.assertIn('0 open item',pool.opening(self.home,'M164','2026-08','0',self.xlsx,p['sha']))

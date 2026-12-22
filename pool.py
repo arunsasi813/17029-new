@@ -73,7 +73,7 @@ def next_month(p):
  y,m=map(int,p.split('-'));return f'{y+(m==12):04d}-{m%12+1:02d}'
 
 def insert(c,sub,p,branch,doc,ofdoc,inv,ccy,fc,aed,name,line,state,reason='',parent=None,split=None,gl_date='',tag='',reco_group=''):
- return c.execute('INSERT INTO item(sub,period,branch,doc,ofdoc,inv,ccy,fc,aed,filename,line,state,reason,parent,split,gl_date,tag,reco_group) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(sub,p,branch,doc,ofdoc,inv.upper(),ccy.upper(),None if fc is None else str(fc),str(aed),name,str(line),state,reason,parent,split,gl_date,tag,reco_group)).lastrowid
+ return c.execute('INSERT INTO item(sub,period,branch,doc,ofdoc,inv,ccy,fc,aed,filename,line,state,reason,parent,split,gl_date,tag,reco_group) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(sub,p,branch,doc,ofdoc,inv.upper(),ccy.upper(),None if fc is None or str(fc)=='' else str(e.round2(fc)),str(e.round2(aed)),name,str(line),state,reason,parent,split,gl_date,tag,reco_group)).lastrowid
 
 @contextmanager
 def opening_source(path):
@@ -198,7 +198,7 @@ def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason=''):
 
 def release(home,run,sub,p,control,mode='exact',reason=''):
  if not re.fullmatch('[a-f0-9]{32}',run): raise ValueError('Invalid generation run.')
- sub=e.normalize_sub(sub);p=e.period_key(p);control=e.val(control);folder=Path(home)/'exception-runs'/run
+ sub=e.normalize_sub(sub);p=e.period_key(p);control=e.typed_money(control,'closing balance');folder=Path(home)/'exception-runs'/run
  if not (folder/'summary.json').is_file(): raise ValueError('Run not available.')
  rr=[r for r in json.loads((folder/'summary.json').read_text(encoding='utf-8')) if r[:2]==[sub,p]]
  if len(rr)!=1 or rr[0][9]!=g.PROFILE: raise ValueError('Regenerate this scope with the current rules before release.')
@@ -251,6 +251,8 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
    if sub: q+=' AND sub=?';bind.append(sub)
    if p: q+=' AND period=?';bind.append(p)
    out['accepted_gap']=str(-sum((Decimal(r[0]) for r in c.execute(q,bind)),e.ZERO))
+   import operations
+   out['manual_waiting']=str(sum(operations.waiting(c,sub).values(),e.ZERO))
   return out
 
 def store(home,path):
