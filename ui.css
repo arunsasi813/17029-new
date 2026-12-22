@@ -335,6 +335,7 @@ td button:not(.line-link),html[data-density=compact] .page td button:not(.line-l
 .table-wrap .pager{margin:0;padding:9px 12px;border-top:1px solid var(--line)}
 .document-highlight td{background:color-mix(in srgb,var(--document-color) 13%,transparent)!important}
 .document-highlight td:first-child{box-shadow:inset 4px 0 var(--document-color)}
+.document-highlight .chip{background:var(--solid)}
 .line-link{display:inline;max-width:100%;width:auto;padding:2px 6px;min-height:0;font:550 11.6px/1.4 var(--mono);text-align:left;overflow-wrap:break-word;background:var(--accent-soft);color:var(--accent-ink);border:1px solid transparent;border-radius:6px;box-shadow:none}
 .line-link:hover{background:var(--accent-22);text-decoration:underline}
 #page-reports td,#pool-grid td{white-space:pre-wrap}
