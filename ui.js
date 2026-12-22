@@ -6,7 +6,8 @@
   const root = document.documentElement;
   const count = n => Number(n || 0).toLocaleString();
   const month = p => /^\d{4}-\d{2}$/.test(p || '') ? new Date(p + '-15').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : p || '';
-  const size = n => n >= 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  const size = n => n >= 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n ? Math.max(1, Math.round(n / 1024)) + ' KB' : '–';
+  const some = (n, one, many = one + 's') => `${count(n)} ${n === 1 ? one : many}`;
   function node(tag, props, ...kids) {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(props || {})) {
@@ -443,7 +444,7 @@
   const clean = el('storage-clean'), said = el('storage-status');
   let found = null;
   async function storage(op, q, after) {
-    const buttons = [el('storage-load'), el('storage-compact'), el('storage-remove'), el('storage-recheck')], was = buttons.map(b => b.disabled);
+    const buttons = [el('storage-load'), el('storage-compact'), el('storage-remove'), el('storage-backups'), el('storage-recheck')], was = buttons.map(b => b.disabled);
     buttons.forEach(b => { b.disabled = true; });
     try { const job = await route(op, q); const r = await poll(job.id, said); said.textContent = ''; buttons.forEach((b, i) => { b.disabled = was[i]; }); await after(r); }
     catch (e) { said.textContent = e.message; buttons.forEach((b, i) => { b.disabled = was[i]; }); }
@@ -452,15 +453,23 @@
     found = r;
     el('storage-grid').replaceChildren(table(['What', 'Where', 'Files', 'Size'], [...r.rows.map(x => [x[0], x[1], count(x[2]), size(x[3])]), ['Total', '', '', size(r.total)]]));
     el('storage-compact').disabled = !r.loose; clean.hidden = false; el('storage-remove').disabled = !r.drafts;
-    el('storage-remove').textContent = r.drafts ? `Remove ${count(r.drafts)} old draft${r.drafts === 1 ? '' : 's'}` : 'No old drafts';
-    said.textContent = [message, r.loose ? `${count(r.loose)} stored files (${size(r.loose_bytes)}) are not compressed yet.` : '', r.drafts ? `${count(r.drafts)} unreleased drafts older than ${r.days} days take ${size(r.drafts_bytes)}.` : ''].filter(Boolean).join(' ') || 'Everything is compressed and there are no old drafts.';
+    el('storage-remove').textContent = r.drafts ? `Remove ${some(r.drafts, 'old draft')}` : 'No old drafts';
+    el('storage-backups').disabled = !r.backups; el('storage-backups').textContent = r.backups ? `Remove ${some(r.backups, 'upgrade backup')}` : 'No old upgrade backups';
+    said.textContent = [message, r.loose ? `${some(r.loose, 'stored file is', 'stored files are')} not compressed yet (${size(r.loose_bytes)}).` : '', r.drafts ? `${some(r.drafts, 'unreleased draft')} older than ${r.days} days: ${size(r.drafts_bytes)}.` : '',
+      r.backups ? `${some(r.backups, 'upgrade backup')} older than ${r.days} days: ${size(r.backups_bytes)}.` : ''].filter(Boolean).join(' ') || 'Everything is compressed, and there are no old drafts or upgrade backups.';
   });
   el('storage-load').onclick = el('storage-recheck').onclick = () => check();
-  el('storage-compact').onclick = () => storage('storage-compact', {}, r => check(`${count(r.files)} files compressed from ${size(r.before)} to ${size(r.after)}.`));
+  el('storage-compact').onclick = () => storage('storage-compact', {}, r => check(`${some(r.files, 'file')} compressed from ${size(r.before)} to ${size(r.after)}.`));
+  el('storage-backups').onclick = () => {
+    if (!found || !found.backups) return;
+    if (String(found.days) !== clean.elements.days.value) { check(); return; }
+    if (!confirm(`Remove ${some(found.backups, 'copy', 'copies')} of the databases (${size(found.backups_bytes)}) that the app made before an upgrade, more than ${found.days} days ago? This cannot be undone. Make a workspace backup first if you want a copy.`)) return;
+    storage('storage-clean', { days: found.days, count: found.backups, what: 'backups' }, r => check(`${some(r.removed, 'upgrade backup')} removed, ${size(r.freed)} freed.`));
+  };
   clean.onsubmit = e => {
     e.preventDefault(); if (!found || !found.drafts) return;
     if (String(found.days) !== clean.elements.days.value) { check(); return; }
-    if (!confirm(`Remove ${count(found.drafts)} drafts older than ${found.days} days that were never released? The same inputs can generate them again.`)) return;
-    storage('storage-clean', { days: found.days, count: found.drafts }, r => check(`${count(r.removed)} drafts removed, ${size(r.freed)} freed.`));
+    if (!confirm(`Remove ${some(found.drafts, 'draft')} older than ${found.days} days never released? The same inputs can generate the same draft again.`)) return;
+    storage('storage-clean', { days: found.days, count: found.drafts }, r => check(`${some(r.removed, 'draft')} removed, ${size(r.freed)} freed.`));
   };
 })();

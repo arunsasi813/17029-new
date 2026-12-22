@@ -152,6 +152,17 @@ class Files(Home):
         self.assertEqual(self.op('storage-clean', days='30', count='1')['removed'], 1)
         self.assertEqual(sorted(p.name[0] for p in runs.iterdir()), ['b', 'c'])
 
+    def test_old_upgrade_backups_can_be_removed(self):
+        backups, recent = self.home / 'backups', time.strftime('%Y%m%d-%H%M%S')
+        for name in ('before-compact-20260101-080000', 'before-2-decimals-20260102-080000', f'before-compact-{recent}', 'my own copy'):
+            (backups / name).mkdir(parents=True); (backups / name / 'pool.gz').write_bytes(b'x' * 100)
+        found = self.op('storage-status', days='30')
+        self.assertEqual((found['backups'], found['backups_bytes']), (2, 200))
+        with self.assertRaisesRegex(ValueError, 'list of old backups changed'): storage.clean(self.home, '30', '3', what='backups')
+        with self.assertRaisesRegex(ValueError, 'Choose drafts or backups'): storage.clean(self.home, '30', '2', what='objects')
+        self.assertEqual(self.op('storage-clean', days='30', count='2', what='backups'), dict(removed=2, freed=200))
+        self.assertEqual(sorted(p.name for p in backups.iterdir()), [f'before-compact-{recent}', 'my own copy'])
+
 
 class AnyKind(Home):
     """Files of every kind picked together: what each is, its month and subnominal, and loading them in one job."""

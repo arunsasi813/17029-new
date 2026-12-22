@@ -399,7 +399,7 @@ class Bridge:
         if op=='ref-search':return ticket360.reference(self._data,q['role'],q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='storage-status':return self._start(storage.status,self._data,q.get('days',storage.KEEP_DAYS))
         if op=='storage-compact':return self._start(storage.pack,self._data,self._say)
-        if op=='storage-clean':return self._start(storage.clean,self._data,q['days'],q['count'],self._say)
+        if op=='storage-clean':return self._start(storage.clean,self._data,q['days'],q['count'],self._say,q.get('what','drafts'))
         if op=='files-pick':return self._files_pick(q.get('role'))
         if op=='files-load':return self._files_load(q)
         if op=='register-files':return registers.files(self._data,q.get('role'))

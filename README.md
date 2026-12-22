@@ -58,7 +58,7 @@ The first start with this version upgrades the data folder once, after a backup,
 
 On a test folder the size of the pilot, 833 MB became 237 MB in about 18 seconds. The original files stay archived, so a removed column can be read again from its file.
 
-**Settings > Storage** (administrators) shows what takes space, compresses files left over from earlier versions, and removes drafts that were never released. A released month always keeps its run.
+**Settings > Storage** (administrators) shows what takes space, compresses files left over from earlier versions, removes drafts that were never released, and removes the copies the app made before a one-time upgrade once they are old enough. A released month always keeps its run.
 
 **All PCs must use this version.** Earlier versions cannot read a folder once it is upgraded. For a shared folder, close the app on every PC, start this version on one of them, wait for it to finish, then update the others.
 

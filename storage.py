@@ -1,13 +1,15 @@
-"""Settings > Storage: what takes space, compressing stored files, and removing old drafts.
+"""Settings > Storage: what takes space, compressing stored files, and removing old drafts and upgrade backups.
 
 A generated draft that was never released is only a working copy: the same inputs give it again.
-Drafts used by a monthly release are never offered. Nothing is removed without an administrator
+Drafts used by a monthly release are never offered. The backups are the copies the app made by itself
+before a one-time upgrade; other files in the backups folder are left alone. Nothing is removed without an administrator
 confirming the count shown on the screen.
 """
 import re
 import shutil
 import time
 from contextlib import closing
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import compact
@@ -15,6 +17,7 @@ import datastore
 import pool
 
 RUN = re.compile(r'[0-9a-f]{32}')
+BACKUP = re.compile(r'before-(?:2-decimals|compact)-[0-9]{8}-[0-9]{6}')  # made by amounts.py and compact.py
 KEEP_DAYS = 30
 
 
@@ -47,6 +50,16 @@ def _drafts(home, days):
     return out
 
 
+def _backups(home, days):
+    """(folder, bytes) of the copies made before one-time upgrades that are older than days."""
+    folder, out = Path(home) / 'backups', []
+    before = (datetime.now() - timedelta(days=days)).strftime('%Y%m%d-%H%M%S')  # the name says when it was made
+    for p in sorted(folder.iterdir()) if folder.is_dir() else ():
+        if BACKUP.fullmatch(p.name) and p.is_dir() and not p.is_symlink() and p.name[-15:] < before:
+            out.append((p, _size(p)[1]))
+    return out
+
+
 def status(home, days=KEEP_DAYS):
     home, days = Path(home), _days(days)
     shared = bool(datastore.sharing(home))
@@ -62,10 +75,11 @@ def status(home, days=KEEP_DAYS):
         found = [_size(p) for p in paths]
         rows.append([title, note, sum(f[0] for f in found), sum(f[1] for f in found)])
     loose = compact.loose(datastore.area(home, 'objects'), datastore.area(home, 'exception-runs'))
-    drafts = _drafts(home, days)
+    drafts, backups = _drafts(home, days), _backups(home, days)
     return dict(rows=rows, total=sum(r[3] for r in rows), days=days,
                 loose=len(loose), loose_bytes=sum(p.stat().st_size for p, _, _ in loose),
-                drafts=len(drafts), drafts_bytes=sum(n for _, n in drafts))
+                drafts=len(drafts), drafts_bytes=sum(n for _, n in drafts),
+                backups=len(backups), backups_bytes=sum(n for _, n in backups))
 
 
 def _days(value):
@@ -79,14 +93,16 @@ def pack(home, say=lambda text: None):
     return dict(files=count, before=before, after=after)
 
 
-def clean(home, days, expected, say=lambda text: None):
-    """Remove the unreleased drafts older than days; expected is the count the administrator confirmed."""
-    drafts = _drafts(home, _days(days))
-    if len(drafts) != int(expected):
-        raise ValueError('The list of old drafts changed. Check the storage again before removing.')
+def clean(home, days, expected, say=lambda text: None, what='drafts'):
+    """Remove the unreleased drafts, or the upgrade backups, older than days; expected is the count the administrator confirmed."""
+    if what not in ('drafts', 'backups'):
+        raise ValueError('Choose drafts or backups.')
+    found = (_drafts if what == 'drafts' else _backups)(home, _days(days))
+    if len(found) != int(expected):
+        raise ValueError(f'The list of old {what} changed. Check the storage again before removing.')
     freed = 0
-    for i, (folder, size) in enumerate(drafts, 1):
-        say(f'Removing draft {i} of {len(drafts)}')
+    for i, (folder, size) in enumerate(found, 1):
+        say(f'Removing {what[:-1]} {i} of {len(found)}')
         shutil.rmtree(folder)
         freed += size
-    return dict(removed=len(drafts), freed=freed)
+    return dict(removed=len(found), freed=freed)
