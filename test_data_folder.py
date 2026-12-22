@@ -24,9 +24,9 @@ class LocalPath(unittest.TestCase):
 
     def test_message_names_folder_and_drive(self):
         self.assertEqual(self.check(3, self.root), self.root.resolve())
-        with self.assertRaisesRegex(ValueError, r'is on a network drive\. This build keeps its databases on a fixed local drive') as cm:
+        with self.assertRaisesRegex(ValueError, r'is on a network drive\. The app does not open its databases there') as cm:
             self.check(4, self.root)
-        self.assertIn(str(self.root), str(cm.exception)); self.assertIn('share the data there', str(cm.exception))
+        self.assertIn(str(self.root), str(cm.exception)); self.assertIn('Settings > Data folder', str(cm.exception))
         with self.assertRaisesRegex(ValueError, 'is on a removable drive'):
             self.check(2, self.root)
 

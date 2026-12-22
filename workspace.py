@@ -157,10 +157,10 @@ def local_path(path):
   if kind!=3:
    # A mapped drive letter or a link can lead to a network share: name where it leads.
    where=str(given) if os.path.normcase(str(given))==os.path.normcase(str(path)) else f'{given} (which leads to {path})'
-   raise ValueError(f'{where} is on {DRIVES.get(kind,"an unsupported drive")}. This build keeps its databases on a fixed local drive such as C:, '
+   raise ValueError(f'{where} is on {DRIVES.get(kind,"an unsupported drive")}. The app does not open its databases there, '
                     'because database files on a network or removable drive can be damaged when the connection drops or two PCs write at once. '
-                    'Choose a folder on a local drive. To share the data with other PCs, set the shared drive folder in Users & locks '
-                    'and share the data there instead.')
+                    'To share data through a network folder, an administrator chooses it in Settings > Data folder: '
+                    'the app keeps the shared data there in a safe form and each PC works on its own local copy.')
   for key in ('OneDrive','OneDriveCommercial','OneDriveConsumer'):
    root=os.environ.get(key)
    if root and path.is_relative_to(Path(root).resolve()):raise ValueError('Select a folder outside OneDrive sync.')

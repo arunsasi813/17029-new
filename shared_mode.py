@@ -138,6 +138,14 @@ def share_now(bridge):
     with bridge._lock:
         if any(not j.done() for j in bridge._jobs.values()):
             raise ValueError('Wait for the current job to finish.')
+    size = _share_into(bridge, root)
+    return (f'Shared in {root}. Close and reopen the app to work on the shared data. On every other PC, choose the same '
+            f'folder in Settings > Data folder (or set it in Users & locks) and reopen the app: it downloads the shared data once '
+            f'(about {size} MB). This PC\'s data folder {bridge._data} is left unchanged.')
+
+
+def _share_into(bridge, root):
+    """Copy this PC's workspace into root as the shared workspace. Returns its size in MB."""
     co = bridge._coord
     try:
         co.acquire(GLOBAL_SCOPES, 'Sharing the workspace')
@@ -148,9 +156,72 @@ def share_now(bridge):
     finally:
         co.finish(GLOBAL_SCOPES, False)
     size = sum(datastore.path(replica.replica_home(base(), ident), d).stat().st_size for d in replica.DATASETS)
-    return (f'Shared in {root}. Close and reopen the app to work on the shared data. On every other PC, set the same '
-            f'shared folder in Users & locks and reopen the app: it downloads the shared data once '
-            f'(about {max(1, size // 1048576)} MB). This PC\'s data folder {bridge._data} is left unchanged.')
+    return max(1, size // 1048576)
+
+
+SUBFOLDER = 'Project17029-shared'
+
+
+def find(folder):
+    """folder, or its Project17029-shared subfolder, when it holds a shared workspace; else None. OSError when unreachable."""
+    for root in (Path(folder), Path(folder) / SUBFOLDER):
+        if replica.marker(root) is not None:
+            return root
+    os.stat(folder)  # an unreachable \\server\share also reads as "not found"
+    return None
+
+
+def _free(folder):
+    """True when folder can take a new shared workspace itself: empty, or used only for locks."""
+    try:
+        return all(p.name == 'coord' or p.name.startswith('.') for p in Path(folder).iterdir())
+    except FileNotFoundError:
+        return True
+
+
+def use_folder(bridge, folder, new=False):
+    """Settings > Data folder with a network folder (administrators).
+
+    The databases never move to the network drive. If the folder (or its Project17029-shared
+    subfolder) already holds a shared workspace, this PC joins it at the next start. Otherwise this
+    PC's data is copied there as the shared workspace: into the folder itself when it is empty or
+    holds only lock files, else into a new Project17029-shared subfolder. Either way the folder
+    becomes this PC's shared folder, as if it had been saved in Users & locks.
+    """
+    import shared_root
+    folder = Path(folder)
+    if datastore.sharing(bridge._data):
+        raise ValueError('This PC already works on a shared workspace.')
+    try:
+        found = find(folder)
+    except OSError as exc:
+        raise ValueError(f'{folder} cannot be reached ({exc.strerror or exc}). Check the path and the network.') from exc
+    if found:
+        info = replica.marker(found)
+        if info.get('app') != replica.APP:
+            raise ValueError(f'The shared workspace in {found} was set up by another version of the app. '
+                             'Use the same version of the app on every PC.')
+        shared_root.save(str(found))
+        return (f'{found} holds the shared workspace set up by {info.get("account")} on {info.get("pc")}. Saved for this PC. '
+                f'Close and reopen the app: the first start downloads the shared data once, then this PC works on it with '
+                f'everyone else. This PC\'s data folder {bridge._data} is left unchanged.')
+    if new:
+        raise ValueError('A network folder shares this PC\'s current data with other PCs. Under Folder use choose '
+                         '"Use an existing Project 17029 workspace", then save again.')
+    root = folder if _free(folder) else folder / SUBFOLDER
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ValueError(f'The folder {root} cannot be created ({exc.strerror or exc}). Ask IT for modify rights on {folder}.') from exc
+    shared_root.check(str(root))
+    replica.probe(root)
+    size = _share_into(bridge, root)
+    shared_root.save(str(root))
+    note = '' if root == folder else (f' {folder} already holds other files, so the shared data was put in its new subfolder '
+                                      f'{SUBFOLDER}; the other files were not touched.')
+    return (f'This PC\'s data is now shared in {root}.{note} Close and reopen the app to work on the shared data. '
+            f'On every other PC, choose {folder} in Settings > Data folder, save, and reopen the app: it downloads the shared '
+            f'data once (about {size} MB). This PC\'s data folder {bridge._data} is left unchanged.')
 
 
 def save_copy(bridge):

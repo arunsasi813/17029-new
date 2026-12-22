@@ -231,6 +231,11 @@ class Bridge:
         if op in ('settings-folder-pick','settings-folder-save') and self._sharing:
             raise ValueError(f'This PC works on the shared workspace in {self._sharing.root}. To use a local data folder again, '
                              'choose Use the data folder under Users & locks > Shared folder, then reopen the app.')
+        if op=='settings-folder-save' and self._selected_folder and str(self._selected_folder)==q.get('folder') and shared_root.is_network(self._selected_folder):
+            # A network folder: the databases stay local; join the shared workspace there, or share this PC's data in it.
+            import shared_mode
+            folder,self._selected_folder=self._selected_folder,None
+            return self._start(shared_mode.use_folder,self,folder,q.get('new')=='1')
         if op in ('settings-group-save','settings-user-save','settings-folder-save'):
             with self._lock:
                 if any(not j.done() for j in self._jobs.values()):raise ValueError('Wait for the current job to finish.')
@@ -633,6 +638,9 @@ def main():
           reason=str(exc) if isinstance(exc,ValueError) else f'{folder} does not exist or cannot be opened.'
           hint=(' Change the --data-dir value in the shortcut or command, then start the app again.' if args.data_dir
                 else ' Start the app with --data-dir set to a folder on a local drive, for example --data-dir C:\\Project17029\\data.')
+          if args.data_dir and shared_root.is_network(args.data_dir):
+              hint=(' --data-dir needs a local folder. Start the app without it and choose the network folder in Settings > Data folder, '
+                    'or, once the data is shared there, start it with --shared-folder and that folder.')
           webview.create_window('Project 17029 | Data folder',html=message_page('This data folder cannot be used',reason+hint),width=720,height=360)
           webview.start(gui='edgechromium', debug=False, http_server=False)
           return 1

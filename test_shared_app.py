@@ -217,3 +217,93 @@ class TwoPCs(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NetworkDataFolder(unittest.TestCase):
+    """Settings > Data folder with a network folder shares the data there, or joins what is already shared."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.net = self.base / 'server' / '17029data'
+        self.net.mkdir(parents=True)
+        import shared_root
+        self.shared_root = shared_root
+        self.patch(shared_mode, 'base', lambda: self.base / 'appdata-a')
+        self.patch(shared_root, 'profile_file', lambda: self.base / 'setting-a.json')
+        self.patch(shared_root, 'is_network', lambda p: str(p).startswith(str(self.base / 'server')))
+        self.addCleanup(datastore.share_with, None)
+
+    def patch(self, target, name, value):
+        p = mock.patch.object(target, name, value)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def bridge(self, folder):
+        b = desktop.Bridge(folder)
+        self.addCleanup(b._close)
+        return b
+
+    def save_folder(self, b, folder, new='0'):
+        b._selected_folder = folder
+        r = b.call('settings-folder-save', {'folder': str(folder), 'new': new})
+        self.assertTrue(r['ok'], r)
+        for _ in range(600):
+            j = b.call('job', {'id': r['value']['id']})
+            if j['ok'] and j['value']['state'] != 'running':
+                return j['value']
+            if not j['ok']:
+                return j
+            time.sleep(0.05)
+        self.fail('job did not finish')
+
+    def test_first_pc_shares_then_another_pc_joins(self):
+        a = self.bridge(self.base / 'pc-a-data')
+        workspace.save_group(a._data, a._actor, {'name': 'Team', 'level': 'viewer', 'subs': '', 'release': '0', 'upload': '0'})
+        done = self.save_folder(a, self.net)
+        self.assertIn("This PC's data is now shared in", done['result'])
+        self.assertIsNotNone(replica.marker(self.net))
+        self.assertEqual(self.shared_root.configured(), self.net)
+        plan = shared_mode.detect(self.shared_root.configured())
+        self.assertFalse(plan['need_join'])  # the sharing PC keeps the copies it made
+        self.assertTrue(datastore.is_workspace(a._data), 'the local data folder is left as it was')
+        # Another PC chooses the same folder in its own Settings.
+        self.patch(shared_mode, 'base', lambda: self.base / 'appdata-b')
+        self.patch(self.shared_root, 'profile_file', lambda: self.base / 'setting-b.json')
+        b = self.bridge(self.base / 'pc-b-data')
+        done = self.save_folder(b, self.net)
+        self.assertIn('holds the shared workspace', done['result'])
+        self.assertEqual(self.shared_root.configured(), self.net)
+        plan = shared_mode.detect(self.net)
+        self.assertTrue(plan['need_join'])
+        shared_mode.open_shared(plan, account=workspace.account())
+        self.assertIn('Team', {g['name'] for g in workspace.access_list(plan['home'], workspace.account())['groups']})
+
+    def test_folder_with_other_files_gets_a_subfolder(self):
+        (self.net / 'pilot.sqlite').write_bytes(b'copied by hand')
+        a = self.bridge(self.base / 'pc-a-data')
+        done = self.save_folder(a, self.net)
+        sub = self.net / shared_mode.SUBFOLDER
+        self.assertIn(shared_mode.SUBFOLDER, done['result'])
+        self.assertIsNotNone(replica.marker(sub))
+        self.assertEqual((self.net / 'pilot.sqlite').read_bytes(), b'copied by hand')
+        self.assertEqual(self.shared_root.configured(), sub)
+        self.patch(self.shared_root, 'profile_file', lambda: self.base / 'setting-b.json')
+        b = self.bridge(self.base / 'pc-b-data')
+        self.assertIn('holds the shared workspace', self.save_folder(b, self.net)['result'])
+        self.assertEqual(self.shared_root.configured(), sub)
+
+    def test_new_workspace_option_and_local_folders(self):
+        a = self.bridge(self.base / 'pc-a-data')
+        done = self.save_folder(a, self.net, new='1')
+        self.assertFalse(done.get('ok', True) and 'result' in done and 'shared in' in str(done['result']))
+        self.assertIn('Use an existing Project 17029 workspace', json.dumps(done))
+        self.assertIsNone(replica.marker(self.net))
+        self.assertIsNone(self.shared_root.configured())
+        # A local folder still goes to the data folder setting (refused here: a test bridge has no saved setting).
+        local = self.base / 'other-local'
+        local.mkdir()
+        a._selected_folder = local
+        r = a.call('settings-folder-save', {'folder': str(local), 'new': '1'})
+        self.assertIn('explicit data directory', r.get('error', ''))

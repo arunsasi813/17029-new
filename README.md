@@ -43,11 +43,12 @@ Each rule needs at least one of the first five comparisons with a column of your
 - Every PC applies the change files in number order, so all copies stay identical, row for row and ID for ID.
 - A background job that saves several times (generation, uploads) takes the **Saving shared data** lock at its first save, so no other PC can save in between. Users & locks shows who holds it. A save on another PC waits up to 30 seconds, then says who is saving and what.
 
-**Set it up** (the folder must be empty, or used only for the lock files):
-1. On the PC whose data you want to keep, open **Users & locks**. Enter the shared folder, for example `\\DXBDCFS02V1\groups$\Review\17029data`, then choose **Test folder** and **Save for this PC**. Reopen the app.
-2. In **Users & locks > Shared data**, an administrator chooses **Share this PC's data in the shared folder**. The app copies the databases and files to the shared folder. This PC's own data folder is left unchanged. Reopen the app.
-3. On every other PC, set the same shared folder in Users & locks and reopen the app. The first start downloads the data once (about 750 MB for the current pilot data), with a waiting page. Later starts only fetch new changes.
-4. In **Settings > Users**, add each person's Windows account to a group. The users list is shared too.
+**Set it up.**
+1. On the PC whose data you want to keep, an administrator opens **Settings > Data folder**, chooses **Browse for folder**, picks the network folder (for example `\\DXBDCFS02V1\groups$\Review\17029data`) and saves. The app tests the folder, then copies this PC's data there as the shared workspace. If the folder already holds other files (for example database files copied there by hand), the shared data goes into a new subfolder `Project17029-shared` and the other files are not touched. This PC's own data folder is left unchanged. Reopen the app.
+2. On every other PC, choose the same network folder in **Settings > Data folder** and save, then reopen the app. The app finds the shared workspace (in the folder or its `Project17029-shared` subfolder). The first start downloads the data once (about 750 MB for the current pilot data), with a waiting page. Later starts only fetch new changes.
+3. In **Settings > Users**, add each person's Windows account to a group. The users list is shared too.
+
+The same can be done in two steps from **Users & locks**: set the shared folder there (Test folder, Save for this PC, reopen), then **Share this PC's data in the shared folder**. Both ways save the same setting. The databases are never opened on the network drive: a network folder chosen as the data folder always becomes the shared folder, and `--data-dir` still needs a local folder.
 
 **Day to day.**
 - **Users & locks > Shared data** shows the shared folder, this PC's version of each database and the last change from another PC. A screen shows other PCs' changes when it is opened or refreshed.
@@ -97,7 +98,7 @@ A data folder with nothing to round is only marked as done. The rounding runs on
 - The Reports summary has a column **Manual reco impact waiting**, and the unexplained difference excludes it. The Exception Pool screen also shows the amount still waiting.
 - Reversing a manual reconciliation whose difference is still waiting removes that difference from the pool. Once it has been posted, the reversal posts its own reversing line, as before.
 
-**Data folder on a local drive.** The data folder (the databases) must be on a fixed local drive such as C:. A network, mapped (for example S:) or removable drive is refused: database files there can be damaged when the connection drops or two PCs write at once. To share data between PCs, use the shared folder in Users & locks (see "Shared data on the network drive" above).
+**Data folder on a local drive.** The data folder (the databases) must be on a fixed local drive such as C:. A network, mapped (for example S:) or removable drive is refused: database files there can be damaged when the connection drops or two PCs write at once. To share data between PCs, choose the network folder in Settings > Data folder (see "Shared data on the network drive" above).
 - The message now names the folder and the kind of drive found, and where a mapped drive letter or link leads.
 - If the saved data folder cannot be used at launch (network or removable drive, missing folder, unreadable setting), the app no longer stops with an error box. It opens the default local folder (`%LOCALAPPDATA%\Project17029\data`) and shows a red notice explaining why; an administrator can then choose a local folder in Settings > Data folder. With an explicit `--data-dir`, the app shows the reason in a window instead.
 
