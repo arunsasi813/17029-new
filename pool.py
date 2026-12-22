@@ -67,9 +67,11 @@ def _schema(c):
  from operations import prepare
  from related import prepare_tags
  from opening_control import prepare as prepare_opening_control
+ from split import prepare as prepare_split
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
+ prepare_split(c)
  return c
 
 def next_month(p):
@@ -245,7 +247,8 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
      month=r[18][len(rates.SOURCE):];now=fx.get((r[16],month))
      if now is None or now!=Decimal(r[17]):raise ValueError(f'The {r[16]} rate for {month} was {r[17]} when this draft was generated and is now '+(f'{now}' if now else 'no longer loaded')+'. Generate again before releasing.')
     slp_fallback=(r[2]==g.SLP_PLACEHOLDER_TYPE and r[3]=='SLP' and r[4]==g.SLP_PLACEHOLDER)
-    insert(c,sub,p,r[3],'' if slp_fallback else r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else f'SLP document missing: {g.SLP_PLACEHOLDER} display placeholder' if slp_fallback else '',gl_date=r[15],tag=r[7])
+    ident=insert(c,sub,p,r[3],'' if slp_fallback else r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else f'SLP document missing: {g.SLP_PLACEHOLDER} display placeholder' if slp_fallback else '',gl_date=r[15],tag=r[7])
+    if len(r)>21 and any(r[19:22]):c.execute('UPDATE item SET comment=?,remarks=?,notes=? WHERE id=?',(*r[19:22],ident))  # notes of a month loaded by hand
   if total!=generated or count!=summary[4]: raise ValueError('Stored detail does not tie to the run summary.')
   if residual:
    c.execute('INSERT INTO variance_release(sub,period,run,mode,residual,reason,actor) VALUES(?,?,?,?,?,?,?)',(sub,p,run,mode,str(residual),reason.strip(),getpass.getuser()))
@@ -341,7 +344,7 @@ def clear(home,path,sub='',p=''):
     if not parent['active']:result['inactive']+=1;continue
     rows=groups.get(parent['inv'],[])
     try:
-     if rows and c.execute("SELECT COUNT(*) FROM item WHERE inv=? AND state IN ('pending','superseded')",(parent['inv'],)).fetchone()[0]!=1:raise ValueError('Invoice belongs to multiple pool postings; allocation is ambiguous')
+     if rows and c.execute("SELECT COUNT(*) FROM item i WHERE i.inv=? AND (i.state='pending' OR i.state='superseded' AND EXISTS(SELECT 1 FROM allocation a WHERE a.parent=i.id))",(parent['inv'],)).fetchone()[0]!=1:raise ValueError('Invoice belongs to multiple pool postings; allocation is ambiguous')
      children=breakup(parent,rows)
      if any(c.execute('SELECT 1 FROM input_used WHERE sha=? AND line=?',(sha,n)).fetchone() for n,*_ in children):raise ValueError('Breakup source line already used')
     except ValueError as err:

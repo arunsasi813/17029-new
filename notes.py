@@ -1,0 +1,215 @@
+"""Comments, remarks and notes for many exception lines at once, from Excel or pasted cells.
+
+The list needs a column that says which line is meant (Line ID, document or invoice; subnominal and
+month narrow it down) and one to three text columns. read() takes the list and finds the columns,
+check() says what would change without saving anything, and apply() saves exactly what was checked.
+An empty cell leaves the text as it is and [CLEAR] removes it. Every change is kept in the line's
+history like one made on the screen (reports.update).
+"""
+import hashlib
+import json
+import re
+from contextlib import closing
+
+import engine as e
+import pool
+import reports
+
+FIELDS = {
+    'uid': ('Line ID', ('line id', 'lineid', 'line')),
+    'doc': ('Document', ('document', 'document number', 'doc', 'ticket', 'ticket number', 'ticket no', 'document no')),
+    'inv': ('Invoice', ('invoice', 'invoice number', 'invoice no', 'invoice / credit note', 'invoice/credit note')),
+    'ofdoc': ('OF DOC', ('of doc', 'of document')),
+    'sub': ('Subnominal', ('subnominal', 'sub nominal', 'sub')),
+    'period': ('Month', ('month', 'period', 'accounting period')),
+    'version': ('Revision', ('revision',)),
+    'comment': ('Comment', ('comment', 'comments')),
+    'remarks': ('Remarks', ('remarks', 'remark')),
+    'notes': ('Notes', ('notes', 'note', 'noted')),
+}
+KEYS = ('uid', 'doc', 'inv', 'ofdoc')
+MODES = {'replace': 'Replace the text', 'append': 'Add after the text', 'fill': 'Only fill empty texts'}
+LIMIT = 100_000
+SHOW = 200
+HEAD = ('Row', 'Given', 'Line ID', 'Subnominal', 'Month', 'Document', 'AED', 'Result')
+UID = re.compile(r'(?:[0-9]{10}|L[0-9A-Z]{9}|L-[0-9A-F]{32})')
+CLEAR = '[CLEAR]'
+
+
+def has_heads(first):
+    """Whether the first row of pasted cells holds column names."""
+    known = {n for _, names in FIELDS.values() for n in names}
+    return any(' '.join(str(x).split()).casefold() in known for x in first)
+
+
+def columns(headers, rows):
+    """Which column holds what: by its name, else by what is in it."""
+    out, free = {}, []
+    for i, h in enumerate(headers):
+        name = ' '.join(str(h).split()).casefold()
+        field = next((k for k, (_, names) in FIELDS.items() if name in names), None)
+        if field and field not in out:
+            out[field] = i
+        else:
+            free.append(i)
+    if not any(k in out for k in KEYS):
+        sample = rows[:200]
+        for i in list(free):
+            values = [r[i] for r in sample if r[i]]
+            if not values:
+                continue
+            if sum(bool(re.fullmatch(r'L[0-9A-Z]{9}|L-[0-9A-F]{32}', v.upper())) for v in values) > len(values) / 2:
+                out['uid'] = i
+            elif sum(bool(re.fullmatch(r'(?:[0-9]{3}-?)?[0-9]{10}', v)) for v in values) > len(values) / 2:
+                out['doc'] = i
+            else:
+                continue
+            free.remove(i)
+            break
+    if not any(k in out for k in reports.META):
+        names = headers and any(str(h).startswith('Column ') for h in headers)
+        texts = [i for i in free if any(r[i] for r in rows[:200])]
+        if names or len(texts) == 1:
+            for field, i in zip(('comment', 'remarks', 'notes'), texts):
+                out[field] = i
+    return out
+
+
+def described(data):
+    """What the screen shows after a list is read."""
+    return dict(name=data['name'], headers=data['headers'], rows=data['rows'][:8], count=len(data['rows']), columns=columns(data['headers'], data['rows']),
+                fields=[[k, v[0]] for k, v in FIELDS.items()], modes=[[k, v] for k, v in MODES.items()])
+
+
+def _where(row, spot):
+    """(SQL condition, arguments, what the row names) of the lines a row is about."""
+    get = lambda k: row[spot[k]].strip() if k in spot else ''
+    uid = get('uid').upper()
+    if uid:
+        if not UID.fullmatch(uid):
+            raise ValueError('The Line ID is not valid.')
+        return 'i.line_uid=?', [uid], uid
+    parts, args, given = [], [], []
+    doc = get('doc')
+    if doc:
+        plain = re.sub(r'[\s-]', '', doc)
+        short = plain[-10:] if re.fullmatch(r'[0-9]{10}|[0-9]{13}', plain) else doc
+        parts.append('i.doc IN (?,?,?)'); args += [doc, short, plain]; given.append(doc)
+    for k in ('inv', 'ofdoc'):
+        if get(k):
+            parts.append(f'i.{k}=?'); args.append(get(k).upper() if k == 'inv' else get(k)); given.append(get(k))
+    if not parts:
+        raise ValueError('The row has no Line ID, document or invoice.')
+    if get('sub'):
+        parts.append('i.sub=?'); args.append(e.normalize_sub(get('sub')))
+    if get('period'):
+        parts.append('i.period=?'); args.append(e.period_key(get('period')))
+    return ' AND '.join(parts), args, ' / '.join(given)
+
+
+def _new(old, text, mode):
+    if text == CLEAR:
+        return ''
+    if mode == 'fill':
+        return old or text
+    if mode == 'append' and old:
+        return old if text in old else old + ' | ' + text
+    return text
+
+
+def _plan(c, data, spot, mode, allowed):
+    """(changes, rows to show, counts). changes: (line uid, its revision, {field: text}, its subnominal)."""
+    if mode not in MODES:
+        raise ValueError('Choose what happens to a text that is already there.')
+    width = len(data['headers'])
+    spot = {k: int(v) for k, v in spot.items() if k in FIELDS and str(v).isdigit() and int(v) < width}
+    texts = [k for k in reports.META if k in spot]
+    if not any(k in spot for k in KEYS):
+        raise ValueError('Choose the column with the Line ID, the document or the invoice.')
+    if not texts:
+        raise ValueError('Choose the column with the comment, the remarks or the notes.')
+    if len(set(spot.values())) != len(spot):
+        raise ValueError('Each column can be used for one thing only.')
+    if len(data['rows']) > LIMIT:
+        raise ValueError(f'Use at most {LIMIT:,} rows at a time.')
+    count = dict(rows=0, lines=0, same=0, missing=0, problems=0, empty=0)
+    wanted, first, shown, bad, lines = {}, {}, [], [], {}
+    for n, row in enumerate(data['rows'], 2 if data.get('named', True) else 1):
+        given = {k: row[spot[k]].strip() for k in texts if row[spot[k]].strip()}
+        if not given:
+            count['empty'] += 1
+            continue
+        count['rows'] += 1
+        name = ''
+        try:
+            if any(len(v) > 2000 for v in given.values()):
+                raise ValueError('A text is longer than 2,000 characters.')
+            where, args, name = _where(row, spot)
+            found = c.execute("SELECT i.id,i.line_uid,i.sub,i.period,i.doc,i.aed,i.comment,i.remarks,i.notes,i.annotation_version FROM item i JOIN scope s ON s.sub=i.sub "
+                              "WHERE s.active=1 AND i.state IN ('open','pending') AND " + where, args).fetchall()
+            mine = [r for r in found if allowed is None or r['sub'] in allowed]
+            if not mine:
+                count['missing'] += 1
+                bad.append([n, name, '', '', '', '', '', 'Outside your subnominals' if found else 'No open line found'])
+                continue
+            version = row[spot['version']].strip() if 'version' in spot else ''
+            row_new = {}  # a row is used for all its lines or not at all
+            for r in mine:
+                uid = r['line_uid']
+                if version and 'uid' in spot and version != str(r['annotation_version']):
+                    raise ValueError('The line changed after the template was downloaded.')
+                held = row_new[uid] = dict(wanted.get(uid) or {k: r[k] for k in reports.META})
+                for k, v in given.items():
+                    if first.get((uid, k), v) != v and mode != 'append':
+                        raise ValueError(f'An earlier row gives {uid} another {FIELDS[k][0].lower()}.')
+                    held[k] = _new(held[k], v, mode)
+                    if len(held[k]) > 2000:
+                        raise ValueError('The text would be longer than 2,000 characters.')
+            wanted.update(row_new)
+            for r in mine:
+                uid = r['line_uid']
+                first.update({(uid, k): v for k, v in given.items()})
+                lines[uid] = r
+                if len(shown) < SHOW:
+                    shown.append([n, name, uid, r['sub'], r['period'], r['doc'], r['aed'], None])
+        except ValueError as exc:
+            count['problems'] += 1
+            bad.append([n, name, '', '', '', '', '', str(exc)])
+    changes = []
+    for uid, new in wanted.items():
+        r = lines[uid]
+        fields = {k: new[k] for k in texts if new[k] != r[k]}
+        if fields:
+            changes.append((uid, r['annotation_version'], fields, r['sub']))
+        else:
+            count['same'] += 1
+    changing = {x[0]: x[2] for x in changes}
+    for line in shown:
+        line[7] = '; '.join(f'{FIELDS[k][0]}: {v or "(cleared)"}' for k, v in changing.get(line[2], {}).items())[:300] or 'No change'
+    count['lines'] = len(changes)
+    return changes, shown, bad, count
+
+
+def _proof(changes):
+    return hashlib.sha256(json.dumps(changes, sort_keys=True).encode()).hexdigest()
+
+
+def check(home, data, spot, mode, allowed=None):
+    with closing(pool.db(home)) as c:
+        c.execute('BEGIN')
+        changes, shown, bad, count = _plan(c, data, spot, mode, allowed)
+        c.rollback()
+    return dict(count, proof=_proof(changes), headers=HEAD, lines_shown=shown, not_used=bad[:SHOW], subs=sorted({x[3] for x in changes}))
+
+
+def apply(home, data, spot, mode, proof, allowed=None):
+    with closing(pool.db(home)) as c, c:
+        c.execute('BEGIN IMMEDIATE')
+        changes, _, _, count = _plan(c, data, spot, mode, allowed)
+        if _proof(changes) != proof:
+            raise ValueError('The lines changed after the check. Check the list again.')
+        if not changes:
+            raise ValueError('The list changes nothing.')
+        for uid, version, fields, _ in changes:
+            reports.update(c, uid, version, fields, 'List: ' + data['name'][:120], allowed=allowed)
+    return dict(lines=len(changes), rows=count['rows'], missing=count['missing'], problems=count['problems'])

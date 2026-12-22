@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from decimal import Decimal
 import short_over as so
-import ticket360 as t
+import view360
 
 class ShortOverTests(unittest.TestCase):
     def test_scoped_replacement_archive_and_360(self):
@@ -20,8 +20,8 @@ class ShortOverTests(unittest.TestCase):
                 q['day']='2026-01-01'
                 preview=so.replace(home,path,q,'tester')
                 so.replace(home,path,q,'tester',preview['proof'])
-            rows=[r for r in t.lookup(home,'0012345678')['rows'] if r[2]==so.POOL]
-            self.assertEqual({(r[3],Decimal(r[5])) for r in rows},{('16064 / 00000',Decimal('-.77')),('16064 / M142',Decimal('2'))})
+            rows=[r[1:] for s in view360.collect(home,'0012345678')['sections'] if s['key']=='short' for r in s['rows']]
+            self.assertEqual({(r[1],Decimal(r[5])) for r in rows},{('00000',Decimal('-.77')),('M142',Decimal('2'))})
             path.write_text(header+'16064,00000,002,0012345680,1\n'+sibling)
             nextq=dict(base,day='2026-02-01')
             preview=so.replace(home,path,nextq,'tester')
@@ -30,10 +30,10 @@ class ShortOverTests(unittest.TestCase):
             path.write_text(header+'16064,00000,002,0012345680,1\n'+sibling)
             so.replace(home,path,nextq,'tester',preview['proof'])
             self.assertEqual(so.listing(home,dict(view='archive'))['rows'][0][2],'001')
-            rows=[r for r in t.lookup(home,'0012345678')['rows'] if r[2]==so.POOL]
-            self.assertEqual([r[3] for r in rows],['16064 / M142'])
-            self.assertEqual(t.lookup(home,'0012345678',so.POOL,'0012345678','16064 / M142')['rows'][0][3],'001')
-            dest=home/'test_export.xlsx'; t.export(home,'0012345678',dest)
+            rows=[r[1:] for s in view360.collect(home,'0012345678')['sections'] if s['key']=='short' for r in s['rows']]
+            self.assertEqual([r[1] for r in rows],['M142'])
+            self.assertEqual({r[2] for r in rows},{'001'})
+            dest=home/'test_export.xlsx'; view360.excel(view360.collect(home,'0012345678'),dest)
             from openpyxl import load_workbook
             w=load_workbook(dest,read_only=True); self.assertIn('Short Over Collection',w.sheetnames); w.close()
 

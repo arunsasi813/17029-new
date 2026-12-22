@@ -39,7 +39,7 @@ class RelatedTests(unittest.TestCase):
   dest=self.home/'pool.xlsx';offsets.export_data(self.home,'pool','M164','2026-09',dest)
   w=load_workbook(dest,read_only=True);rows=list(w['Exception Pool'].values);w.close()
   self.assertEqual(rows[0][-3:],('Next month','Next month coverage','Next month source'));self.assertEqual(rows[1][-3:],('Yes','2026-10','CCD'))
-  dest=self.home/'ageing.xlsx';reports.export(self.home,'report','M164','','',dest,view='ageing',next_status=True)
+  dest=self.home/'ageing.xlsx';reports.export(self.home,'report','M164','',dest,view='ageing',next_status=True)
   w=load_workbook(dest,read_only=True);self.assertIn('Next month',[r[8] for r in w['Open Items'].values]);w.close()
   self.upload('CCD','official','2026-10',['0000000004'])
   r=related.tag(self.home,'M164','2026-10',self.actor);self.assertEqual(r['matched'],3);self.assertIn('(official)',r['sources']['CCD'][0])

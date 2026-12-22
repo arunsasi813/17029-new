@@ -13,6 +13,7 @@ from openpyxl import Workbook, load_workbook
 
 import datastore
 import desktop
+import view360
 import engine as e
 import lookup
 import registers
@@ -120,9 +121,9 @@ class Files(Home):
         done = self.op('files-load', role='EMD', items=json.dumps([dict(id=listed['id'], period='2026-10')]))
         self.assertEqual(done['files'][0]['text'], '1 rows added, 1 already registered, 0 without an EMD number left out.')
         # Ticket 360 and Bulk Lookup find EMDs through the linked ticket.
-        view = ticket360.lookup(self.home, '1762400000001', 'EMD', '1762400000001')
-        self.assertEqual([r[1] for r in view['rows']], ['1768200000001', '1768200000009'])
-        out = self.base / '360.xlsx'; ticket360.export(self.home, '1762400000001', out)
+        view = view360.collect(self.home, '1762400000001')
+        self.assertEqual([r[1] for s in view['sections'] if s['key'] == 'emd' for r in s['rows']], ['1768200000001', '1768200000009'])
+        out = self.base / '360.xlsx'; view360.excel(view, out)
         with closing(load_workbook(out)) as w: self.assertEqual(w['EMD'].max_row, 3)
         with closing(datastore.connect(self.home, 'inputs')) as c:
             self.assertEqual({r[1] for r in c.execute('PRAGMA table_info(emd_row)')}, {'file', 'line', 'sig', 'emd', 'ticket', 'ccy', 'fc', 'aed'})

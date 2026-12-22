@@ -1,7 +1,5 @@
-"""LG/RAF evidence registers and read-only ticket-family reporting."""
-from collections import defaultdict
-from contextlib import closing, contextmanager
-from decimal import Decimal, localcontext
+"""LG and RAF registers: their lines, account codes and uploads. The 360 view is in view360.py."""
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -9,19 +7,11 @@ import json
 import re
 import engine as e
 import datastore
-import close_tools as ct
 import offsets
-import related
-import report_style
 import tickets
-import emd
-import short_over
 
 DEFAULT={'LG':('41008-135','41008-148'),'RAF':('41061',)}
 REF_HEAD=('Ticket','Carrier','Coupon','Period','Account Code','Currency','Amount','Default AED','Source file','Source line','Other Reference','Reference No','JV Source')
-SUMMARY=('Ticket','Relationship','Pool','Scope','Lines','Signed AED','Currency or basis','Signed original amount')
-POOLS=('Exception Pool','Offset Pool','LG','RAF','Paid Seat',emd.POOL,'Reissue',short_over.POOL)
-BASIS='Current workspace evidence. Pool totals are separate, not an amount to post. Original amounts are grouped by currency; Paid Seat has no supplied currency.'
 
 def rolekey(role):
     if role not in DEFAULT:raise ValueError('Choose LG or RAF.')
@@ -161,117 +151,3 @@ def reference(home,role,doc='',period='',page=0,size=25):
             total=c.execute('SELECT count(*) FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE f.role=?'+filt,(role,*args)).fetchone()[0]
             rows=list(reader(c,role,filt,(*args,size,page*size),'LIMIT ? OFFSET ?'))
         return dict(headers=REF_HEAD,rows=rows,total=total,page=page)
-
-@contextmanager
-def snapshot(home,doc):
-    key=tickets.ticket(doc)
-    if not key:raise ValueError('Enter a 10-digit or carrier-prefixed ticket.')
-    need(home);emd.need(home)
-    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c:
-        tickets.prepare(p);related.paid_schema(c);schema(c);emd.schema(c);short_over.schema(c)
-        p.execute('BEGIN');c.execute('BEGIN')
-        root=tickets.resolve(p,key)
-        if not root and len(key)==10:
-            candidates=p.execute('SELECT reissued FROM ticket_link WHERE length(reissued)=13 AND substr(reissued,4)=? UNION SELECT original FROM ticket_link WHERE length(original)=13 AND substr(original,4)=? UNION SELECT reissued FROM ticket_link WHERE reissued=? UNION SELECT original FROM ticket_link WHERE original=? LIMIT 2',(key,key,key,key)).fetchall()
-            if len(candidates)>1:raise ValueError('This short ticket has multiple register matches. Enter the full carrier-prefixed ticket.')
-        family=[r[0] for r in p.execute('WITH RECURSIVE f(t) AS (VALUES(?) UNION SELECT l.reissued FROM ticket_link l JOIN f ON l.original=f.t) SELECT t FROM f ORDER BY t',(root,))] if root else [key]
-        if len(key)==10 and root:
-            selected=next((t for t in family if t.endswith(key) and (len(t)==10 or tickets.resolve(p,key)==root)),key)
-        else:selected=key
-        short=defaultdict(set)
-        for t in family:short[t[-10:]].add(t)
-        variants={}
-        for t in family:
-            variants[t]=t
-            if len(t)==13:
-                variants[t[:3]+'-'+t[3:]]=t
-                if len(short[t[-10:]])==1 and (not root or tickets.resolve(p,t[-10:])==root):variants[t[-10:]]=t
-        for db in (p,c):
-            db.execute('CREATE TEMP TABLE family_lookup(raw TEXT PRIMARY KEY, ticket TEXT NOT NULL)')
-            db.executemany('INSERT INTO family_lookup VALUES(?,?)',variants.items())
-        c.execute('CREATE TEMP TABLE family_reference(doc,carrier,ticket,PRIMARY KEY(doc,carrier)) WITHOUT ROWID')
-        for t in family:
-            c.execute('INSERT INTO family_reference VALUES(?,?,?)',(t[-10:],t[:3] if len(t)==13 else '',t))
-        yield p,c,root,selected,family,variants
-
-def datasets(p,c,root,selected,family,variants):
-    for name,state in [('Exception Pool',"IN ('open','pending')"),('Offset Pool',"='offset'")]:
-        def finance(state=state):
-            for r in ct.values(p,'item.state '+state+' AND item.doc IN (SELECT raw FROM family_lookup)',()):
-                yield [variants[r[3]],*r]
-        yield name,('Family ticket',*ct.HEAD),finance
-    for role in DEFAULT:
-        def refs(role=role):
-            for r in reader(c,role," AND l.doc IN (SELECT doc FROM family_reference) AND EXISTS (SELECT 1 FROM family_reference k WHERE k.doc=l.doc AND k.carrier IN (l.carrier,''))"):
-                full=r[1]+r[0]; matched=full if full in family else r[0]
-                yield [matched,*r]
-        yield role,('Family ticket',*REF_HEAD),refs
-    def paid():
-        for r in c.execute('SELECT k.ticket,r.ticket,f.period,r.fc,f.name,r.line FROM family_lookup k JOIN paid_row r ON r.ticket=k.raw JOIN paid_file f ON f.id=r.file ORDER BY r.file,r.line'):yield list(r)
-    yield 'Paid Seat',('Family ticket','Stored ticket','Period','Paid Seat FC','Source file','Source line'),paid
-    yield emd.POOL,('Family ticket',*emd.HEAD),lambda:emd.matched(c)
-    def reissues():
-        yield from (list(r) for r in p.execute('SELECT l.reissued,l.original,t.period,t.name,t.actor,t.at FROM ticket_link l JOIN ticket_file t ON t.id=l.file JOIN family_lookup f ON l.reissued=f.raw WHERE f.ticket=l.reissued ORDER BY l.original,l.reissued'))
-    yield 'Reissue',('Family ticket','Direct original','Period','Source file','Actor','Uploaded'),reissues
-
-    def short_rows():
-        yield from (list(r) for r in short_over.matched(c))
-    yield short_over.POOL,('Family ticket',*short_over.HEAD),short_rows
-
-
-def relationship(t,root,selected):
-    if t==selected:return 'Searched / original' if t==root else 'Searched'
-    return 'Original' if t==root else 'Reissued'
-
-def summarize(ds,root,selected,family):
-    totals={}
-    with localcontext() as ctx:
-        ctx.prec=50
-        for name,header,rows in ds:
-            for r in rows():
-                if name in POOLS[:2]:scope,ccy,fc,aed=r[2],r[9],r[10],r[11]
-                elif name in DEFAULT:scope,ccy,fc,aed=name,r[6],r[7],r[8]
-                elif name==short_over.POOL:scope,ccy,fc,aed=r[1]+' / '+r[2],'AED (base)',None,r[6]
-                elif name==emd.POOL:scope,ccy,fc,aed=name,r[4],r[5],r[6]
-                elif name=='Paid Seat':scope,ccy,fc,aed=name,'Currency not supplied',r[3],None
-                else:scope,ccy,fc,aed=name,'',None,None
-                k=(r[0],name,scope,ccy or 'Not supplied')
-                n,ad,fd=totals.get(k,(0,None,None))
-                if aed not in ('',None):ad=(ad or Decimal(0))+Decimal(aed)
-                if fc not in ('',None):fd=(fd or Decimal(0))+Decimal(fc)
-                totals[k]=(n+1,ad,fd)
-    out=[[t,relationship(t,root,selected),pool,scope,n,format(ad,'f') if ad is not None else None,ccy,format(fd,'f') if fd is not None else None] for (t,pool,scope,ccy),(n,ad,fd) in sorted(totals.items())]
-    # Supply unduplicated ticket/pool AED totals even when the lines use multiple currencies.
-    combined={}
-    with localcontext() as ctx:
-        ctx.prec=50
-        for t,rel,pool,scope,n,ad,ccy,fd in out:
-            n0,a0=combined.get((t,rel,pool,scope),(0,None))
-            combined[t,rel,pool,scope]=(n0+n, (a0 or Decimal(0))+Decimal(ad) if ad is not None else a0)
-    main=[[t,rel,pool,scope,n,format(a,'f') if a is not None else None] for (t,rel,pool,scope),(n,a) in combined.items()]
-    return main,out
-
-def lookup(home,doc,pool='',ticket='',scope='',page=0,size=25):
-    with snapshot(home,doc) as snap:
-        _,_,root,selected,family,_=snap;ds=list(datasets(*snap))
-        if not pool:
-            rows,by_currency=summarize(ds,root,selected,family)
-            return dict(headers=SUMMARY[:6],rows=rows,original=root,selected=selected,family=family,basis=BASIS)
-        if pool not in POOLS or ticket not in family:raise ValueError('Select a ticket and pool from the current 360 results.')
-        page,size=offsets.paging(page,size)
-        _,headers,data=next(x for x in ds if x[0]==pool);rows=[];total=0
-        for r in data():
-            if r[0]!=ticket or (pool in POOLS[:2] and scope and r[2]!=scope) or (pool==short_over.POOL and scope and r[1]+' / '+r[2]!=scope):continue
-            if page*size<=total<(page+1)*size:rows.append(r)
-            total+=1
-        return dict(headers=headers,rows=rows,total=total,page=page)
-
-def export(home,doc,dest):
-    with snapshot(home,doc) as snap:
-        _,_,root,selected,family,_=snap;ds=list(datasets(*snap));main,cur=summarize(ds,root,selected,family)
-        with report_style.Book(dest,'Ticket 360',[('Searched',selected),('Original',root),('Tickets in the family',len(family)),('Basis',BASIS)]) as b:
-            b.sheet('Summary',SUMMARY[:6],main,(5,));b.sheet('Ticket family',('Ticket','Relationship'),((t,relationship(t,root,selected)) for t in family));b.sheet('Currency breakdown',SUMMARY,cur,(5,7));b.sheet('Report basis',('Field','Value'),[('Searched',selected),('Original',root),('Basis',BASIS)],listed=False)
-            for name,header,rows in ds:
-                money=(10,11) if name in POOLS[:2] else (7,8) if name in DEFAULT else (5,6) if name==emd.POOL else (3,) if name=='Paid Seat' else (6,) if name==short_over.POOL else ()
-                b.sheet('Short Over Collection' if name==short_over.POOL else name,header,rows(),money)
-    return Path(dest).name

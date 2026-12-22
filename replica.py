@@ -62,6 +62,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import datastore
+import people
 
 FORMAT = 1
 APP = 'p17029-data-4'  # data rules of this app version: copies made by another version do not mix
@@ -745,7 +746,7 @@ class Sharing:
                 time.sleep(0.5)
                 if not co.held_by_other('save'):
                     raise Conflict('Another PC was saving a large change.')
-            raise ValueError(f"{lease.get('account') or 'Another user'} on {lease.get('pc') or 'another PC'} is saving a large "
+            raise ValueError(f"{people.show(lease.get('account')) or 'Another user'} on {lease.get('pc') or 'another PC'} is saving a large "
                              f"change ({lease.get('activity') or 'a background job'}). Nothing was changed here. "
                              'Try again when it has finished; Users & locks shows when.')
 

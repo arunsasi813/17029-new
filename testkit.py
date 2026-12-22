@@ -1,0 +1,76 @@
+"""Helpers for the tests: a workspace in a temporary folder with small source files and pool lines."""
+import io
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from uuid import uuid4
+
+from openpyxl import Workbook
+
+import engine as e
+import generation as g
+import offsets
+import pool
+
+MONTH = '2026-09'
+
+
+class Home(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+
+    # ---- source files
+    def put(self, role, period, data, suffix):
+        return e.upload(self.home, role, 'official', period, role + period + suffix, io.BytesIO(data), len(data))
+
+    def table(self, role, period, rows):
+        sep, required = e.SPECS[role]
+        cols = sorted(set(required) | {k for r in rows for k in r})
+        text = '\n'.join([sep.join(cols)] + [sep.join(r.get(k, '') for k in cols) for r in rows])
+        return self.put(role, period, text.encode(), {'OF': '.tsv', 'SLP': '.txt', 'CCD': '.dlt'}[role])
+
+    def of(self, source, amount, period=MONTH, sub='M164', entered=None, **more):
+        """An OF posting. more: feeder, doc, inv, seq, rate, ccy."""
+        return {'Nominal': '17029', 'Sub Nominal': sub, 'Financial Period': period, 'Currency': more.get('ccy', 'USD'), 'Cost Center': '50000', 'Source Module': 'GL', 'Category': 'Test',
+                'Reconciliation Code': '7777777777', 'Invoice Number': more.get('inv', ''), 'Invoice Date': period + '-01', 'Document Number': more.get('doc', '000111'), 'Document Seq Name': more.get('seq', 'OTHER'),
+                'Batch Source': source, 'GL Date': '09/18/2026', 'Currency Conv Rate': more.get('rate', ''), 'Feeder Ref No.': more.get('feeder', ''), 'Accounted Value': amount, 'Entered Value': entered or amount}
+
+    def slp(self, ref, amount, ticket='0000000001', sub='M164', source='PAX Level2', entered=None):
+        return {'Account Code': '17029-' + sub[1:], 'JV Source': source, 'Other Reference': f'176-{ticket}-' if ticket else 'none', 'Reference No': ref, 'Fin. Year': '26-27', 'Cost Centre': '50000', 'Reco. Code': '7777777777',
+                'Currency Code': 'USD', 'Amount': entered or amount, 'Amount in Default Currency': amount}
+
+    def ccd_line(self, doc, amount, inv='395099/26-27', tag='Sale', period=MONTH):
+        return {'Invoice/Credit Note': inv, 'Carrier Numeric Code': '176', 'Document Number': doc, 'Billing Currency': 'USD', 'Billed Amount': amount, 'Sale/Refund': tag, 'Process Date': period + '-01', 'File Name': 'billing',
+                'Charge Currency': 'USD', 'Charge Amount': amount, 'Payment Reference Number': doc, 'Order Number (Acquirer Name/Credit Card Company/Order No)': doc, 'Payment Method': 'CARD',
+                'Transaction Date': period + '-01', 'Acquirer Account': 'TEST'}
+
+    def exchange(self, period=MONTH, rows=()):
+        book = Workbook()
+        ws = book.active
+        ws.title, head = g.AUX['Exchange IT']
+        ws.append(head)
+        for r in rows:
+            ws.append(r)
+        out = io.BytesIO()
+        book.save(out)
+        self.put('Exchange IT', period, out.getvalue(), '.xlsx')
+
+    def generate(self, *treat, subs='M164', period=MONTH):
+        return g.batch(self.home, g.scopes(subs, period), uuid4().hex, treat=treat)
+
+    # ---- the pool
+    def scope(self, *subs, last=MONTH):
+        with closing(pool.db(self.home)) as c, c:
+            c.executemany("INSERT INTO scope(sub,last,active,balance) VALUES(?,?,1,'0')", [(s, last) for s in subs])
+
+    def item(self, doc, aed, sub='M164', state='open', branch='SLP', ccy='AED', fc=None, inv='', ofdoc='', tag='Sale', period=MONTH):
+        with closing(pool.db(self.home)) as c, c:
+            i = pool.insert(c, sub, period, branch, doc, ofdoc, inv, ccy, aed if fc is None else fc, aed, 'x', 1, state, gl_date='09/18/2026', tag=tag)
+            return c.execute('SELECT line_uid FROM item WHERE id=?', (i,)).fetchone()[0]
+
+    def sql(self, query, *args):
+        with closing(offsets.connect(self.home)) as c:
+            return [tuple(r) for r in c.execute(query, args)]

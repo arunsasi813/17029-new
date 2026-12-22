@@ -10,6 +10,7 @@ from pathlib import Path
 import coord
 import datastore
 import engine
+import people
 
 # Operations that work on one subnominal named in the request.
 SUB = {
@@ -19,6 +20,7 @@ SUB = {
     'manual-impact-post': 'Manual reco impact posting',
     'reco-generate': 'Reconciliation', 'reco-all-preview': 'Reconciliation', 'reco-all-approve': 'Reconciliation',
     'subnominal-save': 'Subnominal status',
+    'ar-ccd': 'Breaking up Pending AR',
 }
 # Previews that keep the subnominal held while its screen stays open (released on leaving the
 # screen, after 20 minutes without input, or when the user agrees to a request).
@@ -59,29 +61,6 @@ def _proposal_subs(home, key):
         return [r[0] for r in c.execute(f'SELECT DISTINCT sub FROM offset_proposal WHERE id IN ({marks})', keys)]
 
 
-def _annotation_subs(home, path):
-    """Subnominals of the Line IDs in a bulk comment workbook (first column of Annotations)."""
-    import pool
-    from openpyxl import load_workbook
-    try:
-        w = load_workbook(path, read_only=True, data_only=False, keep_links=False)
-    except (OSError, ValueError, KeyError):
-        return []
-    try:
-        if 'Annotations' not in w.sheetnames:
-            return []
-        uids = sorted({r[0].strip() for r in w['Annotations'].iter_rows(min_row=2, max_col=1, values_only=True)
-                       if r and isinstance(r[0], str) and r[0].strip()})
-    finally:
-        w.close()
-    out = set()
-    with closing(pool.db(home)) as c:
-        for i in range(0, len(uids), 500):
-            part = uids[i:i + 500]
-            out.update(r[0] for r in c.execute(f"SELECT DISTINCT sub FROM item WHERE line_uid IN ({','.join('?' * len(part))})", part))
-    return sorted(out)
-
-
 def plan(bridge, op, q):
     """(scopes, activity, group, hold) for op, or None when it takes no lock."""
     home = bridge._data
@@ -99,13 +78,16 @@ def plan(bridge, op, q):
         entry = bridge._files.get('opening amendment')
         sub = entry[2] if isinstance(entry, tuple) and len(entry) > 2 else ''
         return _subs([sub]), 'Opening amendment', None, False
-    if op == 'opening-reverse':
-        import opening_control as oc
-        sub = oc.reversal(home, q['key'], bridge._actor, False)['sub']
-        return _subs([sub]), 'Opening group reversal', None, False
-    if op == 'annotation-apply':
-        picked = bridge._files.get('Annotations preview')
-        return _subs(_annotation_subs(home, picked[0]) if picked else []), 'Comment import', None, False
+    if op in ('line-split', 'line-join'):
+        import split
+        return _subs([split.sub_of(home, q.get('uid', ''))]), 'Line split', None, False
+    if op == 'reopen-apply':
+        import reopen
+        return _subs(reopen.subs(home, q.get('keys', ''))), 'Reopening offset cases', None, False
+    if op == 'notes-apply':
+        return _subs((bridge._files.get('notes check') or {}).get('subs', ())), 'Bulk notes', None, False
+    if op == 'manual-add':
+        return _subs([(bridge._files.get('manual month') or {}).get('sub', '')]), 'Adding exception lines', None, False
     return None
 
 
@@ -170,7 +152,7 @@ def panel(bridge, op, q, perms):
     admin = perms['level'] == 'admin'
     if op == 'coord-status':
         result = c.status(q.get('page', ''), q.get('idle', 0))
-        result.update(admin=admin, level=perms['level'], folder=getattr(bridge, '_coord_where', None))
+        result.update(admin=admin, level=perms['level'], names=people.load(bridge._data), folder=getattr(bridge, '_coord_where', None))
         import shared_mode
         result['data'] = shared_mode.status(bridge, detail=admin and q.get('data') == '1')
         if admin and q.get('events') == '1':

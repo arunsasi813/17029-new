@@ -5,6 +5,7 @@ from decimal import Decimal
 import engine as e
 import offsets as o
 import pool
+from tickets import ticket
 
 def prepare(c):
  c.execute('CREATE TABLE IF NOT EXISTS subnominal_status(sub TEXT PRIMARY KEY,active INTEGER NOT NULL)')
@@ -70,13 +71,28 @@ def save_maximum(home,value,reason,actor):
   c.execute('BEGIN IMMEDIATE');c.execute('INSERT INTO manual_tolerance(maximum,actor,reason) VALUES(?,?,?)',(str(top),actor,reason))
  return f'Manual Reco tolerance can now be up to AED {top}.'
 
+def written(doc,near=False):
+ """The ways a ticket is written in the pool; near adds the numbers just before and after it, which may be its conjunction tickets."""
+ t=ticket(doc)
+ if not t:raise ValueError('Enter a 10- or 13-digit ticket to include its conjunction tickets.')
+ n=int(t[-10:]);out=[]
+ for k in (n-1,n,n+1) if near else (n,):
+  if 0<=k<10**10:
+   out.append(f'{k:010d}')
+   if len(t)==13:out+=[t[:3]+f'{k:010d}',t[:3]+'-'+f'{k:010d}']
+ return out
+
+
 def search(home,q,allowed=None):
  sub=e.normalize_sub(q.get('sub',''));page,size=o.paging(q.get('page',0),q.get('size',25));where="sub=? AND state='open' AND branch<>'Exchange Impact'";args=[sub]
  if allowed is not None and sub not in allowed:raise ValueError('Subnominal is outside your assignments.')
  for field in FIELDS:
   value=str(q.get(field,'')).strip()
   if len(value)>500:raise ValueError('Filter too long.')
-  if value:where+=' AND '+field+'=? COLLATE NOCASE';args.append(e.period_key(value) if field=='period' else value)
+  if not value:continue
+  if field=='doc' and (q.get('conjunction')=='1' or ticket(value)):
+   near=written(value,q.get('conjunction')=='1');where+=f" AND doc IN ({','.join('?'*len(near))})";args.extend(near);continue
+  where+=' AND '+field+'=? COLLATE NOCASE';args.append(e.period_key(value) if field=='period' else value)
  with closing(o.connect(home)) as c,c:
   c.execute('BEGIN');o.active(c,sub)
   total=c.execute('SELECT count(*) FROM item WHERE '+where,args).fetchone()[0]

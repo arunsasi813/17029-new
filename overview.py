@@ -27,28 +27,28 @@ def _inputs(c):
 
 
 def _pool(p):
-    """(by month, by subnominal) of the open and pending lines: count, signed and gross AED."""
+    """(by month, by subnominal) of the open and pending lines: count and AED."""
     aed = e.cents('aed')
     months, subs = {}, {}
-    for sub, period, state, n, net, gross in p.execute(f"SELECT sub,period,state,count(*),sum({aed}),sum(abs({aed})) FROM item WHERE state IN ('open','pending') GROUP BY sub,period,state"):
-        m = months.setdefault(period, [0, 0, 0])
+    for sub, period, state, n, net in p.execute(f"SELECT sub,period,state,count(*),sum({aed}) FROM item WHERE state IN ('open','pending') GROUP BY sub,period,state"):
+        m = months.setdefault(period, [0, 0])
         s = subs.setdefault(sub, dict(open=0, pending=0, net=0, oldest=period))
         s[state] += n
         s['net'] += net
         s['oldest'] = min(s['oldest'], period)
-        for i, v in enumerate((n, net, gross)):
+        for i, v in enumerate((n, net)):
             m[i] += v
     return months, subs
 
 
 def _ageing(months):
-    """The latest MONTHS months with open lines, and everything before them as one row: [month, lines, signed AED, gross AED]."""
+    """The latest MONTHS months with open lines, and everything before them as one row: [month, lines, AED]."""
     latest = sorted(months)[-MONTHS:]
     rows = [[m, *months[m]] for m in latest]
     early = [v for m, v in months.items() if m not in latest]
     if early:
-        rows.insert(0, ['Earlier', *(sum(v[i] for v in early) for i in range(3))])
-    return [[m, n, str(e.from_cents(net)), str(e.from_cents(gross))] for m, n, net, gross in rows]
+        rows.insert(0, ['Earlier', *(sum(v[i] for v in early) for i in range(2))])
+    return [[m, n, str(e.from_cents(net))] for m, n, net in rows]
 
 
 def _close(p, months):

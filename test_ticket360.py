@@ -8,6 +8,7 @@ import ticket360 as t
 import tickets
 import offsets
 import related
+import view360
 import workspace
 
 class Ticket360Test(unittest.TestCase):
@@ -37,14 +38,17 @@ class Ticket360Test(unittest.TestCase):
         with closing(offsets.connect(self.home)) as db,db:
             db.execute("INSERT INTO scope(sub,last,active,balance) VALUES('M164','2026-08',1,'5')")
             for i,doc in enumerate((a[3:],c),1):db.execute("INSERT INTO item(sub,period,doc,state,ccy,fc,aed,line_uid) VALUES ('M164','2026-09',?,?,?,?,?,?)",(doc,'open' if i==1 else 'offset','AED','5','5',f'L00000000{i}'))
-        result=t.lookup(self.home,b[3:]);self.assertEqual(result['original'],a);self.assertEqual(set(result['family']),{a,b,c})
-        self.assertEqual({r[2] for r in result['rows']},set(t.POOLS)-{'Short / Over Collection','EMD'}); self.assertIn([b,'Searched','LG','LG',2,'6.00'],result['rows'])
-        d=t.lookup(self.home,b,'RAF',c);self.assertEqual(d['total'],1);self.assertEqual(d['rows'][0][3],'')
-        dest=self.home/'360.xlsx';t.export(self.home,b,dest);w=load_workbook(dest,read_only=True)
+        view=view360.collect(self.home,b[3:]);self.assertEqual(view['original'],a)
+        self.assertEqual({m['ticket']:m['relationship'] for m in view['members']},{b:'Searched',a:'Original',c:'Reissued'})
+        parts={x['key']:x for x in view['sections']};self.assertEqual(set(parts),{'open','offset','lg','raf','paid','reissue'})
+        self.assertEqual((parts['lg']['count'],parts['lg']['aed']),(2,'6.00'))
+        self.assertEqual(parts['raf']['count'],1);self.assertEqual(parts['raf']['rows'][0][3],'')
+        self.assertEqual(view['position'],[['M164',1,'5',1,'5']])
+        dest=self.home/'360.xlsx';view360.excel(view,dest);w=load_workbook(dest,read_only=True)
         try:
-            self.assertEqual(w.sheetnames[:2],['Report','Summary']);self.assertEqual(len(list(w['LG'].values)),3);self.assertEqual(len(list(w['Ticket family'].values)),4)
-            self.assertEqual(list(w['LG'].values)[1][0],b)
+            self.assertEqual(w.sheetnames[:4],['Report','Summary','Documents','By subnominal']);self.assertEqual(len(list(w['LG pool'].values)),3);self.assertEqual(len(list(w['Documents'].values)),4)
+            self.assertEqual(list(w['LG pool'].values)[1][0],b)
         finally:w.close()
     def test_no_links_and_permissions(self):
-        self.assertEqual(t.lookup(self.home,'0000000001')['family'],['0000000001'])
+        view=view360.collect(self.home,'0000000001');self.assertEqual([m['ticket'] for m in view['members']],['0000000001']);self.assertEqual((view['sections'],view['facts']),([],['Nothing in the Exception Pool or the Offset Pool.']))
         self.assertIn('files-load',workspace.WRITE);self.assertIn('ref-configure',workspace.ADMIN);self.assertIn('360-export',workspace.READ)

@@ -189,7 +189,7 @@ def execute(home,raw,dest=None):
    expression=equation(formula,set(base[4].split()));selected.update(base[4].split())
   for v in q['values']:
    k,op=v.get('field'),v.get('op')
-   if op not in ('sum','abs_sum','count'):raise ValueError('Select Sum, Gross Sum, or Count.')
+   if op not in ('sum','count'):raise ValueError('Select Sum or Count.')
    if k=='_rows':
     if op!='count':raise ValueError('Row count only supports Count.')
    elif k=='_formula':
@@ -197,7 +197,7 @@ def execute(home,raw,dest=None):
    else:
     field(k)
     if op!='count' and k not in number:raise ValueError('Only numeric values can be summed.')
-   measures.append((k,op));headers.append(f'{op.replace("_"," ").title()} {LABEL.get(k,k)}')
+   measures.append((k,op));headers.append(f'{op.title()} {LABEL.get(k,k)}')
   if not headers:raise ValueError('Add at least one row field or value.')
   # Never silently add monetary values across currencies or sum a joined one-side financial value across detail rows.
   if link and any(k.startswith('ref.') and op!='count' for k,op in measures):raise ValueError('To sum a related table amount, use that table as the base to avoid counting amounts twice.')
@@ -235,7 +235,7 @@ def execute(home,raw,dest=None):
     for i,(k,op) in enumerate(measures):
      v=1 if k=='_rows' else expression(rr) if k=='_formula' else rr[k]
      if v is None or v=='':continue
-     values[i]+=1 if op=='count' else abs(Decimal(str(v))) if op=='abs_sum' else Decimal(str(v))
+     values[i]+=1 if op=='count' else Decimal(str(v))
    out=[(*k,*v) for k,v in sorted(acc.items(),key=lambda kv:tuple(str(x or '') for x in kv[0]))]
   if dest:
    return export(dest,headers,out,dict(definition=q,relationship=basis))
@@ -258,4 +258,8 @@ def save_report(home,actor,name,raw):
 
 
 def view_reports(home,actor):
- with closing(connection(home)) as c:return [[r[0],json.loads(r[1])] for r in c.execute('SELECT name,payload FROM saved_report WHERE actor=? ORDER BY name',(actor,))]
+ with closing(connection(home)) as c:out=[[r[0],json.loads(r[1])] for r in c.execute('SELECT name,payload FROM saved_report WHERE actor=? ORDER BY name',(actor,))]
+ for _,q in out:
+  for v in q.get('values') or ():
+   if v.get('op')=='abs_sum':v['op']='sum'  # gross sums were dropped: a report saved with one opens as Sum
+ return out

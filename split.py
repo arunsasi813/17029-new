@@ -1,0 +1,244 @@
+"""Split one open exception line into parts, and put it back together.
+
+The parts carry the invoice, OF DOC, dates and notes of the line; their AED must total the line
+exactly, and so must their entered value. The line itself stays as 'superseded', as for a
+Receivables breakup, so balances and history do not change. As long as every part is still open the
+split can be undone. A pending Receivables line can be split too, when every part has a document.
+
+from_ccd() does the same for the invoices of Pending AR that a CCD file can break up into tickets:
+the lines "taken from OF" while the CCD file was missing.
+"""
+import json
+import re
+from collections import defaultdict
+from contextlib import closing
+from decimal import Decimal
+from uuid import uuid4
+
+import engine as e
+import generation as g
+import offsets
+import pool
+
+LIMIT = 500
+HEAD = ('Split on', 'Subnominal', 'Line ID', 'Document', 'AED', 'Parts', 'Reason', 'By')
+UID = re.compile(r'[A-Z0-9-]{4,40}')
+
+
+def prepare(c):
+    c.execute("CREATE TABLE IF NOT EXISTS item_split(id TEXT PRIMARY KEY,line_uid TEXT NOT NULL,sub TEXT NOT NULL,parts TEXT NOT NULL,reason TEXT NOT NULL,actor TEXT NOT NULL,"
+              "at TEXT DEFAULT CURRENT_TIMESTAMP,undone_by TEXT NOT NULL DEFAULT '',undone_at TEXT NOT NULL DEFAULT '')")
+
+
+def line(c, uid, allowed=None):
+    uid = str(uid).strip().upper()
+    r = c.execute('SELECT i.*,s.active FROM item i JOIN scope s USING(sub) WHERE line_uid=?', (uid,)).fetchone() if UID.fullmatch(uid) else None
+    if not r:
+        raise ValueError('Line ID was not found.')
+    if allowed is not None and r['sub'] not in allowed:
+        raise ValueError('The line is outside your assigned subnominals.')
+    if not r['active']:
+        raise ValueError('Inactive subnominal is read-only.')
+    return r
+
+
+def sub_of(home, uid):
+    with closing(offsets.connect(home)) as c:
+        return line(c, uid)['sub']
+
+
+def read(home, uid, allowed=None):
+    """The line as the split screen shows it; for a part, also its split."""
+    with closing(offsets.connect(home)) as c:
+        r = line(c, uid, allowed)
+        out = {k: r[k] for k in ('line_uid', 'sub', 'period', 'branch', 'doc', 'ofdoc', 'inv', 'ccy', 'fc', 'aed', 'tag', 'state')}
+        found = _split_of(c, r)
+        if found:
+            parent = c.execute('SELECT line_uid,doc,aed FROM item WHERE id=?', (r['parent'],)).fetchone()
+            out['split'] = dict(id=found['id'], line_uid=parent['line_uid'], doc=parent['doc'], aed=parent['aed'], reason=found['reason'], actor=found['actor'], at=found['at'],
+                                parts=[list(x) for x in c.execute('SELECT line_uid,doc,fc,aed,state FROM item WHERE parent=? AND split=? ORDER BY id', (r['parent'], r['split']))])
+        return out
+
+
+def _split_of(c, r):
+    return c.execute("SELECT * FROM item_split WHERE id=? AND undone_at=''", (r['split'],)).fetchone() if r['parent'] and r['split'] else None
+
+
+def _amount(value, what, n):
+    try:
+        return e.typed_money(str(value).strip(), what)
+    except ValueError as exc:
+        raise ValueError(f'Part {n}: {exc}') from None
+
+
+def check(r, parts):
+    """The parts as (document, invoice, fc, aed, tag, comment), completed and checked against the line."""
+    if r['state'] not in ('open', 'pending'):
+        raise ValueError('Only an open line can be split.')
+    if r['branch'] == 'Exchange Impact':
+        raise ValueError('An Exchange Impact line cannot be split.')
+    if not isinstance(parts, list) or not 2 <= len(parts) <= LIMIT:
+        raise ValueError(f'Enter 2 to {LIMIT} parts.')
+    out, total = [], Decimal(r['aed'])
+    fc_line = None if r['fc'] in (None, '') else Decimal(r['fc'])
+    for n, p in enumerate(parts, 1):
+        if not isinstance(p, dict):
+            raise ValueError('Enter the parts again.')
+        text = {k: str(p.get(k) or '').strip() for k in ('doc', 'inv', 'fc', 'aed', 'tag', 'comment')}
+        if any(len(v) > 200 for k, v in text.items() if k != 'comment') or len(text['comment']) > 2000:
+            raise ValueError(f'Part {n}: a text is too long.')
+        if not text['aed']:
+            raise ValueError(f'Part {n}: enter the AED amount.')
+        aed = _amount(text['aed'], 'AED amount', n)
+        if not aed:
+            raise ValueError(f'Part {n}: the AED amount cannot be zero.')
+        tag = text['tag'].title() or r['tag'] or ''
+        if tag not in ('', 'Sale', 'Refund', 'Others', (r['tag'] or '')):
+            raise ValueError(f'Part {n}: use Sale, Refund, Others or blank.')
+        doc = text['doc'] or r['doc'] or ''
+        if r['state'] == 'pending' and not doc:
+            raise ValueError(f'Part {n}: enter the document. A Receivables line waits for its documents.')
+        fc = _amount(text['fc'], 'entered value', n) if text['fc'] else None
+        out.append([doc, text['inv'].upper() or r['inv'] or '', fc, aed, tag, text['comment']])
+    gap = total - sum((p[3] for p in out), e.ZERO)
+    if gap:
+        raise ValueError(f'The parts must total AED {total:,.2f}. {"Still to allot" if gap * total > 0 else "Allotted too much"}: {abs(gap):,.2f}.')
+    given = [p[2] is not None for p in out]
+    if fc_line is None:
+        if any(given):
+            raise ValueError('The line has no entered value, so its parts cannot have one.')
+    elif not any(given):
+        if r['ccy'] == 'AED' and fc_line == total:
+            for p in out:
+                p[2] = p[3]
+        else:  # share the entered value as the AED is shared; the last part takes the rounding
+            left = fc_line
+            for p in out[:-1]:
+                p[2] = e.round2(fc_line * p[3] / total) if total else e.ZERO
+                left -= p[2]
+            out[-1][2] = left
+    elif not all(given):
+        raise ValueError('Enter the entered value of every part, or of none.')
+    elif sum((p[2] for p in out), e.ZERO) != fc_line:
+        raise ValueError(f'The entered values must total {fc_line:,.2f} {r["ccy"]}.')
+    return out
+
+
+def _apply(c, r, parts, reason, actor, key):
+    uids = []
+    for doc, inv, fc, aed, tag, comment in parts:
+        i = pool.insert(c, r['sub'], r['period'], r['branch'], doc, r['ofdoc'] or '', inv, r['ccy'] or '', fc, aed, r['filename'], r['line'], 'open', 'Part of a split line', r['id'], key, r['gl_date'], tag)
+        c.execute('UPDATE item SET comment=?,remarks=?,notes=? WHERE id=?', (comment or r['comment'], r['remarks'], r['notes'], i))
+        uids.append(c.execute('SELECT line_uid FROM item WHERE id=?', (i,)).fetchone()[0])
+    c.execute("UPDATE item SET state='superseded',reason=?,split=? WHERE id=?", (f'Split into {len(parts)} parts', key, r['id']))
+    c.execute('INSERT INTO item_split(id,line_uid,sub,parts,reason,actor) VALUES(?,?,?,?,?,?)', (key, r['line_uid'], r['sub'], json.dumps([[u, p[0], None if p[2] is None else str(p[2]), str(p[3])] for u, p in zip(uids, parts)]), reason, actor))
+    c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (r['sub'],))
+    return uids
+
+
+def split(home, uid, parts, reason, actor, allowed=None):
+    from intake import reason_text
+    reason = reason_text(reason)
+    with closing(offsets.connect(home)) as c, c:
+        c.execute('BEGIN IMMEDIATE')
+        r = line(c, uid, allowed)
+        done = check(r, parts)
+        uids = _apply(c, r, done, reason, actor, 'SPLIT-' + uuid4().hex)
+    return dict(sub=r['sub'], line_uid=r['line_uid'], parts=uids, count=len(uids), aed=r['aed'])
+
+
+def undo(home, uid, reason, actor, allowed=None):
+    """Put a split line back together, from the Line ID of any of its parts."""
+    from intake import reason_text
+    reason = reason_text(reason)
+    with closing(offsets.connect(home)) as c, c:
+        c.execute('BEGIN IMMEDIATE')
+        r = line(c, uid, allowed)
+        found = _split_of(c, r)
+        if not found:
+            raise ValueError('This line is not a part of a split line.')
+        parts = c.execute('SELECT id,line_uid,state FROM item WHERE parent=? AND split=?', (r['parent'], r['split'])).fetchall()
+        busy = [p['line_uid'] for p in parts if p['state'] != 'open']
+        if busy:
+            raise ValueError(f'{len(busy)} part(s) are no longer open ({", ".join(busy[:3])}). Reopen the offset or undo their own split first.')
+        parent = c.execute('SELECT * FROM item WHERE id=?', (r['parent'],)).fetchone()
+        waits = parent['branch'] == 'Receivables' and not parent['doc']
+        c.executemany('DELETE FROM item WHERE id=?', [(p['id'],) for p in parts])
+        c.execute('UPDATE item SET state=?,reason=?,split=NULL WHERE id=?', ('pending' if waits else 'open', 'Awaiting breakup' if waits else '', parent['id']))
+        c.execute('UPDATE item_split SET undone_by=?,undone_at=CURRENT_TIMESTAMP,reason=reason||? WHERE id=?', (actor, ' | Undone: ' + reason, found['id']))
+        c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (r['sub'],))
+    return dict(sub=r['sub'], line_uid=parent['line_uid'], parts=len(parts), aed=parent['aed'])
+
+
+def history(home, sub='', limit=50):
+    with closing(offsets.connect(home)) as c:
+        where, args = (' WHERE h.sub=?', [e.normalize_sub(sub)]) if sub.strip() else ('', [])
+        rows = [[r['at'], r['sub'], r['line_uid'], r['doc'], r['aed'], len(json.loads(r['parts'])), r['reason'], r['actor']] for r in c.execute(
+            'SELECT h.*,i.doc,i.aed FROM item_split h JOIN item i ON i.line_uid=h.line_uid' + where + ' ORDER BY h.at DESC,h.rowid DESC LIMIT ?', (*args, limit))]
+    return dict(headers=HEAD, rows=rows)
+
+
+# ---- Pending AR lines that a CCD file breaks up ------------------------------------------------------
+
+def from_ccd(home, sub, actor, allowed=None, say=lambda text: None):
+    """Break up the pending lines of a subnominal whose invoice is in the official CCD files."""
+    sub = e.normalize_sub(sub)
+    if allowed is not None and sub not in allowed:
+        raise ValueError('Subnominal is outside your assignments.')
+    with closing(offsets.connect(home)) as c:
+        offsets.active(c, sub)
+        waiting = [dict(r) for r in c.execute("SELECT * FROM item WHERE sub=? AND state='pending' ORDER BY id", (sub,)) if re.fullmatch(r'\d+R', r['inv'] or '') and r['fc'] not in (None, '')]
+    found, left, seen, claimed = [], [], defaultdict(int), set()
+    for r in waiting:
+        seen[r['inv'], r['ccy']] += 1
+    with closing(e.db(home)) as c, g.CcdLines(home) as ccd:
+        files = g.inputs(c, 'CCD')
+        by_month = defaultdict(list)
+        for f in files:
+            by_month[f['coverage']].append(f)
+        for n, r in enumerate(waiting, 1):
+            if n % 50 == 1:
+                say(f'Looking up invoice {n:,} of {len(waiting):,}')
+            try:
+                if seen[r['inv'], r['ccy']] > 1:
+                    raise ValueError('The invoice is on more than one pending line.')
+                matches = g.picked_ccd(ccd.find, by_month, g.ordered(r['period'], files), r['inv'], r['ccy'], Decimal(r['fc']))
+                ids = {m[0]['identity'] for m in matches}
+                if ids & claimed:
+                    raise ValueError('A CCD payment is already used by another invoice.')
+                parts = _priced(r, matches)
+                claimed |= ids
+                found.append((r, parts))
+            except ValueError as exc:
+                left.append([r['line_uid'], r['period'], r['inv'], r['ccy'], r['fc'], r['aed'], str(exc)])
+    done = tickets = 0
+    if found:
+        say(f'Saving {len(found):,} invoices')
+        with closing(offsets.connect(home)) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            offsets.active(c, sub)
+            for r, parts in found:
+                now = c.execute("SELECT * FROM item WHERE id=? AND line_uid=? AND state='pending' AND aed=? AND fc=?", (r['id'], r['line_uid'], r['aed'], r['fc'])).fetchone()
+                if now is None:
+                    raise ValueError('A pending line changed meanwhile. Nothing was saved; run it again.')
+                _apply(c, now, parts, 'Broken up from the CCD files', actor, 'SPLIT-' + uuid4().hex)
+                done, tickets = done + 1, tickets + len(parts)
+    return dict(sub=sub, checked=len(waiting), done=done, tickets=tickets, left=left[:200], left_count=len(left),
+                left_headers=('Line ID', 'Period', 'Invoice', 'Currency', 'Entered Value', 'Accounted AED', 'Why it stays pending'))
+
+
+def _priced(r, matches):
+    """The tickets of an invoice with the AED OF booked shared by their billed amounts; the largest takes the rounding."""
+    fc, aed = Decimal(r['fc']), Decimal(r['aed'])
+    if not fc:
+        raise ValueError('The invoice total is zero, so its AED cannot be shared.')
+    parts = []
+    for m, _, _ in matches:
+        billed = e.round2(m['billed'])
+        if not re.fullmatch(r'\d{6,14}', m['doc'] or ''):
+            raise ValueError('A CCD line of the invoice has no document number.')
+        parts.append([m['doc'], r['inv'], billed, e.round2(aed * billed / fc), m['tag'] or '', ''])
+    parts.sort(key=lambda p: abs(p[3]))
+    parts[-1][3] += aed - sum((p[3] for p in parts), e.ZERO)
+    parts = [p for p in parts if p[3] or p[2]]
+    return parts

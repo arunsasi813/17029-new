@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from openpyxl import load_workbook
-import close_tools, offsets, pool, reports, tickets, workspace
+import close_tools, offsets, pool, reports, tickets, view360
 
 class ReissueGroupTest(unittest.TestCase):
  def setUp(self):
@@ -50,9 +50,7 @@ class ReissueGroupTest(unittest.TestCase):
   self.assertEqual([r[9] for r in rows],['15.00','20.00','30.00'])
  def test_exception_search_and_report_workbooks(self):
   self.offset();self.items('M692','0000000001',[5]);self.items('M164','0000000001',[10]);
-  self.assertEqual(reports.scan(self.home,'0000000001',0,25,'exception')['total'],2)
-  with self.assertRaisesRegex(ValueError,'under development'):reports.scan(self.home,'0000000001',0,25,'360')
-  out=self.home/'doc.xlsx';reports.export(self.home,'document','','','0000000001',out,scope='exception')
-  with closing(load_workbook(out,read_only=True)) as w:self.assertEqual({r[0] for r in list(w['Document Scan'].values)[1:]},{'Exception Pool'})
-  out=self.home/'remarks.xlsx';reports.export(self.home,'report','','','',out,view='remarks')
+  view=view360.collect(self.home,'0000000001');self.assertEqual({s['key']:s['count'] for s in view['sections'] if s['key'] in ('open','offset')},{'open':2,'offset':2})
+  self.assertEqual([p[0] for p in view['position']],['M164','M692'])
+  out=self.home/'remarks.xlsx';reports.export(self.home,'report','','',out,view='remarks')
   with closing(load_workbook(out,read_only=True)) as w:self.assertEqual(w.sheetnames,['Report','Monthly by Remarks','Report Basis'])

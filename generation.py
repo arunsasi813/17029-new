@@ -10,6 +10,7 @@ import datastore
 import inputs as line_store
 import rates
 import report_style
+import solutions
 
 PROFILE='shared-append-v6'  # v6: exchange rate file used when the OF rate does not tie; older runs must be regenerated
 REVIEW_LIMIT=Decimal('10.00')
@@ -115,6 +116,8 @@ def ordered(period,files):
     return near+sorted((m for m in months if m<near[1]),reverse=True)+sorted(m for m in months if m>near[2])
 
 
+# What OF booked against what the draft holds, for a scope that does not tie; the last column adds up to the difference.
+BRIDGE=('Subnominal','Period','Where','Reference','OF DOC','Currency','OF AED','Generated AED','Generated minus OF (AED)')
 UNMATCHED=('Subnominal','Period','Invoice Number','OF file','OF line','OF DOC','OF GL Date','Currency','OF line entered','OF line AED','OF rate (raw)','Invoice expected','CCD billed found','Still required','Coverage checked','Next action','Reason')
 
 
@@ -166,28 +169,45 @@ SLP_PLACEHOLDER='123456789'
 SLP_PLACEHOLDER_TYPE='SLP (missing document)'
 SLP_PLACEHOLDER_WARNING='SLP_DOCUMENT_PLACEHOLDER'
 RATE_NOTE='EXCHANGE_RATE'
-NOTES=(SLP_PLACEHOLDER_WARNING,RATE_NOTE)  # listed with the issues, but they do not block a release
+TAKEN_NOTE='TAKEN_FROM_OF'; REPEAT_NOTE='SLP_REPEAT_LEFT_OUT'; ZERO_NOTE='NO_MOVEMENT'; MANUAL_NOTE='MANUAL_UPLOAD'
+NOTES=(SLP_PLACEHOLDER_WARNING,RATE_NOTE,TAKEN_NOTE,REPEAT_NOTE,ZERO_NOTE,MANUAL_NOTE)  # listed with the issues, but they do not block a release
+CCD_FROM_OF='CCD (taken from OF)'; SLP_FROM_OF='SLP (taken from OF)'
+# Solutions a user may choose when a draft is blocked (solutions.py offers them); each use is a note of the run.
+#   placeholder  SLP lines without a document show 123456789
+#   ccd          an invoice without a CCD match is one line with the amounts OF booked, waiting for its breakup
+#   of-lines     each SLP reference that does not agree with OF gets one line with the OF difference
+#   repeats      SLP lines that repeat another SLP file stay left out
+#   zero         a scope without a posting in the OF file is a month with no movement
+TREATMENTS=('placeholder','ccd','of-lines','repeats','zero')
 
-def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None,ccd=None,fx=None,used=None):
+
+def slp_key(r):
+    return tuple(r.get(k,'') for k in ('Reference No','Fin. Year','Cost Centre','Currency Code','Reco. Code'))
+
+
+def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None,ccd=None,fx=None,used=None,treat=(),bridge=lambda row: None):
+    # treat: the TREATMENTS chosen. bridge: takes the BRIDGE rows of a scope that does not tie.
     # lines: an inputs.Lines for the Parquet route; None reads the OF and SLP originals. ccd: a CcdLines.
     # fx: exchange rates by (currency, month). used: collects the ids of the files read.
     if used is None: used=set()
     if fx is None: fx=rates.current(c)
     if ccd is None:
-        with CcdLines(home) as ccd: return generate(c,home,sub,period,profile,emit,issue,claimed,unmatched,allow_missing_slp_doc,lines,ccd,fx,used)
-    count=0; net=e.ZERO; total=e.ZERO; nout=0; errors=0
+        with CcdLines(home) as ccd: return generate(c,home,sub,period,profile,emit,issue,claimed,unmatched,allow_missing_slp_doc,lines,ccd,fx,used,treat,bridge)
+    count=0; net=e.ZERO; total=e.ZERO; nout=0; errors=0; zero=False
+    allow_missing_slp_doc=allow_missing_slp_doc is True or 'placeholder' in treat; from_of='of-lines' in treat
+    booked={}; covered=defaultdict(lambda:[e.ZERO,e.ZERO]); ccd_booked=ccd_made=exchange=e.ZERO  # OF RAPID postings and SLP lines by reference
     def problem(code,ref,description):
         nonlocal errors
         errors+=1;issue((sub,period,code,ref,description))
-    def row(branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f,line,gl_date='',billing_ccy='',rate=None,rate_source=''):
+    def row(branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f,line,gl_date='',billing_ccy='',rate=None,rate_source='',kind=''):
         nonlocal total,nout
-        slp_fallback=branch=='SLP' and not doc and not ofdoc and allow_missing_slp_doc is True
+        slp_fallback=branch=='SLP' and not doc and not ofdoc and allow_missing_slp_doc
         if slp_fallback:
             doc=SLP_PLACEHOLDER
             issue((sub,period,SLP_PLACEHOLDER_WARNING,f['name'],f'Line {line}: missing SLP document; {doc} is a display placeholder only.'))
         elif not doc and not ofdoc and branch!='Receivables': problem('MISSING_DOCUMENT',f['name'],f'Line {line} has no document reference.')
         total+=aed;nout+=1
-        emit((sub,period,SLP_PLACEHOLDER_TYPE if slp_fallback else 'SLP' if branch in ('Manual invoice','Spreadsheet') else branch,branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f['name'],f['coverage'],str(line),gl_date,billing_ccy,rate,rate_source))
+        emit((sub,period,kind or SLP_PLACEHOLDER_TYPE if kind or slp_fallback else 'SLP' if branch in ('Manual invoice','Spreadsheet') else branch,branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f['name'],f['coverage'],str(line),gl_date,billing_ccy,rate,rate_source))
     try:
         of=required(c,'OF',period,sub)[0]
         # Manual grouping follows the original OF query; spreadsheet branch remains row-level.
@@ -205,6 +225,11 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             gl=r.get('GL Date','')
             is_ccd=(source.casefold()=='receivables' and seq.upper().startswith('RAP')) or (source.casefold()!='receivables' and seq.upper() in ('RAPPSI','RAPPSC'))
             feeder=r.get('Feeder Ref No.','')
+            if source=='RAPID' and not is_ccd:
+                key=(feeder[:6],feeder[6:8]+'-'+feeder[8:],r['Cost Center'],ccy,r['Reconciliation Code']) if re.fullmatch(r'\d{10}',feeder) else (feeder,'',r['Cost Center'],ccy,r['Reconciliation Code'])
+                b=booked.setdefault(key,[e.ZERO,e.ZERO,[],[],[]]);b[0]+=ev;b[1]+=av;b[2].append(n)
+                if doc and doc not in b[3]:b[3].append(doc)
+                if gl and gl not in b[4]:b[4].append(gl)
             if re.fullmatch(r'\d{10}',feeder) and gl and source.upper()=='RAPID':
                 feeder_dates[feeder[:6],feeder[6:8]+'-'+feeder[8:],r['Cost Center'],ccy,r['Reconciliation Code']].add(gl)
             if source.casefold()=='receivables' and not is_ccd:
@@ -219,41 +244,73 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                 targets[inv,ccy]=targets.get((inv,ccy),e.ZERO)+ev
                 dates.setdefault((inv,ccy),set()).add(dt)
                 parents[inv,ccy].append((doc,gl,n,ev,av,r.get('Currency Conv Rate','')))
-        if not count: raise ValueError('No OF postings for this subnominal and period; not a zero balance.')
+        if not count:
+            if 'zero' not in treat: raise ValueError('No OF postings for this subnominal and period; not a zero balance.')
+            zero=True;issue((sub,period,ZERO_NOTE,of['name'],'The OF file of this month has no posting for this subnominal; taken as a month without movement.'))
         for (inv,ccy,dt,source,cat,doc,seq,gl),(ev,av,n,first) in manual.items():
             row('Manual invoice','',doc,inv,source,ccy,ev,None,av,of,f'{first} (first of {n})' if n>1 else first,gl)
         c.execute('CREATE TEMP TABLE IF NOT EXISTS slp_seen(sig BLOB PRIMARY KEY, file INTEGER)');c.execute('DELETE FROM slp_seen')
+        jv=set(); held=[]  # with of-lines: references of the exchange rate JV, and the Exchange IT lines until they are checked against them
+        def told(code,ref,text):
+            if code=='INPUT' and zero: return  # a month without movement needs no other file
+            if from_of: issue((sub,period,TAKEN_NOTE,ref,text+' The OF postings were used instead.'))
+            else: problem(code,ref,text)
         for role in ('SLP','Exchange IT'):
             try:
                 for f in required(c,role,period,sub):
                     path=archive(home,f,used)
                     if role=='SLP':
-                        feed=lines.slp_rows(path,sub) if lines else None
+                        feed=lines.slp_rows(path,sub) if lines and not from_of else None
                         for n,r in e.rows(path,'SLP') if feed is None else feed:
-                            if r['Account Code']!='17029-'+sub[1:] or r['JV Source'] in ('PGE Invoice','PGE Exchange Rate JV'): continue
+                            if r['Account Code']!='17029-'+sub[1:]: continue
+                            if r['JV Source'] in ('PGE Invoice','PGE Exchange Rate JV'):
+                                if from_of and r['JV Source']=='PGE Exchange Rate JV': jv.add(slp_key(r))
+                                continue
                             sig=e.hashlib.sha256(json.dumps(r,sort_keys=True).encode()).digest()
                             seen=c.execute('SELECT file FROM slp_seen WHERE sig=?',(sig,)).fetchone()
                             if seen and seen[0]!=f['id']:
-                                problem('SLP_OVERLAP',f['name'],f'Line {n} repeats another SLP file; consolidate or replace inputs.');continue
+                                text=f'Line {n} repeats another SLP file'
+                                if 'repeats' in treat or from_of: issue((sub,period,REPEAT_NOTE,f['name'],text+' and was left out.'))
+                                else: problem('SLP_OVERLAP',f['name'],text+'; consolidate or replace inputs.')
+                                continue
                             if not seen:c.execute('INSERT INTO slp_seen VALUES(?,?)',(sig,f['id']))
                             v=e.money(r['Amount in Default Currency']);parts=r['Other Reference'].split('-');doc=parts[1] if len(parts)>1 and parts[1].isdigit() else ''
                             tag=('Sale' if v>0 else 'Refund') if r['JV Source']=='PAX Level2' and v else 'Others'
-                            key=tuple(r.get(k,'') for k in ('Reference No','Fin. Year','Cost Centre','Currency Code','Reco. Code'))
+                            key=slp_key(r); fc=e.money(r['Amount'])
                             linked=feeder_dates.get(key,set())
-                            row('SLP',doc,'','',tag,r['Currency Code'],e.money(r['Amount']),None,v,f,n,next(iter(linked)) if len(linked)==1 else '')
+                            row('SLP',doc,'','',tag,r['Currency Code'],fc,None,v,f,n,next(iter(linked)) if len(linked)==1 else '')
+                            s=covered[key]; s[0]+=fc; s[1]+=v
                     else:
                         for n,r in excel_rows(path,*AUX[role]):
                             if str(r['ACCCOD'] or '').strip()!='17029-'+sub[1:] or month(r['FTNDAT'])!=period: continue
                             kind=str(r['PROTYP'] or '').strip().upper();v=money(r['EXCAMT'])
-                            if kind not in ('R','S'): problem('EXCHANGE_TAG',str(n),'Expected S or R in PROTYP.');continue
-                            row('Exch docs-IT',str(r['DOCNUM'] or ''),'','','Refund' if kind=='R' else 'Sale','AED',None,None,-v if kind=='R' else v,f,n)
-            except (ValueError,OSError) as err: problem('INPUT',role,str(err))
+                            if kind not in ('R','S'): told('EXCHANGE_TAG',str(n),'Expected S or R in PROTYP.');continue
+                            v=-v if kind=='R' else v; exchange+=v
+                            line=('Exch docs-IT',str(r['DOCNUM'] or ''),'','','Refund' if kind=='R' else 'Sale','AED',None,None,v,f,n)
+                            if from_of: held.append(line)
+                            else: row(*line)
+            except (ValueError,OSError) as err: told('INPUT',role,str(err))
+        if from_of:
+            explained=set()
+            if held and sum((booked[k][1] for k in jv if k in booked),e.ZERO)==exchange:
+                explained=jv
+                for line in held: row(*line)
+            elif held: issue((sub,period,TAKEN_NOTE,'Exchange IT','The file does not agree with the exchange rate postings in OF, so those postings were used.')); exchange=e.ZERO
+            taken=[0,e.ZERO]
+            for key in sorted(set(booked)|set(covered)):
+                if key in explained: continue
+                ev,av,at,docs,gls=booked.get(key,(e.ZERO,e.ZERO,[],[],[])); fc,aed=covered.get(key,(e.ZERO,e.ZERO))
+                if av==aed: continue
+                ref='/'.join(x for x in key[:2] if x)
+                row('SLP','',', '.join(docs) or ref or 'SLP reference missing','','Others',key[3],ev-fc,None,av-aed,of,(f'{at[0]} (first of {len(at)})' if len(at)>1 else at[0]) if at else '',gls[0] if len(gls)==1 else '',kind=SLP_FROM_OF)
+                covered[key][0]+=ev-fc; covered[key][1]+=av-aed; taken[0]+=1; taken[1]+=av-aed
+            if taken[0]: issue((sub,period,TAKEN_NOTE,'SLP',f'{taken[0]:,} SLP reference(s) did not agree with OF; one line each for the difference, AED {taken[1]:,.2f} in all.'))
         if targets:
             all_ccd=inputs(c,'CCD');order=ordered(period,all_ccd);by_month=defaultdict(list)
             for f in all_ccd:
                 if f['coverage'] in order: by_month[f['coverage']].append(f)
             for (inv,ccy),expected in targets.items():
-                refs=parents[inv,ccy]; trace={}; action='Check the OF posting and uploaded CCD files, then rerun.'; code='CCD_ALLOCATION'
+                refs=parents[inv,ccy]; trace={}; ccd_booked+=(posted:=sum((r[4] for r in refs),e.ZERO)); action='Check the OF posting and uploaded CCD files, then rerun.'; code='CCD_ALLOCATION'
                 try:
                     if not re.fullmatch(r'\d+R',inv): raise ValueError('OF Invoice Number is missing or is not in CCD reference format.')
                     if len(invoice_owners[inv,ccy])!=1: raise ValueError('Ambiguous OF subnominal for this invoice and currency.')
@@ -262,7 +319,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                     used.update(f['id'] for _,f,_ in matches)
                     code='OF_CCD_RATE';action='Check Currency Conv Rate on the listed OF source lines, or upload the exchange rate file, then rerun.'
                     billed=[e.round2(r['billed']) for r,_,_ in matches]
-                    rate,source,note=rates.choose(ccy,[r[5] for r in refs],billed,sum((r[4] for r in refs),e.ZERO),dates[inv,ccy],period,fx)
+                    rate,source,note=rates.choose(ccy,[r[5] for r in refs],billed,posted,dates[inv,ccy],period,fx)
                     if note: issue((sub,period,RATE_NOTE,inv,f'{ccy}: {note}'))
                     code='CCD_ALLOCATION';action='Check the CCD payment references, then rerun.'
                     ids={(inv,ccy,r['identity']) for r,_,_ in matches}
@@ -271,20 +328,36 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                     ofdocs=sorted({r[0] for r in refs if r[0]});gls=sorted({r[1] for r in refs if r[1]})
                     for (r,f,_),amount in zip(matches,billed):
                         row('CCD',r['doc'],', '.join(ofdocs),inv,r['tag'],r['charge_ccy'],e.round2(r['charge']),amount,e.round2(amount*rate),f,r['line'],', '.join(gls),ccy,rate,source)
+                        ccd_made+=e.round2(amount*rate)
                 except ValueError as err:
-                    problem(code,inv or refs[0][0],str(err))
+                    take='ccd' in treat
+                    if take:
+                        issue((sub,period,TAKEN_NOTE,inv or refs[0][0],f'{err} One line with the amounts OF booked was added; it waits for its breakup into documents.'))
+                        docs=sorted({r[0] for r in refs if r[0]});gls=sorted({r[1] for r in refs if r[1]})
+                        row('Receivables','',', '.join(docs),inv,'Receivables',ccy,expected,None,posted,of,f'{refs[0][2]} (first of {len(refs)})' if len(refs)>1 else refs[0][2],', '.join(gls),kind=CCD_FROM_OF)
+                        ccd_made+=posted
+                    else: problem(code,inv or refs[0][0],str(err))
                     found=trace.get('found')
                     if str(err).startswith('No official CCD match'):
                         next_month=order[2]
                         action=(f'Upload official CCD for {next_month} if it contains this invoice. ' if not by_month[next_month] else '')+'Upload the relevant official CCD file under its coverage month and rerun the original OF period.'
+                    if take: action='Taken from OF as one line. When the CCD file is loaded, use Pending AR > Break up from CCD.'
                     for doc,gl,n,ev,av,raw in refs:
                         unmatched((sub,period,inv,of['name'],str(n),doc,gl,ccy,ev,av,raw,expected,found,expected-found if found is not None else None,'; '.join(trace.get('coverage',[])),action,str(err)))
     except (ValueError,OSError) as err: problem('SCOPE_INPUT',sub,str(err))
-    delta=total-net if count else None
+    delta=total-net if count or zero else None
+    if delta:
+        for key in sorted(set(booked)|set(covered)):
+            b=booked.get(key); made=covered[key][1] if key in covered else e.ZERO; was=b[1] if b else e.ZERO
+            if was!=made: bridge((sub,period,'SLP reference in both' if b and key in covered else 'SLP reference only in OF' if b else 'SLP reference only in SLP','/'.join(x for x in key[:2] if x),', '.join(b[3]) if b else '',key[3],was,made,made-was))
+        if exchange: bridge((sub,period,'Exchange IT file','','','AED',e.ZERO,exchange,exchange))
+        if ccd_booked!=ccd_made: bridge((sub,period,'CCD invoices','','','',ccd_booked,ccd_made,ccd_made-ccd_booked))
+        rest=delta-(sum((x[1] for x in covered.values()),e.ZERO)-sum((x[1] for x in booked.values()),e.ZERO)+exchange+ccd_made-ccd_booked)
+        if rest: bridge((sub,period,'Other','','','',e.ZERO,rest,rest))
     review=bool(delta and not errors and abs(delta)<=REVIEW_LIMIT)
     if delta: problem('OF_TIE_OUT',sub,f'Generated minus net OF AED: {delta}.')
     status='VARIANCE REVIEW' if review else 'BLOCKED' if errors else 'TIED TO OF (draft)'
-    return (sub,period,status,count,nout,net if count else None,total,delta,errors,profile or '')
+    return (sub,period,status,count,nout,net if count or zero else None,total,delta,errors,profile or '')
 
 
 def activate(home,ident):
@@ -295,15 +368,18 @@ def activate(home,ident):
         return f"Using {f['name']} for {f['role']} / {f['coverage']}."
 
 
-def batch(home,selection,runid,allow_missing_slp_doc=False):
+def batch(home,selection,runid,allow_missing_slp_doc=False,treat=()):
     """Generate the scopes into exception-runs/<runid>. The workspace is only read, apart from noting
-    which files the run used, in one short save at the end, so other PCs can keep saving meanwhile."""
+    which files the run used, in one short save at the end, so other PCs can keep saving meanwhile.
+    treat: the TREATMENTS the user chose for the issues of an earlier draft."""
+    treat=frozenset(treat)
+    if not treat<=set(TREATMENTS): raise ValueError('Choose a listed solution.')
     sharing=datastore.sharing(home)
     if sharing:
         try: sharing.sync()
         except (OSError,sqlite3.OperationalError): pass  # this PC's copy is used; the save at the end needs the shared folder
     folder=datastore.area(home,'exception-runs')/runid; folder.mkdir(parents=True,exist_ok=False)
-    claimed=set(); used=set(); summary=[]; samples=[]; problems=[]; missing=[]
+    claimed=set(); used=set(); summary=[]; samples=[]; problems=[]; missing=[]; bridged=[]; seen=solutions.Tally()
     def sink(stream,preview,limit):
         def write(row):
             values=[str(v) if isinstance(v,Decimal) else v for v in row]
@@ -311,11 +387,12 @@ def batch(home,selection,runid,allow_missing_slp_doc=False):
             if len(preview)<limit: preview.append(values)
         return write
     out=lambda name: datastore.write_run(folder,name)
-    with closing(e.db(home)) as c, CcdLines(home) as ccd, line_store.open_lines(home) or nullcontext() as lines, out('detail.jsonl') as d, out('issues.jsonl') as i, out('ccd-unmatched.jsonl') as u:
+    with closing(e.db(home)) as c, CcdLines(home) as ccd, line_store.open_lines(home) or nullcontext() as lines, out('detail.jsonl') as d, out('issues.jsonl') as i, out('ccd-unmatched.jsonl') as u, out('differences.jsonl') as b:
         c.execute('BEGIN')  # one state of the inputs for the whole batch
         fx=rates.current(c)
         for sub,period in selection:
-            row=generate(c,home,sub,period,PROFILE,sink(d,samples,200),sink(i,problems,200),claimed,sink(u,missing,200),allow_missing_slp_doc,lines,ccd,fx,used)
+            write,lack=sink(i,problems,200),sink(u,missing,200)
+            row=generate(c,home,sub,period,PROFILE,sink(d,samples,200),lambda r:(write(r),seen.issue(r)),claimed,lambda r:(lack(r),seen.unmatched(r)),allow_missing_slp_doc,lines,ccd,fx,used,treat,sink(b,bridged,200))
             summary.append([str(v) if isinstance(v,Decimal) else v for v in row])
         c.rollback()
     def remember():
@@ -329,7 +406,8 @@ def batch(home,selection,runid,allow_missing_slp_doc=False):
         if sharing: sharing.run('Generate exceptions',remember)
         else: remember()
     with (folder/'summary.json').open('w',encoding='utf-8') as f: json.dump(summary,f)
-    return dict(run=runid,summary=summary,detail=samples,issues=problems,unmatched=missing,unmatched_headers=UNMATCHED)
+    return dict(run=runid,summary=summary,detail=samples,issues=problems,unmatched=missing,unmatched_headers=UNMATCHED,
+                differences=bridged,difference_headers=BRIDGE,advice=seen.advice(summary,treat|({'placeholder'} if allow_missing_slp_doc else set())),treat=sorted(treat))
 
 batch.saves_itself=True  # desktop.Bridge does not wrap it in one long shared save
 
@@ -346,7 +424,9 @@ def export(home,runid,dest,capacity=1048575):
     span=lambda k:', '.join(sorted({r[k] for r in summary}))
     with report_style.Book(dest,'Generated Exceptions',[('Subnominals',span(0)),('Periods',span(1)),('Run',runid)]) as b:
         b.sheet('Run Summary',SUMMARY,summary,(5,6,7),capacity=capacity)
-        b.sheet('Exception Detail',DETAIL,records('detail.jsonl'),(9,10,11,17),freeze=2,capacity=capacity)
+        b.sheet('Exception Detail',DETAIL+(('Comment','Remarks','Notes') if (folder/'manual.json').is_file() else ()),records('detail.jsonl'),(9,10,11,17),freeze=2,capacity=capacity)
         b.sheet('Issues',ISSUES,records('issues.jsonl'),capacity=capacity)
         if datastore.run_file(folder,'ccd-unmatched.jsonl').exists(): b.sheet('Unmatched CCD',UNMATCHED,records('ccd-unmatched.jsonl'),(8,9,11,12,13),capacity=capacity)
+        gap=datastore.run_file(folder,'differences.jsonl').exists() and list(records('differences.jsonl'))
+        if gap: b.sheet('Differences',BRIDGE,gap,(6,7,8),capacity=capacity)
     return {'name':dest.name}

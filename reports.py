@@ -5,7 +5,6 @@ from contextlib import closing
 from datetime import date
 from decimal import Decimal
 from functools import lru_cache
-from hashlib import file_digest
 from pathlib import Path
 import getpass
 import json
@@ -13,17 +12,14 @@ import re
 
 import engine as e
 import offsets
-import tickets
 import pool
 import report_style
 
 META=('comment','remarks','notes')
 BULK=('Line ID','Comment','Remarks','Notes','Revision')
 BUCKETS=('Up to 3 months','Over 3 to 6 months','Over 6 to 12 months','Over 1 year','Future date','Date unavailable')
-AGE_HEAD=('Subnominal','Ageing bucket','Open lines','Signed open AED','Gross open AED','Period fallback lines')
+AGE_HEAD=('Subnominal','Ageing bucket','Open lines','Open AED','Period fallback lines')
 SUMMARY_HEAD=('Subnominal','OF closing AED','Open lines','Open pool AED','Offset lines','Offset groups','Monthly no-line (OF minus pool) AED','Offset no-line (OF minus pool) AED','Manual reco impact waiting (OF minus pool) AED','Unexplained (OF minus pool) AED')
-SCAN_HEAD=('Pool','Subnominal','Line ID','Document','Period','Sale / Refund','Branch','OF DOC','Invoice','Currency','Entered Value','Accounted AED','OF GL Date','Reconciliation ID','Offset date','Comment','Remarks','Notes')
-SCAN_SQL="""SELECT CASE WHEN i.state='offset' THEN 'Offset Pool' ELSE 'Exception Pool' END,i.sub,i.line_uid,i.doc,i.period,i.tag,i.branch,i.ofdoc,i.inv,i.ccy,i.fc,i.aed,i.gl_date,coalesce(m.code,i.reco_group),g.day,i.comment,i.remarks,i.notes FROM item i LEFT JOIN offset_group g ON g.id=i.reco_group LEFT JOIN offset_batch_member m ON m.child=i.reco_group WHERE i.doc=? AND i.state IN ('open','pending','offset')"""
 
 
 def writable(c,uid):
@@ -57,47 +53,6 @@ def save_line(home,uid,version,fields,allowed=None):
  with closing(pool.db(home)) as c,c:
   c.execute('BEGIN IMMEDIATE');update(c,uid,version,fields,'Individual',allowed=allowed)
  return 'Line annotations saved.'
-
-
-def digest(path):
- if path.suffix.lower()!='.xlsx' or not 0<path.stat().st_size<=e.MAX_BYTES:raise ValueError('Choose an Excel .xlsx file within the file size limit.')
- with path.open('rb') as f:return file_digest(f,'sha256').hexdigest()
-
-
-def bulk(home,path,expected=None,allowed=None):
- from openpyxl import load_workbook
- first=digest(path)
- if expected and expected!=first:raise ValueError('The workbook changed after preview. Preview it again.')
- with closing(pool.db(home)) as c:
-  c.execute('BEGIN IMMEDIATE' if expected else 'BEGIN')
-  c.execute('CREATE TEMP TABLE seen(uid TEXT PRIMARY KEY)')
-  w=load_workbook(path,read_only=True,data_only=False,keep_links=False)
-  try:
-   if 'Annotations' not in w.sheetnames:raise ValueError('Keep the Annotations sheet from the template.')
-   ws=w['Annotations'];ws.reset_dimensions();it=ws.iter_rows();h=next(it,())
-   if tuple(v.value for v in h[:5])!=BULK or any(v.value is not None for v in h[5:]):raise ValueError('Keep the five template headers unchanged.')
-   count=checked=0; problems=[]
-   for number,cells in enumerate(it,2):
-    if not any(v.value is not None for v in cells):continue
-    if any(v.data_type in ('f','e') for v in cells) or any(v.value is not None for v in cells[5:]):raise ValueError(f'Excel row {number}: use values, not formulas or extra columns.')
-    uid,comment,remarks,notes,version=([v.value for v in cells[:5]]+[None]*5)[:5]
-    if not isinstance(uid,str):raise ValueError(f'Excel row {number}: Line ID must be text.')
-    uid=uid.strip();fields={k:'' if str(v)=='[CLEAR]' else str(v) for k,v in zip(META,(comment,remarks,notes)) if v not in ('',None)}
-    if not fields:continue
-    checked+=1
-    try:
-     if not c.execute('INSERT OR IGNORE INTO seen VALUES(?)',(uid,)).rowcount:raise ValueError('Duplicate Line ID.')
-     count+=update(c,uid,version,fields,'Excel',bool(expected),allowed)
-    except ValueError as ex:
-     problems.append(f'Row {number}: {ex}')
-     if len(problems)>=10:break
-   if problems:raise ValueError('No changes saved. '+'; '.join(problems))
-   if not checked:raise ValueError('No annotation values to apply. Blank cells leave values unchanged.')
-   if digest(path)!=first:raise ValueError('Workbook changed during processing. No changes saved.')
-   if expected:c.commit()
-   else:c.rollback()
-   return dict(rows=checked,changed=count,sha=first)
-  finally:w.close()
 
 
 def shift(d,n):
@@ -135,9 +90,9 @@ def bucket(gl,period,today,detailed=False):
 
 def remarks_month(c,sub):
  f=' AND sub=?' if sub else '';args=(sub,) if sub else ();aed=e.cents('aed')
- return [[k,p,t or '(Blank)',n,e.from_cents(net),e.from_cents(gross)] for k,p,t,n,net,gross in c.execute(f"SELECT sub,period,trim(remarks) t,count(*),sum({aed}),sum(abs({aed})) FROM item WHERE state IN ('open','pending')"+f+' GROUP BY sub,period,t ORDER BY sub,period,t',args)]
+ return [[k,p,t or '(Blank)',n,e.from_cents(net)] for k,p,t,n,net in c.execute(f"SELECT sub,period,trim(remarks) t,count(*),sum({aed}) FROM item WHERE state IN ('open','pending')"+f+' GROUP BY sub,period,t ORDER BY sub,period,t',args)]
 
-REMARKS_HEAD=('Subnominal','Accounting period','Remarks','Open lines','Signed AED','Gross AED')
+REMARKS_HEAD=('Subnominal','Accounting period','Remarks','Open lines','AED')
 
 
 def clip(sub):return e.normalize_sub(sub) if sub.strip() else ''
@@ -146,12 +101,12 @@ def clip(sub):return e.normalize_sub(sub) if sub.strip() else ''
 def snapshot(c,sub,today,detailed=False,next_status=False):
  args=(sub,) if sub else ();f=' AND sub=?' if sub else ''
  scopes={r[0]:Decimal(r[1]) for r in c.execute('SELECT sub,balance FROM scope WHERE 1=1'+f,args)}
- ageing=defaultdict(lambda:[0,e.ZERO,e.ZERO,0]);out=defaultdict(lambda:[0,e.ZERO,0,0,e.ZERO,e.ZERO])
+ ageing=defaultdict(lambda:[0,e.ZERO,0]);out=defaultdict(lambda:[0,e.ZERO,0,0,e.ZERO,e.ZERO])
  for k,n in c.execute("SELECT sub,count(*) FROM item WHERE state='offset'"+f+' GROUP BY sub',args):out[k][2]=n
  # One row for each date, not for each line: the database adds the amounts up.
  aed=e.cents('aed')
- for k,p,gl,later,n,net,gross in c.execute(f"SELECT sub,period,gl_date,coalesce(next_source,'')<>'' later,count(*),sum({aed}),sum(abs({aed})) FROM item WHERE state IN ('open','pending')"+f+' GROUP BY sub,period,gl_date,later',args):
-  x=out[k];net=e.from_cents(net);x[0]+=n;x[1]+=net;label,_,fallback=bucket(gl,p,today,detailed);label='Next month' if next_status and later else label;a=ageing[k,label];a[0]+=n;a[1]+=net;a[2]+=e.from_cents(gross);a[3]+=n*fallback
+ for k,p,gl,later,n,net in c.execute(f"SELECT sub,period,gl_date,coalesce(next_source,'')<>'' later,count(*),sum({aed}) FROM item WHERE state IN ('open','pending')"+f+' GROUP BY sub,period,gl_date,later',args):
+  x=out[k];net=e.from_cents(net);x[0]+=n;x[1]+=net;label,_,fallback=bucket(gl,p,today,detailed);label='Next month' if next_status and later else label;a=ageing[k,label];a[0]+=n;a[1]+=net;a[2]+=n*fallback
  for k,v in c.execute("SELECT sub,residual FROM variance_release WHERE mode='no-line'"+f,args):out[k][4]+=Decimal(v)
  for k,v in c.execute('SELECT sub,unrepresented FROM offset_group WHERE NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)'+f,args):out[k][3]+=1;out[k][5]+=Decimal(v)
  import operations
@@ -172,40 +127,11 @@ def summary(home,sub,detailed=False,next_status=False):
  return dict(monthly=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in m],day=today.isoformat(),summary=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in s],ageing=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in a])
 
 
-def document(q):
- q=q.strip()
- if not q or len(q)>150:raise ValueError('Enter the full document number, including any leading zeros (maximum 150 characters).')
- return q
-
-
-def scan_mode(scope):
- if scope=='360':raise ValueError('360 View is under development.')
- if scope not in ('exception','legacy-both'):raise ValueError('Choose Exception Pool.')
- return " AND i.state IN ('open','pending')" if scope=='exception' else ''
-
-
-def scan(home,doc,page,size,scope='legacy-both'):
- doc=document(doc);page,size=offsets.paging(page,size)
- with closing(offsets.connect(home)) as c,c:
-  c.execute('BEGIN');cond,args,original=tickets.family_filter(c,doc)
-  extra=scan_mode(scope);sql=SCAN_SQL.replace('i.doc=?',cond)+extra
-  total,=c.execute('SELECT count(*) FROM ('+sql+')',args).fetchone()
-  subs=[r[0] for r in c.execute("SELECT DISTINCT i.sub FROM item i WHERE "+cond+" AND i.state IN ('open','pending','offset') "+extra+" ORDER BY i.sub",args)]
-  page=min(page,max(0,(total-1)//size));rows=[list(r) for r in c.execute(sql+' ORDER BY i.sub,i.period,i.id LIMIT ? OFFSET ?',(*args,size,page*size))]
- return dict(rows=rows,total=total,page=page,subnominals=subs,original=original)
-
-
-def color(index):
- from colorsys import hls_to_rgb
- rgb=hls_to_rgb(((index*137.507764)%360)/360,.91,.53)
- return ''.join(f'{round(v*255):02X}' for v in rgb)
-
-
-def export(home,kind,sub,period,doc,dest,detailed=False,scope='legacy-both',view='all',next_status=False):
+def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False):
  sub=clip(sub);period=e.period_key(period) if period.strip() else '';today=date.today()
- titles=dict(template='Comment Template',report={'summary':'Reconciliation Summary','ageing':'Open-item Ageing','remarks':'Monthly by Remarks'}.get(view,'Reconciliation & Ageing'),document='Document Search')
+ titles=dict(template='Comment Template',report={'summary':'Reconciliation Summary','ageing':'Open-item Ageing','remarks':'Monthly by Remarks'}.get(view,'Reconciliation & Ageing'))
  if kind not in titles:raise ValueError('Unknown export.')
- facts=[('Subnominal',sub or 'All subnominals'),('Period',period),('Document',doc if kind=='document' else ''),('Ageing date',today.isoformat() if kind=='report' else '')]
+ facts=[('Subnominal',sub or 'All subnominals'),('Period',period),('Ageing date',today.isoformat() if kind=='report' else '')]
  with report_style.Book(dest,titles[kind],facts,cover=kind!='template') as b, closing(offsets.connect(home)) as c,c:
   c.execute('BEGIN');args=[];f=''
   for col,val in (('sub',sub),('period',period)):
@@ -226,28 +152,16 @@ def export(home,kind,sub,period,doc,dest,detailed=False,scope='legacy-both',view
    if view in ('all','summary'):b.sheet('Reconciliation Summary',SUMMARY_HEAD,s)
    if view in ('all','ageing'):
     if a:
-     total=defaultdict(lambda:[0,e.ZERO,e.ZERO])
+     total=defaultdict(lambda:[0,e.ZERO])
      for r in a:
-      for i in range(3):total[r[1]][i]+=r[i+2]
-     order=('Next month',*age_labels(detailed));b.sheet('Ageing Totals',('Ageing bucket','Open lines','Signed open AED','Gross open AED'),[[k,*total[k]] for k in order if k in total])
-     b.chart('Gross open AED by age',names=0,values=3)
+      for i in range(2):total[r[1]][i]+=r[i+2]
+     order=('Next month',*age_labels(detailed));b.sheet('Ageing Totals',('Ageing bucket','Open lines','Open AED'),[[k,*total[k]] for k in order if k in total])
+     b.chart('Open AED by age',names=0,values=2)
     b.sheet('Ageing Summary',AGE_HEAD,a)
    only=' AND sub=?' if sub else '';args=(sub,) if sub else ()
    def lines():
     for r in c.execute("SELECT line_uid,sub,period,doc,inv,gl_date,aed,comment,remarks,notes,next_source,next_period FROM item WHERE state IN ('open','pending')"+only,args):
      b,d,fb=bucket(r[5],r[2],today,detailed);yield (*tuple(r)[:6],d.isoformat() if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable','Next month' if next_status and r[10] else b,Decimal(r[6]),*tuple(r)[7:10],'Yes' if r[10] else '',r[11],r[10])
    if view in ('all','ageing'):b.sheet('Open Items',('Line ID','Subnominal','Period','Document','Invoice','OF GL Date','Age basis date','Date basis','Ageing bucket','Accounted AED','Comment','Remarks','Notes','Next month','Next month coverage','Next month source'),lines())
-   b.sheet('Report Basis',('Field','Value'),listed=False,rows=[('Ageing date',today.isoformat()),('Scope',sub or 'All subnominals'),('Population','Current local pool snapshot, not a historical as-of reconstruction.'),('Ageing','Single valid OF GL Date; else period-end (flagged). Net and gross values shown separately.')])
-  elif kind=='document':
-   doc=document(doc);cond,scan_args,original=tickets.family_filter(c,doc);extra=scan_mode(scope)
-   subs=[r[0] for r in c.execute("SELECT DISTINCT i.sub FROM item i WHERE "+cond+" AND i.state IN ('open','pending','offset') "+extra+" ORDER BY i.sub",scan_args)]
-   colors={k:color(i) for i,k in enumerate(subs)}
-   def lines():
-    for r in c.execute(SCAN_SQL.replace('i.doc=?',cond)+extra+' ORDER BY i.sub,i.period,i.id',scan_args):
-     vals=list(r)
-     for i in (10,11):
-      if vals[i] is not None and vals[i]!='':vals[i]=Decimal(vals[i])
-     yield vals
-   b.sheet('Document Scan',SCAN_HEAD,lines(),colors=(lambda row:colors[row[1]]) if len(subs)>1 else None)
-   if original:b.sheet('Ticket Search',('Search reference','Original ticket'),[(doc,original)])
+   b.sheet('Report Basis',('Field','Value'),listed=False,rows=[('Ageing date',today.isoformat()),('Scope',sub or 'All subnominals'),('Population','Current local pool snapshot, not a historical as-of reconstruction.'),('Ageing','Single valid OF GL Date; else period-end (flagged).')])
  return Path(dest).name

@@ -35,7 +35,7 @@ STYLES = {
 }
 DEFAULT = 'executive'
 REPORT, APP = 'Report', 'Project 17029 reconciliation'  # the first page, and the line that marks it
-TOTAL = re.compile(r'(?i)^(accounted aed|accounted value \(aed\)|amount in default currency|default aed|amount aed|generated aed|signed aed|signed open aed|open pool aed)$')
+TOTAL = re.compile(r'(?i)^(accounted aed|accounted value \(aed\)|amount in default currency|default aed|amount aed|generated aed|aed|open aed|offset aed|difference aed|open pool aed)$')
 RATES = re.compile(r'(?i)\brate\b(?! source)')
 # Text that cannot go into the sheet as it is: markup, control characters, outer spaces, very long text.
 ODD = re.compile(r'[&<>\x00-\x1f\ufffe\uffff]|_x|\A\s|\s\Z|.{32767}', re.S)

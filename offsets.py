@@ -21,7 +21,7 @@ OTHER={'others','spreadsheet','receivables','manual','manual invoice'}
 SAFE_BRANCH={'slp','ccd','exch docs-it'}
 ITEM_KEYS=('id','sub','period','doc','tag','branch','ofdoc','inv','ccy','fc','aed','gl_date','state','filename','line')
 ITEM_HEAD=('Item ID','Subnominal','Period','Document','Sale / Refund','Branch','OF DOC','Invoice','Currency','Entered Value','Accounted AED','OF GL Date','State','Source file','Source line')
-GROUP_HEAD=('Reconciliation ID','Subnominal','Document','Actual offset date','Treatment','Signed difference AED','Exchange Impact AED','Unrepresented AED','Tolerance AED','Reason','Local account')
+GROUP_HEAD=('Reconciliation ID','Subnominal','Document','Actual offset date','Treatment','Difference AED','Exchange Impact AED','Unrepresented AED','Tolerance AED','Reason','Local account')
 
 
 def prepare(c):
@@ -136,6 +136,50 @@ def recover_tags(c,home,sub):
  c.execute("""UPDATE item AS i SET tag=COALESCE((SELECT CASE WHEN COUNT(DISTINCT t.tag)=1 THEN MIN(t.tag) END FROM tag_source t WHERE t.period=i.period AND t.branch=i.branch AND t.doc=i.doc AND t.ofdoc=i.ofdoc AND t.inv=i.inv AND t.ccy=i.ccy AND t.aed=i.aed AND t.filename=i.filename AND t.line=i.line AND t.gl_date=i.gl_date),'') WHERE i.sub=? AND i.tag='' AND i.state='open' AND i.branch IN ('SLP','CCD','Exch docs-IT')""",(sub,))
 
 
+def propose(c,sub,doc,rows,net,tol):
+ key='P-'+uuid4().hex[:16].upper();members=[]
+ for r in rows:
+  token=r['row_token'] or uuid4().hex
+  if not r['row_token']:c.execute('UPDATE item SET row_token=? WHERE id=?',(token,r['id']))
+  members.append((r['id'],token))
+ c.execute('INSERT INTO offset_proposal VALUES(?,?,?,?,?,?,?)',(key,sub,doc,str(net),str(tol),json.dumps(members),'pending'))
+ return key
+
+
+PAIR=' + '  # joins the two tickets in the document of a conjunction proposal
+
+
+def paired(doc):
+ return tuple(doc.split(PAIR)) if PAIR in doc else ()
+
+
+def one_kind(rows):
+ # Lines whose type is not known, and a Sale next to a Refund, are never matched.
+ kinds={category(r) for r in rows}
+ return '' not in kinds and not {'Sale','Refund'}<=kinds
+
+
+def conjunctions(c,sub,tol):
+ # A ticket and the one with the next number share an exception: neither is within the tolerance
+ # alone, together they are. Consecutive numbers can also be two travellers, so a pair is only proposed.
+ from open_checks import follows,number
+ lines={}
+ for r in c.execute('SELECT * FROM scan ORDER BY id'):lines.setdefault(r['doc'],[]).append(r)
+ by={}
+ for doc in lines:
+  n=number(doc)
+  if n is not None:by.setdefault(n,[]).append(doc)
+ count=0;used=set()
+ for n in sorted(by):
+  for a in by[n]:
+   for b in by.get(n+1,()):
+    if a in used or b in used or not follows(a,b):continue
+    rows=lines[a]+lines[b];net=eligible(rows,tol)
+    if net is None or not one_kind(rows) or any(abs(sum((Decimal(r['aed']) for r in lines[x]),e.ZERO))<=tol for x in (a,b)):continue
+    propose(c,sub,a+PAIR+b,rows,net,tol);used.update((a,b));count+=1
+ return count
+
+
 def generate(home,sub,tolerance,mode,basis='document'):
  sub=e.normalize_sub(sub);tol=e.typed_money(tolerance,'tolerance')
  if tol<0 or mode not in ('exchange','no-line'):raise ValueError('Use a nonnegative AED tolerance and select a treatment.')
@@ -145,13 +189,14 @@ def generate(home,sub,tolerance,mode,basis='document'):
   c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'",(sub,))
   # Snapshot eligible rows before updates so changing state cannot disturb the scan.
   c.execute("CREATE TEMP TABLE scan AS SELECT id,sub,doc,tag,branch,aed,row_token FROM item WHERE sub=? AND state='open' AND trim(doc)<>'' AND branch<>'Exchange Impact'",(sub,))
-  if basis not in ('document','original'):raise ValueError('Invalid reconciliation basis.')
+  if basis not in ('document','original','conjunction'):raise ValueError('Invalid reconciliation basis.')
   if basis=='original':
    c.execute('CREATE TEMP TABLE roots(doc TEXT PRIMARY KEY,root TEXT NOT NULL)')
    for (d,) in c.execute('SELECT DISTINCT doc FROM scan'):
     original=tickets.resolve(c,d)
     if original:c.execute('INSERT INTO roots VALUES(?,?)',(d,original))
    items=c.execute('SELECT scan.*, roots.root AS match_key FROM scan JOIN roots USING(doc) ORDER BY match_key,id')
+  elif basis=='conjunction':items=()
   else:items=c.execute('SELECT scan.*,doc AS match_key FROM scan ORDER BY match_key,id')
   batch=''
   for doc,bucket in groupby(items,key=lambda r:r['match_key']):
@@ -170,13 +215,9 @@ def generate(home,sub,tolerance,mode,basis='document'):
    if bool(parts['Sale'])==bool(parts['Refund']) or not parts['Other'] or parts['']:continue
    rows=parts['Sale']+parts['Refund']+parts['Other'];net=eligible(rows,tol)
    if net is None:continue
-   key='P-'+uuid4().hex[:16].upper();members=[]
-   for r in rows:
-    token=r['row_token'] or uuid4().hex
-    if not r['row_token']:c.execute('UPDATE item SET row_token=? WHERE id=?',(token,r['id']))
-    members.append((r['id'],token))
-   c.execute('INSERT INTO offset_proposal VALUES(?,?,?,?,?,?,?)',(key,sub,doc,str(net),str(tol),json.dumps(members),'pending'));out['proposed']+=1
+   key=propose(c,sub,doc,rows,net,tol);out['proposed']+=1
    if basis=='original':c.execute('INSERT INTO proposal_ticket VALUES(?)',(key,))
+  if basis=='conjunction':out['proposed']+=conjunctions(c,sub,tol)
   post_batch(c,batch,sub,period,mode,out['difference'])
   out['code']=batch
  return {k:str(v) if isinstance(v,Decimal) else v for k,v in out.items()}
@@ -189,7 +230,7 @@ def proposal(c,key):
  rows=[]
  for ident,token in json.loads(r['members']):
   item=c.execute("SELECT * FROM item WHERE id=? AND row_token=? AND state='open' AND sub=?",(ident,token,r['sub'])).fetchone()
-  if not item or (tickets.resolve(c,item['doc']) if by_ticket else item['doc'])!=r['doc']:raise ValueError('Proposal items changed. Regenerate the list before approval.')
+  if not item or (item['doc'] not in paired(r['doc']) if paired(r['doc']) else (tickets.resolve(c,item['doc']) if by_ticket else item['doc'])!=r['doc']):raise ValueError('Proposal items changed. Regenerate the list before approval.')
   rows.append(item)
  return r,rows
 
@@ -228,11 +269,11 @@ def approve(home,key,mode,reason,allowed=None,all_sub=None,proof=None):
    if sub and sub!=r['sub']:raise ValueError('Select proposals for one subnominal only.')
    sub=r['sub'];period=active(c,sub);tol=Decimal(r['tolerance']);net=eligible(rows,tol)
    types={category(x) for x in rows}
-   if types not in ({'Sale','Other'},{'Refund','Other'}) or net is None or net!=Decimal(r['residual']):raise ValueError('Proposal no longer qualifies. Regenerate the list.')
+   if (types not in ({'Sale','Other'},{'Refund','Other'}) if not paired(r['doc']) else not one_kind(rows)) or net is None or net!=Decimal(r['residual']):raise ValueError('Proposal no longer qualifies. Regenerate the list.')
    move(c,sub,r['doc'],rows,net,tol,mode,reason.strip(),False,period,batch)
    c.execute("UPDATE offset_proposal SET state='accepted' WHERE id=?",(proposal_key,));count+=len(rows);total+=net
   post_batch(c,batch,sub,period,mode,total)
- return f'{batch}: moved {count} items. Signed difference AED {total:+.2f}; Exchange Impact AED {(total if mode=="exchange" else e.ZERO):+.2f}.'
+ return f'{batch}: moved {count} items. Difference AED {total:+.2f}; Exchange Impact AED {(total if mode=="exchange" else e.ZERO):+.2f}.'
 
 
 def detail(home,key,page,size):

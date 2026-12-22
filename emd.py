@@ -266,7 +266,7 @@ SELECT = 'r.emd,r.ticket,f.period,r.ccy,r.fc,r.aed,f.name,r.line'
 
 
 def matched(c):
-    """EMD rows of a ticket family (c has the temporary table family_lookup of ticket360.snapshot)."""
+    """EMD rows of a ticket family (c has the temporary table family_lookup of view360)."""
     for r in c.execute(f'''SELECT coalesce(t.ticket,n.ticket),{SELECT}{FROM} LEFT JOIN family_lookup t ON t.raw=r.ticket AND r.ticket<>''
             LEFT JOIN family_lookup n ON n.raw=r.emd WHERE (r.file,r.line) IN (SELECT file,line FROM emd_row WHERE ticket<>'' AND ticket IN (SELECT raw FROM family_lookup)
             UNION SELECT file,line FROM emd_row WHERE emd IN (SELECT raw FROM family_lookup)) ORDER BY r.file,r.line'''):

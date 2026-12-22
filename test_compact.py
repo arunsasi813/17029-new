@@ -17,6 +17,7 @@ import related
 import short_over
 import ticket360
 import tickets
+import view360
 
 IDENTITY = json.dumps(['176', '0000000001', 'P1', 'O1', 'VISA', '2026-09-01', 'M1'], separators=(',', ':'))
 
@@ -125,7 +126,7 @@ class Upgrade(unittest.TestCase):
         self.assertIn('ccd3.dlt: its archived original is missing', report)
         lg = ticket360.reference(self.home, 'LG')
         self.assertEqual([r[10:] for r in lg['rows']], [['176-2858263650-1', '0101', 'PAX'], ['176 - 2858263651', '0101', 'PAX'], ['Unallocated é', '0101', 'PAX']])
-        self.assertEqual(ticket360.lookup(self.home, '1762858263650')['original'], '1762858263649')
+        self.assertEqual(view360.collect(self.home, '1762858263650')['original'], '1762858263649')
         self.assertEqual([r[:6] for r in tickets.search(self.home)['rows']], [['1762858263649', '1762858263650', '1762858263649', '2026-08', 'a.csv', 'x'],
                          ['1762858263651', '1762858263652', '1762858263651', '2026-08', 'a.csv', 'x'], ['1762858263650', '1762858263653', '1762858263649', '2026-09', 'b.csv', 'y']])
         self.assertEqual(short_over.listing(self.home, dict(view='archive'))['total'], 2)

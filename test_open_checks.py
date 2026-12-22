@@ -1,0 +1,82 @@
+"""Tickets open in several subnominals, conjunction tickets, and conjunction proposals in reconciliation."""
+from contextlib import closing
+
+from openpyxl import load_workbook
+
+import offsets
+import open_checks
+import operations
+import pool
+import reopen
+import tickets
+from testkit import Home, MONTH
+
+
+class Checks(Home):
+    def setUp(self):
+        super().setUp()
+        self.scope('M164', 'M692', 'M200')
+
+    def rows(self, kind, sub=''):
+        return open_checks.run(self.home, kind, sub)['rows']
+
+    def test_only_open_lines_of_several_subnominals(self):
+        self.item('0000000001', '50'); self.item('176-0000000001', '-50', 'M692')  # nets to zero
+        self.item('0000000002', '50'); self.item('0000000002', '-20', 'M692', 'pending')
+        self.item('0000000003', '50'); self.item('0000000003', '-50', 'M692', 'offset')  # one side is offset
+        self.item('ABC', '1'); self.item('ABC', '-0.50', 'M200')
+        self.assertEqual([(r[0], r[1], r[4], r[5]) for r in self.rows('inter')], [('0000000001', 'M164, M692', '0.00', 'Nets to zero'), ('ABC', 'M164, M200', '0.50', 'Within AED 1.00'), ('0000000002', 'M164, M692', '30.00', 'Open balance')])
+        self.assertEqual([r[0] for r in self.rows('inter', 'm200')], ['ABC'])
+
+    def test_reissued_tickets_count_as_one(self):
+        path = self.home / 'r.csv'; path.write_text('ORIGINAL TICKET,REISSUED TICKET\n1760000000001,1760000000501\n')
+        tickets.upload(self.home, path, MONTH)
+        self.item('0000000001', '50'); self.item('1760000000501', '-50', 'M692')
+        self.assertEqual([(r[0], r[2], r[4]) for r in self.rows('inter')], [('1760000000001', 2, '0.00')])
+
+    def test_conjunction_pairs(self):
+        self.item('1760000000001', '80'); self.item('0000000002', '-80', branch='CCD')
+        self.item('1760000000011', '80'); self.item('2350000000012', '-80')  # other airline
+        self.item('0000000021', '80'); self.item('0000000022', '80')  # same sign
+        self.item('0000000031', '80'); self.item('0000000032', '-79.50', 'M692')
+        got = self.rows('conjunction')
+        self.assertEqual([(r[0], r[1], r[2], r[6], r[7]) for r in got], [('1760000000001', '0000000002', 'M164', '0.00', 'Nets to zero'), ('0000000031', '0000000032', 'M164 and M692', '0.50', 'Within AED 1.00, different subnominals')])
+        out = self.home / 'c.xlsx'; open_checks.export(self.home, '', out)
+        w = load_workbook(out); self.assertEqual(w['Lines - conjunction'].max_row, 5); w.close()
+        with self.assertRaisesRegex(ValueError, 'listed check'):
+            open_checks.run(self.home, 'other')
+
+    def test_conjunction_proposals_are_approved_and_reopened(self):
+        self.item('0000000001', '80'); self.item('0000000002', '-79.99', branch='CCD')
+        self.item('0000000004', '10'); self.item('0000000005', '-10', branch='CCD', tag='Refund')  # a sale and a refund
+        self.item('0000000007', '9'); self.item('0000000007', '-9', branch='CCD'); self.item('0000000008', '-9', branch='CCD')  # nets alone
+        r = offsets.generate(self.home, 'M164', '0.01', 'exchange', 'conjunction')
+        self.assertEqual((r['auto'], r['proposed']), (0, 1))
+        row = offsets.listing(self.home, 'proposals', 'M164', 0, 10)['rows'][0]
+        self.assertIn('0000000001 + 0000000002', row)
+        self.assertEqual(offsets.detail(self.home, row[0], 0, 10)['total'], 2)
+        offsets.approve(self.home, row[0], 'exchange', 'Conjunction ticket', {'M164'})
+        self.assertEqual(self.sql("SELECT doc FROM item WHERE state='offset' ORDER BY id"), [('0000000001',), ('0000000002',)])
+        self.assertEqual(self.sql("SELECT aed FROM item WHERE branch='Exchange Impact'"), [('0.01',)])
+        case = offsets.listing(self.home, 'offsets', 'M164', 0, 10)['rows'][0]
+        key = next(x for x in case if '/G' in str(x)) if any('/G' in str(x) for x in case) else case[0]
+        seen = reopen.reopen(self.home, key, 'me'); reopen.reopen(self.home, key, 'me', None, seen['proof'], 'No pair')
+        self.assertEqual(self.sql("SELECT count(*) FROM item WHERE state='offset'"), [(0,)])
+
+    def test_a_changed_pair_is_not_approved(self):
+        self.item('0000000001', '80'); uid = self.item('0000000002', '-80', branch='CCD')
+        offsets.generate(self.home, 'M164', '0', 'no-line', 'conjunction')
+        key = offsets.listing(self.home, 'proposals', 'M164', 0, 10)['rows'][0][0]
+        with closing(pool.db(self.home)) as c, c:
+            c.execute("UPDATE item SET doc='0000000099' WHERE line_uid=?", (uid,))
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            offsets.approve(self.home, key, 'no-line', 'x', None)
+
+    def test_manual_search_with_conjunction_tickets(self):
+        for doc in ('0000000001', '1760000000002', '0000000003', '0000000005'):
+            self.item(doc, '1')
+        q = dict(sub='M164', doc='176-0000000002')
+        self.assertEqual(len(operations.search(self.home, q)['rows']), 1)
+        self.assertEqual(len(operations.search(self.home, q | dict(conjunction='1'))['rows']), 3)
+        with self.assertRaisesRegex(ValueError, '10- or 13-digit'):
+            operations.search(self.home, dict(sub='M164', doc='ABC', conjunction='1'))

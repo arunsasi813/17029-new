@@ -1,10 +1,8 @@
-"""Versioned opening amendments and audited group reversal."""
+"""Versioned opening amendments. Reopening of offset groups is in reopen.py; its tables are made here."""
 from contextlib import closing
-from datetime import date
 from decimal import Decimal
 import hashlib
 import json
-import re
 
 import engine as e
 import offsets
@@ -96,43 +94,3 @@ def amend(home,path,actor,apply=False,reason='',expected=None):
   c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'",(r['sub'],))
  return result
 
-
-def reversal(home,key,actor,apply=False,reason='',proof=''):
- m=re.fullmatch(r'([A-Z0-9-]{6,30})/G([0-9]{3,9})',key.strip().upper())
- if not m:raise ValueError('Enter the full reconciliation and group, e.g. 000001/G002.')
- code,num=m[1],int(m[2])
- with closing(offsets.connect(home)) as c,c:
-  c.execute('BEGIN IMMEDIATE' if apply else 'BEGIN')
-  g=c.execute('SELECT g.* FROM offset_group_number n JOIN offset_group g ON g.id=n.child WHERE n.code=? AND n.n=?',(code,num)).fetchone()
-  if g is None and num==1:g=c.execute('SELECT * FROM offset_group WHERE id=? AND NOT EXISTS (SELECT 1 FROM offset_batch_member WHERE child=?)',(code,code)).fetchone()
-  if g is None:raise ValueError('Reconciliation group not found.')
-  child,sub=g['id'],g['sub'];r,_=info(c,sub)
-  if not r['active']:raise ValueError('Inactive subnominal is read-only.')
-  if c.execute('SELECT 1 FROM group_reversal WHERE child=?',(child,)).fetchone():raise ValueError('This group has already been reversed.')
-  members=list(c.execute("SELECT * FROM item WHERE reco_group=? AND sub=? AND state='offset' ORDER BY id",(child,sub)))
-  if len(members)<2 or not any(x['period']==r['period'] and x['branch']!='Exchange Impact' for x in members):raise ValueError('This is not a committed group with opening lines.')
-  if any(x['branch']=='Exchange Impact' for x in members):raise ValueError('A dependent exchange line needs separate review before reversing this group.')
-  if sum((Decimal(x['aed']) for x in members),e.ZERO)!=Decimal(g['residual']):raise ValueError('Group no longer ties to the original reconciliation.')
-  original_code=code if code!=child else child
-  active_impact=list(c.execute("SELECT * FROM item WHERE (reco_group=? OR filename=?) AND branch='Exchange Impact' AND sub=?",(original_code,'Offset '+original_code,sub)))
-  if any(x['state']!='open' for x in active_impact):raise ValueError('The original Exchange Impact is no longer open.')
-  impact=-Decimal(g['impact']);link=f'{code}/G{num:03}'
-  # A manual reconciliation whose difference still waits to be posted: cancel it instead of
-  # posting a reversing line (once posted in a combined line, a reversing line is needed).
-  waiting=c.execute("SELECT amount FROM manual_impact WHERE code=? AND sub=? AND state='waiting'",(original_code,sub)).fetchone()
-  if waiting:impact=e.ZERO
-  token=hashlib.sha256(json.dumps([dict(g),[dict(x) for x in members],[dict(x) for x in active_impact]],sort_keys=True).encode()).hexdigest()
-  result=dict(group=link,sub=sub,lines=len(members),impact=str(impact),waiting_cancelled=waiting[0] if waiting else '',proof=token,headers=['Line ID','Accounting period','Document','Accounted AED'],rows=[[x['line_uid'],x['period'],x['doc'],x['aed']] for x in members[:100]])
-  if not apply:return result
-  workspace.authorize(workspace.permissions(home,actor),'opening-reverse',{})
-  if token!=proof or not 1<=len(reason.strip())<=500:raise ValueError('Preview again and enter a reason (1 to 500 characters).')
-  new_uid='';day=date.today().isoformat()
-  if impact:
-   i=pool.insert(c,sub,day[:7],'Exchange Impact','','','','AED',None,impact,'Reversal '+link,'','open',reason.strip(),gl_date=day,reco_group='REV-'+child)
-   new_uid=c.execute('SELECT line_uid FROM item WHERE id=?',(i,)).fetchone()[0]
-  if waiting:c.execute("UPDATE manual_impact SET state='cancelled',settled_by=? WHERE code=? AND state='waiting'",('Reversal '+link,original_code))
-  c.execute('INSERT INTO group_reversal VALUES (?,?,?,?,?,?,?,?,?)',(child,link,sub,day,actor,reason.strip(),str(impact),new_uid,len(members)))
-  c.executemany('INSERT INTO group_reversal_item VALUES (?,?,?)',((child,x['line_uid'],json.dumps(dict(x))) for x in members))
-  c.execute("UPDATE item SET state='open',reco_group='',next_source='',next_period='' WHERE reco_group=? AND sub=? AND state='offset'",(child,sub))
-  c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'",(sub,))
- return result

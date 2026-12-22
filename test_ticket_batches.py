@@ -3,7 +3,7 @@ from contextlib import closing
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from decimal import Decimal
-import pool, offsets, reports, tickets
+import pool, offsets, tickets, view360
 
 class TicketBatches(unittest.TestCase):
  def setUp(self):
@@ -30,12 +30,12 @@ class TicketBatches(unittest.TestCase):
   self.row('0000000001','100');self.row('176-0000000002','-99.99');self.row('1760000000003','2',sub='M692')
   result=offsets.generate(self.home,'M164','0.01','exchange','original');self.assertEqual(result['auto'],1)
   self.assertEqual(self.sql("SELECT aed,reco_group FROM item WHERE branch='Exchange Impact'"),[('0.01',result['code'])])
-  found=reports.scan(self.home,'176-0000000003',0,10);self.assertEqual((found['original'],found['total'],found['subnominals']),('1760000000001',3,['M164','M692']))
-  self.assertEqual({r[0] for r in found['rows']},{'Offset Pool','Exception Pool'})
-  self.assertTrue(all(r[13]==result['code'] for r in found['rows'] if r[0]=='Offset Pool'))
-  dest=self.home/'family.xlsx';reports.export(self.home,'document','','','1760000000002',dest)
+  found=view360.collect(self.home,'176-0000000003');parts={s['key']:s for s in found['sections']};self.assertEqual(found['original'],'1760000000001')
+  self.assertEqual((parts['open']['count'],parts['offset']['count'],[p[0] for p in found['position']]),(1,2,['M164','M692']))
+  self.assertTrue(all(result['code'] in r for r in parts['offset']['rows']))
+  dest=self.home/'family.xlsx';view360.excel(view360.collect(self.home,'1760000000002'),dest)
   from openpyxl import load_workbook
-  w=load_workbook(dest,read_only=True);self.assertEqual(len(list(w['Document Scan'].values)),4);w.close()
+  w=load_workbook(dest,read_only=True);self.assertEqual([len(list(w[s].values)) for s in w.sheetnames[-4:]],[2,3,2,3],w.sheetnames);w.close()
  def test_batch_automatic_and_review(self):
   for doc in ('D1','D2'):
    self.row(doc,'100');self.row(doc,'-99.99')

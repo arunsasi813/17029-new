@@ -8,6 +8,7 @@ import engine
 import related
 import ticket360
 import short_over
+import split, reopen, notes, open_checks, manual_month, view360, people, solutions
 import generation as gen
 import pool
 import opening_workbook as ow
@@ -62,6 +63,7 @@ class Bridge:
     def _open(self):
         """Open (and on first use set up) the workspace's access list. Deferred while a shared copy downloads."""
         with closing(workspace.connect(self._data,self._actor)):pass
+        people.load(self._data); coord.shown=people.show
 
     def _share(self, sharing):
         """Work on a shared workspace: saves go through sharing (replica.Sharing), which also catches up in the background."""
@@ -103,7 +105,8 @@ class Bridge:
         import webview
         filters={
             'Short / Over':('CSV extracts (*.csv)',),
-            'Annotations':('Excel workbooks (*.xlsx)',),
+            'Notes list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),
+            'Manual month':('Filled template (*.xlsx)',),
             'Opening pool':('Opening pool files (*.xlsx;*.csv)',),
             'Receivables breakup':('Receivables workbook (*.xlsx)',),
             'CCD':('CCD4009 files (*.dlt)',),
@@ -116,14 +119,14 @@ class Bridge:
         }
         values=self._window.create_file_dialog(webview.SAVE_DIALOG if save else webview.OPEN_DIALOG,
               save_filename=(filename or '17029_Exception_Run.xlsx') if save else '',
-              file_types=(('ZIP archives (*.zip)',) if (filename or '').endswith('.zip') else ('Excel workbooks (*.xlsx)',)) if save else filters[slot], allow_multiple=multiple)
+              file_types=(('ZIP archives (*.zip)',) if (filename or '').endswith('.zip') else ('PDF documents (*.pdf)',) if (filename or '').endswith('.pdf') else ('Excel workbooks (*.xlsx)',)) if save else filters[slot], allow_multiple=multiple)
         if multiple:return [Path(x) for x in ([values] if isinstance(values,str) else values or ())]
         return Path(values if isinstance(values,str) else values[0]) if values else None
 
     def pick(self, slot):
         def do():
             perms=workspace.permissions(self._data,self._actor)
-            if slot=='Receivables breakup':workspace.authorize(perms,'annotation-preview',{})
+            if slot=='Receivables breakup':workspace.authorize(perms,'notes-file',{})
             elif slot=='Opening pool':workspace.authorize(perms,'opening-preview',{})
             else:workspace.authorize(perms,'upload',{})
             if slot not in (*engine.SPECS,*gen.AUX,'Opening pool','Receivables breakup'): raise ValueError('Invalid source role.')
@@ -209,10 +212,89 @@ class Bridge:
         with self._lock:self._files['Opening pool']=(path,result.pop('sha'))
         return dict(result,filename=path.name)
 
-    def _preview_annotations(self,path,allowed):
-        result=reports.bulk(self._data,path,allowed=allowed)
-        with self._lock:self._files['Annotations preview']=(path,result['sha'])
-        return dict(result,filename=path.name)
+    @staticmethod
+    def _advised(result):
+        """A run result with the wording of the solutions its issues offer."""
+        return dict(result,fixes=solutions.wording({f for a in result['advice'] for f in a['fixes']}))
+
+    def _notes(self,op,q,perms,allowed):
+        if op=='notes-template':
+            workspace.require_scope(perms,q.get('sub',''))
+            dest=self._dialog(save=True,filename='17029_Notes_Template.xlsx')
+            return self._start(reports.export,self._data,'template',q.get('sub',''),q.get('period',''),self._xlsx_path(dest)) if dest else None
+        def keep(data,named=True):
+            data['named']=named
+            with self._lock:self._files['notes list']=data;self._files.pop('notes check',None)
+            return notes.described(data)
+        if op=='notes-file':
+            path=self._dialog(slot='Notes list')
+            return self._start(lambda:keep(lookup.read_file(path,'Annotations'))) if path else None
+        if op=='notes-paste':
+            text=q.get('text','')
+            first=text.strip('\r\n').split('\n',1)[0].split('\t')
+            named=notes.has_heads(first)
+            return keep(lookup.read_text(text,named),named)
+        with self._lock:data=self._files.get('notes list');checked=self._files.get('notes check')
+        if not data:raise ValueError('Choose the Excel file or paste the cells first.')
+        if op=='notes-check':
+            spot,mode=json.loads(q.get('columns','{}')),q.get('mode','replace')
+            def look():
+                found=notes.check(self._data,data,spot,mode,allowed)
+                with self._lock:self._files['notes check']=dict(proof=found['proof'],subs=found['subs'],spot=spot,mode=mode)
+                return found
+            return self._start(look)
+        if op=='notes-apply':
+            if not checked or checked['proof']!=q.get('proof'):raise ValueError('Check the list first.')
+            return self._start(notes.apply,self._data,data,checked['spot'],checked['mode'],checked['proof'],allowed)
+        raise ValueError('Unknown operation.')
+
+    def _manual_month(self,op,q,perms):
+        if op=='manual-template':
+            if q.get('sub','').strip():workspace.require_scope(perms,q['sub'])
+            dest=self._dialog(save=True,filename='17029_Exceptions'+''.join('_'+q[k].strip() for k in ('sub','period') if q.get(k,'').strip())+'.xlsx')
+            return self._start(manual_month.template,self._data,self._xlsx_path(dest),q.get('sub',''),q.get('period',''),q.get('run','')) if dest else None
+        if op=='manual-load':
+            with self._lock:self._files.pop('manual month',None)
+            manual_month.check_reason(q.get('reason',''))
+            path=self._dialog(slot='Manual month')
+            if not path:return None
+            def read():
+                workspace.require_scope(perms,manual_month.scope_of(path)[0])
+                found=manual_month.load(self._data,path,q.get('reason',''),people.show(self._actor),self._say)
+                if found.get('extra'):
+                    with self._lock:self._files['manual month']=dict(path=path,sha=found['sha'],sub=found['sub'],reason=q['reason'])
+                    return dict(found,name=path.name)
+                return self._advised(found)
+            return self._start(read)
+        with self._lock:held=self._files.pop('manual month',None)
+        if q.get('confirm')!='1' or not held or held['sha']!=q.get('sha'):raise ValueError('Load the workbook and confirm first.')
+        workspace.require_scope(perms,held['sub'])
+        return self._start(manual_month.add_lines,self._data,held['path'],held['sha'],held['reason'],self._actor)
+
+    def _view360(self,op,q):
+        if op=='360-search':
+            def look():
+                found=view360.collect(self._data,q.get('doc',''))
+                if q.get('files')=='1':found=view360.search_files(self._data,found,self._say)
+                return self._keep360(found)
+            return self._start(look)
+        with self._lock:view=self._files.get('360')
+        if not view or view['searched']!=q.get('doc','').strip():raise ValueError('Search the document again first.')
+        if op=='360-files':return self._start(lambda:self._keep360(view360.search_files(self._data,view,self._say)))
+        name='17029_360_'+''.join(ch if ch.isalnum() else '_' for ch in view['searched'])[:40]
+        if op=='360-pdf':
+            dest=self._dialog(save=True,filename=name+'.pdf')
+            if not dest:return None
+            if not dest.suffix:dest=dest.with_suffix('.pdf')
+            if dest.suffix.lower()!='.pdf':raise ValueError('Save the report as .pdf.')
+            return self._start(view360.report,view,dest,self._actor)
+        dest=self._dialog(save=True,filename=name+'.xlsx')
+        return self._start(view360.excel,view,self._xlsx_path(dest)) if dest else None
+
+    def _keep360(self,view):
+        with self._lock:self._files['360']=view
+        head,rows,money=view360.member_table(view)
+        return dict(view,sections=[dict(s,rows=s['rows'][:200]) for s in view['sections']],documents=dict(headers=head,rows=rows,money=money))
 
     def _upload(self,path,q):
         paths=path if isinstance(path,list) else [path]
@@ -346,29 +428,20 @@ class Bridge:
             return result
         if op=='annotation-read':return reports.read_line(self._data,q['uid'])
         if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in reports.META},allowed)
-        if op=='annotation-preview':
-            with self._lock:self._files.pop('Annotations preview',None)
-            path=self._dialog(slot='Annotations')
-            if path:return self._start(self._preview_annotations,path,allowed)
-            return None
-        if op=='annotation-apply':
-            with self._lock:picked=self._files.get('Annotations preview')
-            if not picked or picked[1]!=q.get('sha'):raise ValueError('Preview the Excel file first.')
-            return self._start(reports.bulk,self._data,*picked,allowed)
+        if op.startswith('notes-'):return self._notes(op,q,perms,allowed)
         if op=='report-summary':return self._start(reports.summary,self._data,q.get('sub',''),q.get('age_mode')=='detailed',q.get('age_status')=='next-month')
-        if op=='report-scan':return reports.scan(self._data,q['doc'],q.get('page',0),q.get('size',25),'exception' if q.get('scope','exception')!='360' else '360')
         if op=='report-export':
             kind=q['kind']
             if kind=='template':
-                workspace.authorize(perms,'annotation-preview',{})
+                workspace.authorize(perms,'notes-file',{})
                 workspace.require_scope(perms,q.get('sub',''))
-            names={'template':'17029_Annotations_Template.xlsx','report':'17029_Reconciliation_Ageing.xlsx','document':'17029_Document_Scan.xlsx'}
+            names={'template':'17029_Annotations_Template.xlsx','report':'17029_Reconciliation_Ageing.xlsx'}
             if kind not in names:raise ValueError('Invalid export.')
             dest=self._dialog(save=True,filename=names[kind])
             if not dest:return None
             if not dest.suffix:dest=dest.with_suffix('.xlsx')
             if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
-            return self._start(reports.export,self._data,kind,q.get('sub',''),q.get('period',''),q.get('doc',''),dest,q.get('age_mode')=='detailed','exception' if q.get('scope','exception')!='360' else '360',q.get('view','all'),q.get('age_status')=='next-month')
+            return self._start(reports.export,self._data,kind,q.get('sub',''),q.get('period',''),dest,q.get('age_mode')=='detailed',q.get('view','all'),q.get('age_status')=='next-month')
         if op=='next-tag':return self._start(related.tag,self._data,q['sub'],q['period'],self._actor)
         if op=='short-list':return short_over.listing(self._data,q)
         if op=='short-configure':return self._start(short_over.configure,self._data,q,self._actor)
@@ -412,14 +485,21 @@ class Bridge:
             return self._start(registers.export,self._data,role,q,self._xlsx_path(dest)) if dest else None
         if op=='emd-search':return emd.search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='rates-search':return rates.search(self._data,q.get('ccy',''),q.get('period',''),q.get('page',0),q.get('size',25))
-        if op=='360-search':return self._start(ticket360.lookup,self._data,q['doc'])
-        if op=='360-detail':return ticket360.lookup(self._data,q['doc'],q['pool'],q['ticket'],q.get('scope',''),q.get('page',0),q.get('size',25))
-        if op=='360-export':
-            dest=self._dialog(save=True,filename='17029_Ticket_360.xlsx')
-            if not dest:return None
-            if not dest.suffix:dest=dest.with_suffix('.xlsx')
-            if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
-            return self._start(ticket360.export,self._data,q['doc'],dest)
+        if op.startswith('360-'):return self._view360(op,q)
+        if op=='open-check':return self._start(open_checks.run,self._data,q.get('kind',''),q.get('sub',''),q.get('page',0),q.get('size',25))
+        if op=='open-check-export':
+            dest=self._dialog(save=True,filename='17029_Open_Pool_Checks.xlsx')
+            return self._start(open_checks.export,self._data,q.get('sub',''),self._xlsx_path(dest)) if dest else None
+        if op=='split-read':return split.read(self._data,q['uid'],allowed)
+        if op=='split-list':return split.history(self._data,q.get('sub',''))
+        if op=='line-split':return self._start(split.split,self._data,q['uid'],json.loads(q.get('parts') or '[]'),q.get('reason',''),self._actor,allowed)
+        if op=='line-join':return self._start(split.undo,self._data,q['uid'],q.get('reason',''),self._actor,allowed)
+        if op=='reopen-check':return self._start(reopen.reopen,self._data,q.get('keys',''),self._actor,allowed)
+        if op=='reopen-apply':
+            if q.get('confirm')!='1' or not q.get('proof'):raise ValueError('Check the cases and confirm first.')
+            return self._start(reopen.reopen,self._data,q.get('keys',''),self._actor,allowed,q['proof'],q.get('reason',''))
+        if op=='ar-ccd':return self._start(lambda:split.from_ccd(self._data,q['sub'],self._actor,allowed,self._say))
+        if op.startswith('manual-') and op in ('manual-template','manual-load','manual-add'):return self._manual_month(op,q,perms)
         if op=='paid-search':return related.paid_search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='ticket-search':return tickets.search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='ticket-recalculate':return self._start(tickets.recalculate,self._data,q['sub'],q.get('period',''),allowed,self._actor)
@@ -449,10 +529,6 @@ class Bridge:
             with self._lock:entry=self._files.get('opening amendment')
             if q.get('confirm')!='1' or not entry:raise ValueError('Preview and confirm the amendment first.')
             return self._start(oc.amend,self._data,entry[0],self._actor,True,q.get('reason',''),entry[1])
-        if op in ('opening-reverse-preview','opening-reverse'):
-            apply=op=='opening-reverse'
-            if apply and q.get('confirm')!='1':raise ValueError('Confirm group reversal first.')
-            return self._start(oc.reversal,self._data,q['key'],self._actor,apply,q.get('reason',''),q.get('proof',''))
         if op.startswith('lookup-'):return self._lookup(op,q)
         if op=='custom-catalog':return rb.catalog(self._data)
         if op=='custom-list':return rb.view_reports(self._data,self._actor)
@@ -503,6 +579,10 @@ class Bridge:
         if op=='pool-release':
             if q.get('confirmed')!='yes':raise ValueError('Confirm posting to the local Exception Pool.')
             return self._start(pool.release,self._data,q['run'].strip(),q['sub'],q['period'],q['closing'],q.get('mode','exact'),q.get('reason',''))
+        if op=='names':return people.mine(self._data,self._actor)
+        if op=='name-save':
+            people.save(self._data,self._actor,q.get('name',''))
+            return people.mine(self._data,self._actor)
         if op=='subnominals':return operations.registry(self._data)
         if op=='subnominal-save':return self._start(operations.status,self._data,q['sub'],q['active'],q['reason'])
         if op=='source-remove':return self._start(intake.remove,self._data,int(q['id']),q['reason'])
@@ -572,7 +652,11 @@ class Bridge:
             with closing(pool.db(self._data)) as c:
                 for sub in {sub for sub,_ in selection}:
                     if not operations.enabled(c,sub):raise ValueError(f'{sub} is inactive and read-only.')
-            return self._start(gen.batch,self._data,selection,uuid4().hex,q.get('slp_missing_doc')=='1')
+            treat=[t for t in q.get('treat','').split(',') if t]
+            if q.get('slp_missing_doc')=='1':treat.append('placeholder')
+            def made():return self._advised(gen.batch(self._data,selection,uuid4().hex,treat=treat))
+            made.saves_itself=True
+            return self._start(made)
         if op=='export':
             dest=self._dialog(save=True)
             if dest:
@@ -586,7 +670,7 @@ class Bridge:
 
 
 # Operations open to viewers that still save something, so on a shared workspace they are retried like other saves.
-SHARED_WRITES={'custom-save','relation-save','lookup-save','lookup-delete'}
+SHARED_WRITES={'custom-save','relation-save','lookup-save','lookup-delete','name-save'}
 
 
 def message_page(title,text):

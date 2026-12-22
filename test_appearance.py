@@ -81,11 +81,11 @@ class Look(unittest.TestCase):
             c.execute("UPDATE item SET period='2026-08',state='pending' WHERE aed='-40.05'")
         r = self.ok('overview')
         self.assertEqual((r['open'], r['pending']), (3, 1))
-        self.assertEqual(r['ageing'], [['2025-01', 1, '7.00', '7.00'], ['2026-07', 1, '5.55', '5.55'], ['2026-08', 1, '-40.05', '40.05'], ['2026-09', 1, '100.10', '100.10']])
+        self.assertEqual(r['ageing'], [['2025-01', 1, '7.00'], ['2026-07', 1, '5.55'], ['2026-08', 1, '-40.05'], ['2026-09', 1, '100.10']])
         one = dict(sub='M164', last='2026-09', active=True, open=2, pending=1, net='67.05', oldest='2025-01', proposals=0, waiting=0)
         self.assertEqual(r['close'], [one, dict(sub='M205', last='2026-07', active=True, open=1, pending=0, net='5.55', oldest='2026-07', proposals=0, waiting=0)])
         with unittest.mock.patch('overview.MONTHS', 2):
-            self.assertEqual(self.ok('overview')['ageing'][0], ['Earlier', 2, '12.55', '12.55'])
+            self.assertEqual(self.ok('overview')['ageing'][0], ['Earlier', 2, '12.55'])
 
 
 if __name__ == '__main__':

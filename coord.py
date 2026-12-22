@@ -40,6 +40,11 @@ _SESSION = re.compile(r'[0-9a-f]{16}')
 _NUMBER = re.compile(r'[0-9]{10}')
 
 
+def shown(account):
+    """How messages name a user; the app replaces this with people.show."""
+    return account or ''
+
+
 class LeaseLost(ValueError):
     """A change made under a lock is refused because the lock is gone or cannot be confirmed."""
 
@@ -306,7 +311,7 @@ class Coordinator:
         return lease
 
     def _busy_text(self, lease):
-        who = lease.get('account') or 'another user'
+        who = shown(lease.get('account')) or 'another user'
         pc = lease.get('pc') or 'another PC'
         text = (f"{label(lease['scope'])} is in use by {who} on {pc} since {clock_text(lease.get('since'))}"
                 f" ({lease.get('activity') or 'a write activity'}).")
@@ -461,11 +466,11 @@ class Coordinator:
         with self._lock:
             self._held.pop(scope, None)
         if nxt is not None:
-            who, pc = nxt.get('account') or 'another user', nxt.get('pc') or 'another PC'
+            who, pc = shown(nxt.get('account')) or 'another user', nxt.get('pc') or 'another PC'
             text = (f'Your lock on {label(scope)} was taken over by {who} on {pc} after your app stopped responding.'
                     ' It is read-only for you now; preview again before committing.')
         else:
-            who = ended.get('account') or 'an administrator'
+            who = shown(ended.get('account')) or 'an administrator'
             text = (f'Your lock on {label(scope)} was released by {who}: {ended.get("reason") or "no reason given"}.'
                     ' Preview again before committing.')
         self._notify('lost', text, scope=scope)
@@ -527,7 +532,7 @@ class Coordinator:
         with self._lock:
             self._requested[scope] = lease['number']
         self._audit('request', scope, number=lease['number'], holder=lease.get('account', ''))
-        return f"Asked {lease.get('account') or 'the holder'} to release {label(scope)}. Their answer will appear here."
+        return f"Asked {shown(lease.get('account')) or 'the holder'} to release {label(scope)}. Their answer will appear here."
 
     def _send_reply(self, scope, session, decision, **extra):
         d = self._request_dir(scope)
@@ -552,7 +557,7 @@ class Coordinator:
             raise ValueError('That request is no longer open.')
         with self._lock:
             held = self._held.get(scope)
-        who = req.get('account') or 'another user'
+        who = shown(req.get('account')) or 'another user'
         if decision == 'decline':
             self._send_reply(scope, session, 'declined')
             self._audit('decline', scope, requester=who)
@@ -595,7 +600,7 @@ class Coordinator:
             raise ValueError('That lock has just been released.')
         self._audit('force release', scope, number=lease['number'], holder=lease.get('account', ''),
                     holder_pc=lease.get('pc', ''), reason=reason)
-        return f"Released {label(scope)} from {lease.get('account') or 'its holder'}."
+        return f"Released {label(scope)} from {shown(lease.get('account')) or 'its holder'}."
 
     # ---- heartbeat ---------------------------------------------------------------------
     def _ensure_running(self):
@@ -811,7 +816,7 @@ class Coordinator:
             answer = _read(d / f'{self.session}.reply.json')
             lease = current.get(scope)
             if answer is not None:
-                who = answer.get('account') or 'The holder'
+                who = shown(answer.get('account')) or 'The holder'
                 decision = answer.get('decision')
                 text = {'declined': f'{who} declined your request for {label(scope)}.',
                         'later': f'{who} will release {label(scope)} in {answer.get("minutes", 5)} minutes.',
@@ -830,7 +835,7 @@ class Coordinator:
                 elif lease['mine']:
                     text = f'You hold {label(scope)} now.'
                 else:
-                    text = f"{label(scope)} was released, but {lease['account'] or 'another user'} took it first."
+                    text = f"{label(scope)} was released, but {shown(lease['account']) or 'another user'} took it first."
                 self._notify('reply', text, scope=scope, decision='released')
                 _unlink(d / f'{self.session}.json')
                 with self._lock:

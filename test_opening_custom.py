@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from decimal import Decimal
 from openpyxl import load_workbook
-import pool, offsets, workspace, opening_control as oc, report_builder as rb, tickets
+import pool, offsets, reopen, workspace, opening_control as oc, report_builder as rb, tickets
 
 class OpeningAndCustom(unittest.TestCase):
  def setUp(self):
@@ -30,14 +30,14 @@ class OpeningAndCustom(unittest.TestCase):
   oc.amend(self.home,p,self.actor,True,'Correct wording',r['sha'])
   self.assertEqual(self.rows("SELECT line_uid,remarks FROM item WHERE doc='000123'"),[(uid,'Revised')]);self.assertEqual(self.rows("SELECT count(*) FROM item WHERE state='offset'"),[(4,)])
   with self.assertRaisesRegex(ValueError,'changed'):oc.amend(self.home,p,self.actor,True,'Stale template',r['sha'])
- def test_reversal_sibling_and_exchange_impact(self):
-  code=self.offsets();k=f'{code}/G001';r=oc.reversal(self.home,k,self.actor);self.assertEqual(Decimal(r['impact']),Decimal('-0.01'))
-  with self.assertRaises(ValueError):oc.reversal(self.home,k,self.actor,True,'Incorrect proof','stale')
-  oc.reversal(self.home,k,self.actor,True,'Undo selected group',r['proof'])
+ def test_reopening_leaves_the_sibling_and_exchange_impact(self):
+  code=self.offsets();k=f'{code}/G001';r=reopen.reopen(self.home,k,self.actor);self.assertEqual(Decimal(r['impact']),Decimal('-0.01'))
+  with self.assertRaises(ValueError):reopen.reopen(self.home,k,self.actor,None,'stale','Incorrect proof')
+  reopen.reopen(self.home,k,self.actor,None,r['proof'],'Undo selected group')
   self.assertEqual(self.rows("SELECT count(*) FROM item WHERE state='offset'"),[(2,)])
   self.assertEqual(sorted(Decimal(a) for a, in self.rows("SELECT aed FROM item WHERE branch='Exchange Impact'")),[Decimal('-0.01'),Decimal('0.02')])
   self.assertEqual(self.rows('SELECT count(*) FROM group_reversal_item'),[(2,)])
-  with self.assertRaisesRegex(ValueError,'already'):oc.reversal(self.home,k,self.actor)
+  with self.assertRaisesRegex(ValueError,'already'):reopen.reopen(self.home,k,self.actor)
  def test_report_join_calculation_export_and_saved_layout(self):
   p=self.home/'reissue.csv';p.write_text('ORIGINAL TICKET,Document\n9990000000,0000000123\n');tickets.upload(self.home,p,'2026-08')
   model=rb.catalog(self.home);self.assertIn('ccd',model['models'])
@@ -45,8 +45,8 @@ class OpeningAndCustom(unittest.TestCase):
   settings={f:v for f,v in model['relationships'][k].items() if f not in ('base','target')}
   self.assertEqual(rb.relation_preview(self.home,k,settings)['matched'],5)
   rb.save_relationship(self.home,k,dict(settings,left_transform='upper_trim'),self.actor,'Normalize subnominal',settings)
-  q=json.dumps(dict(model='exception',relationship=k,rows=['ref.sub'],values=[dict(field='aed',op='sum'),dict(field='_formula',op='abs_sum')],formula='aed',filters=[dict(field='sub',op='equals',value='M164')]))
-  result=rb.execute(self.home,q);self.assertEqual(result['rows'][0],['M164','20.02','319.98']);rb.save_report(self.home,self.actor,'Control',q);self.assertEqual(rb.view_reports(self.home,self.actor)[0][0],'Control');self.assertEqual(rb.view_reports(self.home,'another'),[])
+  q=json.dumps(dict(model='exception',relationship=k,rows=['ref.sub'],values=[dict(field='aed',op='sum'),dict(field='_formula',op='sum')],formula='aed',filters=[dict(field='sub',op='equals',value='M164')]))
+  result=rb.execute(self.home,q);self.assertEqual(result['rows'][0],['M164','20.02','20.02']);rb.save_report(self.home,self.actor,'Control',q);self.assertEqual(rb.view_reports(self.home,self.actor)[0][0],'Control');self.assertEqual(rb.view_reports(self.home,'another'),[])
   x=self.home/'report.xlsx';rb.execute(self.home,q,x);w=load_workbook(x,read_only=True);self.assertEqual(w.sheetnames,['Report','Custom Report','Report Basis']);w.close()
   with self.assertRaises(ValueError):rb.equation('__import__("os")',{'aed'})
  def test_all_base_models_query(self):

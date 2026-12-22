@@ -5,7 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import opening_control as oc
+import reopen
 import operations as op
 import pool
 import reports
@@ -78,18 +78,18 @@ class ManualImpact(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'outside your assignments'):
             op.post_impacts(self.home, 'M164', None, 'x', {'M692'})
 
-    def test_reversal_cancels_a_waiting_difference(self):
+    def test_reopening_cancels_a_waiting_difference(self):
         first = self.reco('AB', '0.60'); second = self.reco('CD', '0.25')
-        r = oc.reversal(self.home, f'{second["code"]}/G001', self.actor)
-        self.assertEqual((Decimal(r['impact']), r['waiting_cancelled']), (0, '0.25'))
-        oc.reversal(self.home, f'{second["code"]}/G001', self.actor, True, 'Wrong match', r['proof'])
+        r = reopen.reopen(self.home, f'{second["code"]}/G001', self.actor)
+        self.assertEqual((Decimal(r['impact']), r['rows'][0][6]), (0, 'The waiting impact is cancelled'))
+        reopen.reopen(self.home, f'{second["code"]}/G001', self.actor, None, r['proof'], 'Wrong match')
         self.assertEqual(self.impact_lines(), [])
         self.assertEqual([x[0] for x in op.impacts(self.home, 'M164')['rows']], [first['code']])
         # Once posted, a reversal needs its own reversing line.
         op.post_impacts(self.home, 'M164', None, 'Month end')
-        r = oc.reversal(self.home, f'{first["code"]}/G001', self.actor)
-        self.assertEqual((r['impact'], r['waiting_cancelled']), ('-0.60', ''))
-        oc.reversal(self.home, f'{first["code"]}/G001', self.actor, True, 'Wrong match', r['proof'])
+        r = reopen.reopen(self.home, f'{first["code"]}/G001', self.actor)
+        self.assertEqual((r['impact'], r['rows'][0][6]), ('-0.60', 'A reversing Exchange Impact line is added'))
+        reopen.reopen(self.home, f'{first["code"]}/G001', self.actor, None, r['proof'], 'Wrong match')
         self.assertEqual([x[0] for x in self.impact_lines()], ['0.60', '-0.60'])
 
     def test_permissions(self):
