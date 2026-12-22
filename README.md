@@ -19,6 +19,10 @@ A data folder with nothing to round is only marked as done. The rounding runs on
 - The Reports summary has a column **Manual reco impact waiting**, and the unexplained difference excludes it. The Exception Pool screen also shows the amount still waiting.
 - Reversing a manual reconciliation whose difference is still waiting removes that difference from the pool. Once it has been posted, the reversal posts its own reversing line, as before.
 
+**Data folder on a local drive.** The data folder (the databases) must be on a fixed local drive such as C:. A network, mapped (for example S:) or removable drive is refused: database files there can be damaged when the connection drops or two PCs write at once. Only the lock folder in Users & locks can be on the shared drive. Moving the data itself to the shared drive is the next phase of the architecture plan.
+- The message now names the folder and the kind of drive found, and where a mapped drive letter or link leads.
+- If the saved data folder cannot be used at launch (network or removable drive, missing folder, unreadable setting), the app no longer stops with an error box. It opens the default local folder (`%LOCALAPPDATA%\Project17029\data`) and shows a red notice explaining why; an administrator can then choose a local folder in Settings > Data folder. With an explicit `--data-dir`, the app shows the reason in a window instead.
+
 Also fixed: Manual Reco preview always answered "Select 2 to 500 distinct lines" in the desktop app, because the page sends the selected lines as one comma-separated value. The bridge now turns it back into a list.
 
 # Multi-user write locks (coordination phase)

@@ -75,7 +75,7 @@
   #coord-toasts{position:fixed;right:18px;bottom:18px;display:grid;gap:8px;z-index:2147483000;max-width:min(420px,calc(100vw - 36px))}
   .coord-toast{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border-radius:var(--r-md,12px);background:var(--panel,#fff);
     color:var(--ink,#0d1b2e);border:1px solid var(--line-strong,#cfd9e6);border-left:4px solid var(--accent,#0d9488);box-shadow:var(--sh-2,0 8px 20px -10px rgba(0,0,0,.3));font-size:12.8px}
-  .coord-toast[data-kind=lost],.coord-toast[data-kind=offline]{border-left-color:var(--danger,#c2410c)}
+  .coord-toast[data-kind=lost],.coord-toast[data-kind=offline],.coord-toast[data-kind=warning]{border-left-color:var(--danger,#c2410c)}
   .coord-toast[data-kind=notice]{border-left-color:var(--accent,#2563eb)}
   .coord-toast p{margin:0;flex:1}
   .coord-banner{display:grid;gap:6px;margin:0 0 14px;padding:10px 12px;border-radius:var(--r-md,12px);border:1px solid rgba(180,83,9,.35);
@@ -193,7 +193,7 @@
     const t = make('div', { class: 'coord-toast', 'data-kind': n.kind || '' }, make('p', { text: n.text }),
       make('button', { type: 'button', class: 'coord-x', 'aria-label': 'Dismiss', text: '×', onclick: () => t.remove() }));
     box.append(t);
-    if (!['lost', 'offline', 'notice'].includes(n.kind)) setTimeout(() => t.remove(), 15000);
+    if (!['lost', 'offline', 'notice', 'warning'].includes(n.kind)) setTimeout(() => t.remove(), 15000);
     while (box.children.length > 4) box.firstChild.remove();
   }
 

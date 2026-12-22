@@ -145,16 +145,48 @@ def profile_file():
  return Path(os.environ.get('LOCALAPPDATA') or str(Path.home()/'.local'/'share'))/'Project17029'/'workspace-location.json'
 
 
+DRIVES={0:'a drive of unknown type',1:'a location without a drive letter',2:'a removable drive',4:'a network drive',5:'a CD or DVD drive',6:'a RAM disk'}
+
+
 def local_path(path):
- path=Path(path).expanduser().resolve(strict=True)
- if not path.is_dir():raise ValueError('Select an existing data folder.')
+ given=Path(path).expanduser();path=given.resolve(strict=True)
+ if not path.is_dir():raise ValueError(f'{given} is not a folder. Select an existing data folder.')
  if sys.platform=='win32':
   import ctypes
-  if not path.anchor or ctypes.windll.kernel32.GetDriveTypeW(path.anchor)!=3:raise ValueError('Select a fixed local drive. Network and removable locations are not supported for this build.')
+  kind=ctypes.windll.kernel32.GetDriveTypeW(path.anchor) if path.anchor else 1
+  if kind!=3:
+   # A mapped drive letter or a link can lead to a network share: name where it leads.
+   where=str(given) if os.path.normcase(str(given))==os.path.normcase(str(path)) else f'{given} (which leads to {path})'
+   raise ValueError(f'{where} is on {DRIVES.get(kind,"an unsupported drive")}. This build keeps its databases on a fixed local drive such as C:, '
+                    'because database files on a network or removable drive can be damaged when the connection drops or two PCs write at once. '
+                    'Choose a folder on a local drive. Only the lock folder (Users & locks) can be on the shared drive.')
   for key in ('OneDrive','OneDriveCommercial','OneDriveConsumer'):
    root=os.environ.get(key)
    if root and path.is_relative_to(Path(root).resolve()):raise ValueError('Select a folder outside OneDrive sync.')
  return path
+
+
+def startup_folder(explicit,profile,default):
+ """The data folder to open at launch, and a warning when the saved one cannot be used.
+
+ A saved folder that is refused (network or removable drive, missing, unreadable setting) must
+ not stop the app from opening: it opens the default local folder instead and says why, so an
+ administrator can choose another folder in Settings. An explicit --data-dir is not replaced."""
+ if explicit:
+  explicit.mkdir(parents=True,exist_ok=True)
+  return local_path(explicit),''
+ try:selected=configured(profile) if profile else None
+ except ValueError as exc:selected,reason=None,str(exc)
+ else:
+  if selected is None:
+   default.mkdir(parents=True,exist_ok=True)
+   return local_path(default),''
+  try:return local_path(selected),''
+  except ValueError as exc:reason=str(exc)
+  except OSError:reason=f'{selected} does not exist or cannot be reached.'
+ default.mkdir(parents=True,exist_ok=True);fallback=local_path(default)
+ return fallback,(f'The saved data folder could not be used. {reason} The app opened the local folder {fallback} instead: '
+                  'check that you are in the right workspace before making changes. An administrator can choose another local folder in Settings > Data folder.')
 
 
 def configured(profile):

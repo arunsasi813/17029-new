@@ -465,6 +465,16 @@ class Bridge:
     def call(self, op, q): return self._guard(self._call,op,q)
 
 
+def message_page(title,text):
+    """A plain page for a problem found before the app can open."""
+    from html import escape
+    return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
+            '<title>Project 17029</title><style>body{font:16px/1.5 "Segoe UI",system-ui,sans-serif;margin:0;padding:2rem;background:#f6f7f9;color:#1f2937}'
+            'h1{font-size:1.25rem;margin:0 0 .5rem}</style></head><body><main role="alert">'
+            f'<h1>{escape(title)}</h1><p>{escape(text)}</p></main></body></html>')
+
+
 def listed(value):
     """A list sent by the page: the page joins arrays with commas (Line IDs and codes have none)."""
     if isinstance(value,str):return [x for x in value.split(',') if x] if value else []
@@ -519,11 +529,18 @@ def main():
         return
     import webview
     profile=None if args.data_dir else workspace.profile_file()
-    selected=workspace.configured(profile) if profile else None
-    path=args.data_dir or selected or args.default_data_dir
-    if selected is None:path.mkdir(parents=True,exist_ok=True)
-    path=workspace.local_path(path)
+    try: path,folder_warning=workspace.startup_folder(args.data_dir,profile,args.default_data_dir)
+    except (ValueError,OSError) as exc:
+        # An explicit --data-dir, or a default folder that is not local: say why in a window instead of an error box.
+        folder=args.data_dir or args.default_data_dir
+        reason=str(exc) if isinstance(exc,ValueError) else f'{folder} does not exist or cannot be opened.'
+        hint=(' Change the --data-dir value in the shortcut or command, then start the app again.' if args.data_dir
+              else ' Start the app with --data-dir set to a folder on a local drive, for example --data-dir C:\\Project17029\\data.')
+        webview.create_window('Project 17029 | Data folder',html=message_page('This data folder cannot be used',reason+hint),width=720,height=360)
+        webview.start(gui='edgechromium', debug=False, http_server=False)
+        return 1
     logging.basicConfig(filename=path/'desktop.log',level=logging.INFO)
+    if folder_warning: logging.warning(folder_warning)
     try: lock_folder,lock_source=shared_root.location(path,args.shared_folder)
     except ValueError as exc:
         logging.warning('%s Locks stay in the data folder.',exc); lock_folder,lock_source=path/'coord','data folder (shared folder setting unreadable)'
@@ -540,6 +557,7 @@ def main():
             message=f'Stored amounts could not be rounded to 2 decimals ({exc}). Nothing was changed; new amounts are still rounded. Contact support with desktop.log.'; kind='lost'
         window.load_html(html)
         if message: b._coord._notify(kind,message)
+        if folder_warning: b._coord._notify('warning',folder_warning)
     try:
         w,h=b._prefs['width'],b._prefs['height']
         try:
@@ -549,7 +567,9 @@ def main():
         b._window=webview.create_window('Project 17029 | Reconciliation',html=amounts.WAIT_PAGE if rounding else html,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
         b._window.events.closing += b._save_size_on_close
         if rounding: webview.start(round_once,b._window,gui='edgechromium', debug=False, http_server=False)
-        else: webview.start(gui='edgechromium', debug=False, http_server=False)
+        else:
+            if folder_warning: b._coord._notify('warning',folder_warning)
+            webview.start(gui='edgechromium', debug=False, http_server=False)
     finally: b._close()
 
 if __name__=='__main__': sys.exit(main())
