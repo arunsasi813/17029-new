@@ -198,7 +198,7 @@ def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason=''):
 
 def release(home,run,sub,p,control,mode='exact',reason=''):
  if not re.fullmatch('[a-f0-9]{32}',run): raise ValueError('Invalid generation run.')
- sub=e.normalize_sub(sub);p=e.period_key(p);control=e.typed_money(control,'closing balance');folder=Path(home)/'exception-runs'/run
+ sub=e.normalize_sub(sub);p=e.period_key(p);control=e.typed_money(control,'closing balance');folder=datastore.area(home,'exception-runs')/run
  if not (folder/'summary.json').is_file(): raise ValueError('Run not available.')
  rr=[r for r in json.loads((folder/'summary.json').read_text(encoding='utf-8')) if r[:2]==[sub,p]]
  if len(rr)!=1 or rr[0][9]!=g.PROFILE: raise ValueError('Regenerate this scope with the current rules before release.')
@@ -259,7 +259,7 @@ def store(home,path):
  from openpyxl import load_workbook
  if path.suffix.lower()!='.xlsx': raise ValueError('Choose a Receivables .xlsx file.')
  if not 0<path.stat().st_size<=e.MAX_BYTES: raise ValueError('Receivables file exceeds the local file limit.')
- folder=Path(home)/'receivables-input';folder.mkdir(parents=True,exist_ok=True);h=hashlib.sha256();temp=None
+ folder=datastore.area(home,'receivables-input');folder.mkdir(parents=True,exist_ok=True);h=hashlib.sha256();temp=None
  try:
   with tempfile.NamedTemporaryFile(dir=folder,delete=False) as out,path.open('rb') as src:
    temp=Path(out.name)

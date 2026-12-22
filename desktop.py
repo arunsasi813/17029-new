@@ -20,6 +20,7 @@ import opening_control as oc
 import report_builder as rb
 import intake, operations, close_tools, input_review
 import coord, coord_ops, shared_root, branding
+import datastore
 from contextlib import closing
 
 def valid_size(width,height):
@@ -38,11 +39,11 @@ def read_preferences(path):
 
 
 class Bridge:
-    def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None):
+    def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None, defer=False):
         self._actor=workspace.account();self._profile=profile;self._selected_folder=None
         data.mkdir(parents=True,exist_ok=True)
-        with closing(workspace.connect(data,self._actor)):pass
-        self._data=data; self._window=None; self._files={}; self._jobs={}
+        self._data=data; self._window=None; self._files={}; self._jobs={}; self._sharing=None
+        if not defer: self._open()
         self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
         self._prefs=read_preferences(self._prefs_path)
         self._lock=Lock(); self._pool=ThreadPoolExecutor(max_workers=1)
@@ -51,7 +52,16 @@ class Bridge:
         self._coord=coord.Coordinator(root,self._actor); self._tl=local(); self._shared_profile=shared_profile
         self._coord_where=dict(path=str(root),source=lock_source,network=shared_root.is_network(root))
 
+    def _open(self):
+        """Open (and on first use set up) the workspace's access list. Deferred while a shared copy downloads."""
+        with closing(workspace.connect(self._data,self._actor)):pass
+
+    def _share(self, sharing):
+        """Work on a shared workspace: saves go through sharing (replica.Sharing), which also catches up in the background."""
+        self._sharing=sharing; sharing.coordinator=self._coord; sharing.start()
+
     def _close(self):
+        if self._sharing: self._sharing.stop()
         self._coord.stop(); self._pool.shutdown(cancel_futures=True)
 
     def _write_preferences(self, **changes):
@@ -120,8 +130,16 @@ class Bridge:
         with self._lock:
             if any(not j.done() for j in self._jobs.values()): raise ValueError('Another job is running.')
             if len(self._jobs)>=10: self._jobs.pop(next(iter(self._jobs)))
+            if self._sharing:
+                # A background job runs on the latest shared data and keeps other PCs' saves back once it saves.
+                fn=self._shared_job(fn,getattr(self._tl,'op','') or 'job')
             ident=uuid4().hex; self._jobs[ident]=self._pool.submit(coord_ops.bind(self,fn),*args)
         return {'id':ident}
+
+    def _shared_job(self, fn, label):
+        sharing=self._sharing
+        def job(*args): return sharing.run(label,lambda:fn(*args),long=True)
+        return job
 
     @staticmethod
     def _xlsx_path(path,add=True):
@@ -167,14 +185,25 @@ class Bridge:
         allowed=workspace.scope_set(perms)
         if op.startswith('coord-'):return coord_ops.panel(self,op,q,perms)
         if op not in ('job','preferences'):self._coord.touch()
-        return coord_ops.run(self,op,q,lambda:self._dispatch(op,q,perms,allowed))
+        body=lambda:self._dispatch(op,q,perms,allowed)
+        if self._sharing and (op not in workspace.READ or op in SHARED_WRITES) and op!='settings-status':
+            # A save is made on the latest shared data and repeated if another PC saved first.
+            plain=body; body=lambda:self._sharing.run(op,plain)
+        self._tl.op=op
+        try: return coord_ops.run(self,op,q,body)
+        finally: self._tl.op=None
 
     def _dispatch(self, op, q, perms, allowed):
         if op=='settings-status':
             admin=perms['level']=='admin'
             pending=workspace.configured(self._profile) if admin and self._profile else None
-            return dict(account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),folder=str(self._data) if admin else '',pending=str(pending) if pending and pending!=self._data else '',can_switch=bool(self._profile) and admin)
+            folder=str(self._data)
+            if self._sharing: folder=f'{self._sharing.root} (shared workspace; this PC keeps its copy in {self._data})'
+            return dict(account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),folder=folder if admin else '',pending=str(pending) if pending and pending!=self._data and not self._sharing else '',can_switch=bool(self._profile) and admin and not self._sharing)
         if op=='settings-users':return workspace.access_list(self._data,self._actor)
+        if op in ('settings-folder-pick','settings-folder-save') and self._sharing:
+            raise ValueError(f'This PC works on the shared workspace in {self._sharing.root}. To use a local data folder again, '
+                             'choose Use the data folder under Users & locks > Shared folder, then reopen the app.')
         if op in ('settings-group-save','settings-user-save','settings-folder-save'):
             with self._lock:
                 if any(not j.done() for j in self._jobs.values()):raise ValueError('Wait for the current job to finish.')
@@ -442,7 +471,7 @@ class Bridge:
             run=q.get('run','')
             if not re.fullmatch('[0-9a-f]{32}',run):raise ValueError('Invalid run ID.')
             if not perms['release'] and perms['level']!='admin':return []
-            path=self._data/'exception-runs'/run/'summary.json'
+            path=datastore.area(self._data,'exception-runs')/run/'summary.json'
             if not path.is_file():raise ValueError('Generation run not found.')
             return close_tools.release_options(self._data,json.loads(path.read_text(encoding='utf-8')),allowed)
         if op=='generate':
@@ -463,6 +492,10 @@ class Bridge:
         raise ValueError('Unknown operation.')
 
     def call(self, op, q): return self._guard(self._call,op,q)
+
+
+# Operations open to viewers that still save something, so on a shared workspace they are retried like other saves.
+SHARED_WRITES={'custom-save','relation-save'}
 
 
 def message_page(title,text):
@@ -487,6 +520,7 @@ def main():
     parser.add_argument('--default-data-dir',type=Path,default=Path(os.environ.get('LOCALAPPDATA') or str(Path.home()/'AppData'/'Local'))/'Project17029'/'data')
     parser.add_argument('--self-test',action='store_true')
     parser.add_argument('--coord-test',type=Path,metavar='FOLDER',help='Test write locks on a shared folder; run on several PCs at once')
+    parser.add_argument('--share-test',type=Path,metavar='FOLDER',help='Test shared data saves on a shared folder; run on several PCs at once')
     parser.add_argument('--clients',type=int,default=12)
     parser.add_argument('--seconds',type=int,default=60)
     parser.add_argument('--measure',type=Path,metavar='FOLDER',help='Measure table sizes and amount precision of a workspace (read-only)')
@@ -511,6 +545,9 @@ def main():
     if args.coord_test:
         import coord_test
         return coord_test.cli(args.coord_test,args.clients,args.seconds)
+    if args.share_test:
+        import share_test
+        return share_test.cli(args.share_test,min(args.clients,8),args.seconds)
     html=branding.apply(coord_ops.inject(Path(__file__).with_name('index.html').read_text(encoding='utf-8')))
     if args.self_test:
         if 'function waitForBridge' not in html or 'Generate Exceptions' not in html or 'id="coord-ui"' not in html: raise RuntimeError('Wrong bundled desktop UI')
@@ -525,50 +562,106 @@ def main():
             import inputs, amounts
             inputs.self_check(Path(temp)/'parquet-check')
             if amounts.migrate(Path(temp)) is not None: raise RuntimeError('Amount rounding check failure')
+            # Shared workspace: share, join from a second copy, save on one and see it on the other.
+            import replica
+            root=Path(temp)/'share'; root.mkdir()
+            ident=replica.share(Path(temp),root,replica_base=Path(temp)/'pc-a')
+            other=Path(temp)/'pc-b'; replica.join(root,other,ident)
+            mine=replica.Sharing(root,replica.replica_home(Path(temp)/'pc-a',ident),ident)
+            theirs=replica.Sharing(root,other,ident)
+            datastore.share_with(mine); datastore.share_with(theirs)
+            try:
+                mine.run('self-test',lambda:workspace.save_group(mine.home,workspace.account(),{'name':'Self test','level':'viewer','subs':'','release':'0','upload':'0'}))
+                theirs.sync()
+                if 'Self test' not in {g['name'] for g in workspace.access_list(other,workspace.account())['groups']}: raise RuntimeError('Shared workspace check failure')
+            finally: datastore.share_with(None)
         if sys.platform=='win32': import webview
         return
     import webview
+    import shared_mode
     profile=None if args.data_dir else workspace.profile_file()
-    try: path,folder_warning=workspace.startup_folder(args.data_dir,profile,args.default_data_dir)
-    except (ValueError,OSError) as exc:
-        # An explicit --data-dir, or a default folder that is not local: say why in a window instead of an error box.
-        folder=args.data_dir or args.default_data_dir
-        reason=str(exc) if isinstance(exc,ValueError) else f'{folder} does not exist or cannot be opened.'
-        hint=(' Change the --data-dir value in the shortcut or command, then start the app again.' if args.data_dir
-              else ' Start the app with --data-dir set to a folder on a local drive, for example --data-dir C:\\Project17029\\data.')
-        webview.create_window('Project 17029 | Data folder',html=message_page('This data folder cannot be used',reason+hint),width=720,height=360)
-        webview.start(gui='edgechromium', debug=False, http_server=False)
-        return 1
+    # Phase 4: a shared folder that holds a shared workspace means this PC works on the shared data.
+    plan=None
+    if not args.data_dir:
+        try: plan=shared_mode.detect(args.shared_folder or shared_root.configured())
+        except ValueError as exc:
+            if isinstance(exc,shared_mode.replica.Unshared):
+                webview.create_window('Project 17029 | Shared workspace',html=message_page('The shared workspace cannot be opened',str(exc)),width=720,height=360)
+                webview.start(gui='edgechromium', debug=False, http_server=False)
+                return 1
+            plan=None  # unreadable shared folder setting: shared_root.location says so below
+    if plan:
+        path,folder_warning=plan['home'],''
+        path.mkdir(parents=True,exist_ok=True)
+    else:
+      try: path,folder_warning=workspace.startup_folder(args.data_dir,profile,args.default_data_dir)
+      except (ValueError,OSError) as exc:
+          # An explicit --data-dir, or a default folder that is not local: say why in a window instead of an error box.
+          folder=args.data_dir or args.default_data_dir
+          reason=str(exc) if isinstance(exc,ValueError) else f'{folder} does not exist or cannot be opened.'
+          hint=(' Change the --data-dir value in the shortcut or command, then start the app again.' if args.data_dir
+                else ' Start the app with --data-dir set to a folder on a local drive, for example --data-dir C:\\Project17029\\data.')
+          webview.create_window('Project 17029 | Data folder',html=message_page('This data folder cannot be used',reason+hint),width=720,height=360)
+          webview.start(gui='edgechromium', debug=False, http_server=False)
+          return 1
     logging.basicConfig(filename=path/'desktop.log',level=logging.INFO)
     if folder_warning: logging.warning(folder_warning)
-    try: lock_folder,lock_source=shared_root.location(path,args.shared_folder)
-    except ValueError as exc:
-        logging.warning('%s Locks stay in the data folder.',exc); lock_folder,lock_source=path/'coord','data folder (shared folder setting unreadable)'
+    sharing=None; shared_notice=(plan or {}).get('notice','')
+    if plan:
+        lock_folder,lock_source=plan['root']/'coord','the shared workspace'
+        if not plan['need_join']:
+            sharing=shared_mode.open_shared(plan,account=workspace.account()); shared_notice=plan['notice']
+            if not plan['online']: logging.warning(shared_notice)
+    else:
+        try: lock_folder,lock_source=shared_root.location(path,args.shared_folder)
+        except ValueError as exc:
+            logging.warning('%s Locks stay in the data folder.',exc); lock_folder,lock_source=path/'coord','data folder (shared folder setting unreadable)'
     import amounts
-    rounding=amounts.needed(path)
-    b=Bridge(path,profile,lock_folder,lock_source,shared_root.profile_file())
-    def round_once(window):
-        # Older data folders keep amounts with more decimals: round them once (after a backup)
-        # before the app opens, then show what happened.
-        try:
-            message=amounts.migrate(path); kind='notice'
-        except Exception as exc:
-            logging.exception('Rounding stored amounts failed')
-            message=f'Stored amounts could not be rounded to 2 decimals ({exc}). Nothing was changed; new amounts are still rounded. Contact support with desktop.log.'; kind='lost'
+    joining=bool(plan and plan['need_join'])
+    rounding=False if joining else amounts.needed(path)
+    b=Bridge(path,profile,lock_folder,lock_source,shared_root.profile_file(),defer=joining)
+    if sharing: b._share(sharing)
+    def notices():
+        if folder_warning: b._coord._notify('warning',folder_warning)
+        if shared_notice: b._coord._notify('notice' if plan['online'] else 'warning',shared_notice)
+    def opening(window):
+        if joining:
+            # First start on a shared workspace: download this PC's copy, then open the app.
+            def step(text):
+                try: window.evaluate_js('document.getElementById("step").textContent='+json.dumps(text+'…'))
+                except Exception: pass
+            try:
+                b._share(shared_mode.open_shared(plan,account=b._actor,progress=step)); b._open()
+            except Exception as exc:
+                logging.exception('Opening the shared workspace failed')
+                reason=str(exc) if isinstance(exc,(ValueError,OSError)) else 'An unexpected error occurred; see desktop.log.'
+                window.load_html(message_page('The shared workspace could not be opened',reason+' Start the app again to retry.'))
+                return
+        message=None; kind='notice'
+        if rounding or (joining and amounts.needed(path)):
+            # Older data folders keep amounts with more decimals: round them once (after a backup)
+            # before the app opens, then show what happened.
+            if joining: window.load_html(amounts.WAIT_PAGE)
+            try:
+                message=amounts.migrate(path)
+            except Exception as exc:
+                logging.exception('Rounding stored amounts failed')
+                message=f'Stored amounts could not be rounded to 2 decimals ({exc}). Nothing was changed; new amounts are still rounded. Contact support with desktop.log.'; kind='lost'
         window.load_html(html)
         if message: b._coord._notify(kind,message)
-        if folder_warning: b._coord._notify('warning',folder_warning)
+        notices()
     try:
         w,h=b._prefs['width'],b._prefs['height']
         try:
             screen=webview.screens[0]
             w=min(w,max(420,screen.width-40)); h=min(h,max(360,screen.height-75))
         except (IndexError,AttributeError,RuntimeError): pass
-        b._window=webview.create_window('Project 17029 | Reconciliation',html=amounts.WAIT_PAGE if rounding else html,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
+        first=shared_mode.WAIT_PAGE if joining else amounts.WAIT_PAGE if rounding else html
+        b._window=webview.create_window('Project 17029 | Reconciliation',html=first,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
         b._window.events.closing += b._save_size_on_close
-        if rounding: webview.start(round_once,b._window,gui='edgechromium', debug=False, http_server=False)
+        if joining or rounding: webview.start(opening,b._window,gui='edgechromium', debug=False, http_server=False)
         else:
-            if folder_warning: b._coord._notify('warning',folder_warning)
+            notices()
             webview.start(gui='edgechromium', debug=False, http_server=False)
     finally: b._close()
 

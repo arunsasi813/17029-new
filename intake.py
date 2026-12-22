@@ -2,6 +2,7 @@ import json, getpass
 from pathlib import Path
 from contextlib import closing
 import engine as e
+import datastore
 
 def prepare(c):
  for sql in (
@@ -36,7 +37,7 @@ def records(c,role=None,kind=None):
 
 def protected(c,row,home):
  if c.execute('SELECT 1 FROM source_use WHERE file=? LIMIT 1',(row['id'],)).fetchone():return True
- return not row['months'] and any(Path(home,'exception-runs').glob('*/summary.json'))
+ return not row['months'] and any(datastore.area(home,'exception-runs').glob('*/summary.json'))
 
 def reason_text(reason):
  reason=str(reason).strip()

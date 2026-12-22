@@ -12,10 +12,17 @@ Datasets:
   pool    exception_pool.sqlite    pool lines, releases, reconciliations, IDs, saved reports, audit
   access  workspace-access.sqlite  groups, users and the access audit
   inputs/ (folder)                 Parquet copies of OF, SLP and CCD lines, read through DuckDB (inputs.py)
+
+File areas beside the databases (uploaded originals, generation runs, receivables files) are
+reached through area(). On a shared workspace (phase 4, replica.py) they live in the shared
+folder, and the databases are this PC's private copy whose commits are published there.
 """
+import errno
 import os
+import shutil
 import sqlite3
 import threading
+import uuid
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,6 +41,61 @@ _counts_lock = threading.Lock()
 
 
 _fence = threading.local()
+_sharings = []  # replica.Sharing objects: the shared workspaces this process works on (tests use two)
+AREAS = ('objects', 'exception-runs', 'receivables-input')
+
+
+def share_with(sharing):
+    """Publish commits of the workspace copy sharing covers (a replica.Sharing); None stops all."""
+    if sharing is None:
+        _sharings.clear()
+    elif sharing not in _sharings:
+        _sharings.append(sharing)
+
+
+def unshare(sharing):
+    if sharing in _sharings:
+        _sharings.remove(sharing)
+
+
+def sharing(home):
+    """The replica.Sharing that covers the workspace at home, or None for a local workspace."""
+    for s in list(_sharings):
+        if s.covers(home):
+            return s
+    return None
+
+
+def area(home, name):
+    """Folder of file area name: in the shared folder on a shared workspace, else in home."""
+    if name not in AREAS:
+        raise ValueError(f'Unknown file area {name!r}.')
+    s = sharing(home)
+    return s.area(name) if s else Path(home) / name
+
+
+def place(src, dst):
+    """Move the finished file src to dst, also onto another drive such as the shared folder.
+
+    Others never see a half-copied file: across drives the copy goes to a temporary name in
+    dst's folder first and is renamed when complete.
+    """
+    src, dst = Path(src), Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(src, dst)
+        return dst
+    except OSError as exc:
+        if exc.errno != errno.EXDEV and getattr(exc, 'winerror', None) != 17:  # 17: not the same device
+            raise
+    tmp = dst.with_name(f'.{dst.name}.{uuid.uuid4().hex[:8]}.part')
+    try:
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+    src.unlink(missing_ok=True)
+    return dst
 
 
 @contextmanager
@@ -75,9 +137,16 @@ class _Connection(sqlite3.Connection):
             self._checked()
         return super().__exit__(kind, value, tb)
 
+    _replica = None
+    _dataset = None
+    _applying = False  # applying other PCs' changes (replica.py): not this thread's write, so not fenced
+
     def _checked(self):
         try:
-            _before_commit()
+            if not self._applying:
+                _before_commit()
+            if self._replica is not None:
+                self._replica.before_commit(self, self._dataset)
         except BaseException:
             self.rollback()
             raise
@@ -153,12 +222,13 @@ def is_workspace(folder):
     return any((Path(folder) / f).is_file() for f in FILES)
 
 
-def connect(home, name, *, readonly=False):
+def connect(home, name, *, readonly=False, publish=True):
     """Open dataset name of the workspace at home, with the app's standard settings.
 
     Rows come back as sqlite3.Row and foreign keys are enforced. readonly=True opens an
     existing file without the ability to change it, which is what reports, measurement
-    and backups use.
+    and backups use. On a shared workspace each commit is published to the shared folder
+    first (publish=False is only for applying other PCs' changes, in replica.py).
     """
     file, timeout, wal = _spec(name)
     target = Path(home) / file
@@ -177,6 +247,10 @@ def connect(home, name, *, readonly=False):
             c.execute('PRAGMA query_only=ON')
         elif wal:
             c.execute('PRAGMA journal_mode=WAL')
+        if not readonly and publish:
+            c._replica, c._dataset = sharing(home), name
+        elif not readonly:
+            c._applying = True
         return c
     except Exception:
         c.close()

@@ -59,7 +59,7 @@ def tag(home, sub, month, actor):
         def tokens():
             for role, batch in feeds.items():
                 for ident, kind, digest in batch:
-                    path = Path(home, 'objects', digest)
+                    path = datastore.area(home, 'objects') / digest
                     if not path.is_file():
                         raise ValueError(f'Archived {role} file {ident} is missing.')
                     if role == 'CCD':
@@ -150,8 +150,8 @@ def paid_upload(home, path, month, actor):
             if prior:raise ValueError(f'This workbook is already registered for {prior[0]}.')
             ident=c.execute('INSERT INTO paid_file(period,sha,name,actor) VALUES (?,?,?,?)',(month,digest,path.name,actor)).lastrowid
             c.execute('INSERT INTO paid_row SELECT ?,line,ticket,fc FROM paid_stage',(ident,))
-            dest=Path(home,'objects',digest);dest.parent.mkdir(exist_ok=True)
-            if not dest.exists():copy.replace(dest)
+            dest=datastore.area(home,'objects')/digest;dest.parent.mkdir(parents=True,exist_ok=True)
+            if not dest.exists():datastore.place(copy,dest)
     return dict(rows=count,month=month)
 
 

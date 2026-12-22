@@ -13,6 +13,7 @@ import os
 import re
 
 import engine as e
+import datastore
 import pool
 import tickets
 
@@ -124,7 +125,7 @@ def recover_tags(c,home,sub):
  c.execute('CREATE TEMP TABLE tag_source(period,branch,doc,ofdoc,inv,ccy,aed,filename,line,gl_date,tag)')
  for period,run in periods:
   if not run or not re.fullmatch('[a-f0-9]{32}',run):continue
-  path=Path(home)/'exception-runs'/run/'detail.jsonl'
+  path=datastore.area(home,'exception-runs')/run/'detail.jsonl'
   if not path.is_file():continue
   def values(f):
    for line in f:

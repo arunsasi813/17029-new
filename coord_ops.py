@@ -170,6 +170,8 @@ def panel(bridge, op, q, perms):
     if op == 'coord-status':
         result = c.status(q.get('page', ''), q.get('idle', 0))
         result.update(admin=admin, level=perms['level'], folder=getattr(bridge, '_coord_where', None))
+        import shared_mode
+        result['data'] = shared_mode.status(bridge, detail=admin and q.get('data') == '1')
         if admin and q.get('events') == '1':
             result['events'] = c.events(40)
         return result
@@ -185,6 +187,11 @@ def panel(bridge, op, q, perms):
         if not admin:
             raise ValueError('Only workspace administrators can force a release.')
         return c.force_release(coord.check_scope(q.get('scope', '')), q.get('reason', ''))
+    if op in ('coord-data-share', 'coord-data-copy'):
+        import shared_mode
+        if not admin:
+            raise ValueError('Only workspace administrators can share the workspace.')
+        return shared_mode.share_now(bridge) if op == 'coord-data-share' else shared_mode.save_copy(bridge)
     if op in ('coord-shared-test', 'coord-shared-save', 'coord-shared-clear'):
         import shared_root
         if not admin:

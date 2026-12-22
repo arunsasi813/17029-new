@@ -1,3 +1,47 @@
+# Shared data on the network drive (phase 4)
+
+**What changes.** Several PCs can now work on one workspace. Everyone who uses the same shared folder sees the same uploads, generation runs, Exception Pool, reconciliations, settings, users and reports. A save on one PC reaches the others within a few seconds.
+
+**How it works.** SQLite files are still never opened on the network drive, because they can be damaged there when the connection drops or two PCs write at once. Instead:
+- The shared folder holds the uploaded originals (`objects`), generation runs (`exception-runs`), receivables files (`receivables-input`), the lock files (`coord`) and the data itself, as numbered change files (`log`) plus full copies (`snap`). Files in `log` and `snap` are written once and never changed.
+- Each PC keeps its own private copy of the databases in `%LOCALAPPDATA%\Project17029\shared\<id>`. Screens read this copy, so they stay as fast as before.
+- Each save is written to the shared folder as the next numbered change file before it is kept on the PC. The file server refuses a second file with the same number, so if another PC saved first, nothing of this save is kept: the app catches up and repeats the operation by itself. Users do not see this unless other PCs keep saving for 90 seconds.
+- Every PC applies the change files in number order, so all copies stay identical, row for row and ID for ID.
+- A background job that saves several times (generation, uploads) takes the **Saving shared data** lock at its first save, so no other PC can save in between. Users & locks shows who holds it. A save on another PC waits up to 30 seconds, then says who is saving and what.
+
+**Set it up** (the folder must be empty, or used only for the lock files):
+1. On the PC whose data you want to keep, open **Users & locks**. Enter the shared folder, for example `\\DXBDCFS02V1\groups$\Review\17029data`, then choose **Test folder** and **Save for this PC**. Reopen the app.
+2. In **Users & locks > Shared data**, an administrator chooses **Share this PC's data in the shared folder**. The app copies the databases and files to the shared folder. This PC's own data folder is left unchanged. Reopen the app.
+3. On every other PC, set the same shared folder in Users & locks and reopen the app. The first start downloads the data once (about 750 MB for the current pilot data), with a waiting page. Later starts only fetch new changes.
+4. In **Settings > Users**, add each person's Windows account to a group. The users list is shared too.
+
+**Day to day.**
+- **Users & locks > Shared data** shows the shared folder, this PC's version of each database and the last change from another PC. A screen shows other PCs' changes when it is opened or refreshed.
+- If the shared folder cannot be reached, the app opens this PC's copy and shows a notice. You can view everything, but changes are paused until the folder is back. The app reconnects by itself.
+- Every PC must run the same version of the app. A copy made by another version is refused with a message that says so.
+- Every 300 versions, a PC saves full copies to `snap` so new PCs download less. An administrator can also choose **Save full copies now**.
+- **Settings > Backup** includes the files from the shared folder. A restored backup is a plain local workspace.
+- To make a PC download its copy again, close the app and delete its folder under `%LOCALAPPDATA%\Project17029\shared`.
+- To stop using the shared data on a PC, choose **Use the data folder** in Users & locks and reopen the app. The PC goes back to its old local folder, which does not have the shared changes.
+
+**Test the real share first.** Run this on two or three PCs at the same time:
+`Project_17029_Desktop.exe --share-test "\\DXBDCFS02V1\groups$\Review\17029-sharetest" --clients 4 --seconds 120`
+It checks that the folder refuses to overwrite a file on rename, then lets each client save as fast as it can. It prints PASS when no save was lost or doubled and every copy agrees. When all PCs have finished, run it once more on each PC with `--seconds 0`: every PC must print the same fingerprint. Delete the `share-test` folder afterwards.
+
+**Phase gate: scenarios on three PCs.** Run these with the shared data, in addition to the lock scenarios below:
+
+| # | Do this | Expect |
+|---|---|---|
+| 1 | A releases M164, B reconciles M692, C views both | All succeed; C sees both after refreshing, within 10 seconds |
+| 7 | A (M164) and B (M692) save at the same moment | Both land, as consecutive versions |
+| 8 | A and B clear the same line | Exactly one succeeds; the other is refused with the reason |
+| 9 | A and B edit the same line's comment | The second save is refused and shows the newer text |
+| 13 | End the app in Task Manager during a large upload | Nothing half-saved appears; leftover temporary files are removed after an hour |
+| 15 | Delete a PC's folder under `%LOCALAPPDATA%\Project17029\shared` | The next start downloads the copy again |
+| 16 | After the share test and a day of use, compare Reports on all three PCs | The totals by subnominal match |
+
+**Design note.** The plan proposed Parquet files with a catalog for the shared data. This build keeps the same safety rules (no database on the share, files written once, an exclusive version number per save, refused late saves). It stores the shared data as change files replayed into each PC's private SQLite copy, so every screen and report works unchanged. The Parquet input lines of phase 2 stay a per-PC cache.
+
 # Amounts with 2 decimals, Manual Reco tolerance and impact pool
 
 **Two decimals everywhere.** Every amount is stored and shown with 2 decimals, rounded half up (2.345 becomes 2.35, -2.345 becomes -2.35).
@@ -19,7 +63,7 @@ A data folder with nothing to round is only marked as done. The rounding runs on
 - The Reports summary has a column **Manual reco impact waiting**, and the unexplained difference excludes it. The Exception Pool screen also shows the amount still waiting.
 - Reversing a manual reconciliation whose difference is still waiting removes that difference from the pool. Once it has been posted, the reversal posts its own reversing line, as before.
 
-**Data folder on a local drive.** The data folder (the databases) must be on a fixed local drive such as C:. A network, mapped (for example S:) or removable drive is refused: database files there can be damaged when the connection drops or two PCs write at once. Only the lock folder in Users & locks can be on the shared drive. Moving the data itself to the shared drive is the next phase of the architecture plan.
+**Data folder on a local drive.** The data folder (the databases) must be on a fixed local drive such as C:. A network, mapped (for example S:) or removable drive is refused: database files there can be damaged when the connection drops or two PCs write at once. To share data between PCs, use the shared folder in Users & locks (see "Shared data on the network drive" above).
 - The message now names the folder and the kind of drive found, and where a mapped drive letter or link leads.
 - If the saved data folder cannot be used at launch (network or removable drive, missing folder, unreadable setting), the app no longer stops with an error box. It opens the default local folder (`%LOCALAPPDATA%\Project17029\data`) and shows a red notice explaining why; an administrator can then choose a local folder in Settings > Data folder. With an explicit `--data-dir`, the app shows the reason in a window instead.
 

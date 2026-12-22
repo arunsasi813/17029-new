@@ -33,8 +33,9 @@ SHARD = 1000             # lease numbers per folder
 GONE = 15 * 60.0         # presence files silent this long are tidied away
 UI_TIMEOUT = 60.0        # the heartbeat stops this long after the last screen poll when nothing is held
 
-LABELS = {'inputs': 'Inputs', 'config': 'Configuration', 'settings': 'Settings', 'short': 'Short / Over', 'ids': 'ID counters'}
-_SCOPE = re.compile(r'sub-M[0-9]{1,6}|inputs|config|settings|short|ids|test-[a-z0-9]{1,20}')
+LABELS = {'inputs': 'Inputs', 'config': 'Configuration', 'settings': 'Settings', 'short': 'Short / Over', 'ids': 'ID counters',
+          'save': 'Saving shared data'}
+_SCOPE = re.compile(r'sub-M[0-9]{1,6}|inputs|config|settings|short|ids|save|test-[a-z0-9]{1,20}')
 _SESSION = re.compile(r'[0-9a-f]{16}')
 _NUMBER = re.compile(r'[0-9]{10}')
 
@@ -490,6 +491,13 @@ class Coordinator:
     def holds(self, scope):
         with self._lock:
             return scope in self._held
+
+    def held_by_other(self, scope):
+        """The live lease of scope when another session holds it, else None."""
+        lease = self._current(check_scope(scope))
+        if lease and not lease['free'] and not lease['mine'] and lease['live']:
+            return lease
+        return None
 
     def leave(self):
         """The user left the screen: release screen holds that no job is using."""

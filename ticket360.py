@@ -9,6 +9,7 @@ import json
 import os
 import re
 import engine as e
+import datastore
 import close_tools as ct
 import offsets
 import related
@@ -51,7 +52,7 @@ def configure(home,role,text,reason,actor):
     return codes
 
 def upload(home,role,path,period,actor):
-    rolekey(role); period=e.period_key(period); path=Path(path); objects=Path(home)/'objects';objects.mkdir(parents=True,exist_ok=True)
+    rolekey(role); period=e.period_key(period); path=Path(path); objects=datastore.area(home,'objects');objects.mkdir(parents=True,exist_ok=True)
     if path.suffix.lower() not in ('.txt','.dlt'):raise ValueError('Select a native pipe-delimited SLP TXT or DLT file.')
     tmp=None
     try:

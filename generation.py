@@ -7,6 +7,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
 import engine as e
+import datastore
 import inputs as line_store
 
 PROFILE='shared-append-v5'  # v5: amounts at 2 decimals, half up; older runs must be regenerated
@@ -51,7 +52,7 @@ def month(x):
 
 
 def archive(c,home,f):
-    p=Path(home)/'objects'/f['sha']
+    p=datastore.area(home,'objects')/f['sha']
     if not p.is_file(): raise ValueError(f"Archived original missing: {f['name']}")
     if c.execute("SELECT 1 FROM sqlite_temp_master WHERE name='current_run'").fetchone():
         c.execute('INSERT OR IGNORE INTO source_use SELECT ?,run FROM current_run',(f['id'],))
@@ -300,7 +301,7 @@ def activate(home,ident):
 
 
 def batch(home,selection,runid,allow_missing_slp_doc=False):
-    folder=Path(home)/'exception-runs'/runid; folder.mkdir(parents=True,exist_ok=False)
+    folder=datastore.area(home,'exception-runs')/runid; folder.mkdir(parents=True,exist_ok=False)
     claimed=set(); summary=[]; samples=[]; problems=[]; missing=[]
     def sink(stream,preview,limit):
         def write(row):
@@ -323,7 +324,7 @@ def export(home,runid,dest,capacity=1048575):
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
     if not re.fullmatch(r'[0-9a-f]{32}',runid): raise ValueError('Invalid generation run ID.')
-    folder=Path(home)/'exception-runs'/runid
+    folder=datastore.area(home,'exception-runs')/runid
     summary_path=folder/'summary.json'
     if not summary_path.is_file(): raise ValueError('Generate a batch before exporting.')
     b=Workbook(write_only=True)

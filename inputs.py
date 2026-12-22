@@ -321,7 +321,7 @@ class Lines:
                 for r in c.execute('SELECT line,inv,ccy,doc,charge,billed,tag,charge_ccy,identity FROM gen_ccd WHERE file=? ORDER BY line', (f['id'],)):
                     yield r[0], tuple(r[1:]), (), None
             return self._write('CCD', sha, 'saved index', records())
-        path = Path(home) / 'objects' / sha
+        path = datastore.area(home, 'objects') / sha
         if not path.is_file():
             raise ValueError(f"Archived original missing: {f['name']}")
         try:

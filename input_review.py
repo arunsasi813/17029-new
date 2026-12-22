@@ -81,7 +81,7 @@ def _run(home, target, q):
             if ccd_months.intersection(months): raise ValueError('Select only one CCD version per coverage month.')
             ccd_months.update(months)
         if role == 'SLP': slp_kind.add(f['kind'])
-        if not (Path(home)/'objects'/f['sha']).is_file(): raise ValueError(f"Archived original missing for file #{f['id']}.")
+        if not (datastore.area(home,'objects')/f['sha']).is_file(): raise ValueError(f"Archived original missing for file #{f['id']}.")
         files.append([role,f['id'],f['name'],', '.join(months),f['kind'],'Archived' if f['removed'] else 'Processed' if f['id'] in used else 'Not marked processed',f['sha']])
     if len(slp_kind)>1: raise ValueError('Do not combine official and interim SLP extracts for one scope.')
     rates = defaultdict(set); invs = set(); ofcount = 0; skipped = 0
@@ -101,7 +101,7 @@ def _run(home, target, q):
             return prev is not None and prev[0]!=f['id']
         for f in sources:
             role=f['role']
-            for n,r in e.rows(Path(home)/'objects'/f['sha'], role):
+            for n,r in e.rows(datastore.area(home,'objects')/f['sha'], role):
                 if role=='OF':
                     if r['Nominal']!='17029' or r['Sub Nominal'].upper()!=sub or e.period_key(r['Financial Period'])!=month:continue
                     ofcount += 1

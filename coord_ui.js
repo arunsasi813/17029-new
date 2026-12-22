@@ -114,6 +114,11 @@
             make('button', { type: 'button', class: 'coord-quiet', text: 'Save for this PC', onclick: () => folderAct('coord-shared-save') }),
             make('button', { type: 'button', class: 'coord-quiet', text: 'Use the data folder', onclick: () => folderAct('coord-shared-clear') })),
           make('p', { id: 'coord-folder-msg', class: 'coord-msg', role: 'status', 'aria-live': 'polite' })),
+        make('h3', { text: 'Shared data' }), make('p', { id: 'coord-data', class: 'coord-muted' }),
+        make('div', { class: 'coord-folder' },
+          make('button', { type: 'button', id: 'coord-data-share', class: 'coord-quiet', hidden: '', text: "Share this PC's data in the shared folder", onclick: () => dataAct('coord-data-share') }),
+          make('button', { type: 'button', id: 'coord-data-copy', class: 'coord-quiet', hidden: '', text: 'Save full copies now', onclick: () => dataAct('coord-data-copy') })),
+        make('p', { id: 'coord-data-msg', class: 'coord-msg', role: 'status', 'aria-live': 'polite' }),
         make('details', { id: 'coord-events-wrap', hidden: '', ontoggle: () => refresh() },
           make('summary', { text: 'Recent lock events (administrators)' }), make('div', { id: 'coord-events' })),
         make('p', { class: 'coord-muted', text: 'One app at a time can change a subnominal. Everyone can still view it. If the app holding a lock stops responding for 30 seconds, the next person can continue.' })));
@@ -144,6 +149,30 @@
     m.removeAttribute('data-error'); m.textContent = op === 'coord-shared-test' ? 'Testing the folder…' : 'Saving…';
     try { m.textContent = await call(op, { path: document.getElementById('coord-folder-path').value }); }
     catch (e) { m.textContent = e.message; m.setAttribute('data-error', ''); }
+  }
+
+  async function dataAct(op) {
+    const m = document.getElementById('coord-data-msg');
+    if (op === 'coord-data-share' && !confirm("Copy this PC's databases and files to the shared folder and share them with every PC that uses it?\n\nThis PC's own data folder is left unchanged.")) return;
+    m.removeAttribute('data-error');
+    m.textContent = op === 'coord-data-share' ? 'Copying the data to the shared folder. This can take several minutes; keep the app open…' : 'Saving full copies…';
+    for (const id of ['coord-data-share', 'coord-data-copy']) document.getElementById(id).disabled = true;
+    try { m.textContent = await call(op, {}); }
+    catch (e) { m.textContent = e.message; m.setAttribute('data-error', ''); }
+    finally { for (const id of ['coord-data-share', 'coord-data-copy']) document.getElementById(id).disabled = false; }
+  }
+
+  function dataText(d) {
+    if (!d) return '';
+    if (d.mode === 'local' && d.waiting) return `The shared folder ${d.root} holds a shared workspace. Close and reopen the app to work on it.`;
+    if (d.mode === 'local') return d.can_share
+      ? `Each PC keeps its own data. The shared folder ${d.root} holds no shared workspace yet: an administrator can share this PC's data there, so every PC that uses the folder sees the same uploads, pool and reports.`
+      : "Each PC keeps its own data. To share it, an administrator sets a shared folder for locks above, saves it, reopens the app and then shares this PC's data.";
+    const v = d.versions || {};
+    const versions = ['inputs', 'pool', 'access'].map(k => `${k} ${v[k] ?? 0}`).join(', ');
+    if (d.mode === 'offline') return `Shared workspace in ${d.root}. It cannot be reached right now (${d.error}), so you see this PC's copy and changes are paused. The app keeps trying.`;
+    return `Shared workspace in ${d.root}. This PC's copy was checked ${time(d.checked) || 'just now'} (versions: ${versions}).`
+      + (d.last_from ? ` Last change from another PC: ${d.last_from}.` : '') + ' Screens show other PCs\' changes when you open or refresh them.';
   }
 
   function pageScopes() {
@@ -265,6 +294,9 @@
       folderAdmin.hidden = false;
       if (!where.source.startsWith('data folder')) document.getElementById('coord-folder-path').value = where.path.replace(/[\\/]coord$/, '');
     }
+    document.getElementById('coord-data').textContent = dataText(s.data);
+    document.getElementById('coord-data-share').hidden = !(s.admin && s.data && s.data.mode === 'local' && s.data.can_share);
+    document.getElementById('coord-data-copy').hidden = !(s.admin && s.data && s.data.mode === 'shared');
     const wrap = document.getElementById('coord-events-wrap');
     wrap.hidden = !s.admin;
     if (s.events) document.getElementById('coord-events').replaceChildren(s.events.length ? table(['Time', 'Event', 'Lock', 'By', 'Detail'],
@@ -293,7 +325,7 @@
     try {
       const d = document.getElementById('coord-dialog'), wrap = document.getElementById('coord-events-wrap');
       state = await call('coord-status', { page: visiblePage(), idle: String(Math.floor((Date.now() - lastInput) / 1000)),
-        events: d.open && wrap.open ? '1' : '0' });
+        events: d.open && wrap.open ? '1' : '0', data: d.open ? '1' : '0' });
       render(state);
     } catch (e) {
       const detail = document.getElementById('coord-detail');

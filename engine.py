@@ -110,7 +110,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
  spec=intake.config(role,coverage,options) if options is not None else None
  coverage=spec[0][0] if spec else period_key(coverage)
  if not 0<length<=MAX_BYTES: raise ValueError('Upload must be between 1 byte and 150 MiB')
- base=Path(home); inbox=base/'objects'; inbox.mkdir(parents=True,exist_ok=True)
+ base=Path(home); inbox=datastore.area(home,'objects'); inbox.mkdir(parents=True,exist_ok=True)
  name=name.replace('\\','/').split('/')[-1][:180] or 'upload'
  with tempfile.NamedTemporaryFile(dir=base,delete=False) as t:
   temp=Path(t.name); h=hashlib.sha256()
@@ -170,7 +170,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
     if role=='OF' and not set(spec[0])<=observed:raise ValueError('OF does not contain all declared accounting periods.')
     if role=='SLP' and accounts!={'17029-'+spec[2][0][1:]}:raise ValueError('SLP Account Code does not match the selected single subnominal.')
     intake.register(c,home,ident,role,kind,sha,spec,options)
-   if not dst.exists(): temp.replace(dst)
+   if not dst.exists(): datastore.place(temp,dst)
    c.execute('UPDATE files SET row_count=? WHERE id=?',(count,ident))
    if role=='CCD':
     audit={'coverage':coverage,'outside':outside,'process_months':dict(sorted(months.items())),'examples':examples,'blank_sale_refund':blank_class,'blank_sale_refund_lines':class_examples}
@@ -182,13 +182,13 @@ def inventory(home):
  with closing(db(home)) as c:
   result=[]
   for r in c.execute('SELECT f.id,f.role,f.kind,f.coverage,f.name,f.row_count,f.uploaded,a.process_audit,i.months,i.mode,i.subs,coalesce(i.removed,0) AS removed, EXISTS(SELECT 1 FROM source_use u WHERE u.file=f.id) AS used FROM files f LEFT JOIN ccd_file_audit a ON a.file_id=f.id LEFT JOIN intake i ON i.file=f.id ORDER BY f.id DESC LIMIT 250'):
-   item=dict(r);item['used']=bool(item['used'] or (not item['months'] and any(Path(home,'exception-runs').glob('*/summary.json')))); audit=item.pop('process_audit'); item['ccd_audit']=json.loads(audit) if audit else None; result.append(item)
+   item=dict(r);item['used']=bool(item['used'] or (not item['months'] and any(datastore.area(home,'exception-runs').glob('*/summary.json')))); audit=item.pop('process_audit'); item['ccd_audit']=json.loads(audit) if audit else None; result.append(item)
   return result
 
 def source(c,home,id,role):
  r=c.execute("SELECT * FROM files WHERE id=? AND role=? AND kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=files.id AND removed=1)",(id,role)).fetchone()
  if not r: raise ValueError(f'Select an official {role} file')
- return r,Path(home)/'objects'/r['sha']
+ return r,datastore.area(home,'objects')/r['sha']
 
 def dry_run(home,of_id,slp_id,period,sub):
  period=period_key(period); sub=sub.strip().upper()

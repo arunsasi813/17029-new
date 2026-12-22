@@ -158,12 +158,12 @@ def period_pack(home,period,dest):
     for row in intake.records(c):
      months,mode,subs=intake.record(row)
      if period not in months:continue
-     obj=home/'objects'/row['sha'];name=re.sub(r'[^\w. -]','_',row['name'])[:150].strip(' .') or 'input'
+     obj=datastore.area(home,'objects')/row['sha'];name=re.sub(r'[^\w. -]','_',row['name'])[:150].strip(' .') or 'input'
      arc=f"inputs/{row['id']}-{name}";exists=obj.is_file()
      files.append(dict(id=row['id'],role=row['role'],name=row['name'],coverage=months,scope=mode,subnominals=subs,sha256=row['sha'],removed=bool(row['removed']),kind=row['kind'],archive=arc if exists else None))
      if exists:z.write(obj,arc)
    runs=[]
-   for directory in sorted((home/'exception-runs').glob('*')):
+   for directory in sorted(datastore.area(home,'exception-runs').glob('*')):
     if not re.fullmatch('[a-f0-9]{32}',directory.name) or not (directory/'summary.json').is_file():continue
     with (directory/'summary.json').open(encoding='utf-8') as f:rows=[r for r in json.load(f) if r[1]==period]
     if not rows:continue
@@ -186,12 +186,18 @@ def backup(home,dest):
    for dataset in datastore.DATASETS:
     if not datastore.exists(home,dataset):continue
     name=datastore.path(home,dataset).name
-    z.write(datastore.snapshot(home,dataset,Path(td)/name),name)
+    copy=datastore.snapshot(home,dataset,Path(td)/name)
+    if datastore.sharing(home):
+     # A backup of a shared workspace restores as a plain local workspace.
+     import replica
+     with closing(datastore.scratch(copy)) as c:replica.detach(c);c.commit()
+    z.write(copy,name)
    for name in ('objects','exception-runs','receivables-input','display-preferences.json','exception-profiles.json'):
-    top=home/name
+    # On a shared workspace the file areas are in the shared folder.
+    top=datastore.area(home,name) if name in datastore.AREAS else home/name;base=top.parent
     if top.is_symlink():raise ValueError('Linked workspace paths cannot be backed up.')
     for f in ([top] if top.is_file() else sorted(top.rglob('*'))):
-     if f.is_symlink() or not f.resolve().is_relative_to(home):raise ValueError('Linked workspace paths cannot be backed up.')
-     if f.is_file():z.write(f,f.relative_to(home).as_posix())
+     if f.is_symlink() or not f.resolve().is_relative_to(base.resolve()):raise ValueError('Linked workspace paths cannot be backed up.')
+     if f.is_file() and not f.name.endswith('.part'):z.write(f,f.relative_to(base).as_posix())
    z.writestr('BACKUP_INFO.json',json.dumps({'created_utc':datetime.now(timezone.utc).isoformat(),'restore':'Close all app instances. Extract into a new empty local folder and select it as an existing workspace. Do not overwrite a live workspace.'}))
  return zip_output(dest,write)
