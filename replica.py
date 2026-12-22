@@ -305,9 +305,9 @@ def _columns_of(sql):
 
 def _ensure_schema(c, schema):
     """Create the tables, columns and indexes another PC's app made and this copy lacks."""
-    have = {(t, n) for t, n in c.execute('SELECT type, name FROM main.sqlite_master')}
+    have = {(t, n): s for t, n, s in c.execute('SELECT type, name, sql FROM main.sqlite_master')}
     for kind, name, table, sql in schema:
-        if kind != 'table':
+        if kind != 'table' or have.get(('table', name)) == sql:
             continue
         if ('table', name) not in have:
             c.execute(sql)

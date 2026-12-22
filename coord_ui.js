@@ -170,7 +170,7 @@
       : "Each PC keeps its own data. To share it, an administrator sets a shared folder for locks above, saves it, reopens the app and then shares this PC's data.";
     const v = d.versions || {};
     const versions = ['inputs', 'pool', 'access'].map(k => `${k} ${v[k] ?? 0}`).join(', ');
-    if (d.mode === 'offline') return `Shared workspace in ${d.root}. It cannot be reached right now (${d.error}), so you see this PC's copy and changes are paused. The app keeps trying.`;
+    if (d.mode === 'offline') return `Shared workspace in ${d.root}. The last check for changes failed (${d.error}), so you may not see the latest changes and saves may be refused. The app keeps trying.`;
     return `Shared workspace in ${d.root}. This PC's copy was checked ${time(d.checked) || 'just now'} (versions: ${versions}).`
       + (d.last_from ? ` Last change from another PC: ${d.last_from}.` : '') + ' Screens show other PCs\' changes when you open or refresh them.';
   }
