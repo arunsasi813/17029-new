@@ -64,12 +64,12 @@ def _model(key, group, default, **change):
 
 
 def _ref(role):
-    raw = lambda k: f"json_extract(i.raw,'$.\"{k}\"')"
     fields = {'ticket': 'i.doc', 'carrier': 'i.carrier', 'coupon': 'i.coupon', 'period': 'f.period', 'account': 'i.account',
               'ccy': 'i.ccy', 'fc': 'i.fc', 'aed': 'i.aed', 'source_file': 'f.name', 'source_line': 'i.line',
-              'other_reference': raw('Other Reference'), 'reference_no': raw('Reference No'), 'jv_source': raw('JV Source')}
+              'other_reference': "coalesce(i.other,i.carrier||'-'||i.doc||'-'||i.coupon)", 'reference_no': 'i.refno', 'jv_source': 'i.jv'}
     return dict(label=f'{role} Pool lines', group='Registers', frm='feeds.ref_line i JOIN feeds.ref_upload f ON f.id=i.file',
-                where=f"i.role='{role}'", fields=fields, numeric={'fc', 'aed'}, ident='i.digest', default='ticket', lines=role)
+                where=f"f.role='{role}'", fields=fields, numeric={'fc', 'aed'}, ident="i.file||'/'||i.line", default='ticket', lines=role,
+                order='i.file, i.line')
 
 
 SOURCES = {
@@ -79,10 +79,10 @@ SOURCES = {
     'opening_lines': _model('opening_lines', 'Pools', 'doc'),
     'lg': _ref('LG'),
     'raf': _ref('RAF'),
-    'reissue': _model('reissue', 'Registers', 'reissued'),
+    'reissue': _model('reissue', 'Registers', 'reissued', ident='i.reissued'),
     'paid': dict(label='Paid Seat reference rows', group='Registers', frm='feeds.paid_row i JOIN feeds.paid_file f ON f.id=i.file',
                  where='1=1', fields={'ticket': 'i.ticket', 'fc': 'i.fc', 'period': 'f.period', 'source_file': 'f.name',
-                                      'source_line': 'i.line'}, numeric={'fc'}, ident='i.rowid', default='ticket'),
+                                      'source_line': 'i.line'}, numeric={'fc'}, ident="i.file||'/'||i.line", default='ticket'),
     'short_over': dict(label='Short / Over open lines', group='Registers',
                        frm='feeds.soc_account a JOIN feeds.soc_batch b ON b.id=a.latest JOIN feeds.soc_line i ON i.batch=b.id',
                        where='a.active=1', fields={'nominal': 'b.n', 'sub_nom': 'b.s', 'system_ref': 'i.ref', 'reco_code': 'i.code',
@@ -91,7 +91,7 @@ SOURCES = {
                        numeric={'aed'}, ident="i.batch||'/'||i.ref", default='doc'),
     'ccd': dict(label='CCD indexed invoice lines', group='Inputs', frm='feeds.ccd i LEFT JOIN feeds.files f ON f.id=i.file_id',
                 where='1=1', fields={**rb.MODELS['ccd'][3], 'source_file': 'f.name', 'coverage': 'f.coverage'},
-                numeric={'amount'}, ident="i.file_id||'/'||i.line", default='doc', lines='CCD',
+                numeric={'amount', 'charge'}, ident="i.file_id||'/'||i.line", default='doc', lines='CCD',
                 order='i.file_id, i.line'),  # lines are loaded per upload, so the table order differs between PCs
     'input': _model('input', 'Inputs', 'name'),
     'offset_groups': _model('offset_groups', 'Reconciliation', 'doc'),

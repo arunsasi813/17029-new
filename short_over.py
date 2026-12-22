@@ -10,6 +10,7 @@ from decimal import Decimal
 from hashlib import sha256
 from tempfile import NamedTemporaryFile
 from pathlib import Path
+import datastore
 import engine
 import tickets
 import offsets
@@ -17,7 +18,7 @@ from intake import reason_text
 
 POOL = 'Short / Over Collection'
 REQUIRED = ('Nominal','Sub Nom','System Ref No','Primary Reco Code','Base Amount')
-HEAD = ('Nominal','Sub Nom','System Ref No','Primary Reco Code','Document','Accounted AED','Extract date','Source file','Source line','All source columns')
+HEAD = ('Nominal','Sub Nom','System Ref No','Primary Reco Code','Document','Accounted AED','Extract date','Source file','Source line')
 
 
 def schema(c):
@@ -25,7 +26,7 @@ def schema(c):
         'CREATE TABLE IF NOT EXISTS soc_account(n TEXT,s TEXT,active INTEGER NOT NULL,rev INTEGER NOT NULL,latest INTEGER,PRIMARY KEY(n,s))',
         'CREATE TABLE IF NOT EXISTS soc_audit(n,s,active,actor,reason,at DEFAULT CURRENT_TIMESTAMP)',
         'CREATE TABLE IF NOT EXISTS soc_batch(id INTEGER PRIMARY KEY,n TEXT,s TEXT,day TEXT,name TEXT,sha TEXT,actor TEXT,reason TEXT,retained INTEGER,added INTEGER,absent INTEGER,unlinked INTEGER,prior INTEGER,at DEFAULT CURRENT_TIMESTAMP,UNIQUE(n,s,day),UNIQUE(n,s,sha))',
-        'CREATE TABLE IF NOT EXISTS soc_line(batch INTEGER,ref TEXT,code TEXT,doc TEXT,aed TEXT,line INTEGER,raw TEXT,PRIMARY KEY(batch,ref)) WITHOUT ROWID',
+        'CREATE TABLE IF NOT EXISTS soc_line(batch INTEGER,ref TEXT,code TEXT,doc TEXT,aed TEXT,line INTEGER,PRIMARY KEY(batch,ref)) WITHOUT ROWID',
         'CREATE INDEX IF NOT EXISTS soc_doc ON soc_line(doc,batch)',
         'CREATE TABLE IF NOT EXISTS soc_archive(batch INTEGER,old INTEGER,ref TEXT,PRIMARY KEY(batch,ref)) WITHOUT ROWID',
     ): c.execute(sql)
@@ -74,9 +75,9 @@ def parse(path,n,s):
             if not re.fullmatch(r'[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|[+-]?\.[0-9]+',amount) or len(amount)>32:
                 raise ValueError(f'CSV line {line}: invalid Base Amount.')
             aed=str(engine.round2(Decimal(amount.replace(',',''))))  # stored with 2 decimals, half up
-            result[ref]=(ref,code,tickets.ticket(code) or '',aed,line,json.dumps(dict(zip(head,row)),ensure_ascii=False))
+            result[ref]=(ref,code,tickets.ticket(code) or '',aed,line)
     except csv.Error as ex:raise ValueError(f'Invalid CSV near line {r.line_num}: {ex}') from ex
-    return sha256(raw).hexdigest(),result,other
+    return sha256(raw).hexdigest(),result,other,raw
 
 
 def replace(home,path,q,actor,expected=None):
@@ -84,7 +85,7 @@ def replace(home,path,q,actor,expected=None):
     try:
         if date.fromisoformat(day).isoformat()!=day:raise ValueError()
     except (ValueError,TypeError):raise ValueError('Enter the extract date as YYYY-MM-DD.') from None
-    digest,rows,other=parse(path,n,s)
+    digest,rows,other,raw=parse(path,n,s)
     with closing(engine.db(home)) as c,c:
         schema(c);c.execute('BEGIN IMMEDIATE' if expected is not None else 'BEGIN')
         a=c.execute('SELECT active,latest,rev FROM soc_account WHERE n=? AND s=?',(n,s)).fetchone()
@@ -102,13 +103,20 @@ def replace(home,path,q,actor,expected=None):
         if not rows and (q.get('empty')!='1' or other):raise ValueError('For zero open lines, use a header-only extract and explicitly confirm zero.')
         reason=reason_text(q.get('reason',''))
         batch=c.execute('INSERT INTO soc_batch(n,s,day,name,sha,actor,reason,retained,added,absent,unlinked,prior) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(n,s,day,path.name,digest,actor,reason,retained,added,len(absent),result['unlinked'],previous)).lastrowid
-        c.executemany('INSERT INTO soc_line VALUES(?,?,?,?,?,?,?)',((batch,*r) for r in rows.values()))
+        c.executemany('INSERT INTO soc_line(batch,ref,code,doc,aed,line) VALUES(?,?,?,?,?,?)',((batch,*r) for r in rows.values()))
         c.executemany('INSERT INTO soc_archive VALUES(?,?,?)',((batch,previous,ref) for ref in absent))
+        # Of the replaced snapshot only the lines missing from the new one are still shown (archive view).
+        c.execute(SUPERSEDED,(previous,batch))
         c.execute('UPDATE soc_account SET latest=? WHERE n=? AND s=?',(batch,n,s))
+        objects=datastore.area(home,'objects');objects.mkdir(parents=True,exist_ok=True)
+        if not (objects/digest).exists():
+            with NamedTemporaryFile(dir=objects,delete=False) as f:f.write(raw)
+            datastore.keep(f.name,objects/digest)
     return dict(result,batch=batch)
 
 
-FIELDS='b.n,b.s,l.ref,l.code,l.doc,l.aed,b.day,b.name,l.line,l.raw'
+FIELDS='b.n,b.s,l.ref,l.code,l.doc,l.aed,b.day,b.name,l.line'
+SUPERSEDED='DELETE FROM soc_line WHERE batch=? AND NOT EXISTS(SELECT 1 FROM soc_archive x WHERE x.batch=? AND x.ref=soc_line.ref)'
 OPEN=' FROM soc_account a JOIN soc_batch b ON b.id=a.latest JOIN soc_line l ON l.batch=b.id WHERE a.active=1'
 ARCHIVE=' FROM soc_archive x JOIN soc_batch b ON b.id=x.old JOIN soc_line l ON l.batch=x.old AND l.ref=x.ref JOIN soc_batch z ON z.id=x.batch WHERE 1=1'
 

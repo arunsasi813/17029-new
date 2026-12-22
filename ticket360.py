@@ -17,7 +17,7 @@ import tickets
 import short_over
 
 DEFAULT={'LG':('41008-135','41008-148'),'RAF':('41061',)}
-REF_HEAD=('Ticket','Carrier','Coupon','Period','Account Code','Currency','Amount','Default AED','Source file','Source line','Other Reference','Reference No','JV Source','All source columns')
+REF_HEAD=('Ticket','Carrier','Coupon','Period','Account Code','Currency','Amount','Default AED','Source file','Source line','Other Reference','Reference No','JV Source')
 SUMMARY=('Ticket','Relationship','Pool','Scope','Lines','Signed AED','Currency or basis','Signed original amount')
 POOLS=('Exception Pool','Offset Pool','LG','RAF','Paid Seat','Reissue',short_over.POOL)
 BASIS='Current workspace evidence. Pool totals are separate, not an amount to post. Original amounts are grouped by currency; Paid Seat has no supplied currency.'
@@ -30,9 +30,21 @@ def schema(c):
     c.execute('CREATE TABLE IF NOT EXISTS ref_settings(role TEXT PRIMARY KEY, codes TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS ref_audit(role,before,after,reason,actor,at DEFAULT CURRENT_TIMESTAMP)')
     c.execute('CREATE TABLE IF NOT EXISTS ref_upload(id INTEGER PRIMARY KEY,role TEXT,period TEXT,name TEXT,sha TEXT,actor TEXT,codes TEXT,accepted INTEGER,duplicates INTEGER,unlinked INTEGER,at DEFAULT CURRENT_TIMESTAMP,UNIQUE(role,sha))')
-    c.execute('CREATE TABLE IF NOT EXISTS ref_line(role TEXT,digest TEXT,file INTEGER REFERENCES ref_upload(id),line INTEGER,doc TEXT,carrier TEXT,coupon TEXT,account TEXT,ccy TEXT,fc TEXT,aed TEXT,raw TEXT,PRIMARY KEY(role,digest)) WITHOUT ROWID')
-    c.execute('CREATE INDEX IF NOT EXISTS ref_doc ON ref_line(role,doc,carrier,file,line)')
-    c.execute('CREATE INDEX IF NOT EXISTS ref_file ON ref_line(file,line)')
+    # Only the columns a screen or report uses; the whole file stays in objects. sig finds a repeated line
+    # (see signature). other is the Other Reference when it is not simply carrier-ticket-coupon.
+    c.execute('CREATE TABLE IF NOT EXISTS ref_line(file INTEGER NOT NULL REFERENCES ref_upload(id),line INTEGER NOT NULL,sig BLOB NOT NULL,doc TEXT,carrier TEXT,coupon TEXT,account TEXT,ccy TEXT,fc TEXT,aed TEXT,refno TEXT,jv TEXT,other TEXT,PRIMARY KEY(file,line)) WITHOUT ROWID')
+    c.execute('CREATE UNIQUE INDEX IF NOT EXISTS ref_sig ON ref_line(sig)')
+    c.execute('CREATE INDEX IF NOT EXISTS ref_doc ON ref_line(doc,carrier)')
+
+LINE_INSERT='INSERT INTO ref_line(file,line,sig,doc,carrier,coupon,account,ccy,fc,aed,refno,jv,other) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)'
+OTHER="coalesce(l.other,l.carrier||'-'||l.doc||'-'||l.coupon)"
+
+def signature(role,digest):
+    """16 bytes that are equal only for the same line (every source column) of the same pool."""
+    return role[:1].encode()+digest[:15]
+
+def other_of(ref,carrier,doc,coupon):
+    return None if ref==f'{carrier}-{doc}-{coupon}' else ref
 
 def get_codes(c,role):
     row=c.execute('SELECT codes FROM ref_settings WHERE role=?',(rolekey(role),)).fetchone()
@@ -76,29 +88,48 @@ def upload(home,role,path,period,actor):
                 if not re.fullmatch(r'[A-Z]{3}',ccy):raise ValueError(f'{role} line {n}: missing or invalid Currency Code.')
                 m=re.fullmatch(r'([0-9]{3})\s*-\s*([0-9]{10})(?:\s*-\s*([0-9]*))?',ref)
                 carrier,doc,coupon=(m[1],m[2],m[3] or '') if m else ('','','')
-                raw=json.dumps(r,sort_keys=True,ensure_ascii=False,separators=(',',':'));digest=sha256(raw.encode()).hexdigest()
-                count=c.execute('INSERT INTO ref_line VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(role,digest) DO NOTHING',(role,digest,f,n,doc,carrier,coupon,code,ccy,str(fc),str(aed),raw)).rowcount
+                raw=json.dumps(r,sort_keys=True,ensure_ascii=False,separators=(',',':'))
+                count=c.execute(LINE_INSERT+' ON CONFLICT(sig) DO NOTHING',(f,n,signature(role,sha256(raw.encode()).digest()),doc,carrier,coupon,code,ccy,str(fc),str(aed),r['Reference No'],r['JV Source'],other_of(ref,carrier,doc,coupon))).rowcount
                 accepted+=count;dups+=1-count;unlinked+=bool(count and not doc)
             if not total:raise ValueError('No SLP data rows found.')
             c.execute('UPDATE ref_upload SET accepted=?,duplicates=?,unlinked=? WHERE id=?',(accepted,dups,unlinked,f))
             dest=objects/sha
-            if not dest.exists():os.replace(tmp,dest)
+            if not dest.exists():datastore.keep(tmp,dest)
         return dict(file=f,inserted=accepted,duplicates=dups,unlinked=unlinked)
     finally:
         if tmp:tmp.unlink(missing_ok=True)
 
-def need(home,role=None):
+def need(home,role=None,period=''):
     """On a shared workspace, load the LG/RAF lines of role (None: both) before reading or adding to them."""
     if not datastore.sharing(home):return
     with closing(e.db(home)) as c:
         schema(c)
-        files=[r[0] for r in c.execute('SELECT id FROM ref_upload'+(' WHERE role=?' if role else ''),(role,) if role else ())]
+        files=[r[0] for r in c.execute("SELECT id FROM ref_upload WHERE (?='' OR role=?) AND (?='' OR period=?)",(role or '',role or '',period,period))]
     datastore.need_lines(home,'ref_line',files)
 
 def reader(c,role,where='',args=(),tail=''):
-    sql='SELECT l.doc,l.carrier,l.coupon,f.period,l.account,l.ccy,l.fc,l.aed,f.name,l.line,l.raw FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE l.role=? '+where+' ORDER BY l.file,l.line '+tail
-    for r in c.execute(sql,(role,*args)):
-        raw=json.loads(r[-1]);yield [*r[:-1],raw['Other Reference'],raw['Reference No'],raw['JV Source'],r[-1]]
+    sql='SELECT l.doc,l.carrier,l.coupon,f.period,l.account,l.ccy,l.fc,l.aed,f.name,l.line,'+OTHER+',l.refno,l.jv FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE f.role=? '+where+' ORDER BY l.file,l.line '+tail
+    for r in c.execute(sql,(role,*args)):yield list(r)
+
+def browse(home,role,period,page,size):
+    """One page of a role's lines in file order. Only the uploads the page shows are read (and loaded, on a shared workspace)."""
+    with closing(e.db(home)) as c:
+        schema(c)
+        files=c.execute("SELECT id,accepted FROM ref_upload WHERE role=? AND (?='' OR period=?) ORDER BY id",(role,period,period)).fetchall()
+    total=sum(r[1] or 0 for r in files); start=page*size; wanted=[]
+    for ident,count in files:
+        count=count or 0
+        if len(wanted)<size and start<count:
+            take=min(size-len(wanted),count-start); wanted.extend([(ident,start+i) for i in range(take)]); start=0
+        elif start>=count:start-=count
+        else:break
+    parts={}
+    for ident,at in wanted:
+        lo,hi=parts.get(ident,(at,at)); parts[ident]=(min(lo,at),max(hi,at))
+    datastore.need_lines(home,'ref_line',list(parts)); rows=[]
+    with closing(e.db(home)) as c:
+        for ident,(lo,hi) in parts.items():rows+=reader(c,role,' AND l.file=?',(ident,hi-lo+1,lo),'LIMIT ? OFFSET ?')
+    return total,rows
 
 def reference(home,role,doc='',period='',page=0,size=25):
     rolekey(role);args=[]; filt=''
@@ -107,13 +138,16 @@ def reference(home,role,doc='',period='',page=0,size=25):
         if not t:raise ValueError('Enter a 10-digit or carrier-prefixed ticket.')
         filt+=' AND l.doc=?';args.append(t[-10:])
         if len(t)==13:filt+=' AND l.carrier=?';args.append(t[:3])
-    if period:filt+=' AND f.period=?';args.append(e.period_key(period))
+    period=e.period_key(period) if period else ''
+    if period:filt+=' AND f.period=?';args.append(period)
     page,size=offsets.paging(page,size)
-    need(home,role)
+    if doc.strip():need(home,role,period)
+    else:total,rows=browse(home,role,period,page,size)
     with closing(e.db(home)) as c:
         schema(c);c.execute('BEGIN')
-        total=c.execute('SELECT count(*) FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE l.role=?'+filt,(role,*args)).fetchone()[0]
-        rows=list(reader(c,role,filt,(*args,size,page*size),'LIMIT ? OFFSET ?'))
+        if doc.strip():
+            total=c.execute('SELECT count(*) FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE f.role=?'+filt,(role,*args)).fetchone()[0]
+            rows=list(reader(c,role,filt,(*args,size,page*size),'LIMIT ? OFFSET ?'))
         files=[list(r) for r in c.execute('SELECT period,name,accepted,duplicates,unlinked,at FROM ref_upload WHERE role=? ORDER BY id DESC LIMIT 20',(role,))]
         return dict(headers=REF_HEAD,rows=rows,total=total,page=page,files=files)
 
@@ -165,7 +199,7 @@ def datasets(p,c,root,selected,family,variants):
         for r in c.execute('SELECT k.ticket,r.ticket,f.period,r.fc,f.name,r.line FROM family_lookup k JOIN paid_row r ON r.ticket=k.raw JOIN paid_file f ON f.id=r.file ORDER BY r.file,r.line'):yield list(r)
     yield 'Paid Seat',('Family ticket','Stored ticket','Period','Paid Seat FC','Source file','Source line'),paid
     def reissues():
-        yield from (list(r) for r in p.execute('SELECT l.reissued,l.original,l.period,l.source,l.actor,l.uploaded FROM ticket_link l JOIN family_lookup f ON l.reissued=f.raw WHERE f.ticket=l.reissued ORDER BY l.original,l.reissued'))
+        yield from (list(r) for r in p.execute('SELECT l.reissued,l.original,t.period,t.name,t.actor,t.at FROM ticket_link l JOIN ticket_file t ON t.id=l.file JOIN family_lookup f ON l.reissued=f.raw WHERE f.ticket=l.reissued ORDER BY l.original,l.reissued'))
     yield 'Reissue',('Family ticket','Direct original','Period','Source file','Actor','Uploaded'),reissues
 
     def short_rows():
@@ -249,13 +283,6 @@ def export(home,doc,dest):
             _,_,root,selected,family,_=snap;ds=list(datasets(*snap));main,cur=summarize(ds,root,selected,family)
             write('Summary',SUMMARY[:6],main,(5,));write('Ticket family',('Ticket','Relationship'),((t,relationship(t,root,selected)) for t in family));write('Currency breakdown',SUMMARY,cur,(5,7));write('Report basis',('Field','Value'),[('Searched',selected),('Original',root),('Basis',BASIS),('Not available','EMD and Short / Over Collection are under development.')])
             for name,header,rows in ds:
-                if name in DEFAULT:
-                    raw_columns=sorted({key for r in rows() for key in json.loads(r[-1])})
-                    def expanded(rows=rows,cols=raw_columns):
-                        for r in rows():
-                            raw=json.loads(r[-1]);yield [*r[:-1],*(raw.get(k,'') for k in cols)]
-                    write(name,(*header[:-1],*('Source: '+key for key in raw_columns)),expanded(),(7,8))
-                    continue
                 indices=(10,11) if name in POOLS[:2] else (7,8) if name in DEFAULT else (3,) if name=='Paid Seat' else (6,) if name==short_over.POOL else ()
                 write('Short Over Collection' if name==short_over.POOL else name,header,rows(),indices)
         with NamedTemporaryFile(dir=Path(dest).parent,suffix='.xlsx',delete=False) as f:tmp=Path(f.name)

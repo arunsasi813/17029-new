@@ -9,11 +9,12 @@ import pool
 
 
 def prepare(c):
- c.execute('CREATE TABLE IF NOT EXISTS ticket_link(reissued TEXT PRIMARY KEY, original TEXT NOT NULL, period TEXT NOT NULL, source TEXT NOT NULL, actor TEXT NOT NULL, uploaded TEXT NOT NULL)')
+ # Month, file name, user and time are kept once per upload, not on every link.
+ c.execute('CREATE TABLE IF NOT EXISTS ticket_file(id INTEGER PRIMARY KEY, period TEXT NOT NULL, name TEXT NOT NULL, actor TEXT NOT NULL, at TEXT NOT NULL)')
+ c.execute('CREATE TABLE IF NOT EXISTS ticket_link(reissued TEXT PRIMARY KEY, original TEXT NOT NULL, file INTEGER NOT NULL REFERENCES ticket_file(id)) WITHOUT ROWID')
  c.execute('CREATE INDEX IF NOT EXISTS ticket_reissued_suffix ON ticket_link(substr(reissued,4)) WHERE length(reissued)=13')
  c.execute('CREATE INDEX IF NOT EXISTS ticket_original_suffix ON ticket_link(substr(original,4)) WHERE length(original)=13')
- c.execute('CREATE INDEX IF NOT EXISTS ticket_parent ON ticket_link(original,reissued)')
- c.execute('CREATE INDEX IF NOT EXISTS ticket_item_doc ON item(doc,state,sub)')
+ c.execute('CREATE INDEX IF NOT EXISTS ticket_parent ON ticket_link(original)')
 
 
 def ticket(value):
@@ -71,7 +72,7 @@ def pairs(path):
 def upload(home,path,period):
  import engine
  path=Path(path);period=engine.period_key(period)
- added=skipped=0;stamp=datetime.now(timezone.utc).isoformat()
+ added=skipped=0;ident=None;stamp=datetime.now(timezone.utc).isoformat()
  with closing(pool.db(home)) as c,c,closing(pairs(path)) as data:
   prepare(c); c.execute('BEGIN IMMEDIATE')
   headers=[str(x or '').strip().upper() for x in next(data,())]
@@ -87,7 +88,8 @@ def upload(home,path,period):
     if old[0]!=orig:raise ValueError(f'Line {line}: reissued ticket {re} already has a different original. No rows imported.')
     skipped+=1;continue
    if root(c,orig)==re:raise ValueError(f'Line {line}: circular ticket chain. No rows imported.')
-   c.execute('INSERT INTO ticket_link VALUES(?,?,?,?,?,?)',(re,orig,period,path.name,getpass.getuser(),stamp));added+=1
+   if ident is None:ident=c.execute('INSERT INTO ticket_file(period,name,actor,at) VALUES(?,?,?,?)',(period,path.name,getpass.getuser(),stamp)).lastrowid
+   c.execute('INSERT INTO ticket_link VALUES(?,?,?)',(re,orig,ident));added+=1
   total=c.execute('SELECT count(*) FROM ticket_link').fetchone()[0]
  return dict(added=added,duplicates=skipped,total=total)
 
@@ -106,13 +108,13 @@ def search(home,doc='',period='',page=0,size=25):
    key=resolve(c,doc)
    if not ticket(doc):raise ValueError('Enter a 10- or 13-digit ticket number.')
    if not key:return dict(headers=REISSUE_HEAD,total=0,page=0,rows=[],original='')
-   where.append('reissued IN (SELECT t FROM family)');args.append(key)
-  if period:where.append('period=?');args.append(period)
+   where.append('l.reissued IN (SELECT t FROM family)');args.append(key)
+  if period:where.append('t.period=?');args.append(period)
   cte='WITH RECURSIVE family(t) AS (VALUES(?) UNION SELECT l.reissued FROM ticket_link l JOIN family f ON l.original=f.t) ' if doc else ''
   filt=' AND '.join(where) or '1=1'
-  total=c.execute(cte+'SELECT count(*) FROM ticket_link WHERE '+filt,args).fetchone()[0]
+  total=c.execute(cte+'SELECT count(*) FROM ticket_link l JOIN ticket_file t ON t.id=l.file WHERE '+filt,args).fetchone()[0]
   page=min(page,max(0,(total-1)//size))
-  rows=[[r[0],r[1],root(c,r[1]),*r[2:]] for r in c.execute(cte+'SELECT original,reissued,period,source,actor,uploaded FROM ticket_link WHERE '+filt+' ORDER BY reissued LIMIT ? OFFSET ?',(*args,size,page*size))]
+  rows=[[r[0],r[1],root(c,r[1]),*r[2:]] for r in c.execute(cte+'SELECT l.original,l.reissued,t.period,t.name,t.actor,t.at FROM ticket_link l JOIN ticket_file t ON t.id=l.file WHERE '+filt+' ORDER BY l.reissued LIMIT ? OFFSET ?',(*args,size,page*size))]
   return dict(headers=REISSUE_HEAD,total=total,page=page,rows=rows,original=key if doc else '')
 
 

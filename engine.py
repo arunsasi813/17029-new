@@ -1,5 +1,5 @@
-import csv, codecs, hashlib, json, re, sqlite3, tempfile
-from collections import defaultdict, Counter
+import hashlib, json, re, tempfile
+from collections import Counter
 from datetime import date
 from contextlib import closing
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -68,11 +68,11 @@ def typed_money(s,what='amount'):
 
 def rows(path,role):
  sep,required=SPECS[role]; header=None
- with open(path,'r',encoding='utf-8-sig',newline='') as f:
+ with datastore.open_text(path) as f:
   for n,raw in enumerate(f,1):
    line=raw.strip('\r\n'); line=line.removeprefix('\ufeff').removeprefix('\\uFEFF')
    if not line.strip(): continue
-   cols=[c.strip() for c in next(csv.reader([line],delimiter=sep,quoting=csv.QUOTE_NONE))]
+   cols=[c.strip() for c in line.split(sep)]
    if header is None:
     if required.issubset(cols):
      if len(cols)!=len(set(cols)): raise ValueError(f'{role}: repeated column header')
@@ -88,11 +88,32 @@ def db(home):
  return datastore.prepared(home,'inputs',_schema)
 
 def _schema(c):
- c.executescript('CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, role TEXT NOT NULL, coverage TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, sha TEXT NOT NULL, row_count INTEGER NOT NULL, uploaded TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(role,coverage,kind,sha));\nCREATE TABLE IF NOT EXISTS ccd(file_id INTEGER NOT NULL REFERENCES files(id), line INTEGER NOT NULL, invoice TEXT NOT NULL, currency TEXT NOT NULL, amount TEXT NOT NULL, carrier TEXT, doc TEXT, batch TEXT, PRIMARY KEY(file_id,line));\nCREATE INDEX IF NOT EXISTS ccd_invoice ON ccd(invoice,currency,file_id);')
+ c.executescript('CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, role TEXT NOT NULL, coverage TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, sha TEXT NOT NULL, row_count INTEGER NOT NULL, uploaded TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(role,coverage,kind,sha));')
+ c.executescript(CCD_TABLE)
  c.execute('CREATE TABLE IF NOT EXISTS ccd_file_audit(file_id INTEGER PRIMARY KEY REFERENCES files(id), process_audit TEXT NOT NULL)')
  from intake import prepare
  prepare(c)
  return c
+
+# The CCD lines, once: signed amounts, the charge and the payment identity generation matches on.
+# identity is a 16-byte fingerprint of the columns in CCD_IDENTITY, NULL when the line lacks them.
+CCD_TABLE='''CREATE TABLE IF NOT EXISTS ccd(file_id INTEGER NOT NULL REFERENCES files(id), line INTEGER NOT NULL, invoice TEXT NOT NULL, currency TEXT NOT NULL, amount TEXT NOT NULL, carrier TEXT, doc TEXT, charge TEXT, charge_ccy TEXT, tag TEXT, identity BLOB, PRIMARY KEY(file_id,line)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ccd_invoice ON ccd(invoice,currency,file_id);'''
+CCD_IDENTITY=('Carrier Numeric Code','Document Number','Payment Reference Number','Order Number (Acquirer Name/Credit Card Company/Order No)','Payment Method','Transaction Date','Acquirer Account')
+CCD_INSERT='INSERT INTO ccd(file_id,line,invoice,currency,amount,carrier,doc,charge,charge_ccy,tag,identity) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
+
+def ccd_identity(text):
+ """Fingerprint of a payment identity (the JSON list of its columns): equal only when every column is equal."""
+ return hashlib.sha256(text.encode()).digest()[:16]
+
+def ccd_row(r):
+ """The stored values of a CCD line after file and line number. Without a valid charge amount and
+ the identity columns, charge and identity stay NULL; generation reports it when an invoice needs the line."""
+ cls=r['Sale/Refund'].title(); signed=(lambda v:-money(v)) if cls=='Sale' else money; charge=ccy=identity=None
+ if all(k in r for k in (*CCD_IDENTITY,'Charge Amount','Charge Currency')):
+  try: charge=str(signed(r['Charge Amount'])); ccy=r['Charge Currency']; identity=ccd_identity(json.dumps([r[k] for k in CCD_IDENTITY],ensure_ascii=False,separators=(',',':')))
+  except ValueError: pass
+ return (ccd_ref(r['Invoice/Credit Note']),r['Billing Currency'].upper(),str(signed(r['Billed Amount'])),r['Carrier Numeric Code'],r['Document Number'],charge,ccy,cls,identity)
 
 def ccd_ref(s):
  if not re.fullmatch(r'\d+/\d{2}-\d{2}',s): raise ValueError('Invalid CCD invoice reference')
@@ -151,26 +172,26 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
       if proc[:7]!=coverage:
        outside+=1
        if len(examples)<5: examples.append({'line':n,'process_date':proc})
-      b=money(r['Billed Amount']); cls=r['Sale/Refund'].upper()
+      cls=r['Sale/Refund'].upper()
       if not cls:
        blank_class+=1
        if len(class_examples)<5: class_examples.append(n)
       elif cls not in {'SALE','REFUND'}: raise ValueError('Unknown CCD Sale/Refund')
       if not all(r[k] for k in ('Billing Currency','Carrier Numeric Code','Document Number')): raise ValueError('Missing CCD identity or billing currency')
-      buf.append((ident,n,ccd_ref(r['Invoice/Credit Note']),r['Billing Currency'].upper(),str(-b if cls=='SALE' else b),r['Carrier Numeric Code'],r['Document Number'],r['File Name']))
-      if len(buf)==2500: c.executemany('INSERT INTO ccd VALUES(?,?,?,?,?,?,?,?)',buf); buf=[]
+      buf.append((ident,n,*ccd_row(r)))
+      if len(buf)==2500: c.executemany(CCD_INSERT,buf); buf=[]
      elif role=='OF':
       money(r['Entered Value']); money(r['Accounted Value']); observed.add(period_key(r['Financial Period'])); of_in_coverage|=(coverage in observed)
      elif role=='SLP': accounts.add(r['Account Code']);money(r['Amount']); money(r['Amount in Default Currency'])
     except (ValueError,IndexError) as exc: raise ValueError(f'{role} line {n}: {exc}') from exc
    if not count and role not in AUX: raise ValueError(f'{role}: no data rows')
    if role=='OF' and not of_in_coverage: raise ValueError('OF has no rows for the declared period')
-   if buf: c.executemany('INSERT INTO ccd VALUES(?,?,?,?,?,?,?,?)',buf)
+   if buf: c.executemany(CCD_INSERT,buf)
    if spec:
     if role=='OF' and not set(spec[0])<=observed:raise ValueError('OF does not contain all declared accounting periods.')
     if role=='SLP' and accounts!={'17029-'+spec[2][0][1:]}:raise ValueError('SLP Account Code does not match the selected single subnominal.')
     intake.register(c,home,ident,role,kind,sha,spec,options)
-   if not dst.exists(): datastore.place(temp,dst)
+   if not dst.exists(): datastore.keep(temp,dst)
    c.execute('UPDATE files SET row_count=? WHERE id=?',(count,ident))
    if role=='CCD':
     audit={'coverage':coverage,'outside':outside,'process_months':dict(sorted(months.items())),'examples':examples,'blank_sale_refund':blank_class,'blank_sale_refund_lines':class_examples}
@@ -184,54 +205,6 @@ def inventory(home):
   for r in c.execute('SELECT f.id,f.role,f.kind,f.coverage,f.name,f.row_count,f.uploaded,a.process_audit,i.months,i.mode,i.subs,coalesce(i.removed,0) AS removed, EXISTS(SELECT 1 FROM source_use u WHERE u.file=f.id) AS used FROM files f LEFT JOIN ccd_file_audit a ON a.file_id=f.id LEFT JOIN intake i ON i.file=f.id ORDER BY f.id DESC LIMIT 250'):
    item=dict(r);item['used']=bool(item['used'] or (not item['months'] and any(datastore.area(home,'exception-runs').glob('*/summary.json')))); audit=item.pop('process_audit'); item['ccd_audit']=json.loads(audit) if audit else None; result.append(item)
   return result
-
-def source(c,home,id,role):
- r=c.execute("SELECT * FROM files WHERE id=? AND role=? AND kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=files.id AND removed=1)",(id,role)).fetchone()
- if not r: raise ValueError(f'Select an official {role} file')
- return r,datastore.area(home,'objects')/r['sha']
-
-def dry_run(home,of_id,slp_id,period,sub):
- period=period_key(period); sub=sub.strip().upper()
- if not re.fullmatch(r'M[0-9]{1,6}',sub): raise ValueError('Use an OF subnominal such as M164')
- with closing(db(home)) as c: of,op=source(c,home,of_id,'OF'); slp,sp=source(c,home,slp_id,'SLP')
- if of['coverage']!=period or slp['coverage']!=period: raise ValueError('Select OF and SLP files declared for the selected period')
- total=ZERO; pax_total=ZERO; selected=0; pax=defaultdict(list); statuses=defaultdict(int); detail=[]; all_lines=[]
- for n,r in rows(op,'OF'):
-  if r['Nominal']!='17029' or r['Sub Nominal'].upper()!=sub or period_key(r['Financial Period'])!=period: continue
-  selected+=1
-  if selected>200000: raise ValueError('Pilot diagnostic is limited to 200,000 selected OF rows')
-  total+=money(r['Accounted Value'])
-  if r['Source Module']=='GL' and r['Category']=='RAPPSJ' and r['Batch Source']=='RAPID' and r.get('Description','').upper().startswith('PAX DXB L2'):
-   ref=re.fullmatch(r'(\d{6})(\d{2})(\d{2})',r['Feeder Ref No.']); key=None
-   if ref and r['Financial Year'].isdigit() and int(ref[3])==int(r['Financial Year'])%100 and (int(ref[2])+1)%100==int(ref[3]):
-    key=(ref[1],ref[2]+'-'+ref[3],r['Cost Center'],r['Currency'],r['Reconciliation Code'])
-   entry=(n,r,key); all_lines.append(entry)
-   if key: pax[key].append(entry)
-   pax_total+=money(r['Accounted Value'])
- if not selected: raise ValueError('No OF postings for selected nominal, period and subnominal; not a zero balance')
- if selected>200000: raise ValueError('Pilot diagnostic is limited to 200,000 selected OF rows')
- agg={}; account_seen=False
- for n,r in rows(sp,'SLP'):
-  if r['Account Code']!='17029-'+sub[1:]: continue
-  account_seen=True
-  if r['JV Source']!='PAX Level2': continue
-  key=(r['Reference No'],r['Fin. Year'],r['Cost Centre'],r['Currency Code'],r['Reco. Code'])
-  if key not in pax: continue
-  a=agg.setdefault(key,[0,ZERO,ZERO,0,[]]); a[0]+=1; a[1]+=money(r['Amount']); a[2]+=money(r['Amount in Default Currency'])
-  doc=re.fullmatch(r'(\d{3})-(\d{10})-.*',r['Other Reference']); a[3]+=int(doc is None)
-  if len(a[4])<5: a[4].append({'slp_line':n,'document':doc[1]+'-'+doc[2] if doc else None,'entered':r['Amount'],'default':r['Amount in Default Currency']})
- if not account_seen: raise ValueError('Selected SLP file has no rows for this subnominal')
- for n,r,k in all_lines:
-  e=money(r['Entered Value']); av=money(r['Accounted Value']); a=agg.get(k); de=da=None
-  if not k: status='INVALID_FEEDER'
-  elif len(pax[k])!=1: status='AMBIGUOUS_OF_KEY'
-  elif not a: status='NO_SLP_DETAIL'
-  else:
-   de=e-a[1]; da=av-a[2]
-   status='MISSING_DOCUMENT' if a[3] else ('ENTERED_VARIANCE' if de else ('RAW_AED_VARIANCE' if da else 'EXACT_RAW_TIE'))
-  statuses[status]+=1
-  if len(detail)<200: detail.append(dict(of_line=n,feeder=r['Feeder Ref No.'],rc=r['Reconciliation Code'],currency=r['Currency'],of_entered=str(e),of_aed=str(av),slp_count=a[0] if a else 0,entered_delta=None if de is None else str(de),raw_aed_delta=None if da is None else str(da),status=status,examples=a[4] if a else []))
- return dict(period=period,subnominal=sub,of_rows=selected,net_of_aed=str(total),diagnostic_of_rows=len(all_lines),diagnostic_of_aed=str(pax_total),out_of_diagnostic_aed=str(total-pax_total),statuses=dict(statuses),preview=detail,preview_limit=200,release_enabled=False,mode='M164-style feeder diagnostic only. Not the M692 Append or full monthly tie-out.')
 
 def ccd_lookup(home,invoice,currency,period,expected):
  invoice=invoice.strip().upper(); currency=currency.strip().upper(); period=period_key(period); expected=money(expected)

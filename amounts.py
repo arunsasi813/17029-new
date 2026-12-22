@@ -27,7 +27,7 @@ import engine as e
 MARK = 'amount_rounding'
 COLUMNS = {
     'inputs': {
-        'ccd': ('amount',), 'gen_ccd': ('charge', 'billed'), 'ref_line': ('fc', 'aed'),
+        'ccd': ('amount', 'charge'), 'gen_ccd': ('charge', 'billed'), 'ref_line': ('fc', 'aed'),
         'soc_line': ('aed',), 'paid_row': ('fc',),
     },
     'pool': {
@@ -147,14 +147,6 @@ def _round_columns(c, name):
         if n:
             changed[f'{table}.{col}'] = n
     return changed
-
-
-WAIT_PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<title>Project 17029</title><style>body{font:16px/1.5 "Segoe UI",system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#f6f7f9;color:#1f2937}
-main{max-width:34rem;padding:2rem}h1{font-size:1.25rem;margin:0 0 .5rem}</style></head><body><main role="status">
-<h1>Updating amounts to 2 decimals</h1><p>This happens once for this data folder. A backup is saved first, then stored amounts are
-rounded. It can take a few minutes on a network folder. Keep this window open; the app opens when it is done.</p></main></body></html>"""
 
 
 def needed(home):

@@ -163,7 +163,11 @@ def month_of_data(home, scale=1, seed=7):
 
 def batch_files(home, run):
     folder = Path(home) / 'exception-runs' / run
-    return {p.name: p.read_text(encoding='utf-8') for p in sorted(folder.iterdir())}
+    out = {}
+    for p in sorted(folder.iterdir()):
+        with datastore.open_text(p, 'utf-8') as f:
+            out[p.name.removesuffix('.gz')] = f.read()
+    return out
 
 
 class RouteEquivalenceTest(unittest.TestCase):
@@ -185,7 +189,7 @@ class RouteEquivalenceTest(unittest.TestCase):
         self.assertEqual(statuses, {'BLOCKED', 'TIED TO OF (draft)'})
         self.assertGreater(sum(s['detail_rows'] for s in report['scopes_detail']), 100)
         whats = {(f['role'], f['what']) for f in report['files']}
-        for role in ('OF', 'SLP', 'CCD'):
+        for role in ('OF', 'SLP'):
             self.assertIn((role, 'converted'), whats)
         # Every outcome is exercised, so equality is not trivial.
         with closing(e.db(self.home)):
@@ -211,18 +215,8 @@ class RouteEquivalenceTest(unittest.TestCase):
                 use = sorted(c.execute('SELECT file FROM source_use').fetchall())
             runs[route] = (batch_files(home, run), use)
         self.assertEqual(runs['sqlite'], runs['parquet'])
-        self.assertTrue((twin / 'inputs' / 'ccd_lines').is_dir())
+        self.assertFalse((twin / 'inputs' / 'ccd_lines').exists())  # CCD lines are only in the ccd table
         self.assertFalse((self.home / 'inputs').exists())
-
-    def test_saved_ccd_index_is_copied_even_without_the_original(self):
-        month_of_data(self.home)
-        inputs.set_mode('sqlite')
-        g.batch(self.home, g.scopes('M692', PERIOD), uuid4().hex)  # builds gen_ccd
-        with closing(sqlite3.connect(self.home / 'pilot.sqlite')) as c:
-            sha = c.execute("SELECT f.sha FROM files f JOIN gen_ccd_done d ON d.file=f.id WHERE f.coverage='2026-10'").fetchone()[0]
-        (self.home / 'objects' / sha).unlink()
-        report = self.compare()
-        self.assertTrue(any(f['role'] == 'CCD' and 'saved index' in f['detail'] for f in report['files']), report['files'])
 
     def test_malformed_files_fall_back_or_fail_the_same_way(self):
         month_of_data(self.home)
@@ -235,15 +229,17 @@ class RouteEquivalenceTest(unittest.TestCase):
         sep = e.SPECS['CCD'][0]
         cols = sorted(ccd[0])
         blob = '\n'.join([sep.join(cols)] + [sep.join(r[k] for k in cols) for r in ccd]).encode()
-        with self.assertRaises(ValueError):  # upload refuses a bad billed amount, so put a bad charge amount instead
+        with self.assertRaisesRegex(ValueError, 'CCD line 3'):  # upload refuses a bad billed amount, so put a bad charge amount instead
             put(self.home, 'CCD', '2026-12', blob, '.dlt')
         ccd[1] = ccd_line('123456/26-27', 'A2', '10', month='2026-11') | {'Charge Amount': 'ten'}
         blob = '\n'.join([sep.join(cols)] + [sep.join(r[k] for k in cols) for r in ccd]).encode()
         put(self.home, 'CCD', '2026-12', blob, '.dlt')
         report = self.compare('M692,M164', '2026-10,2026-11')
         self.assertTrue(any(f['role'] == 'OF' and f['what'] == 'read from original' for f in report['files']), report['files'])
-        legacy = g.batch(self.home, g.scopes('M692', '2026-10'), uuid4().hex)
-        self.assertTrue(any('could not be indexed' in i[4] and 'line 3' in i[4] for i in legacy['issues']), legacy['issues'][:5])
+        with g.CcdLines(self.home) as lines, closing(e.db(self.home)) as c:
+            f = c.execute("SELECT * FROM files WHERE role='CCD' AND coverage='2026-12'").fetchone()
+            with self.assertRaisesRegex(ValueError, 'line 3: the CCD4009 payment identity or charge amount'):
+                lines.find('1234562627R', 'USD', f)  # reported only for an invoice that needs the line
 
     def test_converted_files_are_reused_and_rebuilt_when_damaged(self):
         month_of_data(self.home)

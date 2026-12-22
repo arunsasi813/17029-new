@@ -22,7 +22,8 @@ class OpeningManagement(unittest.TestCase):
         pool.opening(self.home,'M164','2026-08','20',file,preview['sha'],rev,'Correct document')
         with closing(pool.db(self.home)) as c:
             self.assertEqual(c.execute("SELECT doc FROM item WHERE sub='M164'").fetchone()[0],'000124')
-            self.assertIn('000123',c.execute('SELECT payload FROM opening_history_item').fetchone()[0])
+            kept=c.execute('SELECT lines,payload FROM opening_history_item').fetchone()
+            self.assertEqual((kept[0],[r['doc'] for r in pool.kept_lines(kept[1])]),(1,['000123']))
         with self.assertRaisesRegex(ValueError,'changed'):
             pool.delete_opening(self.home,'M164',rev,'Old action','M164')
     def test_bad_replacement_rolls_back(self):

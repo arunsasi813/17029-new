@@ -62,8 +62,10 @@ from pathlib import Path
 import datastore
 
 FORMAT = 1
-APP = 'p17029-data-3'  # data rules of this app version: copies made by another version do not mix
-PREVIOUS_APP = 'p17029-data-2'  # whole files, lines inside the databases: converted by convert()
+APP = 'p17029-data-4'  # data rules of this app version: copies made by another version do not mix
+# Earlier formats shared_mode.convert() brings to this one. 2: whole files, lines inside the databases;
+# 3: this file layout, but the tables of before compact.py.
+PREVIOUS_APPS = ('p17029-data-2', 'p17029-data-3')
 MARKER = '17029-shared.json'
 AREAS = datastore.AREAS
 DATASETS = ('access', 'inputs', 'pool')
@@ -594,7 +596,7 @@ class Sharing:
     """This PC's copy (home) of the shared workspace in root."""
 
     def __init__(self, root, home, ident, *, account=None, pc=None, coordinator=None, app=None):
-        self.app = app  # PREVIOUS_APP only to catch up an old copy before converting it (None: this version)
+        self.app = app  # one of PREVIOUS_APPS only to catch up an old copy before converting it (None: this version)
         self.root = Path(root)
         self.home = Path(home).resolve()
         self.ident = ident

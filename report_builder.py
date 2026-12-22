@@ -29,8 +29,8 @@ MODELS={
  'scope':('Subnominals and current OF control','scope i','1=1',{k:'i.'+k for k in 'sub last active balance'.split()},'balance'),
  'release':('Monthly releases','release i','1=1',{k:'i.'+k for k in 'sub period run net closing at'.split()},'net closing'),
  'input':('Registered source files','feeds.files i LEFT JOIN feeds.intake t ON t.file=i.id','1=1',{**{k:'i.'+k for k in 'id role coverage kind name row_count uploaded'.split()},'scope_mode':'t.mode','subnominals':'t.subs','removed':'coalesce(t.removed,0)'},'row_count'),
- 'ccd':('CCD indexed invoice lines','feeds.ccd i','1=1',{k:'i.'+k for k in 'file_id line invoice currency amount carrier doc batch'.split()},'amount'),
- 'reissue':('Reissue register','ticket_link i','1=1',{k:'i.'+k for k in 'reissued original period source uploaded'.split()},''),
+ 'ccd':('CCD indexed invoice lines','feeds.ccd i','1=1',{k:'i.'+k for k in 'file_id line invoice currency amount carrier doc charge charge_ccy tag'.split()},'amount charge'),
+ 'reissue':('Reissue register','ticket_link i JOIN ticket_file t ON t.id=i.file','1=1',{'reissued':'i.reissued','original':'i.original','period':'t.period','source':'t.name','uploaded':'t.at'},''),
  'paid':('Paid Seat reference rows','feeds.paid_row i','1=1',{k:'i.'+k for k in 'file line ticket fc'.split()},'fc'),
  'paid_files':('Paid Seat file register','feeds.paid_file i','1=1',{k:'i.'+k for k in 'id period name at'.split()},''),
 }

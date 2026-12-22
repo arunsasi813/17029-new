@@ -1,19 +1,17 @@
 """Input lines in Parquet, read through DuckDB (phase 2 of the multi-user architecture plan).
 
-Each official OF, SLP and CCD original is converted once into a Parquet file of its lines,
+Each OF and SLP original is converted once into a Parquet file of its lines,
 named by the original's SHA-256, in the workspace's inputs folder:
 
     inputs/of_lines/<sha>.json + <sha>-v1-o.parquet   every column, as text, with filter keys
     inputs/slp_lines/...                                every column, as text, with filter keys
-    inputs/ccd_lines/...                                the generation index (one row per CCD line)
 
-Generation then reads only the lines a scope needs instead of re-reading whole files.
+Generation then reads only the lines a scope needs instead of re-reading whole files. CCD lines are
+not converted: both routes read them from the ccd table, which already holds them.
 The converter rules keep the generated output identical to the SQLite version:
   - rows come from the same parser (engine.rows) and amounts stay as the exact source text;
   - every file is read back after writing and checked, row by row, against the parse;
   - a file that cannot be converted or checked is read from its original as before;
-  - a CCD file the SQLite index (gen_ccd) already holds is copied from that index, so the
-    lines generation matches are exactly the lines it matched before;
   - the filter keys only narrow what is read: generation still applies its own checks to every
     line it receives, so a key may let extra lines through but must never hold back a line
     generation would use (test_inputs.py checks both).
@@ -28,7 +26,6 @@ import os
 import re
 import tempfile
 import time
-from collections import defaultdict
 from pathlib import Path
 
 import datastore
@@ -36,18 +33,14 @@ import engine as e
 
 VERSION = 1
 SETTING = 'PROJECT17029_INPUTS'
-FOLDERS = {'OF': 'of_lines', 'SLP': 'slp_lines', 'CCD': 'ccd_lines'}
+FOLDERS = {'OF': 'of_lines', 'SLP': 'slp_lines'}
 KEYS = {
     'OF': ('k_month', 'k_sub', 'k_owner'),
     'SLP': ('k_take',),
-    'CCD': ('inv', 'ccy', 'doc', 'charge', 'billed', 'tag', 'charge_ccy', 'identity'),
 }
-ORDER = {'OF': 'k_month, k_sub, line', 'SLP': 'k_take, line', 'CCD': 'inv, ccy, line'}
+ORDER = {'OF': 'k_month, k_sub, line', 'SLP': 'k_take, line'}
 LIGHT = ('Nominal', 'Financial Period', 'Invoice Number', 'Currency', 'Sub Nominal')
 PGE = ('PGE Invoice', 'PGE Exchange Rate JV')
-CCD_IDENTITY = ('Carrier Numeric Code', 'Document Number', 'Payment Reference Number',
-                'Order Number (Acquirer Name/Credit Card Company/Order No)', 'Payment Method',
-                'Transaction Date', 'Acquirer Account')
 # Errors that depend only on a file's bytes, so a fallback decision can be remembered.
 SETTLED = (ValueError, KeyError, IndexError, TypeError, AttributeError)
 CHUNK = 5000
@@ -115,21 +108,6 @@ def _slp_records(path):
         yield n, (take,), tuple(r.values()), r
 
 
-def _ccd_records(path):
-    """The generation index, built exactly as generation.prepare_ccd builds gen_ccd."""
-    for n, r in e.rows(path, 'CCD'):
-        try:
-            tag = r['Sale/Refund'].title(); sign = -1 if tag == 'Sale' else 1
-            if any(k not in r for k in (*CCD_IDENTITY, 'Charge Amount', 'Charge Currency')):
-                raise ValueError('Native CCD4009 transaction identity and charge columns required.')
-            identity = json.dumps([r[k] for k in CCD_IDENTITY], ensure_ascii=False, separators=(',', ':'))
-            row = (e.ccd_ref(r['Invoice/Credit Note']), r['Billing Currency'].upper(), r['Document Number'],
-                   str(sign * e.money(r['Charge Amount'])), str(sign * e.money(r['Billed Amount'])), tag, r['Charge Currency'], identity)
-        except ValueError as err:
-            raise RowError(n, str(err)) from err
-        yield n, row, (), None
-
-
 class Lines:
     """Parquet line files of one workspace, used for one generation batch. Not shared between threads."""
 
@@ -137,7 +115,6 @@ class Lines:
         self.home = Path(home)
         self.store = Path(store) if store else datastore.lines_folder(home)
         self._db = None
-        self._ccd = {}
         self.events = []  # (role, file, what, detail) for the comparison report
 
     def __enter__(self):
@@ -289,71 +266,6 @@ class Lines:
         if m is None:
             return None
         return self._rows(m, 'SLP', 'k_take=?', ['17029-' + sub[1:]])
-
-    def prepare_ccd(self, c, home, files, archive):
-        """Same contract as generation.prepare_ccd: raises the message the SQLite index would give."""
-        old = set()
-        if c.execute("SELECT 1 FROM sqlite_master WHERE name='gen_ccd_done'").fetchone():
-            old = {r[0] for r in c.execute('SELECT file FROM gen_ccd_done')}
-        c.execute('CREATE TABLE IF NOT EXISTS ccd_lines_done(file INTEGER PRIMARY KEY, sha TEXT NOT NULL)')
-        done = {r[0] for r in c.execute('SELECT file FROM ccd_lines_done')}
-        for f in files:
-            fresh = f['id'] not in old and f['id'] not in done
-            if fresh:
-                archive(c, home, f)
-            m = self._manifest('CCD', f['sha'])
-            saved = f['id'] in old
-            if m is None or (saved and m['source'] != 'saved index'):
-                m = self._build_ccd(c, home, f, saved)
-            else:
-                self.events.append(('CCD', f['sha'], 'reused', m['source']))
-            if m['error']:
-                err = m['error']
-                raise ValueError(err['message'] if err['line'] is None else f"{f['name']} line {err['line']}: {err['message']}")
-            if fresh:
-                c.execute('INSERT OR IGNORE INTO ccd_lines_done VALUES(?,?)', (f['id'], f['sha']))
-            self._ccd[f['id']] = m
-
-    def _build_ccd(self, c, home, f, saved):
-        sha = f['sha']
-        if saved:
-            def records():
-                for r in c.execute('SELECT line,inv,ccy,doc,charge,billed,tag,charge_ccy,identity FROM gen_ccd WHERE file=? ORDER BY line', (f['id'],)):
-                    yield r[0], tuple(r[1:]), (), None
-            return self._write('CCD', sha, 'saved index', records())
-        path = datastore.area(home, 'objects') / sha
-        if not path.is_file():
-            raise ValueError(f"Archived original missing: {f['name']}")
-        try:
-            return self._write('CCD', sha, 'original', _ccd_records(path))
-        except RowError as err:
-            if err.line is None and str(err) == 'read-back check failed':
-                raise ValueError(f"{f['name']}: Parquet read-back check failed") from err
-            return self._save('CCD', sha, dict(source='original', parquet=None, fallback=None, error=dict(line=err.line, message=str(err))))
-        except ValueError as err:  # the parser itself: same message as the SQLite index
-            return self._save('CCD', sha, dict(source='original', parquet=None, fallback=None, error=dict(line=None, message=str(err))))
-
-    def ccd_finder(self, files, pairs):
-        """Load the CCD lines of every target invoice at once; returns find(inv, ccy, file) like gen_ccd."""
-        invs = [p[0] for p in pairs]; ccys = [p[1] for p in pairs]
-        found = defaultdict(list)
-        columns = ('line', *KEYS['CCD'])
-        for f in files:
-            m = self._ccd.get(f['id'])
-            if m is None or not invs:
-                continue
-            cur = self.db().cursor()
-            try:
-                cur.execute(f"SELECT {', '.join('p.' + x for x in columns)} FROM read_parquet(?) p "
-                            "SEMI JOIN (SELECT unnest(?::VARCHAR[]) AS inv, unnest(?::VARCHAR[]) AS ccy) w ON p.inv=w.inv AND p.ccy=w.ccy "
-                            "ORDER BY p.inv, p.ccy, p.line", [str(self.store / FOLDERS['CCD'] / m['parquet']), invs, ccys])
-                while batch := cur.fetchmany(CHUNK):
-                    for row in batch:
-                        r = dict(zip(columns, row)); r['file'] = f['id']
-                        found[f['id'], r['inv'], r['ccy']].append(r)
-            finally:
-                cur.close()
-        return lambda inv, ccy, f: found.get((f['id'], inv, ccy), [])
 
 
 def open_lines(home):

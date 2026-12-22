@@ -106,7 +106,7 @@ class Bridge:
             'OF':('OF data files (*.tsv;*.txt)',),
             'SLP':('SLP3209 text files (*.txt;*.dlt)',),
             'Exchange IT':('Excel workbooks (*.xlsx)',),
-            'FX rates':('Excel workbooks (*.xlsx)',),
+            'Exchange rates':('Exchange rate files (*.xlsx;*.csv)',),
             'Lookup list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),
         }
         values=self._window.create_file_dialog(webview.SAVE_DIALOG if save else webview.OPEN_DIALOG,
@@ -132,7 +132,7 @@ class Bridge:
         with self._lock:
             if any(not j.done() for j in self._jobs.values()): raise ValueError('Another job is running.')
             if len(self._jobs)>=10: self._jobs.pop(next(iter(self._jobs)))
-            if self._sharing:
+            if self._sharing and not getattr(fn,'saves_itself',False):
                 # A background job runs on the latest shared data and keeps other PCs' saves back once it saves.
                 fn=self._shared_job(fn,getattr(self._tl,'op','') or 'job')
             ident=uuid4().hex; self._jobs[ident]=self._pool.submit(coord_ops.bind(self,fn),*args)
@@ -493,7 +493,6 @@ class Bridge:
             with self._lock: path=self._files.get(q.get('role'))
             if not path: raise ValueError('Choose an input file first.')
             return self._start(self._upload,path,q)
-        if op=='dry': return self._start(engine.dry_run,self._data,int(q['of']),int(q['slp']),q['period'],q['sub'])
         if op=='ccd': return self._start(engine.ccd_lookup,self._data,q['invoice'],q['currency'],q['period'],q['expected'])
         if op=='activate':
             with self._lock:
@@ -533,12 +532,7 @@ SHARED_WRITES={'custom-save','relation-save','lookup-save','lookup-delete'}
 
 def message_page(title,text):
     """A plain page for a problem found before the app can open."""
-    from html import escape
-    return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
-            '<title>Project 17029</title><style>body{font:16px/1.5 "Segoe UI",system-ui,sans-serif;margin:0;padding:2rem;background:#f6f7f9;color:#1f2937}'
-            'h1{font-size:1.25rem;margin:0 0 .5rem}</style></head><body><main role="alert">'
-            f'<h1>{escape(title)}</h1><p>{escape(text)}</p></main></body></html>')
+    return branding.page(title,text)
 
 
 def listed(value):
@@ -657,20 +651,21 @@ def main():
         try: lock_folder,lock_source=shared_root.location(path,args.shared_folder)
         except ValueError as exc:
             logging.warning('%s Locks stay in the data folder.',exc); lock_folder,lock_source=path/'coord','data folder (shared folder setting unreadable)'
-    import amounts
+    import amounts, compact
     joining=bool(plan and plan['need_join'])
-    rounding=False if joining else amounts.needed(path)
+    # Data folders of older versions are brought to this version's rules once, after a backup.
+    upgrading=not joining and (amounts.needed(path) or compact.needed(path))
     b=Bridge(path,profile,lock_folder,lock_source,shared_root.profile_file(),defer=joining)
     if sharing: b._share(sharing)
     def notices():
         if folder_warning: b._coord._notify('warning',folder_warning)
         if shared_notice: b._coord._notify('notice' if plan['online'] else 'warning',shared_notice)
     def opening(window):
+        def step(text):
+            try: window.evaluate_js('document.getElementById("step").textContent='+json.dumps(text+'…'))
+            except Exception: pass
         if joining:
             # First start on a shared workspace: download this PC's copy, then open the app.
-            def step(text):
-                try: window.evaluate_js('document.getElementById("step").textContent='+json.dumps(text+'…'))
-                except Exception: pass
             try:
                 b._share(shared_mode.open_shared(plan,account=b._actor,progress=step)); b._open()
             except Exception as exc:
@@ -678,18 +673,23 @@ def main():
                 reason=str(exc) if isinstance(exc,(ValueError,OSError)) else 'An unexpected error occurred; see desktop.log.'
                 window.load_html(message_page('The shared workspace could not be opened',reason+' Start the app again to retry.'))
                 return
-        message=None; kind='notice'
-        if rounding or (joining and amounts.needed(path)):
-            # Older data folders keep amounts with more decimals: round them once (after a backup)
-            # before the app opens, then show what happened.
-            if joining: window.load_html(amounts.WAIT_PAGE)
+        messages=[]
+        if upgrading or (joining and amounts.needed(path)):
             try:
-                message=amounts.migrate(path)
+                step('Checking stored amounts')
+                messages.append(('notice',amounts.migrate(path)))
             except Exception as exc:
                 logging.exception('Rounding stored amounts failed')
-                message=f'Stored amounts could not be rounded to 2 decimals ({exc}). Nothing was changed; new amounts are still rounded. Contact support with desktop.log.'; kind='lost'
+                messages.append(('lost',f'Stored amounts could not be rounded to 2 decimals ({exc}). Nothing was changed; new amounts are still rounded. Contact support with desktop.log.'))
+        if upgrading:
+            try: messages.append(('notice',compact.migrate(path,step)))
+            except Exception as exc:
+                logging.exception('The storage upgrade failed')
+                window.load_html(message_page('This data folder could not be prepared for this version',f'{exc} Your data was not changed. Close any other window of the app, check the free space on the drive, and start the app again. Details are in desktop.log.'))
+                return
         window.load_html(html)
-        if message: b._coord._notify(kind,message)
+        for kind,message in messages:
+            if message: b._coord._notify(kind,message)
         notices()
     try:
         w,h=b._prefs['width'],b._prefs['height']
@@ -697,10 +697,10 @@ def main():
             screen=webview.screens[0]
             w=min(w,max(420,screen.width-40)); h=min(h,max(360,screen.height-75))
         except (IndexError,AttributeError,RuntimeError): pass
-        first=shared_mode.WAIT_PAGE if joining else amounts.WAIT_PAGE if rounding else html
+        first=branding.page(*(branding.JOINING if joining else branding.UPGRADING),busy=True) if joining or upgrading else html
         b._window=webview.create_window('Project 17029 | Reconciliation',html=first,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
         b._window.events.closing += b._save_size_on_close
-        if joining or rounding: webview.start(opening,b._window,gui='edgechromium', debug=False, http_server=False)
+        if joining or upgrading: webview.start(opening,b._window,gui='edgechromium', debug=False, http_server=False)
         else:
             notices()
             webview.start(gui='edgechromium', debug=False, http_server=False)

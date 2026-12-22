@@ -18,6 +18,8 @@ reached through area(). On a shared workspace (phase 4, replica.py) they live in
 folder, and the databases are this PC's private copy whose commits are published there.
 """
 import errno
+import gzip
+import io
 import os
 import shutil
 import sqlite3
@@ -104,6 +106,57 @@ def place(src, dst):
         tmp.unlink(missing_ok=True)
     src.unlink(missing_ok=True)
     return dst
+
+
+PACKED = b'\x1f\x8b'  # the first bytes of a gzip file; no text input or .xlsx starts with them
+
+
+def keep(src, dst):
+    """Archive the finished upload src as dst: text files compressed (about a tenth of the size), others as they are.
+
+    dst is named by the SHA-256 of the original bytes, which open_text() and read_original() give back.
+    """
+    src, dst = Path(src), Path(dst)
+    with open(src, 'rb') as f:
+        head = f.read(2)
+    if head in (PACKED, b'PK'):
+        return place(src, dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f'.{dst.name}.{uuid.uuid4().hex[:8]}.part')
+    try:
+        with open(src, 'rb') as a, open(tmp, 'wb') as out, gzip.GzipFile('', 'wb', 4, out, 0) as b:
+            shutil.copyfileobj(a, b, 1024 * 1024)
+        os.replace(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+    src.unlink(missing_ok=True)
+    return dst
+
+
+def is_packed(path):
+    with open(path, 'rb') as f:
+        return f.read(2) == PACKED
+
+
+def read_original(path):
+    """The original bytes of an archived file as a binary stream, whether it is stored compressed or not."""
+    return gzip.open(path, 'rb') if is_packed(path) else open(path, 'rb')
+
+
+def open_text(path, encoding='utf-8-sig', newline=''):
+    """An archived original or a run file as text, whether it is stored compressed or not."""
+    return io.TextIOWrapper(io.BufferedReader(read_original(path), 1024 * 1024), encoding=encoding, newline=newline)
+
+
+def run_file(folder, name):
+    """A file of a generation run: compressed (name.gz) as this version writes it, or plain from an older one."""
+    packed = Path(folder) / (name + '.gz')
+    return packed if packed.is_file() else Path(folder) / name
+
+
+def write_run(folder, name):
+    """Open a run file for writing lines of text, compressed."""
+    return gzip.open(Path(folder) / (name + '.gz'), 'wt', compresslevel=4, encoding='utf-8')
 
 
 @contextmanager

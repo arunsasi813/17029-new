@@ -9,6 +9,7 @@ import getpass
 import json
 import os
 import re
+import sqlite3
 import time
 import uuid
 from contextlib import closing
@@ -73,12 +74,12 @@ def detect(shared_dir):
         notice = (f'This app now works on the shared workspace in {root}, set up by {info.get("account")} on {info.get("pc")}. '
                   'Everyone using this shared folder sees the same uploads, pool and reports. This PC\'s own data folder '
                   'is no longer used and was left unchanged.')
-    if info.get('app') == replica.PREVIOUS_APP:
-        # Saved by the previous version (whole database copies): converted when the app opens (convert()).
+    if info.get('app') in replica.PREVIOUS_APPS:
+        # Saved by an earlier version: converted when the app opens (convert()).
         new = uuid.uuid4().hex
-        return dict(root=root, id=new, old_id=info['id'], home=replica.replica_home(base(), new), online=True, need_join=True,
+        return dict(root=root, id=new, old_id=info['id'], old_app=info['app'], home=replica.replica_home(base(), new), online=True, need_join=True,
                     convert=True, notice=f'The shared data in {root} was converted to the format of this version: files of at most '
-                    f'{replica.PART // 1048576} MB, and input lines that each PC loads only when a screen needs them. The previous '
+                    f'{replica.PART // 1048576} MB, only the columns the app uses, and uploads stored compressed. The previous '
                     'files were kept in a folder named .previous-version-... there; delete it once everything works. '
                     'Every PC needs this version of the app now.')
     if info.get('app') != replica.APP:
@@ -115,19 +116,21 @@ def _others_active(root, account, wait=None):
 
 
 def convert(plan, account, progress=None):
-    """Bring a shared folder saved by the previous version to this version's format, once.
+    """Bring a shared folder saved by an earlier version to this version's format, once.
 
     This PC's copy of the old shared data is brought up to date (or downloaded, if it has none),
-    turned into a plain workspace, and shared again in plan['root'] under plan['id']. The old
-    change files, full copies and the old marker are moved into .previous-version-<time>; the
-    uploaded originals and generation runs stay where they are. Refused unless the account is an
-    administrator of that data and no other PC has the app open.
+    turned into a plain workspace, upgraded (compact.py) and shared again in plan['root'] under
+    plan['id']. The old change files, full copies, line files and the old marker are moved into
+    .previous-version-<time>; the uploaded originals and generation runs stay where they are and
+    are compressed afterwards. Refused unless the account is an administrator of that data and no
+    other PC has the app open.
     """
     import shutil
     import tempfile
     import time as clock
+    import compact
     import workspace
-    root, old = Path(plan['root']), plan['old_id']
+    root, old, old_app = Path(plan['root']), plan['old_id'], plan['old_app']
     say = progress or (lambda text: None)
     say('Checking that no other PC has the app open')
     busy = _others_active(root, account)
@@ -139,14 +142,15 @@ def convert(plan, account, progress=None):
     with tempfile.TemporaryDirectory(dir=base()) as tmpdir:
         work = Path(tmpdir)
         mine = replica.replica_home(base(), old)
-        if replica.ready(mine, old, app=replica.PREVIOUS_APP):
+        if replica.ready(mine, old, app=old_app):
             copy = mine
         else:
             copy = work / 'old'
             say('Downloading the shared data saved by the previous version')
-            replica.join(root, copy, old, app=replica.PREVIOUS_APP, progress=say)
+            replica.join(root, copy, old, app=old_app, progress=say)
         say('Applying the last changes saved by the previous version')
-        replica.Sharing(root, copy, old, account=account, app=replica.PREVIOUS_APP).sync()
+        before = replica.Sharing(root, copy, old, account=account, app=old_app)
+        before.sync()
         level = workspace.permissions(copy, account)['level']
         if level != 'admin':
             raise replica.Unshared(f'The shared data in {root} was saved by the previous version of the app and must be converted '
@@ -158,13 +162,22 @@ def convert(plan, account, progress=None):
             if datastore.exists(copy, dataset):
                 target = datastore.snapshot(copy, dataset, datastore.path(local, dataset))
                 with closing(datastore.scratch(target)) as c:
+                    c.row_factory = sqlite3.Row
+                    if dataset == 'inputs' and old_app != replica.PREVIOUS_APPS[0]:
+                        say('Collecting the input lines from the shared folder')
+                        before.fill(c)
                     replica.detach(c)
                     c.commit()
+                    c.execute('PRAGMA foreign_keys=OFF')
+                    c.execute('BEGIN IMMEDIATE')
+                    compact.upgrade(c, dataset, root / 'objects', say)
+                    c.commit()
+                    c.execute('VACUUM')
         aside = root / f'.previous-version-{clock.strftime("%Y%m%d-%H%M%S")}'
         aside.mkdir()
         moved = []
         try:
-            for name in (replica.MARKER, 'log', 'snap'):  # the marker first: the old data is no longer offered
+            for name in (replica.MARKER, 'log', 'snap', 'lines'):  # the marker first: the old data is no longer offered
                 if (root / name).exists():
                     os.rename(root / name, aside / name)
                     moved.append(name)
@@ -186,6 +199,11 @@ def convert(plan, account, progress=None):
             except OSError:
                 pass
             raise
+        # Last, so a slow connection only delays the end: each file is replaced in one step, in use or not.
+        try:
+            compact.pack_files(root / 'objects', root / 'exception-runs', say)
+        except OSError:
+            pass  # they stay readable as they are; Settings > Storage compresses them later
     plan.update(need_join=False, convert=False)
     return plan
 
@@ -255,15 +273,6 @@ def tidy(ident):
         except OSError:
             continue  # in use by another window of the app: try again next start
     return round(freed / 1048576)
-
-
-WAIT_PAGE = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
-             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
-             '<title>Project 17029</title><style>body{font:16px/1.5 "Segoe UI",system-ui,sans-serif;margin:0;padding:2rem;'
-             'background:#f6f7f9;color:#1f2937}h1{font-size:1.25rem;margin:0 0 .5rem}</style></head><body><main>'
-             '<h1>Opening the shared workspace</h1><p>This PC is downloading its copy of the shared data. This happens once '
-             'and can take a few minutes on a slow connection.</p><p id="step" role="status" aria-live="polite">Starting</p>'
-             '</main></body></html>')
 
 
 def status(bridge, detail=False):
@@ -360,7 +369,7 @@ def use_folder(bridge, folder, new=False):
         raise ValueError(f'{folder} cannot be reached ({exc.strerror or exc}). Check the path and the network.') from exc
     if found:
         info = replica.marker(found)
-        if info.get('app') not in (replica.APP, replica.PREVIOUS_APP):
+        if info.get('app') not in (replica.APP, *replica.PREVIOUS_APPS):
             raise ValueError(f'The shared workspace in {found} was set up by another version of the app. '
                              'Use the same version of the app on every PC.')
         shared_root.save(str(found))

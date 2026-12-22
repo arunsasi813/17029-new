@@ -1,5 +1,5 @@
 """Local monthly pool with exact controls and transactional Receivables allocation."""
-import csv, getpass, json, re, sqlite3, hashlib, os, tempfile
+import csv, getpass, json, re, sqlite3, hashlib, os, tempfile, zlib
 from contextlib import closing, contextmanager
 from collections import defaultdict
 from pathlib import Path
@@ -14,6 +14,9 @@ FIELDS=('Invoice/Credit Note','Billing Currency','Document Number','Billed Amoun
 AED='Accounted Value (AED)'
 PENDING=('ID','Subnominal','Period','Invoice / Credit Note','OF DOC','Currency','Entered Value','Accounted Value (AED)','Reason','Source file','Source line(s)')
 OPEN=('Document Number','Invoice Number','OF DOC','Currency','Entered Value','Accounted Value (AED)','Branch')
+
+# The pool lines before each opening change: one compressed copy per change (see keep_lines).
+HISTORY_LINES='CREATE TABLE IF NOT EXISTS opening_history_item(event INTEGER PRIMARY KEY REFERENCES opening_history(id),lines INTEGER NOT NULL,payload BLOB NOT NULL)'
 
 def db(home):
  return datastore.prepared(home,'pool',_schema)
@@ -32,8 +35,7 @@ def _schema(c):
   if col not in {r[1] for r in c.execute('PRAGMA table_info(item)')}:
    c.execute(f"ALTER TABLE item ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
  c.execute("CREATE TABLE IF NOT EXISTS variance_release(sub TEXT, period TEXT, run TEXT, mode TEXT, residual TEXT, reason TEXT, actor TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(sub,period))")
- c.executescript("""CREATE TABLE IF NOT EXISTS opening_history(id INTEGER PRIMARY KEY,sub TEXT,action TEXT,period TEXT,balance TEXT,reason TEXT,actor TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);
- CREATE TABLE IF NOT EXISTS opening_history_item(event INTEGER REFERENCES opening_history(id),payload TEXT NOT NULL);""")
+ c.executescript("""CREATE TABLE IF NOT EXISTS opening_history(id INTEGER PRIMARY KEY,sub TEXT,action TEXT,period TEXT,balance TEXT,reason TEXT,actor TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);"""+HISTORY_LINES)
  if 'line_uid' not in {r[1] for r in c.execute('PRAGMA table_info(item)')}:
   with c:
    c.execute('BEGIN IMMEDIATE')
@@ -137,13 +139,27 @@ def opening_status(home,sub):
   return opening_management(c,e.normalize_sub(sub))
 
 
+def pack_lines(rows):
+ """Pool lines before an opening change, as one compressed copy (for recovery; no screen reads it)."""
+ return zlib.compress(json.dumps(rows,ensure_ascii=False,separators=(',',':')).encode(),9)
+
+
+def kept_lines(payload):
+ return json.loads(zlib.decompress(payload))
+
+
+def keep_lines(c,event,rows):
+ rows=[dict(r) for r in rows]
+ if rows:c.execute('INSERT INTO opening_history_item(event,lines,payload) VALUES(?,?,?)',(event,len(rows),pack_lines(rows)))
+
+
 def opening_change(c,sub,revision,reason,action):
  status=opening_management(c,sub)
  if status['reason']:raise ValueError(status['reason'])
  if revision!=status['revision']:raise ValueError('Opening pool changed. Check the registered opening again.')
  if not 1<=len(reason.strip())<=500:raise ValueError('Enter a reason (1 to 500 characters).')
  event=c.execute('INSERT INTO opening_history(sub,action,period,balance,reason,actor) VALUES(?,?,?,?,?,?)',(sub,action,status['period'],status['closing'],reason.strip(),getpass.getuser())).lastrowid
- c.executemany('INSERT INTO opening_history_item(event,payload) VALUES(?,?)',((event,json.dumps(dict(r),ensure_ascii=False)) for r in c.execute('SELECT * FROM item WHERE sub=?',(sub,))))
+ keep_lines(c,event,c.execute('SELECT * FROM item WHERE sub=?',(sub,)))
  c.execute('DELETE FROM item WHERE sub=?',(sub,))
  return status
 
@@ -207,8 +223,8 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
  generated=Decimal(summary[6]); residual=net-generated; total=e.ZERO;count=0
  if residual:
   if summary[2]!='VARIANCE REVIEW' or summary[8]!=1 or abs(residual)>g.REVIEW_LIMIT: raise ValueError('Only an isolated OF tie-out difference of up to AED 10.00 (inclusive, either direction) may be accepted. Resolve other blockers first.')
-  with (folder/'issues.jsonl').open(encoding='utf-8') as f:
-   problems=[r for line in f if (r:=json.loads(line))[:2]==[sub,p] and r[2]!=g.SLP_PLACEHOLDER_WARNING]
+  with datastore.open_text(datastore.run_file(folder,'issues.jsonl'),'utf-8') as f:
+   problems=[r for line in f if (r:=json.loads(line))[:2]==[sub,p] and r[2] not in g.NOTES]
   if len(problems)!=1 or problems[0][2]!='OF_TIE_OUT': raise ValueError('Other blocking issues must be resolved first.')
   if mode not in ('exchange','no-line') or not 1<=len(reason.strip())<=500: raise ValueError('Select a variance treatment and provide a reason (1 to 500 characters).')
  elif summary[2]!='TIED TO OF (draft)' or summary[8] or mode!='exact': raise ValueError('Use exact release for a tied scope without blockers.')
@@ -218,7 +234,7 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
   if not scope['active']: raise ValueError('Inactive subnominal is read-only.')
   if p!=next_month(scope['last']): raise ValueError('Release only the next consecutive month: '+next_month(scope['last']))
   if Decimal(scope['balance'])+net!=control: raise ValueError('Opening/previous pool plus monthly OF movement does not tie to the independent closing balance.')
-  with (folder/'detail.jsonl').open(encoding='utf-8') as f:
+  with datastore.open_text(datastore.run_file(folder,'detail.jsonl'),'utf-8') as f:
    for line in f:
     r=json.loads(line)
     if r[:2]!=[sub,p]: continue

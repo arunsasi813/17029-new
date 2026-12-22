@@ -80,7 +80,7 @@ def amend(home,path,actor,apply=False,reason='',expected=None):
   if not apply:return result
   if not 1<=len(reason.strip())<=500 or total!=control:raise ValueError('Enter a reason and tie the revised opening exactly, including protected lines.')
   event=c.execute("INSERT INTO opening_history(sub,action,period,balance,reason,actor) VALUES (?,'amend',?,?,?,?)",(r['sub'],r['period'],str(control),reason.strip(),actor)).lastrowid
-  c.executemany('INSERT INTO opening_history_item VALUES (?,?)',((event,json.dumps(dict(row))) for row in editable))
+  pool.keep_lines(c,event,editable)
   for uid in dropped:c.execute("UPDATE item SET state='opening-retired',reason='Retired by opening amendment' WHERE id=?",(old[uid]['id'],))
   for n,uid,(doc,inv,ofdoc,ccy,fc,av,branch,gl,pending,tag),note in loaded:
    state='pending' if pending else 'open';why='Awaiting breakup' if pending else ''

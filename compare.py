@@ -4,8 +4,8 @@
 
 The workspace is not changed. Its inputs database is copied to a temporary folder, Parquet files are
 written there, and the originals in objects\\ are only read. Both routes run the same batch logic
-in the same order. The Parquet route runs first, while the copy still holds the CCD index exactly
-as the workspace has it, then again on its saved files, then the SQLite route runs.
+in the same order. The Parquet route runs first, then again on its saved files, then the SQLite
+route. CCD lines are read from the workspace's ccd table on both routes.
 
 Every summary, detail, issue and unmatched CCD row is compared as the text written to the run
 files, in order. AED totals are compared per scope. A text report and a JSON copy are saved in
@@ -21,6 +21,7 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import compact
 import datastore
 import engine as e
 import generation as g
@@ -89,6 +90,8 @@ def run(folder, subs, periods, allow_missing_slp_doc=False):
     folder = Path(folder).resolve()
     if not datastore.exists(folder, 'inputs'):
         raise ValueError(f'No Project 17029 inputs database ({datastore.path(folder, "inputs").name}) in {folder}.')
+    if compact.needed(folder):
+        raise ValueError('This data folder is in the format of an older version. Open it once in this version of the app, then compare.')
     selection = g.scopes(subs, periods)
     report = dict(folder=str(folder), compared=datetime.now().isoformat(timespec='seconds'),
                   scopes=[f'{s} {p}' for s, p in selection], allow_missing_slp_doc=allow_missing_slp_doc)
@@ -115,7 +118,7 @@ def run(folder, subs, periods, allow_missing_slp_doc=False):
 
 def text(report):
     lines = [f'Project 17029 generation comparison, {report["compared"]}', f'Folder: {report["folder"]}',
-             'Routes: SQLite (originals and the gen_ccd index) against Parquet (inputs read through DuckDB)', '']
+             'Routes: SQLite (original files) against Parquet (inputs read through DuckDB)', '']
     if report['identical']:
         lines.append('Result: IDENTICAL. Every summary, detail, issue and unmatched CCD row matches in order, and AED totals are equal.')
     else:

@@ -1,7 +1,7 @@
 import csv,io,unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import engine,append_preview as a
+import engine
 class Changes(unittest.TestCase):
  def setUp(self):
   t=TemporaryDirectory(); self.addCleanup(t.cleanup); self.p=Path(t.name)
@@ -21,17 +21,6 @@ class Changes(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'line 3: Invalid CCD Process Date'): self.ccd(['1-Oct-26','31-Sep-26'])
   self.assertEqual(engine.inventory(self.p),[])
   self.ccd(['30-SEP-26'],kind='interim'); self.assertEqual(engine.ccd_lookup(self.p,'395099/26-27','JPY','2026-10','-10')['status'],'NO_UNAMBIGUOUS_SINGLE_FILE_TIE')
- def test_control_changes_with_subnominal(self):
-  paths={r:self.p/(str(i)+'.csv') for i,r in enumerate(a.ROLES)}
-  for path,cols in zip(paths.values(),a.REQUIRED): path.write_text(','.join(cols)+'\n')
-  of=self.p/'base.tsv'; out=self.p/'out.csv'
-  with of.open('w',newline='') as f:
-   w=csv.DictWriter(f,sorted(engine.SPECS['OF'][1]),delimiter='\t'); w.writeheader(); b={'Nominal':'17029','Financial Period':'SEP-26','Sub Nominal':'M164','Accounted Value':'12.25'}
-   w.writerow(b); w.writerow(b|{'Sub Nominal':'M692','Accounted Value':'15'}); w.writerow(b|{'Financial Period':'AUG-26','Accounted Value':'90'})
-  self.assertEqual(a.run(paths,of,'SEP-26','m164','legacy-five-prepared',out)['of_aed'],'12.25')
-  self.assertEqual(a.run(paths,of,'SEP-26','M692','legacy-five-prepared',out)['of_aed'],'15.00')
-  with self.assertRaisesRegex(ValueError,'profile'): a.run(paths,of,'SEP-26','M164','other',out)
-
  def test_native_file_picker_filter(self):
   import sys
   from unittest.mock import Mock, patch

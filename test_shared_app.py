@@ -17,6 +17,7 @@ import pool
 import replica
 import shared_mode
 import workspace
+from test_compact import downgrade
 from test_replica import fingerprints
 
 
@@ -254,9 +255,6 @@ class TwoPCs(unittest.TestCase):
             self.assertEqual(c.execute("SELECT count(*) FROM sqlite_master WHERE name LIKE '\\_rc\\_%' ESCAPE '\\'").fetchone()[0], 0)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class NetworkDataFolder(unittest.TestCase):
     """Settings > Data folder with a network folder shares the data there, or joins what is already shared."""
@@ -371,13 +369,15 @@ def _old_snapshot(root, dataset, local, n, ident, account, pc):
     folder.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(Path(local).read_bytes()).hexdigest()
     shutil.copyfile(local, folder / f'{n:010d}-{digest[:16]}.sqlite')
-    (folder / f'{n:010d}.json').write_text(json.dumps(dict(format=1, app=replica.PREVIOUS_APP, shared=ident, dataset=dataset, version=n,
+    (folder / f'{n:010d}.json').write_text(json.dumps(dict(format=1, app=replica.PREVIOUS_APPS[0], shared=ident, dataset=dataset, version=n,
                                                            file=f'{n:010d}-{digest[:16]}.sqlite', sha256=digest)), encoding='utf-8')
     return n
 
 
 class PreviousVersion(unittest.TestCase):
-    """A shared folder saved by the previous version is converted once, keeping every line and change."""
+    """A shared folder saved by an earlier version is converted once, keeping every line and change."""
+    OLD = replica.PREVIOUS_APPS[0]  # whole files, input lines inside the databases and the change files
+    LAYOUT = dict(SEGMENTED={}, upload_snapshot=_old_snapshot, install_lines=lambda c: None, seal_lines=lambda *a: 0)
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -390,6 +390,7 @@ class PreviousVersion(unittest.TestCase):
             p = mock.patch.object(target, name, value); p.start(); self.addCleanup(p.stop)
         local = base / 'local'
         desktop.Bridge(local)._close()  # a real workspace: this account is its administrator
+        downgrade(local)
         with closing(e.db(local)) as c, c:
             for f, n in ((1, 30), (2, 20)):
                 c.execute("INSERT INTO files(id, role, coverage, kind, name, sha, row_count) VALUES(?, 'CCD', ?, 'official', ?, ?, ?)",
@@ -397,9 +398,7 @@ class PreviousVersion(unittest.TestCase):
                 c.executemany('INSERT INTO ccd VALUES(?,?,?,?,?,?,?,?)', [(f, i, f'{i}2627R', 'AED', '-1.00', '176', f'{i:010d}', 'b') for i in range(1, n + 1)])
         (local / 'objects').mkdir(exist_ok=True)
         (local / 'objects' / 'original').write_bytes(b'an uploaded original')
-        # The previous version: whole files, input lines inside the databases and the change files.
-        with mock.patch.multiple(replica, APP=replica.PREVIOUS_APP, SEGMENTED={}, upload_snapshot=_old_snapshot,
-                                 install_lines=lambda c: None, seal_lines=lambda *a: 0):
+        with mock.patch.multiple(replica, APP=self.OLD, **self.LAYOUT):
             self.old = replica.share(local, self.root, replica_base=self.app, account=workspace.account())
             home = replica.replica_home(self.app, self.old)
             s = replica.Sharing(self.root, home, self.old)
@@ -429,6 +428,8 @@ class PreviousVersion(unittest.TestCase):
         aside = [p for p in self.root.iterdir() if p.name.startswith('.previous-version-')]
         self.assertEqual(len(aside), 1)
         self.assertTrue((aside[0] / replica.MARKER).is_file() and (aside[0] / 'log').is_dir())
+        with closing(e.db(plan['home'])) as c:
+            self.assertIn('identity', [r[1] for r in c.execute('PRAGMA table_info(ccd)')])
         self.assertEqual((self.root / 'objects' / 'original').read_bytes(), b'an uploaded original')
         self.assertEqual(self.lines(plan['home']), self.expected)  # this PC keeps every line it had
         # Another PC joins the converted data and loads the lines when it needs them.
@@ -457,19 +458,19 @@ class PreviousVersion(unittest.TestCase):
         with mock.patch.object(shared_mode, '_others_active', lambda root, account: [dict(account='bob', pc='PC-B')]):
             with self.assertRaisesRegex(replica.Unshared, 'Close the app on the other PCs first \\(bob on PC-B\\)'):
                 self.convert()
-        self.assertEqual(replica.marker(self.root)['app'], replica.PREVIOUS_APP)  # nothing was changed
+        self.assertEqual(replica.marker(self.root)['app'], self.OLD)  # nothing was changed
 
     def test_refused_for_a_user_who_is_not_an_administrator(self):
         with mock.patch.object(workspace, 'permissions', lambda home, who: dict(level='viewer')):
             with self.assertRaisesRegex(replica.Unshared, 'by an administrator'):
                 self.convert()
-        self.assertEqual(replica.marker(self.root)['app'], replica.PREVIOUS_APP)
+        self.assertEqual(replica.marker(self.root)['app'], self.OLD)
 
     def test_a_failed_conversion_puts_the_old_files_back(self):
         with mock.patch.object(replica, 'share', side_effect=OSError(53, 'The network path was not found')):
             with self.assertRaises(OSError):
                 self.convert()
-        self.assertEqual(replica.marker(self.root)['app'], replica.PREVIOUS_APP)
+        self.assertEqual(replica.marker(self.root)['app'], self.OLD)
         self.assertTrue((self.root / 'log').is_dir() and (self.root / 'snap').is_dir())
         self.assertFalse([p for p in self.root.iterdir() if p.name.startswith('.previous-version-')])
 
@@ -494,3 +495,13 @@ class PreviousVersion(unittest.TestCase):
         finally:
             stop.set(); t.join()
         self.assertEqual([o['pc'] for o in found], ['PC-B'])
+
+
+class PreviousVersionWithSegments(PreviousVersion):
+    """The version before this one: files of at most 32 MB and line segments, with the older tables."""
+    OLD = replica.PREVIOUS_APPS[1]
+    LAYOUT = {}
+
+
+if __name__ == '__main__':
+    unittest.main()

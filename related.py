@@ -99,8 +99,8 @@ def tag(home, sub, month, actor):
 
 def paid_schema(c):
     c.execute('CREATE TABLE IF NOT EXISTS paid_file(id INTEGER PRIMARY KEY,period TEXT,sha TEXT UNIQUE,name TEXT,actor TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP)')
-    c.execute('CREATE TABLE IF NOT EXISTS paid_row(file INTEGER REFERENCES paid_file(id),line INTEGER,ticket TEXT,fc TEXT,PRIMARY KEY(file,line))')
-    c.execute('CREATE INDEX IF NOT EXISTS paid_ticket ON paid_row(ticket,file)')
+    c.execute('CREATE TABLE IF NOT EXISTS paid_row(file INTEGER REFERENCES paid_file(id),line INTEGER,ticket TEXT,fc TEXT,PRIMARY KEY(file,line)) WITHOUT ROWID')
+    c.execute('CREATE INDEX IF NOT EXISTS paid_ticket ON paid_row(ticket)')
     c.execute('CREATE INDEX IF NOT EXISTS paid_period ON paid_file(period,id)')
 
 
@@ -152,7 +152,7 @@ def paid_upload(home, path, month, actor):
             ident=c.execute('INSERT INTO paid_file(period,sha,name,actor) VALUES (?,?,?,?)',(month,digest,path.name,actor)).lastrowid
             c.execute('INSERT INTO paid_row SELECT ?,line,ticket,fc FROM paid_stage',(ident,))
             dest=datastore.area(home,'objects')/digest;dest.parent.mkdir(parents=True,exist_ok=True)
-            if not dest.exists():datastore.place(copy,dest)
+            if not dest.exists():datastore.keep(copy,dest)
     return dict(rows=count,month=month)
 
 

@@ -1,5 +1,5 @@
 """Read-only period evidence, reconciled lines, and local backup utilities."""
-import json, os, re, sqlite3
+import json, os, re, shutil, sqlite3
 from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -161,7 +161,8 @@ def period_pack(home,period,dest):
      obj=datastore.area(home,'objects')/row['sha'];name=re.sub(r'[^\w. -]','_',row['name'])[:150].strip(' .') or 'input'
      arc=f"inputs/{row['id']}-{name}";exists=obj.is_file()
      files.append(dict(id=row['id'],role=row['role'],name=row['name'],coverage=months,scope=mode,subnominals=subs,sha256=row['sha'],removed=bool(row['removed']),kind=row['kind'],archive=arc if exists else None))
-     if exists:z.write(obj,arc)
+     if exists:
+      with datastore.read_original(obj) as src,z.open(arc,'w',force_zip64=True) as target:shutil.copyfileobj(src,target,1024*1024)
    runs=[]
    for directory in sorted(datastore.area(home,'exception-runs').glob('*')):
     if not re.fullmatch('[a-f0-9]{32}',directory.name) or not (directory/'summary.json').is_file():continue
@@ -169,9 +170,9 @@ def period_pack(home,period,dest):
     if not rows:continue
     # The period pack never includes other periods from a multi-period draft.
     for n in ('detail.jsonl','issues.jsonl','ccd-unmatched.jsonl'):
-     path=directory/n
+     path=datastore.run_file(directory,n)
      if path.is_file():
-      with path.open(encoding='utf-8') as src,z.open(f'runs/{directory.name}/{n}','w',force_zip64=True) as target:
+      with datastore.open_text(path,'utf-8') as src,z.open(f'runs/{directory.name}/{n}','w',force_zip64=True) as target:
        for line in src:
         if json.loads(line)[1]==period:target.write(line.encode())
     z.writestr(f'runs/{directory.name}/summary.json',json.dumps(rows));runs.append(directory.name)

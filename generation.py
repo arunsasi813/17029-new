@@ -1,6 +1,6 @@
 import intake
 """Generate document detail from archived originals, without mutating the pool."""
-import json, re, tempfile, os
+import json, re, sqlite3, tempfile, os
 from pathlib import Path
 from contextlib import closing, nullcontext
 from collections import defaultdict
@@ -9,10 +9,11 @@ from decimal import Decimal
 import engine as e
 import datastore
 import inputs as line_store
+import rates
 
-PROFILE='shared-append-v5'  # v5: amounts at 2 decimals, half up; older runs must be regenerated
+PROFILE='shared-append-v6'  # v6: exchange rate file used when the OF rate does not tie; older runs must be regenerated
 REVIEW_LIMIT=Decimal('10.00')
-DETAIL = ('Subnominal','Period','Type','Branch','Document Number','OF DOC','Invoice Number','Sale/Refund','Currency','Charged amount-final','Billed amount (signed)','Amount in Default Currency','Source file','Source coverage','Source line(s)','OF GL Date','CCD Billing Currency','OF Currency Conv Rate')
+DETAIL = ('Subnominal','Period','Type','Branch','Document Number','OF DOC','Invoice Number','Sale/Refund','Currency','Charged amount-final','Billed amount (signed)','Amount in Default Currency','Source file','Source coverage','Source line(s)','OF GL Date','CCD Billing Currency','Exchange Rate','Rate source')
 SUMMARY = ('Subnominal','Period','Status','OF rows','Detail rows','Net OF Accounted Value (AED)','Generated AED','Generated minus OF (AED)','Blocking checks','Profile')
 ISSUES = ('Subnominal','Period','Issue','Reference','Description')
 
@@ -35,8 +36,7 @@ def excel_rows(path, sheet, fields):
         finally: book.close()
 
 EXCHANGE=('PROTYP','DOCNUM','EXCAMT','ACCCOD','FTNDAT')
-RATES=('Currency','Month','Rate')
-AUX={'Exchange IT':('Select slpmoptrn',EXCHANGE),'FX rates':('Sheet1',RATES)}
+AUX={'Exchange IT':('Select slpmoptrn',EXCHANGE)}
 
 
 def money(x):
@@ -51,11 +51,10 @@ def month(x):
     except ValueError: return e.ccd_process_date(v)[:7]
 
 
-def archive(c,home,f):
+def archive(home,f,used):
     p=datastore.area(home,'objects')/f['sha']
     if not p.is_file(): raise ValueError(f"Archived original missing: {f['name']}")
-    if c.execute("SELECT 1 FROM sqlite_temp_master WHERE name='current_run'").fetchone():
-        c.execute('INSERT OR IGNORE INTO source_use SELECT ?,run FROM current_run',(f['id'],))
+    used.add(f['id'])
     return p
 
 
@@ -83,27 +82,29 @@ def required(c,role,p,sub=None):
     return ff
 
 
-def prepare_ccd(c,home,files):
-    # Sidecar supports previous uploads without altering the original manifest or CCD table.
-    c.executescript('''CREATE TABLE IF NOT EXISTS gen_ccd_done(file INTEGER PRIMARY KEY);
-    CREATE TABLE IF NOT EXISTS gen_ccd(file INTEGER,line INTEGER,inv TEXT,ccy TEXT,doc TEXT,charge TEXT,billed TEXT,tag TEXT,charge_ccy TEXT,identity TEXT, PRIMARY KEY(file,line));
-    CREATE INDEX IF NOT EXISTS gen_ccd_invoice ON gen_ccd(inv,ccy,file);''')
-    for f in files:
-        if c.execute('SELECT 1 FROM gen_ccd_done WHERE file=?',(f['id'],)).fetchone(): continue
-        with c:
-            buf=[]
-            for n,r in e.rows(archive(c,home,f),'CCD'):
-                try:
-                    tag=r['Sale/Refund'].title(); sign=-1 if tag=='Sale' else 1
-                    keys=('Carrier Numeric Code','Document Number','Payment Reference Number','Order Number (Acquirer Name/Credit Card Company/Order No)','Payment Method','Transaction Date','Acquirer Account')
-                    if any(k not in r for k in (*keys,'Charge Amount','Charge Currency')): raise ValueError('Native CCD4009 transaction identity and charge columns required.')
-                    identity=json.dumps([r[k] for k in keys],ensure_ascii=False,separators=(',',':'))
-                    buf.append((f['id'],n,e.ccd_ref(r['Invoice/Credit Note']),r['Billing Currency'].upper(),r['Document Number'],str(sign*e.money(r['Charge Amount'])),str(sign*e.money(r['Billed Amount'])),tag,r['Charge Currency'],identity))
-                    if len(buf)==2500:
-                        c.executemany('INSERT INTO gen_ccd VALUES(?,?,?,?,?,?,?,?,?,?)',buf);buf.clear()
-                except ValueError as err: raise ValueError(f"{f['name']} line {n}: {err}") from err
-            c.executemany('INSERT INTO gen_ccd VALUES(?,?,?,?,?,?,?,?,?,?)',buf)
-            c.execute('INSERT INTO gen_ccd_done VALUES(?)',(f['id'],))
+class CcdLines:
+    """The CCD lines generation matches, read from the ccd table on a connection of their own.
+
+    An upload is used only when an invoice needs its month, so on a shared workspace a PC loads the
+    lines of the months it needs (datastore.need_lines) instead of every CCD file ever registered.
+    """
+    def __init__(self,home):
+        self.home=home; self._c=None; self._ready=set()
+
+    def close(self):
+        if self._c is not None: self._c.close(); self._c=None
+
+    def __enter__(self): return self
+    def __exit__(self,*exc): self.close()
+
+    def find(self,inv,ccy,f):
+        if f['id'] not in self._ready:
+            datastore.need_lines(self.home,'ccd',[f['id']]); self._ready.add(f['id'])
+        if self._c is None: self._c=datastore.connect(self.home,'inputs',readonly=True)
+        found=self._c.execute('SELECT line,doc,amount AS billed,charge,tag,charge_ccy,identity FROM ccd WHERE invoice=? AND currency=? AND file_id=? ORDER BY line',(inv,ccy,f['id'])).fetchall()
+        for r in found:
+            if r['identity'] is None: raise ValueError(f"{f['name']} line {r['line']}: the CCD4009 payment identity or charge amount is missing or invalid.")
+        return found
 
 
 def ordered(period,files):
@@ -117,8 +118,7 @@ def ordered(period,files):
 UNMATCHED=('Subnominal','Period','Invoice Number','OF file','OF line','OF DOC','OF GL Date','Currency','OF line entered','OF line AED','OF rate (raw)','Invoice expected','CCD billed found','Still required','Coverage checked','Next action','Reason')
 
 
-def picked_ccd(c,by_month,order,inv,ccy,expected,trace=None,find=None):
-    if find is None: find=lambda inv,ccy,f: list(c.execute('SELECT * FROM gen_ccd WHERE inv=? AND ccy=? AND file=? ORDER BY line',(inv,ccy,f['id'])))
+def picked_ccd(find,by_month,order,inv,ccy,expected,trace=None):
     combined={}; total=e.ZERO
     trace=trace if trace is not None else {}
     trace.update(coverage=[],found=None)
@@ -165,14 +165,21 @@ def scopes(subs,periods):
 SLP_PLACEHOLDER='123456789'
 SLP_PLACEHOLDER_TYPE='SLP (missing document)'
 SLP_PLACEHOLDER_WARNING='SLP_DOCUMENT_PLACEHOLDER'
+RATE_NOTE='EXCHANGE_RATE'
+NOTES=(SLP_PLACEHOLDER_WARNING,RATE_NOTE)  # listed with the issues, but they do not block a release
 
-def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None):
-    # lines: an inputs.Lines for the Parquet route; None reads originals and the SQLite CCD index.
+def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None,ccd=None,fx=None,used=None):
+    # lines: an inputs.Lines for the Parquet route; None reads the OF and SLP originals. ccd: a CcdLines.
+    # fx: exchange rates by (currency, month). used: collects the ids of the files read.
+    if used is None: used=set()
+    if fx is None: fx=rates.current(c)
+    if ccd is None:
+        with CcdLines(home) as ccd: return generate(c,home,sub,period,profile,emit,issue,claimed,unmatched,allow_missing_slp_doc,lines,ccd,fx,used)
     count=0; net=e.ZERO; total=e.ZERO; nout=0; errors=0
     def problem(code,ref,description):
         nonlocal errors
         errors+=1;issue((sub,period,code,ref,description))
-    def row(branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f,line,gl_date='',billing_ccy='',rate=None):
+    def row(branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f,line,gl_date='',billing_ccy='',rate=None,rate_source=''):
         nonlocal total,nout
         slp_fallback=branch=='SLP' and not doc and not ofdoc and allow_missing_slp_doc is True
         if slp_fallback:
@@ -180,12 +187,12 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             issue((sub,period,SLP_PLACEHOLDER_WARNING,f['name'],f'Line {line}: missing SLP document; {doc} is a display placeholder only.'))
         elif not doc and not ofdoc and branch!='Receivables': problem('MISSING_DOCUMENT',f['name'],f'Line {line} has no document reference.')
         total+=aed;nout+=1
-        emit((sub,period,SLP_PLACEHOLDER_TYPE if slp_fallback else 'SLP' if branch in ('Manual invoice','Spreadsheet') else branch,branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f['name'],f['coverage'],str(line),gl_date,billing_ccy,rate))
+        emit((sub,period,SLP_PLACEHOLDER_TYPE if slp_fallback else 'SLP' if branch in ('Manual invoice','Spreadsheet') else branch,branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f['name'],f['coverage'],str(line),gl_date,billing_ccy,rate,rate_source))
     try:
         of=required(c,'OF',period,sub)[0]
         # Manual grouping follows the original OF query; spreadsheet branch remains row-level.
         manual={}; targets={}; dates={}; parents=defaultdict(list); feeder_dates=defaultdict(set); invoice_owners=defaultdict(set)
-        path=archive(c,home,of); feed=lines.of_rows(path,period,sub) if lines else None
+        path=archive(home,of,used); feed=lines.of_rows(path,period,sub) if lines else None
         for n,r in e.rows(path,'OF') if feed is None else feed:
             if r['Nominal']!='17029' or month(r['Financial Period'])!=period: continue
             inv=r.get('Invoice Number','').upper(); ccy=r['Currency'].upper()
@@ -219,7 +226,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
         for role in ('SLP','Exchange IT'):
             try:
                 for f in required(c,role,period,sub):
-                    path=archive(c,home,f)
+                    path=archive(home,f,used)
                     if role=='SLP':
                         feed=lines.slp_rows(path,sub) if lines else None
                         for n,r in e.rows(path,'SLP') if feed is None else feed:
@@ -245,36 +252,25 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             all_ccd=inputs(c,'CCD');order=ordered(period,all_ccd);by_month=defaultdict(list)
             for f in all_ccd:
                 if f['coverage'] in order: by_month[f['coverage']].append(f)
-            index_error=None; find=None; chosen=[f for m in order for f in by_month[m]]
-            try:
-                if lines: lines.prepare_ccd(c,home,chosen,archive); find=lines.ccd_finder(chosen,list(targets))
-                else: prepare_ccd(c,home,chosen)
-            except (OSError,ValueError) as err: index_error=str(err)
             for (inv,ccy),expected in targets.items():
                 refs=parents[inv,ccy]; trace={}; action='Check the OF posting and uploaded CCD files, then rerun.'; code='CCD_ALLOCATION'
                 try:
                     if not re.fullmatch(r'\d+R',inv): raise ValueError('OF Invoice Number is missing or is not in CCD reference format.')
                     if len(invoice_owners[inv,ccy])!=1: raise ValueError('Ambiguous OF subnominal for this invoice and currency.')
-                    if index_error: raise ValueError('Official CCD input could not be indexed: '+index_error)
-                    matches=picked_ccd(c,by_month,order,inv,ccy,expected,trace,find)
+                    matches=picked_ccd(ccd.find,by_month,order,inv,ccy,expected,trace)
                     trace['found']=expected
-                    code='OF_CCD_RATE';action='Check Currency Conv Rate on the listed OF source lines, then rerun.'
-                    rates=set()
-                    for *_, raw in refs:
-                        if not raw and ccy=='AED': rates.add(Decimal(1));continue
-                        try: r=e.val(raw)
-                        except ValueError: raise ValueError('Missing or invalid OF Currency Conv Rate.') from None
-                        if r<=0 or (ccy=='AED' and r!=1): raise ValueError('Invalid OF Currency Conv Rate; an AED posting must have a rate of 1.')
-                        rates.add(r)
-                    if len(rates)!=1: raise ValueError('Conflicting OF Currency Conv Rates for the same invoice and currency; no rate was chosen.')
-                    rate=next(iter(rates));code='CCD_ALLOCATION';action='Check the CCD payment references, then rerun.'
+                    used.update(f['id'] for _,f,_ in matches)
+                    code='OF_CCD_RATE';action='Check Currency Conv Rate on the listed OF source lines, or upload the exchange rate file, then rerun.'
+                    billed=[e.round2(r['billed']) for r,_,_ in matches]
+                    rate,source,note=rates.choose(ccy,[r[5] for r in refs],billed,sum((r[4] for r in refs),e.ZERO),dates[inv,ccy],period,fx)
+                    if note: issue((sub,period,RATE_NOTE,inv,f'{ccy}: {note}'))
+                    code='CCD_ALLOCATION';action='Check the CCD payment references, then rerun.'
                     ids={(inv,ccy,r['identity']) for r,_,_ in matches}
                     if ids & claimed: raise ValueError('CCD payment already assigned in another scope in this batch.')
                     claimed.update(ids)
                     ofdocs=sorted({r[0] for r in refs if r[0]});gls=sorted({r[1] for r in refs if r[1]})
-                    for r,f,_ in matches:
-                        billed=e.round2(r['billed'])  # a saved index from an older version may hold more decimals
-                        row('CCD',r['doc'],', '.join(ofdocs),inv,r['tag'],r['charge_ccy'],e.round2(r['charge']),billed,e.round2(billed*rate),f,r['line'],', '.join(gls),ccy,rate)
+                    for (r,f,_),amount in zip(matches,billed):
+                        row('CCD',r['doc'],', '.join(ofdocs),inv,r['tag'],r['charge_ccy'],e.round2(r['charge']),amount,e.round2(amount*rate),f,r['line'],', '.join(gls),ccy,rate,source)
                 except ValueError as err:
                     problem(code,inv or refs[0][0],str(err))
                     found=trace.get('found')
@@ -294,28 +290,48 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
 def activate(home,ident):
     with closing(e.db(home)) as c,c:
         f=c.execute('SELECT * FROM files WHERE id=? AND kind=\'official\'',(ident,)).fetchone()
-        if not f or f['role']=='SLP' or c.execute('SELECT 1 FROM intake WHERE file=?',(ident,)).fetchone(): raise ValueError('Choose a legacy official OF, CCD, Exchange IT or FX rates file ID. Scoped inputs use replacement instead.')
-        c.execute('CREATE TABLE IF NOT EXISTS active_generation_input(role TEXT,period TEXT,file INTEGER REFERENCES files(id),PRIMARY KEY(role,period))')
+        if not f or f['role']=='SLP' or c.execute('SELECT 1 FROM intake WHERE file=?',(ident,)).fetchone(): raise ValueError('Choose a legacy official OF, CCD or Exchange IT file ID. Scoped inputs use replacement instead.')
         c.execute('INSERT OR REPLACE INTO active_generation_input VALUES(?,?,?)',(f['role'],f['coverage'],ident))
         return f"Using {f['name']} for {f['role']} / {f['coverage']}."
 
 
 def batch(home,selection,runid,allow_missing_slp_doc=False):
+    """Generate the scopes into exception-runs/<runid>. The workspace is only read, apart from noting
+    which files the run used, in one short save at the end, so other PCs can keep saving meanwhile."""
+    sharing=datastore.sharing(home)
+    if sharing:
+        try: sharing.sync()
+        except (OSError,sqlite3.OperationalError): pass  # this PC's copy is used; the save at the end needs the shared folder
     folder=datastore.area(home,'exception-runs')/runid; folder.mkdir(parents=True,exist_ok=False)
-    claimed=set(); summary=[]; samples=[]; problems=[]; missing=[]
+    claimed=set(); used=set(); summary=[]; samples=[]; problems=[]; missing=[]
     def sink(stream,preview,limit):
         def write(row):
             values=[str(v) if isinstance(v,Decimal) else v for v in row]
             stream.write(json.dumps(values,ensure_ascii=False)+'\n')
             if len(preview)<limit: preview.append(values)
         return write
-    with closing(e.db(home)) as c,c, line_store.open_lines(home) or nullcontext() as lines, (folder/'detail.jsonl').open('w',encoding='utf-8') as d, (folder/'issues.jsonl').open('w',encoding='utf-8') as i, (folder/'ccd-unmatched.jsonl').open('w',encoding='utf-8') as u:
-        c.execute('CREATE TABLE IF NOT EXISTS active_generation_input(role TEXT,period TEXT,file INTEGER REFERENCES files(id),PRIMARY KEY(role,period))')
-        c.execute('BEGIN IMMEDIATE');c.execute('CREATE TEMP TABLE current_run(run TEXT)');c.execute('INSERT INTO current_run VALUES(?)',(runid,))
+    out=lambda name: datastore.write_run(folder,name)
+    with closing(e.db(home)) as c, CcdLines(home) as ccd, line_store.open_lines(home) or nullcontext() as lines, out('detail.jsonl') as d, out('issues.jsonl') as i, out('ccd-unmatched.jsonl') as u:
+        c.execute('BEGIN')  # one state of the inputs for the whole batch
+        fx=rates.current(c)
         for sub,period in selection:
-            summary.append([str(v) if isinstance(v,Decimal) else v for v in generate(c,home,sub,period,PROFILE,sink(d,samples,200),sink(i,problems,200),claimed,sink(u,missing,200),allow_missing_slp_doc=allow_missing_slp_doc,lines=lines)])
+            row=generate(c,home,sub,period,PROFILE,sink(d,samples,200),sink(i,problems,200),claimed,sink(u,missing,200),allow_missing_slp_doc,lines,ccd,fx,used)
+            summary.append([str(v) if isinstance(v,Decimal) else v for v in row])
+        c.rollback()
+    def remember():
+        with closing(e.db(home)) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            marks=','.join('?'*len(used))
+            if c.execute(f'SELECT 1 FROM intake WHERE removed=1 AND file IN ({marks}) LIMIT 1',tuple(used)).fetchone():
+                raise ValueError('An input file was removed while this run was generated. Generate again.')
+            c.executemany('INSERT OR IGNORE INTO source_use VALUES(?,?)',[(f,runid) for f in sorted(used)])
+    if used:
+        if sharing: sharing.run('Generate exceptions',remember)
+        else: remember()
     with (folder/'summary.json').open('w',encoding='utf-8') as f: json.dump(summary,f)
     return dict(run=runid,summary=summary,detail=samples,issues=problems,unmatched=missing,unmatched_headers=UNMATCHED)
+
+batch.saves_itself=True  # desktop.Bridge does not wrap it in one long shared save
 
 
 def export(home,runid,dest,capacity=1048575):
@@ -356,12 +372,12 @@ def export(home,runid,dest,capacity=1048575):
             ws.append(cells); lines+=1
         finish(ws,lines)
     def records(name):
-        with (folder/name).open(encoding='utf-8') as f:
+        with datastore.open_text(datastore.run_file(folder,name),'utf-8') as f:
             for line in f: yield json.loads(line)
     sheet('Run Summary',SUMMARY,json.loads(summary_path.read_text(encoding='utf-8')),{5,6,7})
     sheet('Exception Detail',DETAIL,records('detail.jsonl'),{9,10,11,17})
     sheet('Issues',ISSUES,records('issues.jsonl'),set())
-    if (folder/'ccd-unmatched.jsonl').exists(): sheet('Unmatched CCD',UNMATCHED,records('ccd-unmatched.jsonl'),{8,9,11,12,13})
+    if datastore.run_file(folder,'ccd-unmatched.jsonl').exists(): sheet('Unmatched CCD',UNMATCHED,records('ccd-unmatched.jsonl'),{8,9,11,12,13})
     temp=None
     try:
         with tempfile.NamedTemporaryFile(dir=dest.parent,suffix='.xlsx',delete=False) as f: temp=Path(f.name)

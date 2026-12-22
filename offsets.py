@@ -125,14 +125,14 @@ def recover_tags(c,home,sub):
  c.execute('CREATE TEMP TABLE tag_source(period,branch,doc,ofdoc,inv,ccy,aed,filename,line,gl_date,tag)')
  for period,run in periods:
   if not run or not re.fullmatch('[a-f0-9]{32}',run):continue
-  path=datastore.area(home,'exception-runs')/run/'detail.jsonl'
+  path=datastore.run_file(datastore.area(home,'exception-runs')/run,'detail.jsonl')
   if not path.is_file():continue
   def values(f):
    for line in f:
     r=json.loads(line)
     if len(r)>=16 and r[:2]==[sub,period] and r[3] in ('SLP','CCD','Exch docs-IT'):
      yield (period,r[3],r[4],r[5],(r[6] or '').upper(),(r[8] or '').upper(),str(e.round2(r[11])),r[12],str(r[14]),r[15],r[7] or '')
-  with path.open(encoding='utf-8') as f:c.executemany('INSERT INTO tag_source VALUES(?,?,?,?,?,?,?,?,?,?,?)',values(f))
+  with datastore.open_text(path,'utf-8') as f:c.executemany('INSERT INTO tag_source VALUES(?,?,?,?,?,?,?,?,?,?,?)',values(f))
  c.execute('CREATE INDEX tag_source_lookup ON tag_source(period,branch,doc,filename,line)')
  c.execute("""UPDATE item AS i SET tag=COALESCE((SELECT CASE WHEN COUNT(DISTINCT t.tag)=1 THEN MIN(t.tag) END FROM tag_source t WHERE t.period=i.period AND t.branch=i.branch AND t.doc=i.doc AND t.ofdoc=i.ofdoc AND t.inv=i.inv AND t.ccy=i.ccy AND t.aed=i.aed AND t.filename=i.filename AND t.line=i.line AND t.gl_date=i.gl_date),'') WHERE i.sub=? AND i.tag='' AND i.state='open' AND i.branch IN ('SLP','CCD','Exch docs-IT')""",(sub,))
 
