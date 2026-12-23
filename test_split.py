@@ -68,7 +68,7 @@ class Split(Home):
             split.from_ccd(self.home, 'M164', 'me', {'M692'})
         r = split.from_ccd(self.home, 'm164', 'me')
         self.assertEqual((r['checked'], r['done'], r['tickets'], r['left_count']), (2, 1, 2, 1))
-        self.assertIn('No official CCD match', r['left'][0][-1])
+        self.assertIn('No CCD match', r['left'][0][-1])
         self.assertEqual(self.sql("SELECT doc,fc,aed,ofdoc,tag,state FROM item WHERE parent IS NOT NULL ORDER BY aed"),
                          [('0000000007', '-60.00', '-120.01', '900', 'Sale', 'open'), ('0000000008', '-40.00', '-80.00', '900', 'Sale', 'open')])
         self.assertEqual(split.from_ccd(self.home, 'M164', 'me')['done'], 0)

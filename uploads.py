@@ -11,8 +11,10 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
+import ccd_diff
 import emd
 import engine as e
+import generation as g
 import operations
 import pool
 import rates
@@ -89,7 +91,13 @@ def look_any(home, path):
         note += f'; month {how}'
     elif not period and role == 'Exchange IT':
         note += ': choose the month it was issued for'
-    return dict(blank, role=role, period=period, note=note, subs=found.get('subs', ''))
+    out = dict(blank, role=role, period=period, note=note, subs=found.get('subs', ''))
+    if role == 'CCD' and period:
+        with closing(e.db(home)) as c:
+            held = [f for f in g.ccd_files(c) if f['coverage'] == period]
+        if held:  # the month has its file: propose to load only what this one has more
+            out.update(kind=ccd_diff.KIND, note=note + f'. {period} has a CCD file already: only new and changed lines are added')
+    return out
 
 
 def same_month(files):
@@ -129,7 +137,7 @@ def look(home, role, path):
     return out
 
 
-def load_source(home, role, path, periods, subs='', kind='official'):
+def load_source(home, role, path, periods, actor, subs='', kind='official'):
     """Register a monthly source (OF, SLP, CCD, Exchange IT) for its months; returns the wording of the result."""
     subs = ', '.join(s for s in re.split(r'[,\s]+', subs or '') if s)
     options = dict(mode='include' if subs else 'all', subs=subs)
@@ -139,6 +147,8 @@ def load_source(home, role, path, periods, subs='', kind='official'):
                 if not operations.enabled(c, e.normalize_sub(sub)):
                     raise ValueError(f'Subnominal {sub} is inactive.')
     path = Path(path)
+    if role == 'CCD' and kind == ccd_diff.KIND:
+        return ccd_diff.wording(ccd_diff.load(home, periods, path, actor, 'Loaded with the monthly files'))
     with path.open('rb') as f:
         r = e.upload(home, role, kind, periods, path.name, f, path.stat().st_size, options)
     text = f'{"Already registered" if r["duplicate"] else "Stored"} as file {r["id"]}, {r["row_count"]:,} rows'
@@ -153,7 +163,7 @@ def load(home, role, path, period, actor, columns=None, subs='', kind='official'
     if role in recognise.SOURCES:
         if not period:
             raise ValueError('Choose the month.')
-        return load_source(home, role, path, period, subs, kind)
+        return load_source(home, role, path, period, actor, subs, kind)
     if role not in ROLES:
         raise ValueError('Choose a listed file type.')
     if not period and role != 'Exchange rates':

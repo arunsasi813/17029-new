@@ -256,7 +256,7 @@
   files.addEventListener('cancel', e => { if (busy) e.preventDefault(); });
   const ready = r => r.state !== 'done' && !r.problem && r.use.checked;
   // The kinds a file can be when any files are picked. several: takes a list of months; subs: can be for one subnominal.
-  const KINDS = [['OF', 'OF', { several: true, subs: true }], ['SLP', 'SLP', { subs: true, must: true }], ['SLP|interim', 'SLP, interim', { subs: true, must: true }], ['CCD', 'CCD4009', {}], ['CCD|interim', 'CCD4009, interim', {}],
+  const KINDS = [['OF', 'OF', { several: true, subs: true }], ['SLP', 'SLP', { subs: true, must: true }], ['SLP|interim', 'SLP, interim', { subs: true, must: true }], ['CCD', 'CCD4009', {}], ['CCD|interim', 'CCD4009, interim', {}], ['CCD|difference', 'CCD4009, difference', {}],
     ['Exchange IT', 'Exchange IT', { several: true }], ['Exchange rates', 'Exchange rates', {}], ['LG', 'LG', {}], ['RAF', 'RAF', {}], ['Paid Seat', 'Paid Seat', {}], ['EMD', 'EMD', {}], ['Reissue', 'Reissue', {}]];
   // A rate file has its months in a column, or takes one here. Until its headings are known (offer), both are possible.
   const kindOf = r => {
@@ -305,7 +305,7 @@
       const map = f.fields && !f.problem ? columns(f, r) : null;
       if (map) info.append(map);
       if (any) {
-        r.kind = node('select', { 'aria-label': 'Type of ' + f.name, onchange: () => shape() }, new Option('Choose', ''), ...KINDS.map(k => new Option(k[1], k[0]))); r.kind.value = f.role || ''; r.kind.disabled = !!f.problem;
+        r.kind = node('select', { 'aria-label': 'Type of ' + f.name, onchange: () => shape() }, new Option('Choose', ''), ...KINDS.map(k => new Option(k[1], k[0]))); r.kind.value = (f.role || '') + (f.kind ? '|' + f.kind : ''); r.kind.disabled = !!f.problem;
         r.subs = node('input', { type: 'text', 'aria-label': 'Subnominal of ' + f.name, oninput: refresh, spellcheck: 'false' }); r.subs.value = f.subs || '';
       }
       function shape() {
@@ -349,8 +349,8 @@
     const todo = rows.filter(ready); if (!todo.length) return;
     busy = true; refresh(); status.textContent = 'Starting…';
     const items = todo.map(r => {
-      const k = kindOf(r), [is, interim] = r.kind ? r.kind.value.split('|') : [role];
-      return { id: r.id, role: is, kind: interim, subs: k.subs ? r.subs.value : '', period: k.optional && !k.offer ? '' : r.month.value, columns: r.map && is === 'EMD' ? Object.fromEntries(Object.entries(r.map).map(([c, s]) => [c, s.value])) : null };
+      const k = kindOf(r), [is, kind] = r.kind ? r.kind.value.split('|') : [role];
+      return { id: r.id, role: is, kind, subs: k.subs ? r.subs.value : '', period: k.optional && !k.offer ? '' : r.month.value, columns: r.map && is === 'EMD' ? Object.fromEntries(Object.entries(r.map).map(([c, s]) => [c, s.value])) : null };
     });
     try {
       const job = await route('files-load', { role, items: JSON.stringify(items) });

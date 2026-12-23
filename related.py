@@ -38,8 +38,10 @@ def sources(c, sub, month):
         result[role] = official or [r for r in available if r[1] == 'interim']
         if not result[role]:
             raise ValueError(f'No {role} file for {month} / {sub}. Register both feeds before refreshing tags.')
-        if role == 'CCD' and len(result[role]) != 1:
-            raise ValueError('Multiple CCD versions are registered for this coverage month. Resolve the overlap first.')
+        if role == 'CCD':
+            if len(result[role]) != 1:
+                raise ValueError('Multiple CCD versions are registered for this coverage month. Resolve the overlap first.')
+            result[role] += [(r['id'], r['kind'], r['sha']) for r in intake.differences(c, result[role][0][0])]
     return result
 
 
@@ -65,7 +67,7 @@ def tag(home, sub, month, actor):
                     if not path.is_file():
                         raise ValueError(f'Archived {role} file {ident} is missing.')
                     if role == 'CCD':
-                        for doc,carrier in c.execute('SELECT doc,carrier FROM ccd WHERE file_id=?', (ident,)):
+                        for doc,carrier in c.execute('SELECT doc,carrier FROM ccd WHERE file_id=? AND '+intake.CCD_CURRENT.format(db='',t='ccd'), (ident,)):
                             if doc:
                                 yield doc, 1
                                 if re.fullmatch(r'[0-9]{10}',doc) and re.fullmatch(r'[0-9]{3}',carrier or ''):

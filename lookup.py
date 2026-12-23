@@ -90,7 +90,7 @@ SOURCES = {
                                                    'source_line': 'i.line'},
                        numeric={'aed'}, ident="i.batch||'/'||i.ref", default='doc'),
     'ccd': dict(label='CCD indexed invoice lines', group='Inputs', frm='feeds.ccd i LEFT JOIN feeds.files f ON f.id=i.file_id',
-                where='1=1', fields={**rb.MODELS['ccd'][3], 'source_file': 'f.name', 'coverage': 'f.coverage'},
+                where=rb.MODELS['ccd'][2], fields={**rb.MODELS['ccd'][3], 'source_file': 'f.name', 'coverage': 'f.coverage'},
                 numeric={'amount', 'charge'}, ident="i.file_id||'/'||i.line", default='doc', lines='CCD',
                 order='i.file_id, i.line'),  # lines are loaded per upload, so the table order differs between PCs
     'emd': _model('emd', 'Registers', 'emd', ident="i.file||'/'||i.line", lines='EMD', order='i.file, i.line'),

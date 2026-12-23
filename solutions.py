@@ -17,6 +17,7 @@ FIXES = {
     'ccd': ('Take the invoices as OF booked them', 'Each invoice becomes one line with the OF amounts and waits in Pending AR. Break it up into tickets when the CCD file is loaded, or with a Receivables file.'),
     'of-lines': ('Take the difference by SLP reference from OF', 'References that agree keep their SLP lines. Each other reference gets one line for the amount OF has more or less, with the OF DOC, so the month ties.'),
     'repeats': ('Leave the repeated SLP lines out', 'The lines are already left out of this draft. Choose this when the two SLP files overlap.'),
+    'interim': ('Use the interim CCD as well', 'A month without its official CCD file is looked up in the interim file loaded for it. The run notes how many invoices it was used for.'),
     'zero': ('Take the month as no movement', 'The OF file is loaded and has no posting for this subnominal, so the month is released without lines.'),
 }
 TITLES = {
@@ -36,11 +37,18 @@ def _load(role, month=''):
     return dict(page='inputs', role=role, month=month, label=f'Load {role}' + (f' {month}' if month else ''))
 
 
+def _around(period):
+    """A month, the next one and the one before: where the CCD of an invoice usually is."""
+    n = int(period[:4]) * 12 + int(period[5:]) - 1
+    return [f'{i // 12:04d}-{i % 12 + 1:02d}' for i in (n, n + 1, n - 1)]
+
+
 class Tally:
     """Collects the issues of a batch while they are written, then says what can be done about them."""
 
     def __init__(self):
         self.found, self.months = {}, {}
+        self.interim, self.partly, self.loaded = {}, {}, {}  # (sub, period) -> CCD months: interim file only, some lines of an invoice, loaded
 
     def issue(self, row):
         sub, period, code, ref, text = row
@@ -56,8 +64,10 @@ class Tally:
         one = self.found.get((row[0], row[1], 'CCD_ALLOCATION')) or self.found.get((row[0], row[1], 'OF_CCD_RATE'))
         if one is not None:
             one['aed'] = (one['aed'] or 0) + row[9]
-        for month in re.findall(r'(20\d\d-\d\d): not uploaded', row[14] or ''):
-            self.months.setdefault((row[0], row[1]), set()).add(month)
+        for month, said in re.findall(r'(20\d\d-\d\d): ([^;]*)', row[14] or ''):
+            to = [self.months] if said.startswith('not uploaded') else [self.loaded, *([self.partly] if 'rows, signed' in said else [])]
+            for one in to + ([self.interim] if said.endswith('interim file loaded') else []):
+                one.setdefault((row[0], row[1]), set()).add(month)
 
     def advice(self, summary, chosen=()):
         out = []
@@ -83,11 +93,17 @@ class Tally:
             if months:
                 entry['steps'].append('Load the CCD file of ' + ', '.join(months) + ': the invoices may be in it.')
                 entry['go'] = [_load('CCD', m) for m in months[:3]]
+            # A newer file of a loaded month: those that hold part of an invoice first, then the months around the period.
+            part, loaded = self.partly.get((sub, period), set()), self.loaded.get((sub, period), set())
+            older = sorted(part, key=lambda m: (m not in _around(period), m)) + [m for m in _around(period) if m in loaded and m not in part]
+            if older:
+                entry['steps'].append(('The CCD of ' + ', '.join(sorted(part)) + ' holds only part of some invoices. ' if part else '') + 'When a newer CCD file of a loaded month exists, load it as a CCD difference: only its new and changed lines are added.')
+                entry['go'] += [dict(page='ccd-diff', role='CCD', month=m, label=f'Load a CCD difference {m}') for m in older[:3]]
             if 'Ambiguous OF subnominal' in texts:
                 entry['steps'].append('Some invoices are booked under more than one subnominal in OF. Correct the posting, or take them as booked.')
             if 'Multiple official files' in texts:
                 entry['steps'].append('A month has two official CCD files with the invoice. Remove the wrong one in the Input Centre.')
-            entry['fixes'] = ['ccd']
+            entry['fixes'] = (['interim'] if self.interim.get((sub, period)) else []) + ['ccd']
         elif code == 'OF_CCD_RATE':
             entry.update(steps=['Load the exchange rate file with this currency and month.'], fixes=['ccd'], go=[dict(page='rates', role='', month=period, label='Load exchange rates')])
         elif code == 'SLP_OVERLAP':

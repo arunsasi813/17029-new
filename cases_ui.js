@@ -1,5 +1,5 @@
 /* Screens for single cases: names of the users, the result of a generation and what can be done about it,
-   a month uploaded from Excel, splitting a line, notes for many lines, checks on the open pool,
+   a month uploaded from Excel, the difference of a newer CCD file, splitting a line, notes for many lines, checks on the open pool,
    reopening offset cases, and Document 360. appearance.py adds this file after ui.js. */
 (function () {
   'use strict';
@@ -66,6 +66,7 @@
   const DETAIL = ['Subnominal', 'Period', 'Type', 'Branch', 'Document', 'OF DOC', 'Invoice', 'Sale/Refund', 'Currency', 'Charged', 'Billed', 'AED', 'Source file', 'Source month', 'Source line(s)', 'OF GL Date', 'CCD Billing Currency', 'OF Currency Conv Rate'];
   const DETAIL_MAIN = ['Subnominal', 'Period', 'Branch', 'Document', 'OF DOC', 'Invoice', 'Sale/Refund', 'Currency', 'AED', 'Source file'];
   function source(g) {
+    if (g.page === 'ccd-diff') { ccdWanted = g.month; return navigate(g.page); }
     navigate(g.page);
     document.querySelector(`#page-${g.page} [data-files="${g.page === 'rates' ? 'Exchange rates' : 'Any'}"]`)?.click();
   }
@@ -89,7 +90,7 @@
       ...r.advice.map(card), asked && r.advice.some(a => a.fixes.length) ? node('div', { class: 'pager' }, again) : null);
     return box;
   }
-  const TREATED = { placeholder: 'lines without a document shown as 123456789', ccd: 'invoices taken as OF booked them', 'of-lines': 'the difference taken from OF by SLP reference', repeats: 'repeated SLP lines left out', zero: 'a month without postings taken as no movement' };
+  const TREATED = { interim: 'the interim CCD of a month without its official file', placeholder: 'lines without a document shown as 123456789', ccd: 'invoices taken as OF booked them', 'of-lines': 'the difference taken from OF by SLP reference', repeats: 'repeated SLP lines left out', zero: 'a month without postings taken as no movement' };
   function block(title, headers, rows, note, open) {
     if (!rows.length) return null;
     return node('details', { class: 'run-part', open }, node('summary', { text: `${title} (${rows.length >= 200 ? 'first 200' : count(rows.length)})` }), note ? node('p', { class: 'sub', text: note }) : null, table(headers, rows, doc360));
@@ -110,7 +111,7 @@
   async function generate(q) {
     let started = false; asked = q; latestRun = null; toExcel.disabled = go.disabled = true; el('release-box').hidden = true; out.replaceChildren();
     try {
-      const j = await route('generate', q); started = true; form.elements.slp_missing_doc.checked = false;
+      const j = await route('generate', q); started = true; form.elements.slp_missing_doc.checked = form.elements.interim_ccd.checked = false;
       const r = await poll(j.id, said); showRun(r);
       said.textContent = r.advice.length ? 'Generation finished. See what can be done below, or release a month that ties.' : 'Generation finished. Review it, then release it below.';
       said.scrollIntoView({ block: 'nearest' });
@@ -313,6 +314,52 @@
   }
   el('reopen-box').append(node('p', { class: 'sub', text: 'Tick groups in the table below, or enter their codes. A code without a group, such as 000001, reopens every group of it. The history keeps the offset and the reason.' }), reopenForm, reopenSaid, reopenPlan);
 
+  /* ---- a newer CCD file of a loaded month: compare it, load what differs ---- */
+  let ccdWanted = '';
+  const ccdMonth = node('select', { name: 'month', onchange: () => { ccdPlan.replaceChildren(); ccdSaid.textContent = ''; differences(ccdMonth.value); } }), ccdSaid = line(), ccdHolds = node('p', { class: 'sub' }), ccdPlan = node('div'), ccdLoaded = node('div');
+  const ccdPick = button('Choose the newer CCD file', () => { ccdPlan.replaceChildren(); work([ccdPick, ccdMonth], ccdSaid, 'ccd-diff-pick', { month: ccdMonth.value, run: latestRun || '' }, compared); }, { class: 'primary' });
+  async function differences(wanted, said = '') {
+    try {
+      const r = await route('ccd-diff-list', { month: wanted || '' }), f = r.file;
+      options(ccdMonth, r.months.map(m => [m, month(m)]), r.month); ccdPick.disabled = !f;
+      ccdHolds.textContent = f ? `${month(r.month)} holds ${f.name} (file ${f.id}${f.kind === 'interim' ? ', interim' : ''}, ${some(f.rows, 'line')})` + (f.differences.length ? ` and ${some(f.differences.length, 'difference')}: ${f.differences.map(d => `${d.name} (file ${d.id}, ${some(d.rows, 'line')})`).join(', ')}.` : '. No difference is loaded.')
+        : r.months.length ? 'Choose a month.' : 'No CCD file is loaded yet. Load the CCD4009 file of a month in the Input Centre first.';
+      ccdLoaded.replaceChildren(...(r.rows.length ? [node('h2', { text: 'Loaded differences' }), table(r.headers, r.rows, { primary: ['File ID', 'Month', 'File', 'New lines', 'Changed lines', 'Taken out', 'State'], actions: row => [
+        button('Excel', () => work(null, ccdSaid, 'ccd-diff-export', { id: row[0] }, saved(ccdSaid)), { 'aria-label': `Excel of file ${row[0]}` }),
+        row[row.length - 1] === 'Active' ? button('Remove', () => takeOff(row), { 'aria-label': `Remove file ${row[0]}` }) : null] })] : []));
+      if (said) ccdSaid.textContent = said;
+    } catch (e) { ccdSaid.textContent = e.message; }
+  }
+  /* Removes a difference that no run has used: the lines it replaced count again. */
+  function takeOff(row) {
+    const reason = input('reason', { required: true, maxlength: '500' }), go = node('button', { class: 'danger', text: 'Remove the difference' });
+    ccdPlan.replaceChildren(node('form', { class: 'confirm', onsubmit: e => {
+      e.preventDefault(); work(go, ccdSaid, 'source-remove', { id: row[0], reason: reason.value }, text => { ccdPlan.replaceChildren(); document.dispatchEvent(new CustomEvent('files-loaded', { detail: 'CCD' })); return differences(row[1], text); });
+    } }, node('p', { text: `File ${row[0]}, ${row[2]}: its lines leave ${month(row[1])}, and the lines it replaced count again.` }), node('div', { class: 'forms' }, field('Reason', reason), go, button('Cancel', () => ccdPlan.replaceChildren()))));
+    reason.focus();
+  }
+  function compared(r) {
+    const reason = input('reason', { required: true, maxlength: '500', placeholder: 'e.g. corrected file received from the CCD team' }), gone = node('input', { type: 'checkbox', onchange: label }), status = line();
+    const fresh = r.added + r.changed, go = node('button', { class: 'primary' }), xlsx = button('Save the comparison to Excel', () => work([xlsx, go], status, 'ccd-diff-export', {}, saved(status)));
+    function label() { const n = fresh + (gone.checked ? r.gone : 0); go.disabled = !n; go.textContent = !n ? 'Nothing to load' : [fresh ? `Load ${some(fresh, 'line')}` : '', gone.checked ? `${fresh ? 'take' : 'Take'} out ${some(r.gone, 'line')}` : ''].filter(Boolean).join(' and '); }
+    label();
+    const facts = [`${some(r.rows, 'line')} in ${r.name}: ${count(r.same)} loaded already, ${count(r.added)} new, ${count(r.changed)} changed.`,
+      r.gone ? `${some(r.gone, 'loaded line is', 'loaded lines are')} not in the new file.` : '',
+      r.blocked ? `It touches ${some(r.blocked, 'invoice')} the last generation could not match: ${count(r.matched)} will agree with OF after loading` + (r.matched_without > r.matched ? `, ${count(r.matched_without)} when the missing lines are taken out too.` : '.') : ''].filter(Boolean);
+    ccdPlan.replaceChildren(node('section', { class: 'panel' }, node('h2', { text: `Compared with ${month(r.month)}` }), node('ul', { class: 'd360-facts' }, ...facts.map(t => node('li', { text: t }))), r.warning ? node('p', { class: 'confirm', text: r.warning }) : null,
+      node('form', { onsubmit: e => {
+        e.preventDefault();
+        work([go, xlsx, ccdPick, ccdMonth], status, 'ccd-diff-load', { proof: r.proof, reason: reason.value, gone: gone.checked ? '1' : '0' }, async x => {
+          document.dispatchEvent(new CustomEvent('files-loaded', { detail: 'CCD' })); ccdPlan.replaceChildren(...(asked ? [node('div', { class: 'pager' }, button('Generate again', () => { navigate('append'); generate({ ...asked }); }, { class: 'primary' }))] : [])); await differences(x.month, x.text);
+        });
+      } }, r.gone ? node('label', { class: 'inline-switch' }, gone, `Also take out the ${some(r.gone, 'loaded line')} the new file does not have. Tick this only when the new file is the complete file of the month.`) : null,
+        node('div', { class: 'forms' }, field('Reason', reason), go, xlsx)), status),
+      ...(r.touched ? [node('h2', { text: `Invoices that change (${r.touched > r.invoices.length ? 'first ' + count(r.invoices.length) + ' of ' : ''}${count(r.touched)})` }), table(r.headers, r.invoices)] : []),
+      ...(r.lines.length ? [node('h2', { text: `Lines (${r.lines.length < r.added + r.changed + r.gone ? 'first ' + count(r.lines.length) + ' of ' : ''}${count(r.added + r.changed + r.gone)})` }), table(r.line_headers, r.lines, { ...doc360, primary: ['What', 'Invoice', 'Document', 'Currency', 'Billed amount', 'Line in the new file', 'Before'] })] : []));
+  }
+  el('ccd-box').append(node('div', { class: 'panel' }, node('p', { class: 'sub', text: 'Use this when a CCD file was issued again. The file is compared line by line with what the month holds. New lines are added, and a changed line takes the place of the loaded one, also when a run has used the file already. Everything that is the same is left out.' }),
+    node('div', { class: 'forms' }, field('Month of the file', ccdMonth), ccdPick), ccdHolds, ccdSaid), ccdPlan, ccdLoaded);
+
   /* ---- Pending AR: break up from CCD ---- */
   const arButton = el('ar-ccd'), arSaid = el('ar-clear').querySelector('.status');
   arButton.onclick = () => {
@@ -390,6 +437,7 @@
     if (id === 'pool-reissue' && /^\d{4}-\d{2}$/.test(period.value.trim())) forms[id].elements.period.value = period.value.trim();
     if (id === 'pool-checks' && one) checkSub.value = one;
     if (id === 'pool-split') splits();
+    if (id === 'ccd-diff') { differences(ccdWanted || ccdMonth.value); ccdWanted = ''; }
     if (id === 'pool-notes') {
       const parts = [one, period.value.trim(), doc.value.trim() && 'document ' + doc.value.trim()].filter(Boolean);
       noteScope.textContent = parts.length ? `The template holds the open lines filtered in the Exception Pool: ${parts.join(', ')}.` : 'The template holds every open line. Filter the Exception Pool first to get fewer.';

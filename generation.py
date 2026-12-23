@@ -59,9 +59,9 @@ def archive(home,f,used):
     return p
 
 
-def inputs(c,role,period=None,sub=None):
+def inputs(c,role,period=None,sub=None,kind='official'):
     result=[]
-    for row in intake.records(c,role,'official'):
+    for row in intake.records(c,role,kind):
         months,mode,subs=intake.record(row)
         if row['removed'] or (period and period not in months) or (sub and not intake.matches(mode,subs,sub)):continue
         if not row['months'] and role!='SLP':
@@ -69,6 +69,18 @@ def inputs(c,role,period=None,sub=None):
             if chosen and chosen[0]!=row['id']:continue
         result.append(row)
     return sorted(result,key=lambda f:(f['coverage'],f['id']))
+
+
+def ccd_files(c,interim=False):
+    """The official CCD of each month with the differences loaded on it (ccd_diff.py): parts holds the uploads
+    whose lines count together. interim: also the interim file of a month without an official one."""
+    files=inputs(c,'CCD')
+    if interim:
+        have={f['coverage'] for f in files}
+        files+=[f for f in inputs(c,'CCD',kind='interim') if f['coverage'] not in have]
+    parts=defaultdict(list)
+    for d in intake.differences(c): parts[d['base']].append(dict(d))
+    return [dict(f,parts=[dict(f),*parts[f['id']]]) for f in files]
 
 
 def required(c,role,p,sub=None):
@@ -99,13 +111,23 @@ class CcdLines:
     def __exit__(self,*exc): self.close()
 
     def find(self,inv,ccy,f):
-        if f['id'] not in self._ready:
-            datastore.need_lines(self.home,'ccd',[f['id']]); self._ready.add(f['id'])
+        """The lines of an invoice in a file of ccd_files(), or in one upload. A line that one of the parts replaced is left out."""
+        parts=parts_of(f); ids=[p['id'] for p in parts]
+        lack=[i for i in ids if i not in self._ready]
+        if lack: datastore.need_lines(self.home,'ccd',lack); self._ready.update(lack)
         if self._c is None: self._c=datastore.connect(self.home,'inputs',readonly=True)
-        found=self._c.execute('SELECT line,doc,amount AS billed,charge,tag,charge_ccy,identity FROM ccd WHERE invoice=? AND currency=? AND file_id=? ORDER BY line',(inv,ccy,f['id'])).fetchall()
+        sql='SELECT file_id,line,doc,amount AS billed,charge,tag,charge_ccy,identity FROM ccd WHERE invoice=? AND currency=? AND file_id'
+        if len(ids)==1: found=self._c.execute(sql+'=? ORDER BY line',(inv,ccy,*ids)).fetchall()
+        else:
+            marks=','.join('?'*len(ids))
+            found=self._c.execute(sql+f' IN ({marks}) AND NOT EXISTS(SELECT 1 FROM ccd_replaced x WHERE x.old_file=ccd.file_id AND x.old_line=ccd.line AND x.file IN ({marks})) ORDER BY file_id,line',(inv,ccy,*ids,*ids)).fetchall()
         for r in found:
-            if r['identity'] is None: raise ValueError(f"{f['name']} line {r['line']}: the CCD4009 payment identity or charge amount is missing or invalid.")
+            if r['identity'] is None: raise ValueError(f"{next(p['name'] for p in parts if p['id']==r['file_id'])} line {r['line']}: the CCD4009 payment identity or charge amount is missing or invalid.")
         return found
+
+
+def parts_of(f):
+    return f['parts'] if 'parts' in f.keys() else [f]
 
 
 def ordered(period,files):
@@ -130,32 +152,33 @@ def picked_ccd(find,by_month,order,inv,ccy,expected,trace=None):
         if not group:
             trace['coverage'].append(f'{period}: not uploaded')
             continue
+        note=', interim file' if group[0]['kind']=='interim' else ''
         hits=[]
         for f in group:
             found=find(inv,ccy,f)
             if found: hits.append((f,found))
         if not hits:
-            trace['coverage'].append(f'{period}: no matching rows')
+            trace['coverage'].append(f'{period}: no matching rows{note}')
             continue
         trace['coverage'].append(f'{period}: candidate rows')
         if len(hits)>1: raise ValueError(f'Multiple official files contain the invoice in {period}. Choose one active version.')
-        f,rr=hits[0]; local={}
+        f,rr=hits[0]; local={}; owner={p['id']:p for p in parts_of(f)}
         for r in rr:
             k=r['identity']; payload=(e.round2(r['billed']),e.round2(r['charge']),r['tag'],r['charge_ccy'])
             if k in local: raise ValueError(f'Repeated CCD payment identity within {period}; not allocating automatically.')
-            local[k]=(r,f,payload)
+            local[k]=(r,owner.get(r['file_id'],f),payload)
             if k in combined and combined[k][2]!=payload: raise ValueError(f'CCD payment identity has conflicting values in {period}.')
         standalone=sum((e.round2(a[0]['billed']) for a in local.values()),e.ZERO)
         for k,v in local.items():
             if k not in combined: combined[k]=v; total+=e.round2(v[0]['billed'])
         trace['found']=total
-        trace['coverage'][-1]=f'{period}: {len(local)} rows, signed {standalone}'
+        trace['coverage'][-1]=f'{period}: {len(local)} rows, signed {standalone}{note}'
         if standalone==expected and total==expected and set(local)!=set(combined):
             raise ValueError(f'Ambiguous standalone and cumulative CCD tie in {period}.')
         if standalone==expected: return list(local.values())
         if total==expected: return list(combined.values())
     trace['found']=total
-    raise ValueError(f'No official CCD match for signed OF entered {expected} {ccy}; cumulative candidate {total}.')
+    raise ValueError(f'No CCD match for signed OF entered {expected} {ccy}; cumulative candidate {total}.')
 
 
 def scopes(subs,periods):
@@ -169,8 +192,8 @@ SLP_PLACEHOLDER='123456789'
 SLP_PLACEHOLDER_TYPE='SLP (missing document)'
 SLP_PLACEHOLDER_WARNING='SLP_DOCUMENT_PLACEHOLDER'
 RATE_NOTE='EXCHANGE_RATE'
-TAKEN_NOTE='TAKEN_FROM_OF'; REPEAT_NOTE='SLP_REPEAT_LEFT_OUT'; ZERO_NOTE='NO_MOVEMENT'; MANUAL_NOTE='MANUAL_UPLOAD'
-NOTES=(SLP_PLACEHOLDER_WARNING,RATE_NOTE,TAKEN_NOTE,REPEAT_NOTE,ZERO_NOTE,MANUAL_NOTE)  # listed with the issues, but they do not block a release
+TAKEN_NOTE='TAKEN_FROM_OF'; REPEAT_NOTE='SLP_REPEAT_LEFT_OUT'; ZERO_NOTE='NO_MOVEMENT'; MANUAL_NOTE='MANUAL_UPLOAD'; INTERIM_NOTE='INTERIM_CCD'
+NOTES=(SLP_PLACEHOLDER_WARNING,RATE_NOTE,TAKEN_NOTE,REPEAT_NOTE,ZERO_NOTE,MANUAL_NOTE,INTERIM_NOTE)  # listed with the issues, but they do not block a release
 CCD_FROM_OF='CCD (taken from OF)'; SLP_FROM_OF='SLP (taken from OF)'
 # Solutions a user may choose when a draft is blocked (solutions.py offers them); each use is a note of the run.
 #   placeholder  SLP lines without a document show 123456789
@@ -178,7 +201,8 @@ CCD_FROM_OF='CCD (taken from OF)'; SLP_FROM_OF='SLP (taken from OF)'
 #   of-lines     each SLP reference that does not agree with OF gets one line with the OF difference
 #   repeats      SLP lines that repeat another SLP file stay left out
 #   zero         a scope without a posting in the OF file is a month with no movement
-TREATMENTS=('placeholder','ccd','of-lines','repeats','zero')
+#   interim      invoices are also looked up in the interim CCD of a month without an official one
+TREATMENTS=('placeholder','ccd','of-lines','repeats','zero','interim')
 
 
 def slp_key(r):
@@ -306,9 +330,11 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                 covered[key][0]+=ev-fc; covered[key][1]+=av-aed; taken[0]+=1; taken[1]+=av-aed
             if taken[0]: issue((sub,period,TAKEN_NOTE,'SLP',f'{taken[0]:,} SLP reference(s) did not agree with OF; one line each for the difference, AED {taken[1]:,.2f} in all.'))
         if targets:
-            all_ccd=inputs(c,'CCD');order=ordered(period,all_ccd);by_month=defaultdict(list)
+            all_ccd=ccd_files(c,interim='interim' in treat);order=ordered(period,all_ccd);by_month=defaultdict(list)
             for f in all_ccd:
                 if f['coverage'] in order: by_month[f['coverage']].append(f)
+            together={p['id']:f for f in all_ccd for p in f['parts']}; interim=defaultdict(set)  # upload -> its month's file; interim file -> invoices found in it
+            waiting=set() if 'interim' in treat else {f['coverage'] for f in inputs(c,'CCD',kind='interim')}
             for (inv,ccy),expected in targets.items():
                 refs=parents[inv,ccy]; trace={}; ccd_booked+=(posted:=sum((r[4] for r in refs),e.ZERO)); action='Check the OF posting and uploaded CCD files, then rerun.'; code='CCD_ALLOCATION'
                 try:
@@ -316,7 +342,9 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                     if len(invoice_owners[inv,ccy])!=1: raise ValueError('Ambiguous OF subnominal for this invoice and currency.')
                     matches=picked_ccd(ccd.find,by_month,order,inv,ccy,expected,trace)
                     trace['found']=expected
-                    used.update(f['id'] for _,f,_ in matches)
+                    for whole in {together[f['id']]['id']:together[f['id']] for _,f,_ in matches}.values():
+                        used.update(p['id'] for p in whole['parts'])
+                        if whole['kind']=='interim': interim[whole['coverage'],whole['name']].add((inv,ccy))
                     code='OF_CCD_RATE';action='Check Currency Conv Rate on the listed OF source lines, or upload the exchange rate file, then rerun.'
                     billed=[e.round2(r['billed']) for r,_,_ in matches]
                     rate,source,note=rates.choose(ccy,[r[5] for r in refs],billed,posted,dates[inv,ccy],period,fx)
@@ -338,12 +366,14 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                         ccd_made+=posted
                     else: problem(code,inv or refs[0][0],str(err))
                     found=trace.get('found')
-                    if str(err).startswith('No official CCD match'):
+                    if str(err).startswith('No CCD match'):
                         next_month=order[2]
-                        action=(f'Upload official CCD for {next_month} if it contains this invoice. ' if not by_month[next_month] else '')+'Upload the relevant official CCD file under its coverage month and rerun the original OF period.'
+                        action=(f'Upload official CCD for {next_month} if it contains this invoice. ' if not by_month[next_month] else '')+'Upload the relevant official CCD file under its coverage month, or a CCD difference when a newer file of a loaded month exists, and rerun the original OF period.'
+                    if waiting: trace['coverage']=[f'{x}, interim file loaded' if x[9:]=='not uploaded' and x[:7] in waiting else x for x in trace.get('coverage',[])]
                     if take: action='Taken from OF as one line. When the CCD file is loaded, use Pending AR > Break up from CCD.'
                     for doc,gl,n,ev,av,raw in refs:
                         unmatched((sub,period,inv,of['name'],str(n),doc,gl,ccy,ev,av,raw,expected,found,expected-found if found is not None else None,'; '.join(trace.get('coverage',[])),action,str(err)))
+            for (coverage,name),found in sorted(interim.items()): issue((sub,period,INTERIM_NOTE,name,f'{len(found):,} invoice(s) matched with the interim CCD of {coverage}, which has no official file yet.'))
     except (ValueError,OSError) as err: problem('SCOPE_INPUT',sub,str(err))
     delta=total-net if count or zero else None
     if delta:

@@ -194,7 +194,7 @@ def from_ccd(home, sub, actor, allowed=None, say=lambda text: None):
     for r in waiting:
         seen[r['inv'], r['ccy']] += 1
     with closing(e.db(home)) as c, g.CcdLines(home) as ccd:
-        files = g.inputs(c, 'CCD')
+        files = g.ccd_files(c)
         by_month = defaultdict(list)
         for f in files:
             by_month[f['coverage']].append(f)

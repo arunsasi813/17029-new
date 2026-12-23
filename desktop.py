@@ -9,6 +9,7 @@ import related
 import ticket360
 import short_over
 import split, reopen, notes, open_checks, manual_month, view360, people, solutions, wildcard
+import ccd_diff
 import generation as gen
 import pool
 import opening_workbook as ow
@@ -182,7 +183,7 @@ class Bridge:
             kind=role if role!=uploads.ANY else x.get('role'); period=str(x.get('period') or '')
             if kind not in (*uploads.ROLES,*uploads.recognise.SOURCES): raise ValueError(f'Choose what {kept[x["id"]].name} is.')
             for month in period.split(',') if period else (): engine.period_key(month)
-            todo.append(dict(role=kind,path=kept[x['id']],period=period,subs=str(x.get('subs') or ''),kind=x.get('kind') if x.get('kind')=='interim' else 'official',
+            todo.append(dict(role=kind,path=kept[x['id']],period=period,subs=str(x.get('subs') or ''),kind=x['kind'] if (kind,x.get('kind')) in (('SLP','interim'),('CCD','interim'),('CCD',ccd_diff.KIND)) else 'official',
                              columns=x.get('columns') if isinstance(x.get('columns'),dict) else None))
         return self._start(self._load_files,todo)
 
@@ -246,6 +247,34 @@ class Bridge:
         if op=='notes-apply':
             if not checked or checked['proof']!=q.get('proof'):raise ValueError('Check the list first.')
             return self._start(notes.apply,self._data,data,checked['spot'],checked['mode'],checked['proof'],allowed)
+        raise ValueError('Unknown operation.')
+
+    def _ccd_diff(self,op,q):
+        if op=='ccd-diff-list':return ccd_diff.listing(self._data,q.get('month',''))
+        if op=='ccd-diff-pick':
+            month,run=engine.period_key(q.get('month','')),q.get('run','')
+            path=self._dialog(slot='CCD')
+            if not path:return None
+            def compare():
+                with self._lock:self._files.pop('ccd difference',None)
+                found=ccd_diff.check(self._data,month,path,run,self._say)
+                with self._lock:self._files['ccd difference']=dict(path=path,month=month,run=run,proof=found['proof'])
+                return found
+            return self._start(compare)
+        with self._lock:kept=self._files.get('ccd difference')
+        if op=='ccd-diff-export':
+            if not q.get('id') and not kept:raise ValueError('Compare a CCD file first.')
+            dest=self._dialog(save=True,filename=f"17029_CCD_Difference_{'file_'+q['id'] if q.get('id') else kept['month']}.xlsx")
+            if not dest:return None
+            if q.get('id'):return self._start(ccd_diff.export,self._data,self._xlsx_path(dest),q['id'])
+            return self._start(ccd_diff.export,self._data,self._xlsx_path(dest),None,kept['month'],kept['path'],kept['run'],self._say)
+        if op=='ccd-diff-load':
+            if not kept or kept['proof']!=q.get('proof'):raise ValueError('Compare the CCD file first.')
+            def add():
+                done=ccd_diff.load(self._data,kept['month'],kept['path'],self._actor,q.get('reason',''),q.get('gone')=='1',kept['proof'],self._say)
+                with self._lock:self._files.pop('ccd difference',None)
+                return dict(done,text=ccd_diff.wording(done))
+            return self._start(add)
         raise ValueError('Unknown operation.')
 
     def _manual_month(self,op,q,perms):
@@ -435,6 +464,7 @@ class Bridge:
         if op=='annotation-read':return reports.read_line(self._data,q['uid'])
         if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in reports.META},allowed)
         if op.startswith('notes-'):return self._notes(op,q,perms,allowed)
+        if op.startswith('ccd-diff-'):return self._ccd_diff(op,q)
         if op=='report-summary':return self._start(reports.summary,self._data,q.get('sub',''),q.get('age_mode')=='detailed',q.get('age_status')=='next-month')
         if op=='report-export':
             kind=q['kind']
@@ -660,6 +690,7 @@ class Bridge:
                     if not operations.enabled(c,sub):raise ValueError(f'{sub} is inactive and read-only.')
             treat=[t for t in q.get('treat','').split(',') if t]
             if q.get('slp_missing_doc')=='1':treat.append('placeholder')
+            if q.get('interim_ccd')=='1':treat.append('interim')
             def made():return self._advised(gen.batch(self._data,selection,uuid4().hex,treat=treat))
             made.saves_itself=True
             return self._start(made)

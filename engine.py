@@ -98,8 +98,8 @@ def _schema(c):
  c.executescript('CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, role TEXT NOT NULL, coverage TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, sha TEXT NOT NULL, row_count INTEGER NOT NULL, uploaded TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(role,coverage,kind,sha));')
  c.executescript(CCD_TABLE)
  c.execute('CREATE TABLE IF NOT EXISTS ccd_file_audit(file_id INTEGER PRIMARY KEY REFERENCES files(id), process_audit TEXT NOT NULL)')
- from intake import prepare
- prepare(c)
+ import intake
+ intake.prepare(c)
  return c
 
 # The CCD lines, once: signed amounts, the charge and the payment identity generation matches on.
@@ -121,6 +121,26 @@ def ccd_row(r):
   try: charge=str(signed(r['Charge Amount'])); ccy=r['Charge Currency']; identity=ccd_identity(json.dumps([r[k] for k in CCD_IDENTITY],ensure_ascii=False,separators=(',',':')))
   except ValueError: pass
  return (ccd_ref(r['Invoice/Credit Note']),r['Billing Currency'].upper(),str(signed(r['Billed Amount'])),r['Carrier Numeric Code'],r['Document Number'],charge,ccy,cls,identity)
+
+def ccd_checked(r):
+ """(Process Date, stored values) of a CCD line; raises when the line cannot be used."""
+ proc=ccd_process_date(r['Process Date'])
+ if r['Sale/Refund'].upper() not in {'','SALE','REFUND'}: raise ValueError('Unknown CCD Sale/Refund')
+ if not all(r[k] for k in ('Billing Currency','Carrier Numeric Code','Document Number')): raise ValueError('Missing CCD identity or billing currency')
+ return proc,ccd_row(r)
+
+class CcdAudit:
+ """What the inventory says about the lines of a CCD upload: Process Dates outside its month, lines without Sale/Refund."""
+ def __init__(self,coverage): self.coverage=coverage; self.months=Counter(); self.outside=self.blank=0; self.examples=[]; self.lines=[]
+ def add(self,n,proc,tag):
+  self.months[proc[:7]]+=1
+  if proc[:7]!=self.coverage:
+   self.outside+=1
+   if len(self.examples)<5: self.examples.append({'line':n,'process_date':proc})
+  if not tag:
+   self.blank+=1
+   if len(self.lines)<5: self.lines.append(n)
+ def result(self): return {'coverage':self.coverage,'outside':self.outside,'process_months':dict(sorted(self.months.items())),'examples':self.examples,'blank_sale_refund':self.blank,'blank_sale_refund_lines':self.lines}
 
 def ccd_ref(s):
  if not re.fullmatch(r'\d+/\d{2}-\d{2}',s): raise ValueError('Invalid CCD invoice reference')
@@ -170,22 +190,12 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
     if prior: raise ValueError(f'Identical official CCD bytes already registered for {prior[0]}; do not assign to two lookup months.')
    ident=c.execute('INSERT INTO files(role,coverage,kind,name,sha,row_count) VALUES(?,?,?,?,?,0)',(role,coverage,kind,name,sha)).lastrowid
    count=0; buf=[]; of_in_coverage=False;observed=set();accounts=set()
-   months=Counter(); outside=0; examples=[]; blank_class=0; class_examples=[]; audit=None
+   dates=CcdAudit(coverage); audit=None
    for n,r in (excel_rows(temp,*AUX[role]) if role in AUX else rows(temp,role)):
     count+=1
     try:
      if role=='CCD':
-      proc=ccd_process_date(r['Process Date']); months[proc[:7]]+=1
-      if proc[:7]!=coverage:
-       outside+=1
-       if len(examples)<5: examples.append({'line':n,'process_date':proc})
-      cls=r['Sale/Refund'].upper()
-      if not cls:
-       blank_class+=1
-       if len(class_examples)<5: class_examples.append(n)
-      elif cls not in {'SALE','REFUND'}: raise ValueError('Unknown CCD Sale/Refund')
-      if not all(r[k] for k in ('Billing Currency','Carrier Numeric Code','Document Number')): raise ValueError('Missing CCD identity or billing currency')
-      buf.append((ident,n,*ccd_row(r)))
+      proc,values=ccd_checked(r); dates.add(n,proc,r['Sale/Refund']); buf.append((ident,n,*values))
       if len(buf)==2500: c.executemany(CCD_INSERT,buf); buf=[]
      elif role=='OF':
       money(r['Entered Value']); money(r['Accounted Value']); observed.add(period_key(r['Financial Period'])); of_in_coverage|=(coverage in observed)
@@ -201,7 +211,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
    if not dst.exists(): datastore.keep(temp,dst)
    c.execute('UPDATE files SET row_count=? WHERE id=?',(count,ident))
    if role=='CCD':
-    audit={'coverage':coverage,'outside':outside,'process_months':dict(sorted(months.items())),'examples':examples,'blank_sale_refund':blank_class,'blank_sale_refund_lines':class_examples}
+    audit=dates.result()
     c.execute('INSERT INTO ccd_file_audit VALUES(?,?)',(ident,json.dumps(audit)))
   return {'id':ident,'row_count':count,'duplicate':False,'ccd_audit':audit}
  finally: temp.unlink(missing_ok=True)
@@ -221,13 +231,16 @@ def ccd_lookup(home,invoice,currency,period,expected):
  month=lambda j:f'{j//12:04}-{j%12+1:02}'
  near=[month(i),month(i-1),month(i+1)]; results=[]
  datastore.need_lines(home,'ccd')
+ import intake
+ # The lines of official files and of the differences loaded on them, which count as the file they belong to.
+ lines="FROM ccd d JOIN files f ON f.id=d.file_id LEFT JOIN ccd_difference x ON x.file=f.id JOIN files b ON b.id=coalesce(x.base,f.id) WHERE b.kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=f.id AND removed=1) AND "+intake.CCD_CURRENT.format(db='',t='d')+' AND d.invoice=? AND d.currency=?'
  with closing(db(home)) as c:
-  old=[r[0] for r in c.execute("SELECT DISTINCT f.coverage FROM ccd d JOIN files f ON f.id=d.file_id WHERE f.kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=f.id AND removed=1) AND d.invoice=? AND d.currency=? AND f.coverage<? ORDER BY f.coverage DESC",(invoice,currency,near[1]))]
+  old=[r[0] for r in c.execute(f'SELECT DISTINCT f.coverage {lines} AND f.coverage<? ORDER BY f.coverage DESC',(invoice,currency,near[1]))]
   for p in near+old:
    available=c.execute("SELECT COUNT(*) FROM files WHERE role='CCD' AND kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=files.id AND removed=1) AND coverage=?",(p,)).fetchone()[0]
    totals={}
-   for r in c.execute("SELECT d.* FROM ccd d JOIN files f ON f.id=d.file_id WHERE f.kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=f.id AND removed=1) AND f.coverage=? AND d.invoice=? AND d.currency=? ORDER BY d.file_id,d.line",(p,invoice,currency)):
-    a=totals.setdefault(r['file_id'],[0,ZERO,[]]); a[0]+=1; a[1]+=Decimal(r['amount']);
+   for r in c.execute(f'SELECT d.*,b.id AS whole {lines} AND f.coverage=? ORDER BY d.file_id,d.line',(invoice,currency,p)):
+    a=totals.setdefault(r['whole'],[0,ZERO,[]]); a[0]+=1; a[1]+=Decimal(r['amount']);
     if len(a[2])<5: a[2].append(dict(line=r['line'],document=r['doc'],carrier=r['carrier'],amount=r['amount']))
    results.append(dict(month=p,registered_official_files=available,candidates=[dict(file_id=f,rows=a[0],amount=str(a[1]),variance=str(expected-a[1]),examples=a[2]) for f,a in totals.items()]))
    if available==1 and len(totals)==1 and next(iter(totals.values()))[1]==expected:

@@ -70,7 +70,7 @@ def _identify(p, c, text):
     inv = e.ccd_ref(t) if re.fullmatch(r'\d+/\d{2}-\d{2}', t) else up
     docs = [r[0] for r in p.execute("SELECT DISTINCT doc FROM item WHERE inv=? AND doc<>''", (inv,))]
     if docs or p.execute('SELECT 1 FROM item WHERE inv=? LIMIT 1', (inv,)).fetchone() or c.execute('SELECT 1 FROM ccd WHERE invoice=? LIMIT 1', (inv,)).fetchone():
-        docs += [r[0] for r in c.execute("SELECT DISTINCT doc FROM ccd WHERE invoice=? AND doc<>''", (inv,)) if r[0] not in docs]
+        docs += [r[0] for r in c.execute("SELECT DISTINCT doc FROM ccd WHERE invoice=? AND doc<>'' AND " + intake.CCD_CURRENT.format(db='', t='ccd'), (inv,)) if r[0] not in docs]
         return 'Invoice', [tickets.ticket(d) or d for d in docs], [inv], None
     if p.execute('SELECT 1 FROM item WHERE doc=? LIMIT 1', (t,)).fetchone():
         return 'Document', [t], [], None
@@ -499,7 +499,9 @@ def search_files(home, view, say=lambda text: None):
         with closing(e.db(home)) as c:
             docs = [t for t in names]
             where = f"d.doc IN ({','.join('?' * len(docs))})" + (f" OR d.invoice IN ({','.join('?' * len(view['invoices']))})" if view['invoices'] else '')
-            for r in c.execute(f'SELECT d.doc,f.coverage,d.invoice,d.doc AS document,d.carrier,d.tag,d.currency,d.amount,d.charge_ccy,d.charge,f.name,d.line FROM ccd d JOIN files f ON f.id=d.file_id WHERE {where} ORDER BY f.coverage,d.file_id,d.line', (*docs, *view['invoices'])):
+            named = f"CASE f.kind WHEN 'official' THEN f.name ELSE f.name||' ('||f.kind||')' END"
+            for r in c.execute(f'SELECT d.doc,f.coverage,d.invoice,d.doc AS document,d.carrier,d.tag,d.currency,d.amount,d.charge_ccy,d.charge,{named},d.line FROM ccd d JOIN files f ON f.id=d.file_id WHERE ({where}) '
+                               f"AND {intake.CCD_CURRENT.format(db='', t='d')} AND NOT EXISTS(SELECT 1 FROM intake i WHERE i.file=f.id AND i.removed=1) ORDER BY f.coverage,d.file_id,d.line", (*docs, *view['invoices'])):
                 add('CCD', [called(r[0]), *tuple(r)[1:]])
         rest = [f for f in files if f['role'] != 'CCD']
         for n, f in enumerate(rest, 1):

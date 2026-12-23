@@ -6,6 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import re
+import ccd_diff
 import engine as e
 import datastore
 import intake
@@ -40,7 +41,7 @@ def catalog(home):
     with closing(e.db(home)) as c:
         used = {r[0] for r in c.execute('SELECT DISTINCT file FROM source_use')}
         return [dict(id=r['id'], role=r['role'], name=r['name'], months=months, mode=mode, subs=subs, kind=r['kind'], status='Archived' if r['removed'] else 'Processed' if r['id'] in used else 'Not marked processed')
-                for r in intake.records(c) for months,mode,subs in (intake.record(r),) if r['role'] in ROLES]
+                for r in intake.records(c) for months,mode,subs in (intake.record(r),) if r['role'] in ROLES and r['kind']!=ccd_diff.KIND]
 
 def key(value):
     text = value.strip().upper()
@@ -68,7 +69,11 @@ def _run(home, target, q):
         conn.execute('BEGIN')
         sources = [r for r in intake.records(conn) if r['role'] in ROLES and r['id'] in requested[r['role']]]
         used = {r[0] for r in conn.execute('SELECT DISTINCT file FROM source_use')}
-    if len(sources) != sum(map(len, requested.values())): raise ValueError('A selected file does not exist or has the wrong role.')
+        if len(sources) != sum(map(len, requested.values())) or any(r['kind']==ccd_diff.KIND for r in sources): raise ValueError('A selected file does not exist or has the wrong role.')
+        # A CCD file is reviewed with the differences loaded on it: their lines, without those they replaced.
+        extra = [d['id'] for f in sources if f['role']=='CCD' and not f['removed'] for d in intake.differences(conn,f['id'])]
+        sources += [r for r in intake.records(conn,'CCD',ccd_diff.KIND) if r['id'] in extra]
+        replaced = {tuple(r) for r in conn.execute(f"SELECT old_file,old_line FROM ccd_replaced WHERE file IN ({','.join('?'*len(extra))})",extra)}
     sources.sort(key=lambda r:(ROLES.index(r['role']), r['id']))
     ccd_months = set(); slp_kind = set(); files = []
     for f in sources:
@@ -76,7 +81,7 @@ def _run(home, target, q):
         if role != 'CCD' and (month not in months or not intake.matches(mode,subs,sub)):
             raise ValueError(f"{role} file #{f['id']} does not cover {sub} / {month}.")
         if role == 'CCD':
-            if ccd_months.intersection(months): raise ValueError('Select only one CCD version per coverage month.')
+            if f['kind']!=ccd_diff.KIND and ccd_months.intersection(months): raise ValueError('Select only one CCD version per coverage month.')
             ccd_months.update(months)
         if role == 'SLP': slp_kind.add(f['kind'])
         if not (datastore.area(home,'objects')/f['sha']).is_file(): raise ValueError(f"Archived original missing for file #{f['id']}.")
@@ -99,7 +104,7 @@ def _run(home, target, q):
             return prev is not None and prev[0]!=f['id']
         for f in sources:
             role=f['role']
-            for n,r in e.rows(datastore.area(home,'objects')/f['sha'], role):
+            for n,r in ccd_diff.rows(home,f) if role=='CCD' else e.rows(datastore.area(home,'objects')/f['sha'], role):
                 if role=='OF':
                     if r['Nominal']!='17029' or r['Sub Nominal'].upper()!=sub or e.period_key(r['Financial Period'])!=month:continue
                     ofcount += 1
@@ -116,6 +121,7 @@ def _run(home, target, q):
                     dup=repeated(f,r)
                     add(f,n,grp,r['Reference No']+' | '+r['JV Source']+' | '+r['Other Reference'],ccy=r['Currency Code'],raw=r['Amount'],aed=None if dup else e.money(r['Amount in Default Currency']),note='Repeated across selected SLP parts; excluded' if dup else '')
                 else:
+                    if (f['id'],n) in replaced: continue
                     rawinv=r['Invoice/Credit Note']; inv=key(rawinv)
                     if inv not in invs: skipped+=1;continue
                     currency=r['Billing Currency'].upper();raw=r['Billed Amount']; tag=r['Sale/Refund'].upper()

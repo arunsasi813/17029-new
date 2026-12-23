@@ -162,6 +162,44 @@ class TwoPCs(unittest.TestCase):
         self.a._sharing.sync()
         self.assertEqual(ticket360.reference(self.a._data, 'LG')['total'], 3)
 
+    def test_a_ccd_difference_loaded_on_one_pc_is_read_and_removed_on_the_other(self):
+        p = '2026-10'
+        line = lambda n, amount: {'Invoice/Credit Note': '100/10-26', 'Carrier Numeric Code': '176', 'Document Number': f'{n:010d}', 'Billing Currency': 'AED', 'Billed Amount': amount,
+                                  'Sale/Refund': 'SALE', 'Process Date': '2026-10-10', 'File Name': 'fixture'}
+        self.upload(self.a, 'CCD', p, table('CCD', [line(1, '1.25'), line(2, '2.25'), line(3, '3.25')]), 'CCD4009_OCT26.dlt', scope_mode='all', scope_subs='')
+        newer = Path(self.tmp.name) / 'CCD4009_OCT26_v2.dlt'
+        ties = lambda b, expected: self.run_op(b, 'ccd', {'invoice': '100/10-26', 'currency': 'AED', 'period': p, 'expected': expected})['status']
+
+        def difference(b, rows, gone):
+            newer.write_bytes(table('CCD', rows))
+            with mock.patch.object(desktop.Bridge, '_dialog', lambda *a, **k: newer):
+                found = self.run_op(b, 'ccd-diff-pick', {'month': p})
+            return found, self.run_op(b, 'ccd-diff-load', {'proof': found['proof'], 'reason': 'newer file', 'gone': gone})
+        # PC B holds no CCD line yet: it fetches those of the month to compare.
+        self.b._sharing.sync()
+        found, done = difference(self.b, [line(1, '1.25'), line(2, '9.00'), line(4, '4.00')], '0')
+        self.assertEqual([found[k] for k in ('same', 'added', 'changed', 'gone')], [1, 1, 1, 1])
+        self.a._sharing.sync()
+        self.assertEqual(ties(self.a, '-17.50'), 'STANDALONE_FILE_TIE')
+        # A difference that only takes a line out has no lines of its own.
+        found, last = difference(self.a, [line(1, '1.25'), line(2, '9.00'), line(4, '4.00')], '1')
+        self.assertEqual([found[k] for k in ('same', 'added', 'changed', 'gone')], [3, 0, 0, 1])
+        self.b._sharing.sync()
+        self.assertEqual(ties(self.b, '-14.25'), 'STANDALONE_FILE_TIE')
+        self.assertIn('Remove that first', self.job_error(self.b, 'source-remove', {'id': str(done['id']), 'reason': 'wrong'}))
+        self.run_op(self.b, 'source-remove', {'id': str(last['id']), 'reason': 'not complete'})
+        self.a._sharing.sync()
+        self.assertEqual(ties(self.a, '-17.50'), 'STANDALONE_FILE_TIE')
+        self.assertEqual(fingerprints(self.a._data), fingerprints(self.b._data))
+
+    def job_error(self, b, op, q):
+        """What a job that must fail says."""
+        job = b.call(op, q)['value']
+        while (r := b.call('job', job))['ok']:
+            self.assertEqual(r['value']['state'], 'running', r)
+            time.sleep(0.05)
+        return r['error']
+
     def test_registers_loaded_on_one_pc_are_on_the_other(self):
         base = Path(self.tmp.name)
         def put(name, text):
