@@ -1,6 +1,109 @@
-# Exception cases, Document 360 and names
+# Accounts, entries, CCD difference and saved reports
 
-Every PC of a shared workspace must run this version: it keeps the splits, names and manual months in new tables.
+**Update every PC of a shared workspace.** An administrator starts this version first and the shared folder is then marked for it. The data itself is not converted. A PC that still has the earlier version is refused with a message: it would count CCD lines that a difference has replaced, and it does not know accounts and entries.
+
+How a reviewed line leaves 17029:
+
+1. Give the line an **account**, on the screen or in the Excel list. It gets the remark "Reviewed entry to be generated".
+2. **Entries > New entry:** preview the accounting of a subnominal and generate it. The entry gets an ID, for example `E000012`.
+3. Post the Excel file in OF and enter the **OF document number** under the entry.
+4. The lines stay in the Exception Pool. When the posting comes in with a later month, the reconciliation clears both sides to the Offset Pool.
+
+## Set up first: Accounts & remarks
+
+An administrator keeps these lists under **Setup > Accounts & remarks**; everybody can see them. **The nominals of RAF, LG, Revenue and Exchange are empty and must be entered before the first entry.**
+
+- **Accounts:** RAF, LG, Revenue, Exchange and Other subnominal are there. Add others, or change their nominal, subnominal, cost centre and description. **In the entry** says whether an account gets a line for each document or, like Exchange, one line for the whole entry (one for each currency when its code holds the currency).
+- **Remarks:** the texts of every Remarks drop-down. No other text can be given to a line. Texts that open lines already carry stay on them, and are listed so that they can be added.
+- **Subnominals:** the subnominals an amount can be transferred to, whether this app works on them or not. Type them, or take them from the loaded OF files.
+- **Entry file:** the columns of the Excel file of an entry, their order and their headings. Set them once to what the OF upload needs.
+- **Changes:** who changed what, and when.
+
+Codes, descriptions, file columns and comments can hold variables:
+
+| Variable | Stands for |
+|---|---|
+| `<CUR>` | currency of the document; AED when its lines have different currencies or none |
+| `<SUB>`, `<SUBNO>` | subnominal of the entry: M692, 692 |
+| `<TO>`, `<TONO>` | subnominal that receives a transfer |
+| `<DOC>`, `<ACCOUNT>`, `<ENTRY>` | document, name of the account, entry ID |
+| `<MONTH>`, `<PERIOD>`, `<DATE>` | Dec 2026, 2026-12, the day the entry is generated |
+
+The Exchange account starts with the subnominal `Z<CUR>`, so a USD document goes to ZUSD.
+
+## Accounts for entries
+
+**Exception Pool > Accounts for entries** says what each line is taken to. In the pool, the Account filter and column show it.
+
+**On the screen.** Tick lines in the pool and select **Give them an account**, take every line of the filter (up to 20,000), or enter Line IDs. For one line, **Share AED … over several accounts** takes an amount for each account.
+
+**In Excel.** Under **Many lines by Excel**, choose the lines and tick the accounts that need an amount column, then **Download the Excel list** (up to 100,000 lines). In the list:
+
+| Column | What to enter |
+|---|---|
+| Entry | The account, from the drop-down, when the whole line goes to it |
+| RAF, LG, Revenue … | The AED for each account, when the line goes to several: RAF 30, LG 20, Revenue 60 |
+| Transfer to, Transfer amount | Another subnominal, from the drop-down, and its AED. Without an amount the whole line is transferred. For several subnominals, copy the row below |
+| Remarks | From the drop-down. Empty gives "Reviewed entry to be generated" |
+| Comment, Notes | Empty leaves the text as it is; `[CLEAR]` removes it |
+
+A line with several amounts is split into one line for each account. **What the amounts leave over becomes a new open line**, or goes to the account chosen under Entry. The list turns amber where the amounts do not add up. **Load the filled list**, or paste its cells: the check shows every line and split before anything is saved, and the rows it cannot use with the reason. A line that somebody changed after the download is not overwritten.
+
+`[CLEAR]` under Entry takes an account off a line. A line in an entry cannot be changed until the entry is cancelled.
+
+## Entries
+
+**New entry.** Choose the subnominal and the remark, for example "Reviewed entry to be generated". Optional: the month of the entry, one period, some of the accounts, the remark afterwards, and a comment such as `Reviewed and cleared in <MONTH>`. **Preview the entry** shows the accounting and each document; untick a document to leave it out. **Generate the entry** saves exactly what was previewed.
+
+- Each document has one line on the 17029 side and one for each account. Exchange has one line for the whole entry, for each currency.
+- A positive amount is a debit, as in OF. An open line of AED 100.00 is credited on 17029 and debited to its account.
+- **Save the entry to Excel** can be used as often as needed. The workbook has the entry, its totals and the lines behind it.
+
+**OF reference.** Enter the OF document number in the list, or several at once: one entry on each line, or two columns copied from Excel. **Save the list to Excel** gives the list with what is still open of each entry; fill its second column and paste both columns back. An entry posted as several documents takes all their numbers. If the postings are already in the pool, the app proposes the number.
+
+| State | Meaning |
+|---|---|
+| OF reference missing | Enter the number after posting |
+| Waiting for Dec 2026 | That month is not released yet |
+| Posting found in OF | It can be cleared: select **Clear**, or run the reconciliation |
+| Posted in OF with other amounts | **Compared with OF** shows each document beside its posting |
+| Not found in OF up to Dec 2026 | The month is released and has no posting with this number |
+| Cleared | Every line is in the Offset Pool |
+
+**Reconciliation** clears the entries of its subnominal first, each document against its posting, under one reconciliation ID. **Cancel this entry** gives the lines that are not cleared their earlier comment and remark back; they keep their account.
+
+**From other subnominals.** A transfer is shown to the subnominal that receives it as soon as the entry is generated, with what its own open lines come to after it. When the posting arrives there, its comment says which entry it comes from. **Mark as seen** takes the transfer off the list. The number beside **Entries** in the menu, and the list on the Overview, show what needs somebody.
+
+## Difference with OF
+
+**Exception Pool > Difference with OF** lists the subnominals whose open lines do not total the closing balance in OF, and what the difference is made of: accepted when a month was released, reconciliations saved without a line, manual reconciliations waiting to be posted, and what nothing explains. Tick the parts, give a reason and add an **Exchange Impact** line for each. It is a normal open line, and it can be taken back while it is open. If a reconciliation it stands for is reopened, its share is taken back.
+
+A month whose draft differs from OF can be released with such a line, up to the limit in **Settings > Largest difference with OF** (AED 10.00 at the start). An operator can clear an unexplained difference up to the same limit, an administrator above it.
+
+## CCD difference: a CCD file that was issued again
+
+**Input Centre > CCD difference.** Choose the month and the newer CCD4009 file. It is compared line by line with what the month holds, for every subnominal, also when a run has already used the loaded file. You see the new, changed and missing lines, each invoice before and after, and which invoices of your last draft would then agree with OF. **Only the new and changed lines are loaded**, as a separate upload of the month.
+
+- A changed line takes the place of the loaded one, which stays in its file as evidence. No line counts twice.
+- Lines that the newer file does not have stay, unless you tick to take them out.
+- Afterwards, generate the month again. Receivables that already wait in the pool are broken up in **Receivables Pending**.
+- **Loaded differences** lists them with an Excel file each. A difference that no run has used can be removed; the lines it replaced then count again.
+
+When the CCD file may be the cause, **Generate Exceptions** offers this screen for the month under **What can be done**.
+
+## Reports saved as on a date
+
+**Reports > Saved as on a date** keeps the summary, the ageing, the totals by remarks and every open line with its remarks, comment, notes, account and entry, as they are now. The ageing is counted to the date you enter. A saved report never changes.
+
+- **Open** shows it on the screen; **Excel** saves the whole report.
+- **Compare** sets two saved reports, or one and the pool of today, side by side: new lines, cleared lines with their offset, and lines with another amount, remark, comment or account.
+- An administrator can remove one with a reason. 150,000 open lines take about 4 MB.
+
+## Who can do what
+
+Everybody can see entries, transfers, differences and saved reports, and save them to Excel. Accounts, entries and Exchange Impact lines are for operators on their assigned subnominals, reviewers and administrators. The lists under Accounts & remarks, and the limit in Settings, are for administrators.
+
+# Exception cases, Document 360 and names
 
 ## Your name
 
@@ -20,11 +123,11 @@ On first use the app asks for your name. Screens, exports and **Users & locks** 
 
 No solution changes an amount: what is missing comes from what OF booked, so the draft ties to OF. **Differences** shows the references that do not agree.
 
-**Upload the exceptions of a month from Excel** is the way for every other case: a generation that stops with an error, a missing file, a difference of more than AED 10.00 that OF does not explain, or lines entered by hand. Download the template, or select **Edit in Excel** on a draft to start from its lines. The upload is checked against OF and becomes a draft that you release as usual. If the OF file is not loaded, enter the net OF movement in the Setup sheet; the draft says that it was typed. For a month that is already released, lines are only accepted when they total 0.00, because the pool must keep agreeing with OF.
+**Upload the exceptions of a month from Excel** is the way for every other case: a generation that stops with an error, a missing file, a difference with OF above the limit in Settings, or lines entered by hand. Download the template, or select **Edit in Excel** on a draft to start from its lines. The upload is checked against OF and becomes a draft that you release as usual. If the OF file is not loaded, enter the net OF movement in the Setup sheet; the draft says that it was typed. For a month that is already released, lines are only accepted when they total 0.00, because the pool must keep agreeing with OF.
 
 ## Exception Pool and its options
 
-**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Next month tagging**, **Split a line**, **Comments and notes**, **Checks** and **Recalculate reissues**. They start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
+**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Accounts for entries**, **Next month tagging**, **Split a line**, **Comments and notes**, **Checks**, **Difference with OF** and **Recalculate reissues**. They start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
 
 ## Search with % and *
 
@@ -48,7 +151,7 @@ In **Exception Pool > Split a line**, enter the Line ID, or click a Line ID in t
 
 ## Comments, remarks and notes for many lines
 
-**Exception Pool > Comments and notes > Many lines** takes an Excel or CSV file, or cells pasted from Excel. The list needs a Line ID, document or invoice, and one or more of Comment, Remarks and Notes; the columns are recognised by their headings and can be changed. Choose whether to replace a text, add after it, or fill only empty ones. An empty cell changes nothing and `[CLEAR]` removes the text. The check shows every change, and the rows it cannot use with the reason; nothing is saved before you confirm.
+**Exception Pool > Comments and notes > Many lines** takes an Excel or CSV file, or cells pasted from Excel. The list needs a Line ID, document or invoice, and one or more of Comment, Remarks and Notes; the columns are recognised by their headings and can be changed. Choose whether to replace a text, add after it, or fill only empty ones. An empty cell changes nothing and `[CLEAR]` removes the text. Remarks takes only the texts of the Remarks list. The check shows every change, and the rows it cannot use with the reason; nothing is saved before you confirm.
 
 ## Reopen offset cases
 
@@ -211,7 +314,7 @@ The same can be done in two steps from **Users & locks**: set the shared folder 
 **Day to day.**
 - **Users & locks > Shared data** shows the shared folder, this PC's version of each database and the last change from another PC. A screen shows other PCs' changes when it is opened or refreshed.
 - If the shared folder cannot be reached, the app opens this PC's copy and shows a notice. You can view everything, but changes are paused until the folder is back. The app reconnects by itself.
-- Every PC must run the same version of the app. A copy made by another version is refused with a message that says so. After a register file is removed or corrected in the shared data, a PC with an earlier version stops updating until it has this one.
+- Every PC must run the same version of the app. The first start of a new version by an administrator marks the shared folder for it. A PC with an earlier version is then refused with a message, and an app that is still open there stops saving. An operator who starts the new version before that is asked to wait for an administrator.
 - Every 300 versions, a PC saves full copies to `snap` so new PCs download less. An administrator can also choose **Save full copies now**.
 - **Settings > Backup** includes the files from the shared folder. A restored backup is a plain local workspace.
 - To make a PC download its copy again, close the app and delete its folder under `%LOCALAPPDATA%\Project17029\shared`.
@@ -432,9 +535,9 @@ In Reconciliation, enter one active subnominal and use **Select all proposals** 
 1. Close the old app and back up the entire workspace folder. Extract this source kit to a new application folder and run `Run_From_Source.cmd`. In Settings, select your existing local data folder if needed and restart.
 2. **Settings > Subnominals:** enter a code, choose Active or Inactive, and give a reason. A newly defined subnominal still needs an opening pool before its first release. Inactive subnominals remain read-only.
 3. **Input Centre:** select a role, choose coverage and scope, then pick one or more same-role files. For OF and Exchange IT, enter comma-separated periods (e.g. `2026-09,2026-10`) and choose All, Include or Exclude. For example, Exchange IT with Exclude `M164` is skipped for M164 but eligible for other subnominals. OF and Exchange IT generation selects source rows for the requested period and subnominal. CCD is shared: use the native `.dlt`, one official coverage month per file, independent of Process Date. Register each SLP file against one subnominal and one period.
-4. **Remove or replace:** use the file ID and a reason. A file used by exception generation is protected. Removal keeps the archive and audit entry. To replace an unused file, select its ID and upload a valid file of identical role, scope and periods. The old input remains active if validation fails. Byte duplicates and overlapping official versions cannot be forced through. Allow a distinct SLP part only when justified; generation blocks exact repeated rows across those parts.
+4. **Remove or replace:** use the file ID and a reason. A file used by exception generation is protected. Removal keeps the archive and audit entry. To replace an unused file, select its ID and upload a valid file of identical role, scope and periods. For a CCD file that was issued again, use **CCD difference**: it also works for a file that a run has used. The old input remains active if validation fails. Byte duplicates and overlapping official versions cannot be forced through. Allow a distinct SLP part only when justified; generation blocks exact repeated rows across those parts.
 5. **Manual Reconciliation:** specify one active, permitted subnominal. Use the column-header filters, select 2 to 500 open lines, preview the signed difference, then enter the reason and confirm. The current absolute manual tolerance is AED 0.01 inclusive, not the AED 10 monthly release limit. A nonzero difference produces one local Exchange Impact line under the MAN code; a zero difference produces none. Nothing posts to OF.
-6. **Reports:** choose standard or detailed calendar ageing. Detailed splits the first three months into up to 1, over 1 to 2, and over 2 to 3 months. Monthly by Remarks groups current open and pending lines by subnominal, accounting period and Remarks; it is included in Excel export and is not a historical snapshot.
+6. **Reports:** choose standard or detailed calendar ageing. Detailed splits the first three months into up to 1, over 1 to 2, and over 2 to 3 months. Monthly by Remarks groups current open and pending lines by subnominal, accounting period and Remarks; it is included in Excel export. To keep it as on a date, use **Saved as on a date**.
 7. **Overview** shows the monthly steps, the open balance and the state of each subnominal. The menu on the left lists every screen.
 
 Validation: 40 Python tests passed, along with the desktop source self-test and JavaScript syntax check. This is a local source release; the Windows EXE, live WebView2 layout and production concurrency were not validated.
@@ -457,7 +560,7 @@ Extract the ZIP. Install Python 3.12 x64 and ensure Microsoft Edge WebView2 Runt
    | --- | --- | --- |
    | OF | Tab-delimited `.tsv` or `.txt` | GL dump with financial period, `Nominal`, `Sub Nominal`, `Invoice Number`, `Invoice Date`, `Document Seq Name`, `Document Number`, `Reconciliation Code`, `Accounted Value`, and `Entered Value`. Upload a combined 17029 OF extract if running multiple subnominals together. |
    | SLP | Pipe-delimited SLP3209 `.txt` or `.dlt` | Register each monthly extract. Multiple intended files are combined. Account Code isolates each subnominal. Avoid uploading overlapping SLP extracts. |
-   | CCD | Native pipe-delimited CCD4009 `.dlt` | **Official** for generation; interim never participates. Out-of-month Process Date is audited, not used to reassign coverage. No rename or CSV is required. |
+   | CCD | Native pipe-delimited CCD4009 `.dlt` | **Official** for generation, together with the CCD differences loaded on it. Interim takes part only when you tick that solution under **What can be done**. Out-of-month Process Date is audited, not used to reassign coverage. No rename or CSV is required. |
    | Exchange IT | `.xlsx` | Sheet `Select slpmoptrn`, with `PROTYP`, `DOCNUM`, `EXCAMT`, `ACCCOD`, `FTNDAT`. The draft profile uses exact account and selected `FTNDAT` month, not the historical hard-coded date range. |
 
 2. If a role other than SLP has revised files for a period, choose the intended official version by file ID in the **Registered files** section. Archive copies are retained. The diagnostic pages are separate and do not use this generation-only selection.
@@ -466,7 +569,7 @@ Extract the ZIP. Install Python 3.12 x64 and ensure Microsoft Edge WebView2 Runt
 
 ## Shared generation rules
 
-All subnominals use `shared-append-v4`; any old `exception-profiles.json` is ignored. The common procedure derives SLP, CCD, Exchange IT, Manual invoice and Spreadsheet rows, plus a separately preserved OF Receivables branch. Spreadsheet rows are not duplicated in Manual invoice. SLP excludes PGE Invoice and PGE Exchange Rate JV. CCD invoice candidates retain the official CCD lookup order: current, previous, next, then older, and finally any additional registered subsequent months in chronological order. A draft run is blocked on unresolved required inputs, unsafe allocations or OF tie-out differences.
+All subnominals use `shared-append-v4`; any old `exception-profiles.json` is ignored. The common procedure derives SLP, CCD, Exchange IT, Manual invoice and Spreadsheet rows, plus a separately preserved OF Receivables branch. Spreadsheet rows are not duplicated in Manual invoice. SLP excludes PGE Invoice and PGE Exchange Rate JV. CCD invoice candidates retain the official CCD lookup order: current, previous, next, then older, and finally any additional registered subsequent months in chronological order. The file of a month counts together with the differences loaded on it. A draft run is blocked on unresolved required inputs, unsafe allocations or OF tie-out differences.
 
 OF Receivables with Document Seq Name beginning RAP are routed to official CCD. CCD Invoice/Credit Note is normalized to the OF Invoice Number format (e.g. 395099/26-27 to 3950992627R); match in the same billing currency and require the signed billed total to tie to OF Entered Value. Other Receivables postings are retained exactly once. The Document Number in generated detail is blank; Invoice Number and OF DOC are separate. Original signed Entered and Accounted Values are preserved. No Receivables workbook is read or required during generation. Rerun older drafts with this version before release.
 
@@ -480,7 +583,7 @@ The legacy UTF-8 CSV is also accepted with manual setup entry and these exact he
 Document Number,Invoice Number,OF DOC,Currency,Entered Value,Accounted Value (AED),Branch
 ```
 
-Only a genuinely zero opening can use a header-only CSV. Opening invoice-level Receivables are marked with `Receivables` in Branch and a blank Document Number. To release, use the generated run ID (filled automatically after generation), subnominal and period, and the independent closing balance for that period. Only the next consecutive scope can release and the independent closing check still applies. Exact tie is the default. If the only issue is an OF variance up to AED 10.00 inclusive (local pilot limit), choose to accept with a signed balancing Exchange Impact line or without a line and enter a reason. Both decisions save the run, signed difference, treatment, reason, local account and timestamp. No-line acceptance retains the variance in the pool view; it is not an exact tie. No posting is made to OF. Draft Excel exports remain unchanged by release or splitting.
+Only a genuinely zero opening can use a header-only CSV. Opening invoice-level Receivables are marked with `Receivables` in Branch and a blank Document Number. To release, use the generated run ID (filled automatically after generation), subnominal and period, and the independent closing balance for that period. Only the next consecutive scope can release and the independent closing check still applies. Exact tie is the default. If the only issue is an OF variance up to the limit in **Settings > Largest difference with OF** (AED 10.00 at the start), choose to accept with a signed balancing Exchange Impact line or without a line and enter a reason. Both decisions save the run, signed difference, treatment, reason, local account and timestamp. No-line acceptance retains the variance in the pool view; it is not an exact tie. No posting is made to OF. Draft Excel exports remain unchanged by release or splitting.
 
 ## Receivables Pending Clearing
 
@@ -500,7 +603,7 @@ OF GL Date is carried into draft detail, Excel export and released rows when lin
 
 For a complete invoice match, calculate AED as the signed CCD Billed Amount multiplied by OF Currency Conv Rate for that invoice and billing currency. The consolidated rate workbook is no longer required or used. Use Decimal and retain the source precision. Missing or nonpositive foreign rates or conflicting rates across contributing OF rows block the affected invoice; no fallback or averaging. If AED is already the billing currency, an omitted rate is treated as 1, and any supplied non-unit rate is flagged. The generated Excel export separates CCD charge currency from billing currency and shows the rate applied. Posted OF Accounted Value is still the control; rate use does not guarantee a zero difference.
 
-**Generate Exceptions > Unmatched CCD** shows the OF file and line, OF DOC and GL date, invoice, entered/AED amount, raw rate, invoice expected amount, unique signed CCD billed evidence and remaining amount, plus which coverage months were available and checked. Invoice totals repeat for each contributing OF row and should not be summed across repeated rows. The Excel export contains the full list; the in-app preview shows the first 200. Add the original official CCD4009 .dlt under its own coverage month, then rerun the original OF month. Interim CCD is not used. An incomplete invoice is not partially generated or passed through as an exchange difference. Released periods are not silently modified by these reruns.
+**Generate Exceptions > Unmatched CCD** shows the OF file and line, OF DOC and GL date, invoice, entered/AED amount, raw rate, invoice expected amount, unique signed CCD billed evidence and remaining amount, plus which coverage months were available and checked. Invoice totals repeat for each contributing OF row and should not be summed across repeated rows. The Excel export contains the full list; the in-app preview shows the first 200. Add the original official CCD4009 .dlt under its own coverage month, or load a **CCD difference** when the file of that month was issued again, then rerun the original OF month. Interim CCD is used only when you tick that solution. An incomplete invoice is not partially generated or passed through as an exchange difference. Released periods are not silently modified by these reruns.
 
 ## Change an existing opening pool
 
@@ -527,7 +630,7 @@ Upgrade with the existing complete local data directory after taking a backup. T
 
 **Exception Pool > Comments and notes:** Click a Line ID in the pool, or enter it here, and save the three text fields. For many lines, see **Comments, remarks and notes for many lines** at the top of this file. Closed/offset records and inactive subnominals are read-only. The app stores before/after annotations, the local account and timestamp.
 
-**Reports:** View counts, signed open AED, recorded OF closing balance, cleared lines/groups, known no-line differences and the remaining unexplained balance. Monthly and offset no-line amounts are shown with an OF-minus-pool sign. Ageing uses a valid single OF GL date or explicitly flagged accounting period-end, measured in calendar months against the local current date. Exact 3, 6 and 12 month boundaries are assigned to the younger bucket. Future and unavailable dates are separate. Ageing includes currently open and pending lines, not closed rows. Download the summary, ageing and complete open-item detail for the chosen subnominal (or all). This is a current snapshot, not a historical as-of reconstruction.
+**Reports:** View counts, signed open AED, recorded OF closing balance, cleared lines/groups, known no-line differences and the remaining unexplained balance. Monthly and offset no-line amounts are shown with an OF-minus-pool sign. Ageing uses a valid single OF GL date or explicitly flagged accounting period-end, measured in calendar months against the local current date. Exact 3, 6 and 12 month boundaries are assigned to the younger bucket. Future and unavailable dates are separate. Ageing includes currently open and pending lines, not closed rows. Download the summary, ageing and complete open-item detail for the chosen subnominal (or all). These show the pool as it is now; **Saved as on a date** keeps them.
 
 The update is a local source build. No data is included in the package. Windows build/UI runtime and production concurrent volume were not executed here.
 
