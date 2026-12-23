@@ -208,7 +208,7 @@
     const s = r.split, status = line(), reason = input('reason', { maxlength: '500' });
     const go = button('Undo the split', () => { if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); } work(go, status, 'line-join', { uid: s.parts[0][0], reason: reason.value }, x => afterSplit(`The ${x.parts} parts are one line again: ${x.line_uid}.`)); }, { class: 'primary' });
     splitTitle.textContent = r.line_uid === s.line_uid ? 'A split line' : 'A part of a split line'; splitNote.textContent = `Line ${s.line_uid}, ${s.doc || 'no document'}, AED ${amount(s.aed)}: split by ${window.person(s.actor)}. ${s.reason}`;
-    splitBody.replaceChildren(table(['Line ID', 'Document', 'Entered value', 'AED', 'State'], s.parts), node('p', { class: 'sub', text: 'The split can be undone while every part is open.' }), field('Reason', reason));
+    splitBody.replaceChildren(table(['Line ID', 'Document', 'Entered value', 'AED', 'State'], s.parts.map(x => [...x.slice(0, 4), { open: 'Open', pending: 'Pending', offset: 'Offset', superseded: 'Split again' }[x[4]] || x[4]])), node('p', { class: 'sub', text: 'The split can be undone while every part is open.' }), field('Reason', reason));
     splitFoot.replaceChildren(go, r.line_uid === s.line_uid ? '' : button('Split this part further', () => parts(r)), button('Cancel', closeSplit), status);
   }
   async function openSplit(uid) {

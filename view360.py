@@ -39,6 +39,8 @@ MAX_ROWS = 2000    # rows kept of a section
 MAX_MATCHES = 200  # documents listed for a search with *
 OWN, NEXT, PREVIOUS = 'Searched', 'Next number (possible conjunction)', 'Previous number (possible conjunction)'
 FINANCE = ('Ticket', *ct.HEAD[1:])
+STATE = FINANCE.index('State')
+STATES = {'open': 'Open', 'pending': 'Pending AR', 'offset': 'Offset', 'superseded': 'Split', 'deleted': 'Taken back', 'opening-retired': 'Replaced opening line'}
 FILE_ROLES = ('OF', 'SLP', 'CCD', 'Exchange IT')
 CCD_HEAD = ('Ticket', 'Coverage', 'Invoice', 'Document', 'Carrier', 'Sale / Refund', 'Billing currency', 'Billed amount', 'Charge currency', 'Charge amount', 'Source file', 'Source line')
 OF_HEAD = ('Matched text', 'Month', 'Subnominal', 'Batch Source', 'Document Number', 'Invoice Number', 'GL Date', 'Currency', 'Entered Value', 'Accounted AED', 'Reconciliation Code', 'Source file', 'Source line')
@@ -202,7 +204,7 @@ def _sections(p, c, invoices, also, variants, carriers):
     """(key, title, headings, rows, amount columns, (subnominal, AED) columns or None)."""
     def finance(where, args=()):
         for r in ct.values(p, where, args):
-            yield [variants.get(r[3], r[3] or r[7] or r[6]), *r[1:]]
+            yield [variants.get(r[3], r[3] or r[7] or r[6]), *r[1:STATE], STATES.get(r[STATE], r[STATE]), *r[STATE + 1:]]
     mine = '(item.doc IN (SELECT raw FROM family_lookup)'
     extra = []
     if invoices:
