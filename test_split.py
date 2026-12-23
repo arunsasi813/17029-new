@@ -50,6 +50,18 @@ class Split(Home):
             split.undo(self.home, uid, 'again', 'me')
         self.assertEqual(pool.list_rows(self.home, 'M164', pending=False)['total'], 2)
 
+    def test_a_part_that_is_split_again(self):
+        uid = self.item('0000000001', '100')
+        first, other = split.split(self.home, uid, [dict(aed='60'), dict(aed='40')], 'why', 'me')['parts']
+        inner = split.split(self.home, first, [dict(aed='25'), dict(aed='35')], 'why', 'me')['parts']
+        with self.assertRaisesRegex(ValueError, '1 part\\(s\\) are no longer open \\(' + first):  # not while a part of it is split
+            split.undo(self.home, other, 'mistake', 'me')
+        self.assertEqual((self.total(), split.read(self.home, inner[0])['split']['line_uid'], split.read(self.home, first)['split']['parts'][0][0]), (Decimal(100), first, inner[0]))
+        self.assertEqual(split.undo(self.home, inner[1], 'mistake', 'me')['line_uid'], first)
+        self.assertEqual([p[0] for p in split.read(self.home, first)['split']['parts']], [first, other])  # a part of the first split again
+        self.assertEqual(split.undo(self.home, first, 'mistake', 'me')['line_uid'], uid)
+        self.assertEqual((self.total(), self.sql('SELECT line_uid,state,split FROM item')), (Decimal(100), [(uid, 'open', None)]))
+
     def test_a_pending_invoice_split_by_hand(self):
         uid = self.item('', '-200', state='pending', branch='Receivables', ccy='USD', fc='-100', inv='777R')
         with self.assertRaisesRegex(ValueError, 'waits for its documents'):

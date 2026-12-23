@@ -48,22 +48,23 @@ def sub_of(home, uid):
 
 
 def read(home, uid, allowed=None):
-    """The line as the split screen shows it; for a part, also its split."""
+    """The line as the split screen shows it, with the split of it, or else the split it is a part of."""
     with closing(offsets.connect(home)) as c:
         r = line(c, uid, allowed)
         out = {k: r[k] for k in ('line_uid', 'sub', 'period', 'branch', 'doc', 'ofdoc', 'inv', 'ccy', 'fc', 'aed', 'tag', 'state')}
-        found, above = _split_of(c, r), r['parent']
-        if not found and r['state'] == 'superseded':  # the line that was split
-            found, above = c.execute("SELECT * FROM item_split WHERE line_uid=? AND undone_at=''", (r['line_uid'],)).fetchone(), r['id']
+        found, above = c.execute("SELECT * FROM item_split WHERE line_uid=? AND undone_at=''", (r['line_uid'],)).fetchone() if r['state'] == 'superseded' else None, r['id']
+        if not found:
+            found, above = _split_of(c, r), r['parent']
         if found:
             parent = c.execute('SELECT line_uid,doc,aed FROM item WHERE id=?', (above,)).fetchone()
             out['split'] = dict(id=found['id'], line_uid=parent['line_uid'], doc=parent['doc'], aed=parent['aed'], reason=found['reason'], actor=found['actor'], at=found['at'],
-                                parts=[list(x) for x in c.execute('SELECT line_uid,doc,fc,aed,state FROM item WHERE parent=? AND split=? ORDER BY id', (above, found['id']))])
+                                parts=[list(x) for x in c.execute('SELECT line_uid,doc,fc,aed,state FROM item WHERE parent=? ORDER BY id', (above,))])
         return out
 
 
 def _split_of(c, r):
-    return c.execute("SELECT * FROM item_split WHERE id=? AND undone_at=''", (r['split'],)).fetchone() if r['parent'] and r['split'] else None
+    """The split a line is a part of: that of its parent. A part can be split again, so its own key does not tell."""
+    return c.execute("SELECT s.* FROM item p JOIN item_split s ON s.line_uid=p.line_uid WHERE p.id=? AND s.undone_at=''", (r['parent'],)).fetchone() if r['parent'] else None
 
 
 def _amount(value, what, n):
@@ -132,7 +133,7 @@ def _apply(c, r, parts, reason, actor, key):
         i = pool.insert(c, r['sub'], r['period'], r['branch'], doc, r['ofdoc'] or '', inv, r['ccy'] or '', fc, aed, r['filename'], r['line'], 'open', 'Part of a split line', r['id'], key, r['gl_date'], tag)
         c.execute('UPDATE item SET comment=?,remarks=?,notes=? WHERE id=?', (comment or r['comment'], r['remarks'], r['notes'], i))
         uids.append(c.execute('SELECT line_uid FROM item WHERE id=?', (i,)).fetchone()[0])
-    c.execute("UPDATE item SET state='superseded',reason=?,split=? WHERE id=?", (f'Split into {len(parts)} parts', key, r['id']))
+    c.execute("UPDATE item SET state='superseded',reason=?,split=CASE WHEN parent IS NULL THEN ? ELSE split END WHERE id=?", (f'Split into {len(parts)} parts', key, r['id']))
     c.execute('INSERT INTO item_split(id,line_uid,sub,parts,reason,actor) VALUES(?,?,?,?,?,?)', (key, r['line_uid'], r['sub'], json.dumps([[u, p[0], None if p[2] is None else str(p[2]), str(p[3])] for u, p in zip(uids, parts)]), reason, actor))
     c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (r['sub'],))
     import tagging
@@ -161,7 +162,7 @@ def undo(home, uid, reason, actor, allowed=None):
         found = _split_of(c, r)
         if not found:
             raise ValueError('This line is not a part of a split line.')
-        parts = c.execute('SELECT id,line_uid,state FROM item WHERE parent=? AND split=?', (r['parent'], r['split'])).fetchall()
+        parts = c.execute('SELECT id,line_uid,state FROM item WHERE parent=?', (r['parent'],)).fetchall()
         busy = [p['line_uid'] for p in parts if p['state'] != 'open']
         if busy:
             raise ValueError(f'{len(busy)} part(s) are no longer open ({", ".join(busy[:3])}). Reopen the offset or undo their own split first.')
@@ -170,7 +171,8 @@ def undo(home, uid, reason, actor, allowed=None):
         import tagging
         tagging.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
         c.executemany('DELETE FROM item WHERE id=?', [(p['id'],) for p in parts])
-        c.execute('UPDATE item SET state=?,reason=?,split=NULL WHERE id=?', ('pending' if waits else 'open', 'Awaiting breakup' if waits else '', parent['id']))
+        above = _split_of(c, parent)  # the line can itself be a part
+        c.execute('UPDATE item SET state=?,reason=?,split=? WHERE id=?', ('pending' if waits else 'open', 'Awaiting breakup' if waits else '', above['id'] if above else None, parent['id']))
         c.execute('UPDATE item_split SET undone_by=?,undone_at=CURRENT_TIMESTAMP,reason=reason||? WHERE id=?', (actor, ' | Undone: ' + reason, found['id']))
         c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (r['sub'],))
     return dict(sub=r['sub'], line_uid=parent['line_uid'], parts=len(parts), aed=parent['aed'])
