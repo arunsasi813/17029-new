@@ -109,6 +109,17 @@ class TwoPCs(unittest.TestCase):
             self.assertEqual(c.execute("SELECT count(*),count(DISTINCT entry) FROM item_account WHERE entry<>''").fetchone()[:], (24, 8))
             self.assertEqual({tuple(r) for r in c.execute('SELECT remarks,count(*) FROM item GROUP BY 1')}, {(accounts.remark(c, 'WAITING'), 24)})
 
+    def test_line_ids_are_short_on_a_pc_that_joined_before_the_first_line(self):
+        self.seed([('M692', '2026-11', 'SLP', '11', '', '1')])
+
+        def line(c):
+            return c.execute('SELECT line_uid FROM item WHERE id=?', (pool.insert(c, 'M692', '2026-11', 'SLP', '12', '', '', 'AED', '1', '1', 'x', 1, 'open'),)).fetchone()[0]
+        self.assertEqual((self.write(self.b, line), self.write(self.a, line)), ('L000000002', 'L000000003'))
+        # The rule of the first versions, which a PC could still hold, goes as soon as the pool is opened.
+        self.write(self.b, lambda c: c.execute('CREATE TRIGGER item_new_uid AFTER INSERT ON item BEGIN SELECT 1; END') and None)
+        with closing(pool.db(self.b._data)) as c:
+            self.assertFalse(c.execute("SELECT 1 FROM sqlite_master WHERE name='item_new_uid'").fetchone())
+
     def test_saved_reports_and_the_difference_with_of(self):
         self.seed([('M692', '2026-11', 'SLP', str(n), '', '10.05') for n in range(1, 301)])
         self.write(self.a, lambda c: c.execute("UPDATE scope SET balance='3015.40' WHERE sub='M692'"))

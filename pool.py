@@ -47,7 +47,6 @@ def _schema(c):
     c.execute('ALTER TABLE item ADD COLUMN annotation_version INTEGER NOT NULL DEFAULT 0')
     c.execute("UPDATE item SET line_uid='L-'||hex(randomblob(16))")
     c.execute("CREATE UNIQUE INDEX item_uid ON item(line_uid)")
-    c.execute("CREATE TRIGGER item_new_uid AFTER INSERT ON item WHEN NEW.line_uid='' BEGIN UPDATE item SET line_uid='L-'||hex(randomblob(16)) WHERE id=NEW.id; END")
     c.execute('CREATE INDEX item_doc_lookup ON item(doc,sub,period,id)')
     c.execute('CREATE TABLE annotation_audit(id INTEGER PRIMARY KEY,line_uid TEXT,actor TEXT,source TEXT,before_json TEXT,after_json TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP)')
  # Install once, within the same database and transaction as the pool.
@@ -57,7 +56,6 @@ def _schema(c):
    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='item_serial_uid_v2'").fetchone():
     c.execute("CREATE TABLE IF NOT EXISTS id_registry(kind TEXT PRIMARY KEY,last INTEGER NOT NULL CHECK(last>=0))")
     c.executemany("INSERT OR IGNORE INTO id_registry VALUES(?,0)", [('line',),('reco',)])
-    c.execute('DROP TRIGGER IF EXISTS item_new_uid')
     c.execute('DROP TRIGGER IF EXISTS item_serial_uid_v1')
     serial=' || '.join(f"substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', (last / {36**power}) % 36 + 1, 1)" for power in range(8,-1,-1))
     c.execute(f"""CREATE TRIGGER item_serial_uid_v2 AFTER INSERT ON item WHEN NEW.line_uid='' BEGIN
@@ -65,6 +63,7 @@ def _schema(c):
       SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Line ID registry missing or exhausted.') END;
       UPDATE item SET line_uid=(SELECT 'L' || {serial} FROM id_registry WHERE kind='line') WHERE id=NEW.id;
     END""")
+ c.execute('DROP TRIGGER IF EXISTS item_new_uid')  # long random IDs of the first versions; a PC could still get it from another one
  from operations import prepare
  from related import prepare_tags
  from opening_control import prepare as prepare_opening_control
