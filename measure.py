@@ -23,7 +23,7 @@ import datastore
 AMOUNT = re.compile(r'(amount|aed|fc|balance|residual|impact|unrepresented|tolerance|net|closing|charge|billed|base|rate|value)'
                     r'|.*_(aed|fc|amount|delta)', re.I)
 NUMBER = re.compile(r'[+-]?([0-9]*)(?:\.([0-9]*))?')
-FOLDERS = ('objects', 'inputs', 'exception-runs', 'receivables-input', 'coord')
+FOLDERS = ('objects', 'inputs', 'exception-runs', 'receivables-input', 'saved-reports', 'coord')
 SCALE, DIGITS = 10, 38
 
 

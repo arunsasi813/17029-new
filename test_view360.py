@@ -9,14 +9,17 @@ from unittest.mock import patch
 
 from openpyxl import load_workbook
 
+import accounts
 import desktop
 import engine as e
+import entries
 import offsets
 import pdf
 import people
 import reopen
 import reports
 import split
+import tagging
 import tickets
 import view360
 import workspace
@@ -98,6 +101,23 @@ class View360(Home):
         self.assertEqual({k: self.keys(v)[k] for k in ('reopened', 'splits', 'replaced', 'open')}, {'reopened': (2, 0), 'splits': (1, 0), 'replaced': (1, 0), 'open': (3, 1)})
         part = next(s for s in self.look('0000000077')['sections'] if s['key'] == 'replaced')
         self.assertEqual(part['count'] + part['others'], 1)
+
+    def test_accounts_entries_and_transfers(self):
+        for key in ('RAF',):
+            accounts.save_account(self.home, dict(key=key, nominal='22001', active='1', single='0'), 'boss')
+        tagging.give(self.home, [self.a], dict(amounts=[dict(account='RAF', aed='70'), dict(account='TRANSFER', to='M692', aed='30')]), 'me')
+        v = self.look(A); s = {x['key']: x for x in v['sections']}
+        self.assertEqual([(r[0], r[2], r[3], r[4], r[8]) for r in s['accounts']['rows']], [(A, 'M164', '70.00', 'RAF', 'No entry yet'), (A, 'M164', '30.00', 'Other subnominal M692', 'No entry yet')])
+        self.assertIn('M164: AED 70.00 goes to RAF, no entry generated yet.', v['facts']); self.assertNotIn('transfers', s)
+        q = dict(sub='M164'); done = entries.generate(self.home, q, entries.preview(self.home, q)['proof'], 'me')
+        v = self.look(B); s = {x['key']: x for x in v['sections']}
+        self.assertEqual([r[1:7] for r in s['transfers']['rows']], [[done['id'], 'M164', 'M692', '2026-10', '30.00', '']])
+        self.assertIn(f'M164: AED 70.00 goes to RAF, entry {done["id"]} of Oct 2026, OF reference not entered yet.', v['facts'])
+        self.assertIn(f'M164 took entry {done["id"]} that moves AED 30.00 to M692. Its OF reference is not entered yet.', v['facts'])
+        entries.set_ref(self.home, '262512345', 'me', None, done['id'])
+        self.assertEqual({r[8] for r in {x['key']: x for x in self.look(A)['sections']}['accounts']['rows']}, {'Waiting for OF'})
+        dest = self.home / 'v.xlsx'; view360.excel(self.look(A), dest)
+        self.assertIn('Accounts and entries', load_workbook(dest).sheetnames)
 
     def test_the_uploaded_files(self):
         self.table('OF', MONTH, [self.of('RAPID', '20', doc='900'), self.of('Receivables', '5', inv='3950992627R', doc='901'), self.of('RAPID', '1', doc=A[3:] + '9')])
@@ -215,7 +235,7 @@ class Bridge(Home):
         with self.assertRaisesRegex(ValueError, 'Check the list'):
             self.op(self.user, 'notes-apply', proof='other')
         self.assertEqual(self.op(self.user, 'notes-apply', proof=found['proof'])['lines'], 1)
-        path = self.home / 'n.xlsx'
+        accounts.add_remarks(self.home, ['from Excel'], 'boss'); path = self.home / 'n.xlsx'
         with self.picks(self.user, path):
             self.op(self.user, 'notes-template', sub='M164', period='')
             w = load_workbook(path); w['Annotations']['C2'] = 'from Excel'; w.save(path); w.close()

@@ -1,9 +1,12 @@
 """Figures for the Overview screen. Counts and sums are made by the database, so it opens at once on a full pool."""
 import json
 from contextlib import closing
+from decimal import Decimal
 
 import emd
 import engine as e
+import entries
+import of_gap
 import offsets
 import operations
 import rates
@@ -55,15 +58,17 @@ def _close(p, months):
     """One row for each subnominal: where its close stands."""
     due = dict(p.execute("SELECT sub,count(*) FROM offset_proposal WHERE state='pending' GROUP BY sub"))
     wait = dict(p.execute("SELECT sub,count(*) FROM manual_impact WHERE state='waiting' GROUP BY sub"))
+    gap = of_gap.figures(p, held={k: v['net'] for k, v in months.items()})
     out = []
     for sub, last, active in p.execute('SELECT sub,last,active FROM scope ORDER BY active DESC,sub'):
         s = months.get(sub) or dict(open=0, pending=0, net=0, oldest='')
         out.append(dict(sub=sub, last=last, active=bool(active), open=s['open'], pending=s['pending'], net=str(e.from_cents(s['net'])),
-                        oldest=s['oldest'], proposals=due.get(sub, 0), waiting=wait.get(sub, 0)))
+                        oldest=s['oldest'], proposals=due.get(sub, 0), waiting=wait.get(sub, 0), gap=str(e.round2(gap[sub]['closing'] - gap[sub]['open']))))
     return out
 
 
-def read(home):
+def read(home, allowed=None):
+    """allowed: the subnominals of the reader, for the list of what waits for them."""
     with closing(offsets.connect(home)) as p:
         operations.prepare(p)
         tickets.prepare(p)
@@ -84,6 +89,8 @@ def read(home):
         register['Short / Over'] = c.execute('SELECT count(*),max(day) FROM soc_batch').fetchone()
         fx = c.execute('SELECT count(DISTINCT ccy),max(period) FROM fx_rate').fetchone()
     register['Reissue'] = reissue
-    return dict(open=sum(s['open'] for s in subs_open.values()), pending=sum(s['pending'] for s in subs_open.values()), ageing=_ageing(months), close=close, proposals=proposals, waiting=waiting,
+    todo = entries.todo(home, allowed)
+    todo['gaps'] = [[r['sub'], r['gap']] for r in close if r['active'] and Decimal(r['gap']) and (allowed is None or r['sub'] in allowed)]
+    return dict(todo=todo, open=sum(s['open'] for s in subs_open.values()), pending=sum(s['pending'] for s in subs_open.values()), ageing=_ageing(months), close=close, proposals=proposals, waiting=waiting,
                 released=released or '', subs=subs, inputs={k: list(v) for k, v in inputs.items()},
                 registers={k: [v[0], v[1] or ''] for k, v in register.items()}, rates=[fx[0], fx[1] or ''])

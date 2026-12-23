@@ -21,6 +21,7 @@ SUB = {
     'reco-generate': 'Reconciliation', 'reco-all-preview': 'Reconciliation', 'reco-all-approve': 'Reconciliation',
     'subnominal-save': 'Subnominal status',
     'ar-ccd': 'Breaking up Pending AR',
+    'entry-generate': 'Entry', 'gap-post': 'Difference with OF',
 }
 # Previews that keep the subnominal held while its screen stays open (released on leaving the
 # screen, after 20 minutes without input, or when the user agrees to a request).
@@ -34,10 +35,14 @@ GLOBAL = {
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
+    'gap-limit-save': ('config', 'Largest monthly difference'),
+    **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and remarks')),
     'settings-group-save': ('settings', 'Access settings'), 'settings-user-save': ('settings', 'Access settings'),
     'settings-folder-save': ('settings', 'Data folder setting'),
     'storage-compact': ('settings', 'Storage clean-up'), 'storage-clean': ('settings', 'Storage clean-up'),
 }
+# Work on lines or entries named by their IDs: the subnominals are looked up (entry_ops.subs).
+ENTRIES = {'tag-apply': 'Accounts on open lines', 'tag-give': 'Accounts on open lines', 'entry-ref': 'Entry', 'entry-clear': 'Entry', 'entry-cancel': 'Entry', 'gap-back': 'Difference with OF'}
 UI_FILE = 'coord_ui.js'
 
 
@@ -86,6 +91,9 @@ def plan(bridge, op, q):
         return _subs(reopen.subs(home, q.get('keys', ''))), 'Reopening offset cases', None, False
     if op == 'notes-apply':
         return _subs((bridge._files.get('notes check') or {}).get('subs', ())), 'Bulk notes', None, False
+    if op in ENTRIES:
+        import entry_ops
+        return _subs(entry_ops.subs(bridge, op, q)), ENTRIES[op], None, False
     if op == 'manual-add':
         return _subs([(bridge._files.get('manual month') or {}).get('sub', '')]), 'Adding exception lines', None, False
     return None

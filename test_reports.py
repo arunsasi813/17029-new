@@ -33,7 +33,8 @@ class Reports(unittest.TestCase):
  def test_bulk_preview_apply_clear_and_stale(self):
   r.save_line(self.home,self.ids[0],0,{'comment':'Old','notes':'Retain'})
   p=self.workbook();w=load_workbook(p);ws=w['Annotations'];ws['B2']='[CLEAR]';ws['C2']='Bulk remark';w.save(p);w.close()
-  data,spot=self.listed(p);preview=notes.check(self.home,data,spot,'replace');self.assertEqual(preview['lines'],1);self.assertEqual(r.read_line(self.home,self.ids[0])['comment'],'Old')
+  data,spot=self.listed(p);self.assertIn('not in the Remarks list',notes.check(self.home,data,spot,'replace')['not_used'][0][-1]);r.accounts.add_remarks(self.home,['Bulk remark'],'tester')
+  preview=notes.check(self.home,data,spot,'replace');self.assertEqual(preview['lines'],1);self.assertEqual(r.read_line(self.home,self.ids[0])['comment'],'Old')
   notes.apply(self.home,data,spot,'replace',preview['proof']);saved=r.read_line(self.home,self.ids[0]);self.assertEqual((saved['comment'],saved['remarks'],saved['notes']),('','Bulk remark','Retain'))
   with self.assertRaisesRegex(ValueError,'changed'):notes.apply(self.home,data,spot,'replace',preview['proof'])
   with closing(pool.db(self.home)) as c:self.assertEqual(c.execute('SELECT count(*) FROM annotation_audit').fetchone()[0],2)

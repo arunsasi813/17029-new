@@ -44,7 +44,7 @@ _counts_lock = threading.Lock()
 
 _fence = threading.local()
 _sharings = []  # replica.Sharing objects: the shared workspaces this process works on (tests use two)
-AREAS = ('objects', 'exception-runs', 'receivables-input')
+AREAS = ('objects', 'exception-runs', 'receivables-input', 'saved-reports')
 
 
 def share_with(sharing):

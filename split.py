@@ -135,6 +135,8 @@ def _apply(c, r, parts, reason, actor, key):
     c.execute("UPDATE item SET state='superseded',reason=?,split=? WHERE id=?", (f'Split into {len(parts)} parts', key, r['id']))
     c.execute('INSERT INTO item_split(id,line_uid,sub,parts,reason,actor) VALUES(?,?,?,?,?,?)', (key, r['line_uid'], r['sub'], json.dumps([[u, p[0], None if p[2] is None else str(p[2]), str(p[3])] for u, p in zip(uids, parts)]), reason, actor))
     c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (r['sub'],))
+    import tagging
+    tagging.inherit(c, r['line_uid'], uids)
     return uids
 
 
@@ -165,6 +167,8 @@ def undo(home, uid, reason, actor, allowed=None):
             raise ValueError(f'{len(busy)} part(s) are no longer open ({", ".join(busy[:3])}). Reopen the offset or undo their own split first.')
         parent = c.execute('SELECT * FROM item WHERE id=?', (r['parent'],)).fetchone()
         waits = parent['branch'] == 'Receivables' and not parent['doc']
+        import tagging
+        tagging.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
         c.executemany('DELETE FROM item WHERE id=?', [(p['id'],) for p in parts])
         c.execute('UPDATE item SET state=?,reason=?,split=NULL WHERE id=?', ('pending' if waits else 'open', 'Awaiting breakup' if waits else '', parent['id']))
         c.execute('UPDATE item_split SET undone_by=?,undone_at=CURRENT_TIMESTAMP,reason=reason||? WHERE id=?', (actor, ' | Undone: ' + reason, found['id']))
@@ -189,7 +193,7 @@ def from_ccd(home, sub, actor, allowed=None, say=lambda text: None):
         raise ValueError('Subnominal is outside your assignments.')
     with closing(offsets.connect(home)) as c:
         offsets.active(c, sub)
-        waiting = [dict(r) for r in c.execute("SELECT * FROM item WHERE sub=? AND state='pending' ORDER BY id", (sub,)) if re.fullmatch(r'\d+R', r['inv'] or '') and r['fc'] not in (None, '')]
+        waiting = [dict(r) for r in c.execute("SELECT * FROM item WHERE sub=? AND state='pending' AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'') ORDER BY id", (sub,)) if re.fullmatch(r'\d+R', r['inv'] or '') and r['fc'] not in (None, '')]
     found, left, seen, claimed = [], [], defaultdict(int), set()
     for r in waiting:
         seen[r['inv'], r['ccy']] += 1

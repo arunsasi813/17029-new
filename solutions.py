@@ -126,6 +126,8 @@ class Tally:
                 entry['steps'].append(f'The difference is within AED {REVIEW_LIMIT}. Release the month below as Exchange Impact, or without a line.')
             elif others:
                 entry['steps'].append('Solve the other issues first: the difference usually goes with them.')
+            else:
+                entry['steps'].append('When it is a true exchange difference, the month can be released with an Exchange Impact line, up to the limit an administrator sets under Settings (largest monthly difference).')
             entry['steps'].append('The Differences table below shows which references make up the amount.')
             if 'CCD_ALLOCATION' in others or 'OF_CCD_RATE' in others:
                 entry['fixes'].append('ccd')

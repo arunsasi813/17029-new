@@ -10,6 +10,7 @@ import ticket360
 import short_over
 import split, reopen, notes, open_checks, manual_month, view360, people, solutions, wildcard
 import ccd_diff
+import entry_ops
 import generation as gen
 import pool
 import opening_workbook as ow
@@ -431,7 +432,7 @@ class Bridge:
             changes={k:q[k] for k in LOOK if k in q}
             if not changes or any(not isinstance(v,str) or v not in LOOK[k][1] for k,v in changes.items()):raise ValueError('Choose a listed option.')
             self._write_preferences(**changes); report_style.use(self._prefs['report_style']);return changes
-        if op=='overview':return overview.read(self._data)
+        if op=='overview':return overview.read(self._data,allowed)
         if op in ('period-transactions','reconciled-detail'):
             return close_tools.transactions(self._data,q.get('period',''),q.get('sub',''),q.get('state','all'),q.get('page',0),q.get('size',25),q['key'] if op=='reconciled-detail' else '')
         if op in ('period-pack','workspace-backup','period-export','reconciled-export'):
@@ -459,11 +460,12 @@ class Bridge:
             self._write_preferences(page_size=n)
             return {'page_size':n}
         if op in ('pool-list','ar-pending'):
-            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list',q.get('doc',''))
+            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list',q.get('doc',''),q.get('remark',''),q.get('account',''))
             return result
         if op=='annotation-read':return reports.read_line(self._data,q['uid'])
         if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in reports.META},allowed)
         if op.startswith('notes-'):return self._notes(op,q,perms,allowed)
+        if op in entry_ops.OPS:return entry_ops.run(self,op,q,perms,allowed)
         if op.startswith('ccd-diff-'):return self._ccd_diff(op,q)
         if op=='report-summary':return self._start(reports.summary,self._data,q.get('sub',''),q.get('age_mode')=='detailed',q.get('age_status')=='next-month')
         if op=='report-export':
@@ -552,7 +554,7 @@ class Bridge:
             if not dest:return None
             if not dest.suffix:dest=dest.with_suffix('.xlsx')
             if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
-            return self._start(offsets.export_data,self._data,kind,q.get('sub',''),q.get('period',''),dest,q.get('doc',''))
+            return self._start(offsets.export_data,self._data,kind,q.get('sub',''),q.get('period',''),dest,q.get('doc',''),q.get('remark',''),q.get('account',''))
         if op=='opening-dashboard':return self._start(oc.dashboard,self._data)
         if op=='opening-amend-template':
             dest=self._dialog(save=True,filename='17029_Editable_Opening.xlsx')

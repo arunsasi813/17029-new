@@ -10,6 +10,7 @@ import getpass
 import json
 import re
 
+import accounts
 import engine as e
 import offsets
 import pool
@@ -42,6 +43,7 @@ def update(c,uid,version,fields,source,apply=True,allowed=None):
  if allowed is not None and r['sub'] not in allowed:raise ValueError('Line is outside your assigned subnominals.')
  if str(r['annotation_version'])!=str(version):raise ValueError('This line changed since it was loaded. Refresh or download a new template.')
  if set(fields)-set(META) or any(not isinstance(v,str) or len(v)>2000 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]',v) for v in fields.values()):raise ValueError('Use plain text, at most 2,000 characters per field.')
+ if fields.get('remarks') and fields['remarks']!=r['remarks']:fields={**fields,'remarks':accounts.canonical(c,fields['remarks'])}
  old={k:r[k] for k in META};new={**old,**fields}
  if new==old:return 0
  if not apply:return 1
@@ -128,6 +130,33 @@ def summary(home,sub,detailed=False,next_status=False):
  return dict(monthly=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in m],day=today.isoformat(),summary=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in s],ageing=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in a])
 
 
+OPEN_HEAD=('Line ID','Subnominal','Period','Document','Invoice','OF GL Date','Age basis date','Date basis','Ageing bucket','Accounted AED','Comment','Remarks','Notes','Next month','Next month coverage','Next month source','Account','Entry')
+
+
+def open_lines(c,sub,today,detailed=False,next_status=False,more=''):
+ """The open lines as OPEN_HEAD lists them. more: further columns of the item table, added at the end."""
+ import tagging
+ given=tagging.labels(c,sub);none=('','');only=' AND sub=?' if sub else ''
+ for r in c.execute(f"SELECT line_uid,sub,period,doc,inv,gl_date,aed,comment,remarks,notes,next_source,next_period{more} FROM item WHERE state IN ('open','pending')"+only,(sub,) if sub else ()):
+  b,d,fb=bucket(r[5],r[2],today,detailed);yield (*tuple(r)[:6],d.isoformat() if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable','Next month' if next_status and r[10] else b,Decimal(r[6]),*tuple(r)[7:10],'Yes' if r[10] else '',r[11],r[10],*given.get(r[0],none),*tuple(r)[12:])
+
+
+def write_report(b,view,s,a,months,lines,detailed,basis,head=OPEN_HEAD):
+ """The sheets of the report: s and a from snapshot(), months from remarks_month(), lines from open_lines()."""
+ if view in ('all','remarks'):b.sheet('Monthly by Remarks',REMARKS_HEAD,months)
+ if view in ('all','summary'):b.sheet('Reconciliation Summary',SUMMARY_HEAD,s)
+ if view in ('all','ageing'):
+  if a:
+   total=defaultdict(lambda:[0,e.ZERO])
+   for r in a:
+    for i in range(2):total[r[1]][i]+=r[i+2]
+   order=('Next month',*age_labels(detailed));b.sheet('Ageing Totals',('Ageing bucket','Open lines','Open AED'),[[k,*total[k]] for k in order if k in total])
+   b.chart('Open AED by age',names=0,values=2)
+  b.sheet('Ageing Summary',AGE_HEAD,a)
+  b.sheet('Open Items',head,lines)
+ b.sheet('Report Basis',('Field','Value'),listed=False,rows=basis)
+
+
 def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False,doc=''):
  doc=wildcard.clean(doc)
  sub=clip(sub);period=e.period_key(period) if period.strip() else '';today=date.today()
@@ -145,26 +174,15 @@ def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False
    n=c.execute("SELECT count(*) FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f,args).fetchone()[0]
    if n>1048575:raise ValueError('Filter by subnominal and period until the template fits one Excel sheet.')
    b.sheet('Annotations',BULK,rows,widths={0:18,1:40,2:40,3:40},text=(1,2,3))
+   allowed=[r['text'] for r in accounts.remarks(c)]+['[CLEAR]']
+   b.book.get_worksheet_by_name('Annotations').data_validation(1,2,n+500,2,dict(validate='list',source=f'=Lists!$A$2:$A${len(allowed)+1}',error_title='Remarks',error_message='Choose a listed remark. An administrator can add one under Accounts & remarks.'))
    refs=c.execute("SELECT line_uid,sub,period,doc,inv,aed,comment,remarks,notes FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f+' ORDER BY item.id',args)
    b.sheet('Line Reference',('Line ID','Subnominal','Period','Document','Invoice','Accounted AED','Current Comment','Current Remarks','Current Notes'),((*(tuple(ref)[:5]),Decimal(ref[5]),*(tuple(ref)[6:])) for ref in refs))
-   b.sheet('Instructions',('Field','Instructions'),[('Line ID and Revision','Do not edit. The revision prevents overwriting a newer update.'),('Comment, Remarks, Notes','Blank leaves unchanged. Type [CLEAR] to clear an existing value.'),('Line Reference','Read-only context and current annotations. Only the Annotations sheet is imported.'),('Upload','Preview the workbook and confirm Apply. Any error blocks the whole upload.')])
+   b.sheet('Instructions',('Field','Instructions'),[('Line ID and Revision','Do not edit. The revision prevents overwriting a newer update.'),('Comment, Remarks, Notes','Blank leaves unchanged. Type [CLEAR] to clear an existing value. Remarks takes a text of its list.'),('Line Reference','Read-only context and current annotations. Only the Annotations sheet is imported.'),('Upload','Preview the workbook and confirm Apply. Any error blocks the whole upload.')])
+   b.sheet('Lists',('Remarks',),[(x,) for x in allowed],listed=False)
   elif kind=='report':
    if view not in ('all','summary','ageing','remarks'):raise ValueError('Choose a supported report.')
    s,a=snapshot(c,sub,today,detailed,next_status) if view!='remarks' else ([],[])
-   if view in ('all','remarks'):b.sheet('Monthly by Remarks',REMARKS_HEAD,remarks_month(c,sub))
-   if view in ('all','summary'):b.sheet('Reconciliation Summary',SUMMARY_HEAD,s)
-   if view in ('all','ageing'):
-    if a:
-     total=defaultdict(lambda:[0,e.ZERO])
-     for r in a:
-      for i in range(2):total[r[1]][i]+=r[i+2]
-     order=('Next month',*age_labels(detailed));b.sheet('Ageing Totals',('Ageing bucket','Open lines','Open AED'),[[k,*total[k]] for k in order if k in total])
-     b.chart('Open AED by age',names=0,values=2)
-    b.sheet('Ageing Summary',AGE_HEAD,a)
-   only=' AND sub=?' if sub else '';args=(sub,) if sub else ()
-   def lines():
-    for r in c.execute("SELECT line_uid,sub,period,doc,inv,gl_date,aed,comment,remarks,notes,next_source,next_period FROM item WHERE state IN ('open','pending')"+only,args):
-     b,d,fb=bucket(r[5],r[2],today,detailed);yield (*tuple(r)[:6],d.isoformat() if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable','Next month' if next_status and r[10] else b,Decimal(r[6]),*tuple(r)[7:10],'Yes' if r[10] else '',r[11],r[10])
-   if view in ('all','ageing'):b.sheet('Open Items',('Line ID','Subnominal','Period','Document','Invoice','OF GL Date','Age basis date','Date basis','Ageing bucket','Accounted AED','Comment','Remarks','Notes','Next month','Next month coverage','Next month source'),lines())
-   b.sheet('Report Basis',('Field','Value'),listed=False,rows=[('Ageing date',today.isoformat()),('Scope',sub or 'All subnominals'),('Population','Current local pool snapshot, not a historical as-of reconstruction.'),('Ageing','Single valid OF GL Date; else period-end (flagged).')])
+   write_report(b,view,s,a,remarks_month(c,sub),open_lines(c,sub,today,detailed,next_status),detailed,
+    [('Ageing date',today.isoformat()),('Scope',sub or 'All subnominals'),('Population','Current local pool snapshot, not a historical as-of reconstruction. Reports > Save as on a date keeps one.'),('Ageing','Single valid OF GL Date; else period-end (flagged).')])
  return Path(dest).name

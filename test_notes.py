@@ -1,4 +1,5 @@
 """Bulk notes from a list, and the names of the users."""
+import accounts
 import lookup
 import notes
 import people
@@ -12,6 +13,7 @@ class Notes(Home):
         self.scope('M164', 'M692')
         self.a = self.item('0000000001', '10'); self.b = self.item('0000000001', '5', 'M692'); self.c = self.item('0000000002', '7', inv='777R')
         reports.save_line(self.home, self.c, 0, {'comment': 'old'})
+        accounts.add_remarks(self.home, ['Q3', 'By invoice', 'second', 'y', 'one', 'two'], 'tester')
 
     def data(self, text):
         named = notes.has_heads(text.split('\n', 1)[0].split('\t'))
@@ -34,7 +36,7 @@ class Notes(Home):
         self.assertEqual((r['lines'], r['missing'], r['not_used'][0][1]), (2, 1, '0000000009'))
         self.assertEqual((self.texts(self.a), self.texts(self.b)), (('asked bank', 'Q3', ''),) * 2)
         self.run_list(f'Line ID\tNotes\n{self.a}\tonly this\n'); self.assertEqual((self.texts(self.a)[2], self.texts(self.b)[2]), ('only this', ''))
-        self.run_list('Invoice No\tRemark\n777r\tby invoice\n'); self.assertEqual(self.texts(self.c), ('old', 'by invoice', ''))
+        self.run_list('Invoice No\tRemark\n777r\tby invoice\n'); self.assertEqual(self.texts(self.c), ('old', 'By invoice', ''))  # as the list writes it
         self.run_list('Document\tSubnominal\tComment\n0000000001\tm692\tone side\n'); self.assertEqual((self.texts(self.a)[0], self.texts(self.b)[0]), ('asked bank', 'one side'))
 
     def test_pasted_without_headings(self):
@@ -55,6 +57,15 @@ class Notes(Home):
         self.assertEqual(self.texts(self.a)[0], '')
         r = self.run_list('Ticket\tRemarks\n0000000001\tone\n0000000001\ttwo\n')
         self.assertEqual((r['lines'], r['problems'], self.texts(self.a)[1]), (2, 1, 'one'))
+
+    def test_only_remarks_of_the_list(self):
+        r = self.run_list(f'Line ID\tRemarks\n{self.a}\tPending with bank\n{self.c}\tONE\n')
+        self.assertEqual((r['lines'], r['problems'], self.texts(self.a)[1], self.texts(self.c)[1]), (1, 1, '', 'one')); self.assertIn('not in the Remarks list', r['not_used'][0][-1])
+        with self.assertRaisesRegex(ValueError, 'not in the Remarks list'):
+            reports.save_line(self.home, self.a, 0, {'remarks': 'Pending with bank'})
+        self.save("UPDATE item SET remarks='Written before the list' WHERE line_uid=?", self.a)  # a line keeps what it has
+        reports.save_line(self.home, self.a, 0, {'remarks': 'Written before the list', 'comment': 'ok'}); self.assertEqual(self.texts(self.a), ('ok', 'Written before the list', ''))
+        self.run_list(f'Line ID\tRemarks\n{self.a}\ttwo\n', 'append'); self.assertEqual(self.texts(self.a)[1], 'two')
 
     def test_a_change_after_the_check_stops_the_save(self):
         d, spot = self.data(f'Line ID\tComment\n{self.a}\tmine\n')

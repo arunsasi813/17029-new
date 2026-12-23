@@ -2,6 +2,7 @@
 import json, os, re, shutil
 from contextlib import closing
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory, NamedTemporaryFile
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
@@ -24,8 +25,11 @@ def period_range(start,end):
 
 
 def release_options(home,summary,allowed):
+ import of_gap
  with closing(pool.db(home)) as c:
-  states={r['sub']:(r['active'],r['last']) for r in c.execute('SELECT * FROM scope')}
+  states={r['sub']:(r['active'],r['last']) for r in c.execute('SELECT * FROM scope')};most=of_gap.limit(c)
+ # A draft whose only problem is a difference with OF can be released within the limit an administrator set.
+ summary=[[*r[:2],'VARIANCE REVIEW',*r[3:]] if r[2]=='BLOCKED' and len(r)>8 and r[8]==1 and r[7] and 0<abs(Decimal(r[7]))<=most else r for r in summary]
  result=[]
  for sub,period,state,*_ in summary:
   if allowed is not None and sub not in allowed:continue
@@ -167,7 +171,7 @@ def backup(home,dest):
      # Input lines this PC has not loaded are added from the shared folder, so the backup is complete.
      with closing(datastore.scratch(copy)) as c:datastore.sharing(home).fill(c);replica.detach(c);c.commit()
     z.write(copy,name)
-   for name in ('objects','exception-runs','receivables-input','display-preferences.json','exception-profiles.json'):
+   for name in (*datastore.AREAS,'display-preferences.json','exception-profiles.json'):
     # On a shared workspace the file areas are in the shared folder.
     top=datastore.area(home,name) if name in datastore.AREAS else home/name;base=top.parent
     if top.is_symlink():raise ValueError('Linked workspace paths cannot be backed up.')

@@ -1,6 +1,7 @@
 """Helpers for the tests: a workspace in a temporary folder with small source files and pool lines."""
 import io
 import tempfile
+import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -74,3 +75,40 @@ class Home(unittest.TestCase):
     def sql(self, query, *args):
         with closing(offsets.connect(self.home)) as c:
             return [tuple(r) for r in c.execute(query, args)]
+
+    def save(self, query, *args):
+        with closing(offsets.connect(self.home)) as c, c:
+            c.execute(query, args)
+
+
+class App(Home):
+    """A workspace with its app: op() runs an operation as the page does and waits for its job."""
+    def setUp(self):
+        super().setUp()
+        import desktop
+        self.bridge = desktop.Bridge(self.home)
+        self.addCleanup(self.bridge._close)
+
+    def answer(self, op, q):
+        r = self.bridge.call(op, {k: v if isinstance(v, str) else str(v) for k, v in q.items()})
+        value = r.get('value')
+        while r['ok'] and isinstance(value, dict) and set(value) == {'id'}:
+            r = self.bridge.call('job', value)
+            if not r['ok'] or r['value']['state'] != 'running':
+                return dict(r, value=r['value']['result']) if r['ok'] else r
+            time.sleep(0.01)
+        return r
+
+    def op(self, op, **q):
+        r = self.answer(op, q)
+        self.assertTrue(r['ok'], (op, r))
+        return r['value']
+
+    def refused(self, why, op, **q):
+        r = self.answer(op, q)
+        self.assertFalse(r['ok'], (op, r))
+        self.assertRegex(r['error'], why)
+
+    def picks(self, path):
+        """What the next file dialogs return."""
+        self.bridge._dialog = lambda *a, **k: path

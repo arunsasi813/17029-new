@@ -82,8 +82,11 @@ class Look(unittest.TestCase):
         r = self.ok('overview')
         self.assertEqual((r['open'], r['pending']), (3, 1))
         self.assertEqual(r['ageing'], [['2025-01', 1, '7.00'], ['2026-07', 1, '5.55'], ['2026-08', 1, '-40.05'], ['2026-09', 1, '100.10']])
-        one = dict(sub='M164', last='2026-09', active=True, open=2, pending=1, net='67.05', oldest='2025-01', proposals=0, waiting=0)
-        self.assertEqual(r['close'], [one, dict(sub='M205', last='2026-07', active=True, open=1, pending=0, net='5.55', oldest='2026-07', proposals=0, waiting=0)])
+        one = dict(sub='M164', last='2026-09', active=True, open=2, pending=1, net='67.05', oldest='2025-01', proposals=0, waiting=0, gap='0.00')
+        self.assertEqual(r['close'], [one, dict(sub='M205', last='2026-07', active=True, open=1, pending=0, net='5.55', oldest='2026-07', proposals=0, waiting=0, gap='0.00')])
+        with closing(pool.db(self.b._data)) as c, c:
+            c.execute("UPDATE scope SET balance='6' WHERE sub='M205'")
+        r = self.ok('overview'); self.assertEqual((r['close'][1]['gap'], r['todo']['gaps'], r['todo']['new']), ('0.45', [['M205', '0.45']], 0))
         with unittest.mock.patch('overview.MONTHS', 2):
             self.assertEqual(self.ok('overview')['ageing'][0], ['Earlier', 2, '12.55'])
 

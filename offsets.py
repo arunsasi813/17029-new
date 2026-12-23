@@ -190,7 +190,10 @@ def generate(home,sub,tolerance,mode,basis='document'):
   c.execute('BEGIN IMMEDIATE');period=active(c,sub);recover_tags(c,home,sub)
   c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'",(sub,))
   # Snapshot eligible rows before updates so changing state cannot disturb the scan.
-  c.execute("CREATE TEMP TABLE scan AS SELECT id,sub,doc,tag,branch,aed,row_token FROM item WHERE sub=? AND state='open' AND trim(doc)<>'' AND branch<>'Exchange Impact'",(sub,))
+  # Lines in an entry wait for its posting: those that arrived are offset first, the others are left alone.
+  import entries,operations
+  done=entries.clear_all(c,sub,period,min(tol,operations.maximum(c)))
+  c.execute("CREATE TEMP TABLE scan AS SELECT id,sub,doc,tag,branch,aed,row_token FROM item WHERE sub=? AND state='open' AND trim(doc)<>'' AND branch<>'Exchange Impact' AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')",(sub,))
   if basis not in ('document','original','conjunction'):raise ValueError('Invalid reconciliation basis.')
   if basis=='original':
    c.execute('CREATE TEMP TABLE roots(doc TEXT PRIMARY KEY,root TEXT NOT NULL)')
@@ -221,7 +224,7 @@ def generate(home,sub,tolerance,mode,basis='document'):
    if basis=='original':c.execute('INSERT INTO proposal_ticket VALUES(?)',(key,))
   if basis=='conjunction':out['proposed'],out['mixed']=conjunctions(c,sub,tol)
   post_batch(c,batch,sub,period,mode,out['difference'])
-  out['code']=batch
+  out['code']=batch;out['entries']=done['entries'];out['entry_docs']=done['docs'];out['entry_codes']=', '.join(done['codes'])
  return {k:str(v) if isinstance(v,Decimal) else v for k,v in out.items()}
 
 
@@ -329,8 +332,10 @@ def in_groups(c,rows):
   found=held.get(r[0],[]);r[2]=', '.join(found[:3])+(', …' if len(found)>3 else '') if found else r[2]
 
 
-def export_data(home,kind,sub,period,dest,doc=''):
- doc=wildcard.clean(doc)
+def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
+ import tagging
+ doc=wildcard.clean(doc);more,extra=tagging.condition(remark,account)
+ if doc and kind=='pool':part,args=wildcard.pool(doc);more+=' AND '+part;extra+=args
  sub=e.normalize_sub(sub) if sub.strip() else '';period=e.period_key(period) if period.strip() else ''
  if kind not in ('pool','offsets'):raise ValueError('Invalid pool export.')
  money={'Exception Pool':(9,10),'Offset Items':(9,10),'Offset Groups':(5,6,7,8),'Offset No-Line Differences':(5,6,7,8),'Reconciliation Batches':(5,6,7,8),'Group Reversals':(5,),'Monthly No-Line Variances':(2,)}
@@ -340,20 +345,20 @@ def export_data(home,kind,sub,period,dest,doc=''):
   for r in rows:
    if next_fields:yield (*tuple(r)[:-3],resolve(r[3]) or '',*tuple(r)[-3:])
    else:yield (*r,resolve(r[3]) or '')
- def query(c,sql,clauses,found=None):
-  params=[]
+ def query(c,sql,clauses,found=None,first=()):
+  params=[*first]
   for col,value in clauses:
    if value:sql+=' AND '+col+'=?';params.append(value)
-  if doc and found:sql+=' AND '+found[0];params+=found[1]
+  if found:sql+=' AND '+found[0];params+=found[1]
   return c.execute(sql,params)
- with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else [])]) as b:
+ with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else []),*([('Remarks',remark)] if more and remark.strip() else [])]) as b:
   sheet=lambda name,headers,rows:b.sheet(name,headers,rows,money[name])
   with closing(connect(home)) as c,c:
    c.execute('BEGIN')
    if kind=='pool':
-    keys=','.join(ITEM_KEYS)
-    sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source'),with_original(c,query(c,f"SELECT {keys},reco_group,line_uid,comment,remarks,notes,CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END,next_period,next_source FROM item WHERE state IN ('open','pending')",(('sub',sub),('period',period)),doc and wildcard.pool(doc)),True))
-    if doc:return Path(dest).name  # the other sheets are about whole subnominals
+    keys=','.join(ITEM_KEYS);given=tagging.labels(c,sub);none=('','')
+    sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry'),((*r,*given.get(r[16],none)) for r in with_original(c,query(c,f"SELECT {keys},reco_group,line_uid,comment,remarks,notes,CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END,next_period,next_source FROM item WHERE state IN ('open','pending'){more}",(('sub',sub),('period',period)),first=extra),True)))
+    if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))
    else:

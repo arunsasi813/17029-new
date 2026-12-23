@@ -121,7 +121,9 @@ def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
   tol=tolerance(c,tol);net=o.eligible(rows,tol)
   if net is None:raise ValueError(f'Select both positive and negative lines whose net difference is at most AED {tol}.')
   proof=hashlib.sha256(json.dumps([[(r['line_uid'],r['row_token'],r['aed'],r['annotation_version']) for r in rows],str(tol)]).encode()).hexdigest()
-  if token is None:return dict(proof=proof,net=str(net),count=len(rows),limit=str(tol),maximum=str(maximum(c)))
+  # Lines waiting for the posting of an entry may be matched by hand: they then count as cleared there.
+  held=sorted({r[0] for r in c.execute("SELECT entry FROM item_account WHERE entry<>'' AND line_uid IN ("+','.join('?' for _ in ids)+')',ids)})
+  if token is None:return dict(proof=proof,net=str(net),count=len(rows),limit=str(tol),maximum=str(maximum(c)),entries=held)
   if token!=proof:raise ValueError('Selection or tolerance changed. Preview again.')
   from intake import reason_text
   reason=reason_text(reason)
@@ -157,17 +159,22 @@ def post_impacts(home,sub,codes,reason,allowed=None):
  if codes is not None and (not isinstance(codes,list) or not 1<=len(codes)<=5000 or len(set(codes))!=len(codes) or not all(isinstance(x,str) and 1<=len(x)<=40 for x in codes)):
   raise ValueError('Select 1 to 5,000 waiting differences.')
  with closing(o.connect(home)) as c,c:
-  c.execute('BEGIN IMMEDIATE');period=o.active(c,sub)
-  rows=list(c.execute("SELECT * FROM manual_impact WHERE sub=? AND state='waiting' ORDER BY rowid",(sub,)))
-  if codes is not None:
-   wanted=set(codes);rows=[r for r in rows if r['code'] in wanted]
-   if len(rows)!=len(wanted):raise ValueError('Some selected differences were already posted or reversed. Refresh the list.')
-  if not rows:raise ValueError('No manual reco differences are waiting for this subnominal.')
-  total=sum((Decimal(r['amount']) for r in rows),e.ZERO);code=o.next_code(c);uid=''
-  if total:
-   i=pool.insert(c,sub,period,'Exchange Impact','','','','AED',None,total,'Manual impact '+code,'','open',reason,gl_date=date.today().isoformat(),reco_group=code)
-   uid=c.execute('SELECT line_uid FROM item WHERE id=?',(i,)).fetchone()[0]
-  c.execute('INSERT INTO manual_impact_post(code,sub,period,amount,count,line_uid,actor,reason) VALUES(?,?,?,?,?,?,?,?)',(code,sub,period,str(total),len(rows),uid,getpass.getuser(),reason))
-  c.executemany("UPDATE manual_impact SET state='posted',settled_by=? WHERE code=? AND state='waiting'",((code,r['code']) for r in rows))
-  c.executemany('UPDATE offset_batch SET reason=? WHERE id=?',((f'Exchange Impact posted in {code}',r['code']) for r in rows))
+  c.execute('BEGIN IMMEDIATE');return settle(c,sub,codes,reason)
+
+
+def settle(c,sub,codes,reason):
+ """post_impacts() within the caller's transaction."""
+ period=o.active(c,sub)
+ rows=list(c.execute("SELECT * FROM manual_impact WHERE sub=? AND state='waiting' ORDER BY rowid",(sub,)))
+ if codes is not None:
+  wanted=set(codes);rows=[r for r in rows if r['code'] in wanted]
+  if len(rows)!=len(wanted):raise ValueError('Some selected differences were already posted or reversed. Refresh the list.')
+ if not rows:raise ValueError('No manual reco differences are waiting for this subnominal.')
+ total=sum((Decimal(r['amount']) for r in rows),e.ZERO);code=o.next_code(c);uid=''
+ if total:
+  i=pool.insert(c,sub,period,'Exchange Impact','','','','AED',None,total,'Manual impact '+code,'','open',reason,gl_date=date.today().isoformat(),reco_group=code)
+  uid=c.execute('SELECT line_uid FROM item WHERE id=?',(i,)).fetchone()[0]
+ c.execute('INSERT INTO manual_impact_post(code,sub,period,amount,count,line_uid,actor,reason) VALUES(?,?,?,?,?,?,?,?)',(code,sub,period,str(total),len(rows),uid,getpass.getuser(),reason))
+ c.executemany("UPDATE manual_impact SET state='posted',settled_by=? WHERE code=? AND state='waiting'",((code,r['code']) for r in rows))
+ c.executemany('UPDATE offset_batch SET reason=? WHERE id=?',((f'Exchange Impact posted in {code}',r['code']) for r in rows))
  return dict(code=code,count=len(rows),amount=str(total),line=uid)

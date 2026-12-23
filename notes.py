@@ -11,6 +11,7 @@ import json
 import re
 from contextlib import closing
 
+import accounts
 import engine as e
 import pool
 import reports
@@ -132,7 +133,7 @@ def _plan(c, data, spot, mode, allowed):
         raise ValueError('Each column can be used for one thing only.')
     if len(data['rows']) > LIMIT:
         raise ValueError(f'Use at most {LIMIT:,} rows at a time.')
-    count = dict(rows=0, lines=0, same=0, missing=0, problems=0, empty=0)
+    count, listed = dict(rows=0, lines=0, same=0, missing=0, problems=0, empty=0), {}
     wanted, first, shown, bad, lines = {}, {}, [], [], {}
     for n, row in enumerate(data['rows'], 2 if data.get('named', True) else 1):
         given = {k: row[spot[k]].strip() for k in texts if row[spot[k]].strip()}
@@ -145,6 +146,11 @@ def _plan(c, data, spot, mode, allowed):
             if any(len(v) > 2000 for v in given.values()):
                 raise ValueError('A text is longer than 2,000 characters.')
             where, args, name = _where(row, spot)
+            text = given.get('remarks')
+            if text and text != CLEAR:  # as the Remarks list writes it
+                if text not in listed:
+                    listed[text] = accounts.canonical(c, text)
+                given['remarks'] = listed[text]
             found = c.execute("SELECT i.id,i.line_uid,i.sub,i.period,i.doc,i.aed,i.comment,i.remarks,i.notes,i.annotation_version FROM item i JOIN scope s ON s.sub=i.sub "
                               "WHERE s.active=1 AND i.state IN ('open','pending') AND " + where, args).fetchall()
             mine = [r for r in found if allowed is None or r['sub'] in allowed]
@@ -162,7 +168,7 @@ def _plan(c, data, spot, mode, allowed):
                 for k, v in given.items():
                     if first.get((uid, k), v) != v and mode != 'append':
                         raise ValueError(f'An earlier row gives {uid} another {FIELDS[k][0].lower()}.')
-                    held[k] = _new(held[k], v, mode)
+                    held[k] = _new(held[k], v, 'replace' if k == 'remarks' and mode == 'append' else mode)  # a remark is one of the list
                     if len(held[k]) > 2000:
                         raise ValueError('The text would be longer than 2,000 characters.')
             wanted.update(row_new)

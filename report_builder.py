@@ -6,6 +6,7 @@ import json
 import re
 import time
 
+import accounts
 import engine as e
 import offsets
 import related
@@ -20,6 +21,11 @@ OPEN_FILTER="i.state IN ('open','pending')"
 ITEM_FIELDS='line_uid sub period doc inv ofdoc ccy fc aed state branch tag gl_date comment remarks notes original_ticket next_source next_period reco_group filename line'
 ITEM_EXTRAS={k:'i.'+k for k in ITEM_FIELDS.split()}
 ITEM_EXTRAS['next_month']="CASE WHEN i.next_source='' THEN '' ELSE 'Yes' END"
+# The account of a line and the entry it is in (tagging.py, entries.py).
+ACCOUNT_NAME="coalesce((SELECT name FROM account WHERE key=x.account),CASE x.account "+' '.join(f"WHEN '{a['key']}' THEN '{a['name']}'" for a in accounts.DEFAULTS)+" ELSE x.account END)||CASE WHEN x.to_sub='' THEN '' ELSE ' '||x.to_sub END"
+ITEM_EXTRAS['account']=f"coalesce((SELECT {ACCOUNT_NAME} FROM item_account x WHERE x.line_uid=i.line_uid),'')"
+ITEM_EXTRAS['entry']="coalesce((SELECT x.entry FROM item_account x WHERE x.line_uid=i.line_uid),'')"
+ITEM_EXTRAS['entry_ref']="coalesce((SELECT n.ref FROM item_account x JOIN entry n ON n.id=x.entry WHERE x.line_uid=i.line_uid),'')"
 MODELS={
  'exception':('Exception Pool','item i',OPEN_FILTER,ITEM_EXTRAS,'fc aed'),
  'offset':('Offset Pool','item i',"i.state='offset'",ITEM_EXTRAS,'fc aed'),
@@ -28,6 +34,8 @@ MODELS={
  'offset_groups':('Reconciliation groups','offset_group i','1=1',{**{k:'i.'+k for k in 'id sub doc day mode residual impact unrepresented tolerance reason actor'.split()},'code':"coalesce((SELECT code FROM offset_batch_member WHERE child=i.id),i.id)",'group_id':offsets.group_ref('i.id'),'reversed':"CASE WHEN EXISTS (SELECT 1 FROM group_reversal WHERE child=i.id) THEN 'Yes' ELSE '' END"},'residual impact unrepresented tolerance'),
  'reversals':('Group reversals','group_reversal i','1=1',{k:'i.'+k for k in 'child code sub day actor reason impact line_uid member_count'.split()},'impact member_count'),
  'reversal_members':('Reversed group member snapshots','group_reversal_item i JOIN group_reversal r ON r.child=i.child','1=1',{'child':'i.child','code':'r.code','sub':'r.sub','line_uid':'i.line_uid',**{k:"json_extract(i.payload,'$."+k+"')" for k in 'doc aed fc ccy period comment remarks notes'.split()}},'aed fc'),
+ 'entries':('Entries','entry i','1=1',{'entry':'i.id','sub':'i.sub','month':'i.month','docs':'i.docs','lines':'i.lines','debit':'i.debit','entry_ref':'i.ref','state':'i.state','remarks':'i.remark','comment':'i.comment','actor':'i.actor','at':'i.at'},'docs lines debit'),
+ 'transfers':('Transfers between subnominals','entry_transfer i JOIN entry n ON n.id=i.entry','1=1',{'entry':'i.entry','from_sub':'n.sub','to_sub':'i.sub','doc':'i.doc','aed':'i.aed','month':'n.month','entry_ref':'n.ref','state':'n.state'},'aed'),
  'scope':('Subnominals and current OF control','scope i','1=1',{k:'i.'+k for k in 'sub last active balance'.split()},'balance'),
  'release':('Monthly releases','release i','1=1',{k:'i.'+k for k in 'sub period run net closing at'.split()},'net closing'),
  'input':('Registered source files','feeds.files i LEFT JOIN feeds.intake t ON t.file=i.id','1=1',{**{k:'i.'+k for k in 'id role coverage kind name row_count uploaded'.split()},'scope_mode':'t.mode','subnominals':'t.subs','removed':'coalesce(t.removed,0)'},'row_count'),
@@ -39,7 +47,7 @@ MODELS={
  'paid_files':('Paid Seat file register','feeds.paid_file i','1=1',{k:'i.'+k for k in 'id period name at'.split()},''),
 }
 DOCUMENTS={'doc','inv','ofdoc','original_ticket','ticket','reissued','original','emd','code'}  # Equals takes % and * in these
-LABEL={'sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
+LABEL={'account':'Account','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
 TRANSFORMS={'value':'value','trim':'TRIM(value)','upper_trim':'UPPER(TRIM(value))','ticket':'REPLACE(TRIM(value), "-", "")','suffix10':'RIGHT(REPLACE(TRIM(value), "-", ""),10)','month':'LEFT(TRIM(value),7)'}
 REL={
  'opening_scope':('opening_lines','scope','sub','sub'), 'open_scope':('exception','scope','sub','sub'),

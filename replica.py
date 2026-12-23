@@ -8,7 +8,7 @@ of the databases (its replica) in its local application folder.
 Shared folder
   17029-shared.json                          what this folder holds; written last when sharing starts
   coord/                                     write locks and presence (coord.py)
-  objects/  exception-runs/  receivables-input/
+  objects/  exception-runs/  receivables-input/  saved-reports/
                                              uploaded originals, generation runs, receivables files
   log/<dataset>/<shard>/<version>.chg.gz     change files 1, 2, 3, ... of each database
   snap/<dataset>/<version>.json + parts/     full copies a PC starts from (checkpoints)

@@ -49,7 +49,8 @@ LABELS = {
     'residual': 'Residual AED', 'impact': 'Exchange impact AED', 'unrepresented': 'Unrepresented AED',
     'tolerance': 'Tolerance AED', 'amount': 'Amount', 'currency': 'Currency', 'invoice': 'Invoice',
     'row_count': 'Rows', 'coverage': 'Coverage', 'emd': 'EMD number', 'rate': 'Rate to AED', 'charge': 'Charge amount',
-    'charge_ccy': 'Charge currency', 'tag': 'Tag', 'uploaded': 'Uploaded UTC',
+    'charge_ccy': 'Charge currency', 'tag': 'Tag', 'uploaded': 'Uploaded UTC', 'entry_ref': 'OF reference', 'docs': 'Documents',
+    'lines': 'Lines', 'debit': 'Debit AED', 'from_sub': 'From subnominal', 'to_sub': 'To subnominal', 'month': 'Accounting month',
 }
 
 
@@ -99,6 +100,8 @@ SOURCES = {
     'offset_groups': _model('offset_groups', 'Reconciliation', 'doc'),
     'reversals': _model('reversals', 'Reconciliation', 'line_uid'),
     'reversal_members': _model('reversal_members', 'Reconciliation', 'doc'),
+    'entries': _model('entries', 'Reconciliation', 'entry', ident='i.id'),
+    'transfers': _model('transfers', 'Reconciliation', 'doc', ident="i.entry||'/'||i.sub||'/'||i.doc"),
     'scope': _model('scope', 'Subnominals and releases', 'sub'),
     'release': _model('release', 'Subnominals and releases', 'sub'),
     'opening_log': _model('opening_log', 'Subnominals and releases', 'sub'),

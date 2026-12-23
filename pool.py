@@ -69,10 +69,20 @@ def _schema(c):
  from related import prepare_tags
  from opening_control import prepare as prepare_opening_control
  from split import prepare as prepare_split
+ from accounts import prepare as prepare_accounts
+ from tagging import prepare as prepare_tagging
+ from entries import prepare as prepare_entries
+ from of_gap import prepare as prepare_gap
+ from dated import prepare as prepare_dated
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
  prepare_split(c)
+ prepare_accounts(c)
+ prepare_tagging(c)
+ prepare_entries(c)
+ prepare_gap(c)
+ prepare_dated(c)
  return c
 
 def next_month(p):
@@ -134,6 +144,7 @@ def opening_management(c,sub):
  if not scope['active']:reason='Inactive subnominal is read-only.'
  elif c.execute('SELECT 1 FROM release WHERE sub=? UNION ALL SELECT 1 FROM variance_release WHERE sub=? LIMIT 1',(sub,sub)).fetchone():reason='A monthly release already depends on this opening pool.'
  elif c.execute("""SELECT 1 FROM item i WHERE i.sub=? AND (i.period IS NOT ? OR i.state IS NULL OR i.state NOT IN ('open','pending') OR i.parent IS NOT NULL OR i.split IS NOT NULL OR EXISTS(SELECT 1 FROM allocation a WHERE a.parent=i.id)) LIMIT 1""",(sub,scope['last'])).fetchone():reason='Reconciliation activity already depends on this opening pool.'
+ if not reason and c.execute("SELECT 1 FROM item i JOIN item_account a USING(line_uid) WHERE i.sub=? AND a.entry<>'' LIMIT 1",(sub,)).fetchone():reason='An accounting entry already depends on this opening pool.'
  return dict(sub=sub,period=scope['last'],closing=scope['balance'],reason=reason,revision=str(latest or 0),rows=c.execute('SELECT count(*) FROM item WHERE sub=?',(sub,)).fetchone()[0])
 
 
@@ -164,6 +175,7 @@ def opening_change(c,sub,revision,reason,action):
  if not 1<=len(reason.strip())<=500:raise ValueError('Enter a reason (1 to 500 characters).')
  event=c.execute('INSERT INTO opening_history(sub,action,period,balance,reason,actor) VALUES(?,?,?,?,?,?)',(sub,action,status['period'],status['closing'],reason.strip(),getpass.getuser())).lastrowid
  keep_lines(c,event,c.execute('SELECT * FROM item WHERE sub=?',(sub,)))
+ c.execute('DELETE FROM item_account WHERE line_uid IN (SELECT line_uid FROM item WHERE sub=?)',(sub,))
  c.execute('DELETE FROM item WHERE sub=?',(sub,))
  return status
 
@@ -226,7 +238,9 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
  if net is None: raise ValueError('No valid OF control.')
  generated=Decimal(summary[6]); residual=net-generated; total=e.ZERO;count=0
  if residual:
-  if summary[2]!='VARIANCE REVIEW' or summary[8]!=1 or abs(residual)>g.REVIEW_LIMIT: raise ValueError('Only an isolated OF tie-out difference of up to AED 10.00 (inclusive, either direction) may be accepted. Resolve other blockers first.')
+  import of_gap
+  with closing(db(home)) as c:most=of_gap.limit(c)
+  if summary[2] not in ('VARIANCE REVIEW','BLOCKED') or summary[8]!=1 or abs(residual)>most: raise ValueError(f'Only an isolated OF tie-out difference of up to AED {most:,.2f} (inclusive, either direction) may be accepted. Resolve other blockers first, or ask an administrator to raise the limit under Settings.')
   with datastore.open_text(datastore.run_file(folder,'issues.jsonl'),'utf-8') as f:
    problems=[r for line in f if (r:=json.loads(line))[:2]==[sub,p] and r[2] not in g.NOTES]
   if len(problems)!=1 or problems[0][2]!='OF_TIE_OUT': raise ValueError('Other blocking issues must be resolved first.')
@@ -256,9 +270,11 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
    if mode=='exchange': insert(c,sub,p,'Exchange Impact','','','','AED',None,residual,'Monthly variance '+run,'','open')
   c.execute('INSERT INTO release(sub,period,run,net,closing) VALUES(?,?,?,?,?)',(sub,p,run,str(net),str(control)))
   c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
+  import entries
+  entries.tell(c,sub)
  return f'{sub} / {p} released locally. {count} source rows.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
 
-def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc=''):
+def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account=''):
  page=max(0,int(page));size=int(size)
  if size not in (10,25,50,100): raise ValueError('Invalid page size.')
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
@@ -267,13 +283,19 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
  if p: sql+=' AND period=?';args.append(p)
  doc=wildcard.clean(doc)
  if doc: more,extra=wildcard.pool(doc);sql+=' AND '+more;args+=extra
+ if remark.strip() or account.strip():
+  import tagging
+  more,extra=tagging.condition(remark,account);sql+=more;args+=extra
  with closing(db(home)) as c:
   total=c.execute('SELECT COUNT(*) FROM item WHERE '+sql,args).fetchone()[0];page=min(page,max(0,(total-1)//size))
-  rr=c.execute('SELECT * FROM item WHERE '+sql+' ORDER BY id LIMIT ? OFFSET ?',(*args,size,page*size))
+  rr=c.execute('SELECT * FROM item WHERE '+sql+' ORDER BY id LIMIT ? OFFSET ?',(*args,size,page*size)).fetchall()
   keys=('id','sub','period','inv','ofdoc','ccy','fc','aed','reason','filename','line','gl_date') if pending else ('id','sub','period','branch','doc','inv','ofdoc','ccy','fc','aed','state','tag','line_uid','comment','remarks','notes','gl_date')
   rows=[[r[k] for k in keys]+([r['original_ticket']] if include_original and not pending else [])+(['Yes' if r['next_source'] else '',r['next_period'],r['next_source']] if include_next and not pending else []) for r in rr]
   out=dict(rows=rows,total=total,page=page)
-  if doc: out['aed']=str(e.from_cents(c.execute(f"SELECT coalesce(sum({e.cents('aed')}),0) FROM item WHERE "+sql,args).fetchone()[0]))
+  if not pending:  # what each line is taken to, its entry, and a transfer from another subnominal
+   import entries
+   said=entries.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]);out['tags']=[said[r['line_uid']] for r in rr]
+  if doc or remark.strip() or account.strip(): out['aed']=str(e.from_cents(c.execute(f"SELECT coalesce(sum({e.cents('aed')}),0) FROM item WHERE "+sql,args).fetchone()[0]))
   elif not pending:  # differences of the whole subnominal, not of the documents searched
    q="SELECT residual FROM variance_release WHERE mode='no-line'"; bind=[]
    if sub: q+=' AND sub=?';bind.append(sub)
@@ -332,9 +354,10 @@ def breakup(parent,rows):
 
 def clear(home,path,sub='',p=''):
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
+ import tagging
  sha,groups=store(home,path); result={'split':0,'document_rows':0,'pending':0,'inactive':0}
  with closing(db(home)) as c,c:
-  c.execute('BEGIN IMMEDIATE');sql="SELECT i.*,s.active FROM item i JOIN scope s ON s.sub=i.sub WHERE i.state='pending'";args=[]
+  c.execute('BEGIN IMMEDIATE');sql="SELECT i.*,s.active FROM item i JOIN scope s ON s.sub=i.sub WHERE i.state='pending' AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=i.line_uid AND a.entry<>'')";args=[]
   if sub:sql+=' AND i.sub=?';args.append(sub)
   if p:sql+=' AND i.period=?';args.append(p)
   # Keyset traversal is stable even as parents change state and new children are inserted.
@@ -358,4 +381,5 @@ def clear(home,path,sub='',p=''):
      insert(c,parent['sub'],parent['period'],'Receivables',doc,parent['ofdoc'],parent['inv'],parent['ccy'],fc,av,path.name,n,'open',parent=id,split=key,gl_date=parent['gl_date'])
      c.execute('INSERT INTO input_used VALUES(?,?,?)',(sha,n,key))
     c.execute("UPDATE item SET state='superseded',reason='',split=? WHERE id=?",(key,id));result['split']+=1;result['document_rows']+=len(children)
+    tagging.inherit(c,parent['line_uid'],[u for (u,) in c.execute('SELECT line_uid FROM item WHERE split=? AND parent=?',(key,id)).fetchall()])
  return result

@@ -69,6 +69,7 @@ def status(home, days=KEEP_DAYS):
         ('Databases', 'data folder', [datastore.path(home, n) for n in ('inputs', 'pool', 'access') if datastore.exists(home, n)]),
         ('Uploaded files (archive)', where, [datastore.area(home, 'objects'), datastore.area(home, 'receivables-input')]),
         ('Generated runs', where, [datastore.area(home, 'exception-runs')]),
+        ('Reports saved as on a date', where, [datastore.area(home, 'saved-reports')]),
         ('Input line files', 'data folder', [home / 'inputs']),
         ('Backups made before upgrades', 'data folder', [home / 'backups']),
     ):

@@ -109,7 +109,8 @@ def reopen(home, keys, actor, allowed=None, proof=None, reason=''):
         reason = reason_text(reason)
         if token != proof:
             raise ValueError('The cases changed since they were checked. Check them again.')
-        day = date.today().isoformat()
+        import accounts
+        day, cleared = date.today().isoformat(), accounts.remark(c, 'CLEARED')
         for x in cases:
             child, uid = x['group']['id'], ''
             if x['impact']:
@@ -120,6 +121,9 @@ def reopen(home, keys, actor, allowed=None, proof=None, reason=''):
             c.execute('INSERT INTO group_reversal VALUES (?,?,?,?,?,?,?,?,?)', (child, x['link'], x['sub'], day, actor, reason, str(x['impact']), uid, len(x['members'])))
             c.executemany('INSERT INTO group_reversal_item VALUES (?,?,?)', ((child, m['line_uid'], json.dumps(dict(m))) for m in x['members']))
             c.execute("UPDATE item SET state='open',reco_group='',next_source='',next_period='' WHERE reco_group=? AND sub=? AND state='offset'", (child, x['sub']))
+            # Lines an entry had cleared wait for its posting again.
+            c.executemany("UPDATE item SET remarks=(SELECT n.remark FROM item_account a JOIN entry n ON n.id=a.entry WHERE a.line_uid=item.line_uid) WHERE id=? AND remarks=? "
+                          "AND EXISTS(SELECT 1 FROM item_account a JOIN entry n ON n.id=a.entry WHERE a.line_uid=item.line_uid AND n.state='waiting')", [(m['id'], cleared) for m in x['members']])
         for sub in {x['sub'] for x in cases}:
             c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (sub,))
     return dict(groups=len(cases), lines=lines, impact=str(sum((x['impact'] for x in cases), e.ZERO)), subs=sorted({x['sub'] for x in cases}))

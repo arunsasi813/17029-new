@@ -28,11 +28,12 @@ def info(c,sub,tokens=False):
  roots=[];locked=0;protected=Decimal(0);actual=Decimal(0);digest=hashlib.sha256(str((sub,period,control,h['id'] if h else None,released,s['active'])).encode())
  where=" FROM item WHERE sub=? AND period=? AND parent IS NULL AND state<>'opening-retired' AND branch<>'Exchange Impact' AND coalesce(reco_group,'') NOT LIKE 'REV-%'"
  if not tokens:  # the list of openings needs the totals only
-  free="state IN ('open','pending') AND NOT coalesce(split,0)";aed=e.cents('aed')
+  free="state IN ('open','pending') AND NOT coalesce(split,0) AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')";aed=e.cents('aed')
   total,locked,held=c.execute(f'SELECT sum({aed}),sum(NOT ({free})),sum(CASE WHEN {free} THEN 0 ELSE {aed} END)'+where,(sub,period)).fetchone()
   actual,locked,protected=e.from_cents(total),locked or 0,e.from_cents(held)
+ held={u for (u,) in c.execute("SELECT i.line_uid FROM item i JOIN item_account a USING(line_uid) WHERE i.sub=? AND a.entry<>''",(sub,))} if tokens else ()  # in an entry: not to be amended
  for r in c.execute('SELECT *'+where+' ORDER BY id',(sub,period)) if tokens else ():
-  can=r['state'] in ('open','pending') and not r['split'];actual+=Decimal(r['aed'])
+  can=r['state'] in ('open','pending') and not r['split'] and r['line_uid'] not in held;actual+=Decimal(r['aed'])
   digest.update(json.dumps(dict(r),sort_keys=True).encode())
   if not can:locked+=1;protected+=Decimal(r['aed'])
   else:roots.append(r)
@@ -83,7 +84,7 @@ def amend(home,path,actor,apply=False,reason='',expected=None):
   if not 1<=len(reason.strip())<=500 or total!=control:raise ValueError('Enter a reason and tie the revised opening exactly, including protected lines.')
   event=c.execute("INSERT INTO opening_history(sub,action,period,balance,reason,actor) VALUES (?,'amend',?,?,?,?)",(r['sub'],r['period'],str(control),reason.strip(),actor)).lastrowid
   pool.keep_lines(c,event,editable)
-  for uid in dropped:c.execute("UPDATE item SET state='opening-retired',reason='Retired by opening amendment' WHERE id=?",(old[uid]['id'],))
+  for uid in dropped:c.execute("UPDATE item SET state='opening-retired',reason='Retired by opening amendment' WHERE id=?",(old[uid]['id'],));c.execute('DELETE FROM item_account WHERE line_uid=?',(uid,))
   for n,uid,(doc,inv,ofdoc,ccy,fc,av,branch,gl,pending,tag),note in loaded:
    state='pending' if pending else 'open';why='Awaiting breakup' if pending else ''
    if uid:
