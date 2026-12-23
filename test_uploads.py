@@ -52,10 +52,12 @@ class Home(unittest.TestCase):
     def op(self, op, **q):
         r = self.b.call(op, q); self.assertTrue(r['ok'], r); v = r['value']
         if isinstance(v, dict) and set(v) == {'id'}:
-            for _ in range(500):
+            end = time.monotonic() + 120  # a slow PC needs some time for its first files
+            while time.monotonic() < end:
                 j = self.b.call('job', v); self.assertTrue(j['ok'], j)
                 if j['value']['state'] == 'done': return j['value']['result']
                 time.sleep(.01)
+            self.fail(f'{op}: the job did not finish')
         return v
 
     def pick(self, role, *paths):

@@ -22,13 +22,13 @@ jobs:
       - name: Run tests
         env:
           PYTHONUTF8: "1"
-        run: python .github/ci_run.py Unit tests -- python -m unittest discover -p "test_*.py" -v
+        run: python .github/ci_run.py Unit tests -- python -m unittest discover -p "test_*.py" -v --durations 15
       - name: Run tests with input lines read from Parquet
         if: always()
         env:
           PYTHONUTF8: "1"
           PROJECT17029_INPUTS: parquet
-        run: python .github/ci_run.py Unit tests on the Parquet route -- python -m unittest discover -p "test_*.py"
+        run: python .github/ci_run.py Unit tests on the Parquet route -- python -m unittest discover -p "test_*.py" --durations 15
       - name: Self-test from source
         if: always()
         env:
