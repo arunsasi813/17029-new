@@ -794,15 +794,16 @@ def main():
     import webview
     import shared_mode
     profile=None if args.data_dir else workspace.profile_file()
+    def refused(exc):
+        webview.create_window('Project 17029 | Shared workspace',html=message_page('The shared workspace cannot be opened',str(exc)),width=720,height=360)
+        webview.start(gui='edgechromium', debug=False, http_server=False)
+        return 1
     # Phase 4: a shared folder that holds a shared workspace means this PC works on the shared data.
     plan=None
     if not args.data_dir:
         try: plan=shared_mode.detect(args.shared_folder or shared_root.configured())
         except ValueError as exc:
-            if isinstance(exc,shared_mode.replica.Unshared):
-                webview.create_window('Project 17029 | Shared workspace',html=message_page('The shared workspace cannot be opened',str(exc)),width=720,height=360)
-                webview.start(gui='edgechromium', debug=False, http_server=False)
-                return 1
+            if isinstance(exc,shared_mode.replica.Unshared): return refused(exc)
             plan=None  # unreadable shared folder setting: shared_root.location says so below
     if plan:
         path,folder_warning=plan['home'],''
@@ -828,7 +829,8 @@ def main():
     if plan:
         lock_folder,lock_source=plan['root']/'coord','the shared workspace'
         if not plan['need_join']:
-            sharing=shared_mode.open_shared(plan,account=workspace.account()); shared_notice=plan['notice']
+            try: sharing=shared_mode.open_shared(plan,account=workspace.account()); shared_notice=plan['notice']
+            except shared_mode.replica.Unshared as exc: return refused(exc)
             if not plan['online']: logging.warning(shared_notice)
     else:
         try: lock_folder,lock_source=shared_root.location(path,args.shared_folder)

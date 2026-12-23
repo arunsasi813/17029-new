@@ -65,12 +65,13 @@ import datastore
 import people
 
 FORMAT = 1
-APP = 'p17029-data-4'  # data rules of this app version: copies made by another version do not mix
+APP = 'p17029-data-5'  # data rules of this app version: copies made by another version do not mix
+# Earlier versions whose shared files this one uses as they are. 4: does not know lines a CCD difference replaces, or accounts
+# and entries. An administrator's first start marks the folder as this version's (claim), which keeps such a build out.
+SAME_FILES = ('p17029-data-4',)
 # Earlier formats shared_mode.convert() brings to this one. 2: whole files, lines inside the databases;
 # 3: this file layout, but the tables of before compact.py.
 PREVIOUS_APPS = ('p17029-data-2', 'p17029-data-3')
-# Marks a save that removed or replaced the lines of an upload. A build that would keep its cached lines refuses it.
-APP_DROPS = APP + '+drops'
 MARKER = '17029-shared.json'
 AREAS = datastore.AREAS
 DATASETS = ('access', 'inputs', 'pool')
@@ -282,6 +283,25 @@ def probe(root):
             folder.rmdir()
         except OSError:
             pass
+
+
+def usable(app):
+    """True for shared data of this version, or of an earlier one whose files it uses as they are (+drops: its saves that removed lines)."""
+    return str(app).removesuffix('+drops') in (APP, *SAME_FILES)
+
+
+def claim(root, account):
+    """Mark the shared folder as this version's: a PC with an earlier build is then refused with a message."""
+    info = marker(root)
+    if info['app'] == APP:
+        return
+    info.update(app=APP, updated=now(), updated_by=account)
+    side = _tmp_name(Path(root), 'json')
+    try:
+        side.write_text(json.dumps(info, indent=1), encoding='utf-8')
+        _retry(lambda: os.replace(side, Path(root) / MARKER))
+    finally:
+        side.unlink(missing_ok=True)
 
 
 def marker(root):
@@ -719,7 +739,7 @@ class Sharing:
             if tmp.stat().st_size > PART:
                 # Cut a large change file into parts; the version file then only lists them.
                 parts, digest, size = _put_parts(tmp, self.root / 'log' / dataset / 'parts')
-                header = dict(format=FORMAT, app=APP_DROPS if _dropped(c) else APP, shared=self.ident, dataset=dataset, version=n, base=st['version'],
+                header = dict(format=FORMAT, app=APP, shared=self.ident, dataset=dataset, version=n, base=st['version'],
                               account=self.account, pc=self.pc, at=now(), parts=parts, sha256=digest, size=size)
                 with gzip.open(tmp, 'wt', encoding='utf-8') as f:
                     f.write(json.dumps(header) + '\n')
@@ -764,7 +784,7 @@ class Sharing:
 
     def _write_changes(self, c, tmp, dataset, base, n, new_tables, op):
         drops = _dropped(c)
-        header = dict(format=FORMAT, app=APP_DROPS if drops else APP, shared=self.ident, dataset=dataset, version=n, base=base,
+        header = dict(format=FORMAT, app=APP, shared=self.ident, dataset=dataset, version=n, base=base,
                       account=self.account, pc=self.pc, at=now(), activity=op['label'], schema=_schema(c),
                       **(dict(dropped_lines=drops) if drops else {}))
         count = 0
@@ -870,7 +890,7 @@ class Sharing:
         if header.get('format') != FORMAT or header.get('shared') != self.ident or header.get('dataset') != dataset \
                 or header.get('version') != n or header.get('base') != n - 1:
             raise Unshared(f'Change file {path} does not belong to this shared workspace.')
-        if header.get('app') not in ((self.app,) if self.app else (APP, APP_DROPS)):
+        if not (header.get('app') == self.app if self.app else usable(header.get('app'))):
             raise Unshared(f"Version {n} of the shared {dataset} data was saved by another version of the app "
                            f"({header.get('account')} on {header.get('pc')}). Use the same version of the app on every PC.")
         c.execute('BEGIN IMMEDIATE')
@@ -1313,7 +1333,7 @@ def _prune(folder):
                 pass
 
 
-def download(root, ident, home, dataset, *, app=APP, progress=None):
+def download(root, ident, home, dataset, *, app=None, progress=None):
     """Copy the latest full copy of dataset from the shared folder into home. Returns its version.
 
     Parts already fetched by an interrupted download are kept in home and not fetched again."""
@@ -1323,7 +1343,7 @@ def download(root, ident, home, dataset, *, app=APP, progress=None):
         raise Unshared(f'The shared folder has no full copy of the {dataset} data.')
     n = versions[-1]
     info = json.loads(_retry(lambda: (folder / f'{n:010d}.json').read_text(encoding='utf-8')))
-    if info.get('shared') != ident or info.get('app') != app:
+    if info.get('shared') != ident or not (info.get('app') == app if app else usable(info.get('app'))):
         raise Unshared(f'The full copy of the {dataset} data in the shared folder was made by another version of the app. '
                        'Use the same version of the app on every PC.')
     home = Path(home)
@@ -1356,8 +1376,8 @@ def replica_home(base, ident):
     return Path(base) / ident[:12]
 
 
-def ready(home, ident, app=APP):
-    """True when home holds a complete copy of shared workspace ident made by this app version."""
+def ready(home, ident, app=None):
+    """True when home holds a complete copy of shared workspace ident this version can use (app: only of that earlier version)."""
     for dataset in DATASETS:
         p = datastore.path(home, dataset)
         if not p.is_file():
@@ -1367,7 +1387,7 @@ def ready(home, ident, app=APP):
                 st = state(c)
         except sqlite3.Error:
             return False
-        if not st or st['shared'] != ident or st['app'] != app:
+        if not st or st['shared'] != ident or not (st['app'] == app if app else usable(st['app'])):
             return False
     return True
 
@@ -1456,7 +1476,7 @@ def share(home, root, *, replica_base=None, account=None, pc=None, progress=None
     return ident
 
 
-def join(root, home, ident, *, progress=None, app=APP):
+def join(root, home, ident, *, progress=None, app=None):
     """Fill home with the latest full copies of shared workspace ident in root (input lines come later, when needed)."""
     say = progress or (lambda text: None)
     for dataset in DATASETS:

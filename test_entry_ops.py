@@ -45,6 +45,12 @@ class Screens(App):
         self.assertEqual(self.op('entry-todo')['reference'], [done['id']])
         self.op('entry-ref', id=done['id'], ref='551')
         self.assertEqual(self.op('entry-list')['rows'][0][8:], ['551', 'Waiting for Oct 2026'])
+        self.assertEqual(self.op('entry-list-export', sub='M692'), dict(name='entry.xlsx', entries=1))
+        wb = load_workbook(self.home / 'entry.xlsx'); row = dict(zip(*[[c.value for c in r] for r in wb['Entries'].iter_rows(max_row=2)]))
+        self.assertEqual([row[k] for k in ('Entry', 'OF reference', 'State', 'Debit AED', 'Open lines', 'Open AED', 'Comment on the lines')], [done['id'], '551', 'Waiting for Oct 2026', 140, 3, 60, 'Reviewed in Oct 2026'])
+        # Its first two columns, copied with their heading, enter the references; an entry without a number stays as it was.
+        said = self.op('entry-ref', ref=f'Entry\tOF reference\n{done["id"]}\t552\nE000077\t\n'); self.assertEqual((said['saved'], said['left']), (1, 1))
+        self.op('entry-ref', id=done['id'], ref='551')
         self.assertEqual([self.op('pool-list', sub='M692', account=x)['total'] for x in (done['id'], 'E000099', 'ENTRY')], [3, 0, 3])
         self.refused('No posting of OF 551', 'entry-clear', id=done['id'])
         self.assertEqual(self.op('entry-cancel', id=done['id'], reason='Wrong accounts')['lines'], 3)

@@ -395,9 +395,8 @@ def _suggest(c, en):
 WAITS = "state='waiting' AND EXISTS(SELECT 1 FROM item_account a JOIN item i ON i.line_uid=a.line_uid WHERE a.entry=entry.id AND a.entry<>'' AND i.state IN ('open','pending'))"
 
 
-def listing(home, q, allowed=None):
-    """The entries, newest first. show: open (default), all, or one state."""
-    page, size = offsets.paging(q.get('page', 0), q.get('size', 25))
+def _wanted(q, allowed):
+    """(WHERE, its values) of the entries a list asks for. show: open (default) or all."""
     show, args, where = q.get('show') or 'open', [], ' WHERE 1=1'
     if str(q.get('sub') or '').strip():
         where += ' AND sub=?'; args.append(e.normalize_sub(q['sub']))
@@ -407,6 +406,19 @@ def listing(home, q, allowed=None):
         where += ' AND ' + WAITS
     elif show != 'all':
         raise ValueError('Choose which entries to list.')
+    return where, args
+
+
+def _listed(c, en, last):
+    """(state, cells) of an entry in a list."""
+    key, words = _state(c, en, last.get(en['sub']))
+    return key, [en['id'], en['sub'], accounts.month_text(en['month']), en['at'][:10], en['actor'], en['docs'], en['lines'], en['debit'], en['ref'], words]
+
+
+def listing(home, q, allowed=None):
+    """The entries, newest first."""
+    page, size = offsets.paging(q.get('page', 0), q.get('size', 25))
+    where, args = _wanted(q, allowed)
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN')
         last = dict(c.execute('SELECT sub,last FROM scope').fetchall())
@@ -414,18 +426,47 @@ def listing(home, q, allowed=None):
         page = min(page, max(0, (total - 1) // size))
         rows, states = [], []
         for en in c.execute(f'SELECT {LISTED} FROM entry{where} ORDER BY at DESC,id DESC LIMIT ? OFFSET ?', (*args, size, page * size)).fetchall():
-            key, words = _state(c, en, last.get(en['sub']))
-            rows.append([en['id'], en['sub'], accounts.month_text(en['month']), en['at'][:10], en['actor'], en['docs'], en['lines'], en['debit'], en['ref'], words])
+            key, cells = _listed(c, en, last)
+            rows.append(cells)
             states.append(dict(id=en['id'], key=key, suggest=_suggest(c, en) if key == 'reference' else ''))
     return dict(headers=HEAD, rows=rows, states=states, total=total, page=page)
 
 
+LIST_HEAD = ('Entry', 'OF reference', 'Subnominal', 'Month', 'State', 'Documents', 'Lines', 'Debit AED', 'Open lines', 'Open AED', 'Generated', 'By', 'Remark', 'Comment on the lines',
+             'Reference by', 'Reference on', 'Closed by', 'Closed on', 'Reason')
+MOVE_HEAD = ('Entry', 'OF reference', 'From', 'To', 'Month', 'Document', 'Transfer AED')
+
+
+def export_list(home, q, dest, allowed=None):
+    """The entries of a list as an Excel file, with what is still open of each, and what they transfer to other subnominals."""
+    where, args = _wanted(q, allowed)
+    with closing(offsets.connect(home)) as c, c:
+        c.execute('BEGIN')
+        last = dict(c.execute('SELECT sub,last FROM scope').fetchall())
+        rows, moves = [], []
+        for en in c.execute(f'SELECT {LISTED} FROM entry{where} ORDER BY at DESC,id DESC', args).fetchall():
+            _, (ident, sub, month, day, actor, docs, lines, debit, ref, words) = _listed(c, en, last)
+            left, cents = c.execute(f"SELECT count(*),coalesce(sum({e.cents('i.aed')}),0) FROM item_account a JOIN item i ON i.line_uid=a.line_uid WHERE a.entry=? AND a.entry<>'' AND i.state IN ('open','pending')", (ident,)).fetchone()
+            rows.append([ident, ref, sub, month, words, docs, lines, Decimal(debit), left, e.from_cents(cents), day, people.show(actor), en['remark'], _said(en, en['comment'], ident, en['at']),
+                         people.show(en['ref_by']) if en['ref_by'] else '', (en['ref_at'] or '')[:10], people.show(en['closed_by']) if en['closed_by'] else '', (en['closed_at'] or '')[:10], en['closed_reason']])
+            if en['state'] != 'cancelled':
+                moves += [[ident, ref, sub, r['sub'], month, r['doc'], Decimal(r['aed'])] for r in c.execute('SELECT sub,doc,aed FROM entry_transfer WHERE entry=? ORDER BY sub,doc', (ident,))]
+    if not rows:
+        raise ValueError('There is no entry to save.')
+    with report_style.Book(dest, 'Entries', cover=False) as b:
+        b.sheet('Entries', LIST_HEAD, rows)
+        if moves:
+            b.sheet('Transfers', MOVE_HEAD, moves)
+    return dict(name=Path(dest).name, entries=len(rows))
+
+
 def listed_refs(text, ident=''):
-    """[(entry, OF reference)] of one entry, or of a list with one entry on each line."""
+    """[(entry, OF reference)] of one entry, or of a list with one entry on each line. The heading and entries without a number are left out."""
     if ident:
         return [(ident, text)]
-    given = [tuple(line.replace('\t', ' ').strip().split(None, 1)) for line in str(text or '').splitlines() if line.strip()]
-    if not given or any(len(g) != 2 for g in given):
+    lines = [line.replace('\t', ' ').split(None, 1) for line in str(text or '').splitlines() if line.strip()]
+    given = [(x[0], x[1].strip()) for x in lines if len(x) == 2 and x[0].upper() != 'ENTRY']
+    if not given:
         raise ValueError('Write one entry on each line, with its OF document number after it: E000012 262512345.')
     if len({g[0].upper() for g in given}) != len(given):
         raise ValueError('An entry is listed twice.')
@@ -447,7 +488,8 @@ def set_ref(home, text, actor, allowed=None, ident=''):
                 found += _found(c, en)
                 for (sub,) in c.execute('SELECT DISTINCT sub FROM entry_transfer WHERE entry=?', (en['id'],)).fetchall():
                     tell(c, sub, en['id'])
-    return dict(saved=len(given), found=found, subs=sorted({s for s in sub_of(home, [g[0] for g in given])}))
+    left = 0 if ident else sum(bool(ID.fullmatch(line.strip().upper())) for line in str(text or '').splitlines())
+    return dict(saved=len(given), left=left, found=found, subs=sorted({s for s in sub_of(home, [g[0] for g in given])}))
 
 
 # ---- clearing when the postings arrive ---------------------------------------------------------------

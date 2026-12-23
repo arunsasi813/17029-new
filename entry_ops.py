@@ -120,6 +120,11 @@ def _export(b, q, perms, allowed):
     return b._start(entries.export, b._data, q.get('id'), b._xlsx_path(dest), allowed) if dest else None
 
 
+def _export_list(b, q, perms, allowed):
+    dest = b._dialog(save=True, filename='17029_Entries' + ('_' + q['sub'].strip().upper() if q.get('sub', '').strip() else '') + '.xlsx')
+    return b._start(entries.export_list, b._data, q, b._xlsx_path(dest), allowed) if dest else None
+
+
 # ---- reports saved as on a date ----------------------------------------------------------------------
 
 def _temp(b):
@@ -184,7 +189,7 @@ OPS = {
     'entry-generate': lambda b, q, perms, allowed: b._start(entries.generate, b._data, _wish(q), q.get('proof'), b._actor, allowed),
     'entry-list': lambda b, q, perms, allowed: entries.listing(b._data, _numbers(q), allowed),
     'entry-detail': lambda b, q, perms, allowed: entries.detail(b._data, _numbers(q), allowed),
-    'entry-export': _export,
+    'entry-export': _export, 'entry-list-export': _export_list,
     'entry-ref': lambda b, q, perms, allowed: b._start(entries.set_ref, b._data, q.get('ref', ''), b._actor, allowed, q.get('id', '')),
     'entry-clear': lambda b, q, perms, allowed: b._start(entries.clear, b._data, q.get('id'), q.get('tolerance', ''), b._actor, allowed),
     'entry-cancel': lambda b, q, perms, allowed: b._start(entries.cancel, b._data, q.get('id'), q.get('reason', ''), b._actor, allowed),

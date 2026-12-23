@@ -235,9 +235,6 @@ class TwoPCs(unittest.TestCase):
         self.run_op(self.a, 'register-remove', {'role': 'EMD', 'id': str(ids['one.csv']), 'reason': 'wrong month'})
         after = [('3', '2026-09', 'two.csv'), ('4', '2026-09', 'two.csv'), ('5', '2026-10', 'three.csv')]
         self.assertEqual(seen(self.a), after)
-        # A build that keeps cached lines refuses this save instead of showing old lines.
-        with mock.patch.object(replica, 'APP_DROPS', 'unknown'), self.assertRaisesRegex(replica.Unshared, 'Use the same version of the app on every PC'):
-            self.b._sharing.sync()
         self.assertEqual(seen(self.b), after)
         # The last file is removed and another takes its ID: PC B must not show the old lines for it.
         self.run_op(self.b, 'register-remove', {'role': 'EMD', 'id': str(ids['three.csv']), 'reason': 'wrong file'})
@@ -468,6 +465,65 @@ def _old_snapshot(root, dataset, local, n, ident, account, pc):
     (folder / f'{n:010d}.json').write_text(json.dumps(dict(format=1, app=replica.PREVIOUS_APPS[0], shared=ident, dataset=dataset, version=n,
                                                            file=f'{n:010d}-{digest[:16]}.sqlite', sha256=digest)), encoding='utf-8')
     return n
+
+
+class EarlierBuild(unittest.TestCase):
+    """A folder shared by an earlier build with the same files: used as it is, and closed to that build from then on."""
+    OLD = replica.SAME_FILES[-1]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); self.addCleanup(datastore.share_with, None)
+        base = Path(self.tmp.name); self.root, self.app, local = base / 'share', base / 'appdata', base / 'local'; self.root.mkdir()
+        p = mock.patch.object(shared_mode, 'base', lambda: self.app); p.start(); self.addCleanup(p.stop)
+        desktop.Bridge(local)._close()  # this account is its administrator
+        with self.old_build():
+            self.ident = replica.share(local, self.root, replica_base=self.app, account=workspace.account())
+            self.running = replica.Sharing(self.root, base / 'pc-old', self.ident); replica.join(self.root, base / 'pc-old', self.ident)
+            self.running.run('scope', lambda: self.save(self.running.home, 'M692'))
+        datastore.share_with(None)
+
+    def old_build(self):
+        return mock.patch.multiple(replica, APP=self.OLD, SAME_FILES=())
+
+    def save(self, home, sub):
+        datastore.share_with(self.running)
+        with closing(pool.db(home)) as c, c:
+            c.execute("INSERT INTO scope VALUES(?,'2026-11',1,'0')", (sub,))
+
+    def subs(self, home):
+        with closing(pool.db(home)) as c:
+            return [r[0] for r in c.execute('SELECT sub FROM scope ORDER BY sub')]
+
+    def test_an_administrator_opens_it_once(self):
+        plan = shared_mode.detect(self.root)
+        self.assertEqual((plan['claim'], plan['need_join'], plan['id']), (True, False, self.ident))
+        shared_mode.open_shared(plan, account=workspace.account())
+        self.assertEqual(self.subs(plan['home']), ['M692'])  # with what the earlier build saved
+        self.assertIn('is now used with this version', plan['notice'])
+        info = replica.marker(self.root)
+        self.assertEqual((info['app'], info['id'], info['updated_by']), (replica.APP, self.ident, workspace.account()))
+        self.assertFalse([p for p in self.root.iterdir() if p.name.startswith('.previous-version-')])  # nothing was copied
+        again = shared_mode.detect(self.root); self.assertEqual((again['claim'], again['need_join']), (False, False))
+        # The earlier build does not start on it any more, and one that is still open stops at the first save of this version.
+        with closing(pool.db(plan['home'])) as c, c:
+            c.execute("INSERT INTO scope VALUES('M164','2026-11',1,'0')")
+        with self.old_build():
+            with self.assertRaisesRegex(replica.Unshared, 'set up by another version'):
+                shared_mode.detect(self.root)
+            with self.assertRaisesRegex(replica.Unshared, 'saved by another version of the app'):
+                self.running.sync()
+        # A new PC starts from the full copy the earlier build made.
+        other = Path(self.tmp.name) / 'pc-new'; replica.join(self.root, other, self.ident); s = replica.Sharing(self.root, other, self.ident); s.sync(); datastore.share_with(s)
+        self.assertEqual(self.subs(other), ['M164', 'M692'])
+
+    def test_refused_until_an_administrator_has_opened_it(self):
+        plan = shared_mode.detect(self.root)
+        with mock.patch.object(workspace, 'permissions', lambda home, who: dict(level='operator')):
+            with self.assertRaisesRegex(replica.Unshared, 'An administrator must start this version there once'):
+                shared_mode.open_shared(plan, account='someone')
+        self.assertEqual(replica.marker(self.root)['app'], self.OLD)
+        with self.old_build():
+            self.assertFalse(shared_mode.detect(self.root)['need_join'])  # the others go on working
 
 
 class PreviousVersion(unittest.TestCase):

@@ -291,10 +291,10 @@
 
   /* ---- entries: the register ---- */
   const listFilter = node('form', { onsubmit: e => { e.preventDefault(); listEntries(0); } }), listGrid = node('div'), listTurn = pager(at => listEntries(at)), which = options(node('select', { name: 'show' }), [['open', 'Entries still open'], ['all', 'All entries']]);
-  listFilter.append(node('div', { class: 'filters' }, field('Subnominal', input('sub', { list: 'sub-codes', placeholder: 'All subnominals' })), field('Show', which), node('button', { text: 'Refresh' })));
+  listFilter.append(node('div', { class: 'filters' }, field('Subnominal', input('sub', { list: 'sub-codes', placeholder: 'All subnominals' })), field('Show', which), node('button', { text: 'Refresh' }), button('Save the list to Excel', e => work(e.currentTarget, entrySaid, 'entry-list-export', formValues(listFilter), r => { entrySaid.textContent = `${some(r.entries, 'entry', 'entries')} saved in ${r.name}. Its first two columns can be filled in Excel and pasted below to enter the OF references.`; }))));
   which.onchange = () => listEntries(0);
   const many = node('textarea', { rows: '4', spellcheck: 'false', 'aria-label': 'Entries with their OF references', placeholder: 'E000012 262512345\nE000013 262512346' }), manyGo = button('Save the references', () => work(manyGo, entrySaid, 'entry-ref', { ref: many.value }, async r => { many.value = ''; await listEntries(0); entrySaid.textContent = referenced(r); }));
-  const referenced = r => `${some(r.saved, 'reference')} saved.` + (r.found ? ` The posting of ${r.found === r.saved ? (r.saved === 1 ? 'it' : 'all of them') : `${count(r.found)} of them`} is in the pool already: clear ${r.found === 1 ? 'it' : 'them'} now, or run the reconciliation.` : '');
+  const referenced = r => `${some(r.saved, 'reference')} saved.` + (r.left ? ` ${some(r.left, 'entry', 'entries')} without a number left as ${r.left === 1 ? 'it was' : 'they were'}.` : '') + (r.found ? ` The posting of ${r.found === r.saved ? (r.saved === 1 ? 'it' : 'all of them') : `${count(r.found)} of them`} is in the pool already: clear ${r.found === 1 ? 'it' : 'them'} now, or run the reconciliation.` : '');
   /* The reference of an entry in its row: a field to type it, or the document found in the pool. */
   function refCell(state) {
     const box = input('ref', { maxlength: '400', placeholder: state.suggest ? '' : 'OF number', 'aria-label': `OF reference of ${state.id}`, spellcheck: 'false' }); if (state.suggest) box.value = state.suggest;
@@ -375,7 +375,7 @@
   const showEntry = id => { wanted = id; entryTab = 'list'; navigate('entries'); window.scrollTo(0, 0); };
   const tab = tabs([['list', 'Entries'], ['new', 'New entry'], ['in', 'From other subnominals']], key => {
     entryTab = key; entrySaid.textContent = '';
-    if (key === 'list') { entryView.replaceChildren(listFilter, listTurn.box, listGrid, node('details', {}, node('summary', { text: 'Enter several OF references at once' }), node('p', { class: 'sub', text: 'One entry on each line with its OF document number, or two columns copied from Excel. An entry posted as several documents takes all their numbers, separated by commas.' }), many, node('div', { class: 'pager' }, manyGo))); manyGo.disabled = !writes(); return listEntries(0); }
+    if (key === 'list') { entryView.replaceChildren(listFilter, listTurn.box, listGrid, node('details', {}, node('summary', { text: 'Enter several OF references at once' }), node('p', { class: 'sub', text: 'One entry on each line with its OF document number, or the first two columns copied from the saved list. An entry posted as several documents takes all their numbers, separated by commas.' }), many, node('div', { class: 'pager' }, manyGo))); manyGo.disabled = !writes(); return listEntries(0); }
     if (key === 'new') return entryView.replaceChildren(node('section', { class: 'panel' }, newForm, newSaid), preview);
     entryView.replaceChildren(inFilter, inTurn.box, inGrid); return listIncoming(0);
   });

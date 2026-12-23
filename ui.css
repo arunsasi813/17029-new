@@ -319,6 +319,7 @@ input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
 /* ---- 9. Tables ------------------------------------------------------------------------------ */
 .scroll,.table-wrap{min-width:0;width:100%;max-width:100%}
 .table-wrap{border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel-2);box-shadow:var(--sh-1);overflow:clip}
+.table-wrap+form,.table-wrap+p.sub,.scroll+form{margin-top:12px}
 .table-wrap>p{margin:0;padding:11px 14px;font-size:12.6px;color:var(--faint)}
 table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:100%;max-width:100%;font-size:12.5px}
 th,td{overflow-wrap:anywhere;white-space:normal;text-align:left;vertical-align:top;padding:8px 11px;border-bottom:1px solid var(--line)}

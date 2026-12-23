@@ -82,10 +82,10 @@ def detect(shared_dir):
                     f'{replica.PART // 1048576} MB, only the columns the app uses, and uploads stored compressed. The previous '
                     'files were kept in a folder named .previous-version-... there; delete it once everything works. '
                     'Every PC needs this version of the app now.')
-    if info.get('app') != replica.APP:
+    if not replica.usable(info.get('app')):
         raise replica.Unshared(f'The shared workspace in {root} was set up by another version of the app. '
                                'Use the same version of the app on every PC.')
-    return dict(root=root, id=info['id'], home=home, online=True, need_join=not replica.ready(home, info['id']), notice=notice)
+    return dict(root=root, id=info['id'], home=home, online=True, need_join=not replica.ready(home, info['id']), claim=info['app'] != replica.APP, notice=notice)
 
 
 def _others_active(root, account, wait=None):
@@ -208,6 +208,17 @@ def convert(plan, account, progress=None):
     return plan
 
 
+def _claim(plan, account):
+    """The first start of this version on a folder of an earlier one, by an administrator: earlier builds stop using it."""
+    import workspace
+    if workspace.permissions(plan['home'], account)['level'] != 'admin':
+        raise replica.Unshared(f'The shared data in {plan["root"]} was last used with an earlier version of the app. An administrator must start '
+                               'this version there once. Ask an administrator, then start the app again.')
+    replica.claim(plan['root'], account)
+    plan['notice'] = ' '.join(x for x in (plan['notice'], f'The shared data in {plan["root"]} is now used with this version of the app. '
+                                          'A PC with an earlier version is asked to update when it starts.') if x)
+
+
 def open_shared(plan, account=None, progress=None):
     """Download the private copy if needed, catch up, and route the app's saves through it."""
     if plan.get('convert'):
@@ -229,6 +240,8 @@ def open_shared(plan, account=None, progress=None):
                               f'data and changes are paused. The app reconnects by itself. ({exc})') if isinstance(exc, OSError) \
                 else f'{exc} You see this PC\'s copy of the shared data; changes are paused.'
         else:
+            if plan.get('claim'):
+                _claim(plan, sharing.account)
             remember(plan['root'], plan['id'])
             tidy(plan['id'])
     datastore.share_with(sharing)
