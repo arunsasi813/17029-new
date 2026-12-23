@@ -108,6 +108,12 @@ def check_variables(pattern, what, columns=False):
     return pattern
 
 
+def holds_variables(text):
+    """Whether a comment written by a user names variables, and only ones that exist: the entry fills them in."""
+    names = VARIABLE.findall(text or '')
+    return bool(names) and all(n.upper() in VARIABLES for n in names)
+
+
 def currency(found):
     """The currency an entry line of a document stands for: the one of its lines, AED when they differ or have none."""
     names = {(x or '').strip().upper() or 'AED' for x in found}
@@ -383,7 +389,7 @@ def _add_subs(home, found, actor, what):
         named = {s: n for s, n in found.items() if s in have and n and n != have[s]}
         c.executemany('INSERT INTO account_sub(sub,name) VALUES(?,?) ON CONFLICT(sub) DO UPDATE SET name=excluded.name', [*new.items(), *named.items()])
         if new or named:
-            _note(c, what, f'{len(new):,} added, {len(named):,} renamed: ' + ', '.join([*new, *named]), actor)
+            _note(c, what, '; '.join(f'{len(x):,} {word}: ' + ', '.join(x) for word, x in (('added', new), ('renamed', named)) if x), actor)
     return dict(added=len(new), named=len(named), text=f'{len(new):,} subnominal{"" if len(new) == 1 else "s"} added' + (f', {len(named):,} renamed' if named else '') + '.')
 
 
@@ -454,5 +460,5 @@ def save_layout(home, columns, actor):
         c.execute('DELETE FROM entry_column')
         if out and out != list(LAYOUT):
             c.executemany('INSERT INTO entry_column(place,heading,value) VALUES(?,?,?)', [(n, h, v) for n, (h, v) in enumerate(out, 1)])
-        _note(c, 'Entry file', json.dumps(out, ensure_ascii=False) if out else 'Standard columns', actor)
+        _note(c, 'Entry file', 'Columns: ' + ', '.join(f'{h} = {v or "(blank)"}' for h, v in out) if out else 'Standard columns', actor)
     return dict(text='Columns of the entry file saved.' if out else 'The entry file has the standard columns again.')

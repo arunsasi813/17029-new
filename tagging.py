@@ -13,6 +13,7 @@ would change without saving anything, and apply() saves exactly what was checked
 import getpass
 import hashlib
 import json
+import re
 from contextlib import closing
 from decimal import Decimal
 from itertools import zip_longest
@@ -40,6 +41,7 @@ FIELDS = {
 KEYS = ('uid', 'doc', 'inv', 'ofdoc', 'sub', 'period')
 CLEAR = notes.CLEAR
 LIMIT = 100_000
+GIVE = 20_000  # lines given an account on the screen in one go
 SHOW = 200
 HEAD = ('Row', 'Line ID', 'Subnominal', 'Month', 'Document', 'AED', 'What happens')
 ONLY = {'all': '', 'none': 'NONE', 'given': 'ANY'}
@@ -91,7 +93,7 @@ def rejoin(c, parent, children):
 def condition(remark='', account='', line='item.'):
     """The remark and account filters of a list of pool lines, as SQL and its arguments.
 
-    remark: a remark, or (Blank). account: the key of an account, or ANY, NONE, or ENTRY (in an entry).
+    remark: a remark, or (Blank). account: the key of an account, or ANY, NONE, ENTRY (in an entry), or the ID of an entry.
     """
     remark, account, sql, args = ' '.join(str(remark or '').split()), str(account or '').strip().upper(), '', []
     if remark:
@@ -100,7 +102,7 @@ def condition(remark='', account='', line='item.'):
     if account:
         one = {'ANY': '', 'NONE': '', 'ENTRY': " AND x.entry<>''"}.get(account)
         if one is None:
-            one = ' AND x.account=?'
+            one = " AND x.entry=? AND x.entry<>''" if re.fullmatch(r'E[0-9]{6,9}', account) else ' AND x.account=?'
             args.append(account)
         sql += f" AND {'NOT ' if account == 'NONE' else ''}EXISTS(SELECT 1 FROM item_account x WHERE x.line_uid={line}line_uid{one})"
     return sql, args
@@ -209,7 +211,7 @@ def _help(ask, transfer, ready):
         out.append(('Several transfers of one line', 'Copy the row below, keep the Line ID, and enter the other subnominal and amount there.'))
     out += [('Sign of the amounts', 'On a negative line the amounts can be typed without the minus; the check shows how they were taken.'),
             ('Remarks', f'Leave it empty: a line with an account gets "{ready}". Choose another remark only when that one does not fit.'),
-            ('Comment, Notes', 'Empty cells leave the text as it is. ' + CLEAR + ' removes it.'),
+            ('Comment, Notes', 'Empty cells leave the text as it is. ' + CLEAR + ' removes it. A comment can hold <MONTH>, <ENTRY> or another variable, for example "Reviewed and cleared in <MONTH>": the entry of the line fills them in.'),
             ('Line ID, Revision', 'Do not change them. The revision prevents overwriting what somebody else entered meanwhile.')]
     return out
 
@@ -509,16 +511,37 @@ def apply(home, data, proof, actor, allowed=None):
         return _save(c, changes, actor, 'List: ' + data['name'][:120])
 
 
+def _fitting(q):
+    """The lines a filter of the Exception Pool shows for one subnominal, without those in an entry, as SQL and its arguments."""
+    if not str(q.get('sub') or '').strip():
+        raise ValueError('Filter the Exception Pool by one subnominal first.')
+    return _where(*(str(q.get(k) or '') for k in ('sub', 'period', 'doc', 'remark')), 'all', str(q.get('account') or ''))
+
+
+def fitting(home, q):
+    """How many lines a filter of the Exception Pool would give an account, and their AED."""
+    where, args = _fitting(q)
+    with closing(pool.db(home)) as c:
+        n, v = c.execute(f"SELECT count(*),coalesce(sum({e.cents('i.aed')}),0)" + FROM + where, args).fetchone()
+    return dict(sub=e.normalize_sub(q['sub']), lines=n, aed=str(e.from_cents(v)), most=GIVE)
+
+
 def give(home, uids, q, actor, allowed=None):
     """Give lines chosen on the screen their account.
 
     q: account (a key, or [CLEAR]), to, remarks, comment, notes; for one line also amounts, a list of dict(account, to, aed, comment).
+    In place of uids, q can hold filter (that of the Exception Pool) and expect, the number of lines fitting() found for it.
     """
     uids = list(dict.fromkeys(str(u).strip().upper() for u in uids))
-    if not 1 <= len(uids) <= 5000:
-        raise ValueError('Choose 1 to 5,000 lines.')
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
+        if q.get('filter'):
+            where, args = _fitting(q['filter'])
+            uids = [r[0] for r in c.execute('SELECT i.line_uid' + FROM + where + ' ORDER BY i.id LIMIT ?', (*args, GIVE + 1))]
+            if len(uids) <= GIVE and str(len(uids)) != str(q.get('expect')):
+                raise ValueError('The lines of this filter changed meanwhile. Count them again.')
+        if not 1 <= len(uids) <= GIVE:
+            raise ValueError(f'Choose 1 to {GIVE:,} lines. Use the Excel list for more.')
         known, subs = accounts.by_key(c), {s for s, _, _ in accounts.subnominals(c)}
 
         def item(account, to, amount, more):

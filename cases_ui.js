@@ -389,7 +389,8 @@
     return subs.length > 1 ? s => { const i = subs.indexOf(s); return i < 0 ? null : `hsl(${[212, 44, 276, 172, 322, 96][i % 6]} 68% ${i < 6 ? 52 : 40}%)`; } : null;
   }
   const MAIN = ['Subnominal', 'Period', 'Document', 'Invoice', 'Branch', 'Sale / Refund', 'Accounted AED', 'Currency', 'Amount', 'Default AED', 'Reference No', 'JV Source', 'Other Reference', 'Coverage', 'Source file', 'Billing currency', 'Billed amount', 'Month', 'Document Number', 'Invoice Number', 'GL Date', 'Entered Value'];
-  const COLUMNS = { open: [...MAIN.slice(0, 7), 'State', 'Line ID'], offset: [...MAIN.slice(0, 7), 'Reconciliation ID', 'Actual offset date'], replaced: [...MAIN.slice(0, 7), 'State', 'Line ID'] };
+  const COLUMNS = { open: [...MAIN.slice(0, 7), 'State', 'Line ID'], offset: [...MAIN.slice(0, 7), 'Reconciliation ID', 'Actual offset date'], replaced: [...MAIN.slice(0, 7), 'State', 'Line ID'],
+    accounts: ['Ticket', 'Line ID', 'Subnominal', 'Accounted AED', 'Account', 'Entry', 'Accounting Month', 'OF Reference', 'State'] };
   const edit = uid => { navigate('pool-notes'); loadAnnotation(uid); };
   function draw(r) {
     shown = r;
@@ -444,5 +445,7 @@
     }
   };
 
+  /* What entry_ui.js uses too. */
+  window.kit = { button, line, field, input, options, work, saved, cents, plain, doc360 };
   waitForBridge().then(askName, () => {});
 })();

@@ -205,6 +205,16 @@ class Give(Home):
                 tagging.give(self.home, uids, q, 'tester')
         self.assertEqual([r[2:] for r in tagging.summary(self.home, 'M692')['rows'] if r[1] == READY], [['RAF', 1, '30.00'], ['LG', 1, '12.25'], ['Other subnominal M200', 1, '20.00']])  # in the order of the accounts
 
+    def test_every_line_of_a_filter(self):
+        given = dict(sub='m692', doc='28582%', remark='(Blank)', account='NONE')
+        found = tagging.fitting(self.home, given); self.assertEqual((found['sub'], found['lines'], found['aed']), ('M692', self.sql("SELECT count(*) FROM item WHERE doc LIKE '28582%'")[0][0], found['aed']))
+        with self.assertRaisesRegex(ValueError, 'changed meanwhile'):
+            tagging.give(self.home, [], dict(account='LG', filter=given, expect=found['lines'] + 1), 'tester')
+        done = tagging.give(self.home, [], dict(account='LG', filter=given, expect=found['lines']), 'tester')
+        self.assertEqual((done['whole'], tagging.fitting(self.home, given)['lines']), (found['lines'], 0))
+        with self.assertRaisesRegex(ValueError, 'one subnominal'):
+            tagging.fitting(self.home, dict(doc='28582%'))
+
     def test_pool_list_and_export_by_account_and_remark(self):
         tagging.give(self.home, [self.b, self.c], dict(account='LG'), 'tester')
         self.save("UPDATE item SET remarks='Old words' WHERE line_uid=?", self.a)

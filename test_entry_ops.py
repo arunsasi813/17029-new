@@ -45,6 +45,7 @@ class Screens(App):
         self.assertEqual(self.op('entry-todo')['reference'], [done['id']])
         self.op('entry-ref', id=done['id'], ref='551')
         self.assertEqual(self.op('entry-list')['rows'][0][8:], ['551', 'Waiting for Oct 2026'])
+        self.assertEqual([self.op('pool-list', sub='M692', account=x)['total'] for x in (done['id'], 'E000099', 'ENTRY')], [3, 0, 3])
         self.refused('No posting of OF 551', 'entry-clear', id=done['id'])
         self.assertEqual(self.op('entry-cancel', id=done['id'], reason='Wrong accounts')['lines'], 3)
 
@@ -54,6 +55,8 @@ class Screens(App):
         self.op('tag-apply', proof=self.op('tag-check')['proof'])
         self.assertEqual(self.op('tag-read', uid=self.a)['given']['name'], 'RAF')
         self.assertEqual(self.op('tag-give', uids=f'{self.a},{self.b}', account='LG')['whole'], 2)
+        given = dict(sub='M692', account='LG'); self.assertEqual(self.op('tag-count', **given)['lines'], 2)
+        self.assertEqual(self.op('tag-give', filter=json.dumps(given), expect='2', account='EXCHANGE')['whole'], 2)
         self.assertEqual(self.op('tag-give', uids=self.b, amounts=json.dumps([dict(account='RAF', aed='-10')]))['rest'], 1)
 
     def test_accounts_and_entries_in_lookups_reports_and_the_overview(self):

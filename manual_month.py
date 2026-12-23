@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
+import accounts
 import datastore
 import engine as e
 import generation as g
@@ -83,6 +84,8 @@ def template(home, path, sub='', period='', run=''):
     sub = e.normalize_sub(sub) if sub.strip() else ''
     period = e.period_key(period) if period.strip() else ''
     net, rows, gaps = _draft(home, run, sub, period) if run else ('', [], [])
+    with closing(pool.db(home)) as c:
+        listed = [r['text'] for r in accounts.remarks(c)]
     values = dict(sub=sub, period=period, net=net or '')
     with report_style.Book(path, 'Exceptions of a month', cover=False) as b:
         s, look = b.book.add_worksheet('Setup'), b.look
@@ -118,6 +121,10 @@ def template(home, path, sub='', period='', run=''):
             s.write_string(at, 2, 'Correct, add or remove rows until nothing is left to explain. See the Differences sheet.' if left else 'The lines already agree with OF.', wrap)
         b.sheet('Exceptions', HEADERS, rows, (4, 5), widths=dict(enumerate((22, 24, 22, 11, 18, 24, 18, 18, 14, 32, 28, 28, 30, 18))), freeze=0,
                 text=(0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13))
+        at = HEADERS.index('Remarks')  # other texts stay possible: a month can bring remarks written before the list was kept
+        b.book.get_worksheet_by_name('Exceptions').data_validation(1, at, len(rows) + 2000, at, dict(validate='list', source=f'=Lists!$A$2:$A${len(listed) + 1}', error_type='information', error_title='Remarks',
+                                                                   error_message='This text is not in the list of remarks. An administrator can add it under Accounts & remarks.'))
+        b.sheet('Lists', ('Remarks',), [(x,) for x in listed], listed=False)
         if gaps:
             b.sheet('Differences', g.BRIDGE, gaps, (6, 7, 8))
         s.activate()

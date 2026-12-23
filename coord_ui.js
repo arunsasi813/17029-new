@@ -4,7 +4,7 @@
   'use strict';
   const POLL_OPEN = 5000, POLL_CLOSED = 10000;
   // Write screens and the locks they need: 'sub' reads the subnominal fields of the screen.
-  const PAGES = { 'page-manual': 'sub', 'page-admin': 'sub', 'page-append': 'sub', 'page-pool-next': 'sub', 'page-pool-split': 'sub', 'page-pool-reissue': 'sub', 'page-reco': 'sub',
+  const PAGES = { 'page-manual': 'sub', 'page-admin': 'sub', 'page-append': 'sub', 'page-pool-next': 'sub', 'page-pool-split': 'sub', 'page-pool-reissue': 'sub', 'page-reco': 'sub', 'page-pool-tags': 'sub', 'page-pool-gap': 'sub', 'page-entries': 'sub', 'page-accounts': ['config'],
     'page-ar': 'sub', 'page-tickets': ['inputs'], 'page-inputs': ['inputs'], 'page-ccd-diff': ['inputs'], 'page-paid': ['inputs'], 'page-emd': ['inputs'], 'page-rates': ['inputs'],
     'page-raf': ['inputs', 'config'], 'page-lg': ['inputs', 'config'], 'page-short': ['short', 'config'],
     'page-reports': ['config'], 'page-settings': ['settings'] };

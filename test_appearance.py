@@ -22,7 +22,7 @@ class Look(unittest.TestCase):
 
     def test_page_holds_every_file(self):
         html = appearance.page()
-        for part in ('<style id="ui-css">/*', '<script id="ui-shell">', '<script id="ui-cases">', '<script id="coord-ui">'):
+        for part in ('<style id="ui-css">/*', '<script id="ui-shell">', '<script id="ui-cases">', '<script id="ui-entries">', '<script id="coord-ui">'):
             self.assertEqual(html.count(part), 1, part)
         self.assertNotIn(appearance.SLOT, html); self.assertLess(len(html.encode()), 1_900_000)  # WebView2 takes a page of up to 2 MB
         self.assertEqual(set(build_windows.PAGE_FILES), set(appearance.FILES))
@@ -30,7 +30,7 @@ class Look(unittest.TestCase):
             self.assertTrue((appearance.FOLDER / name).is_file())
 
     def test_every_id_used_by_the_scripts_exists(self):
-        html = (appearance.FOLDER / 'index.html').read_text(encoding='utf-8'); js = ''.join((appearance.FOLDER / n).read_text(encoding='utf-8') for n in ('ui.js', 'cases_ui.js'))
+        html = (appearance.FOLDER / 'index.html').read_text(encoding='utf-8'); js = ''.join((appearance.FOLDER / n).read_text(encoding='utf-8') for n in ('ui.js', 'cases_ui.js', 'entry_ui.js'))
         ids = re.findall(r'\bid="([^"]+)"', html); self.assertEqual(len(ids), len(set(ids)))
         used = set(re.findall(r"\bel\('([\w-]+)'\)", html + js))
         self.assertEqual(used - set(ids), set())

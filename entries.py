@@ -40,7 +40,7 @@ HEAD = ('Entry', 'Subnominal', 'Month', 'Generated', 'By', 'Documents', 'Lines',
 ROW_HEAD = ('Line', 'Document', 'Nominal', 'Subnominal', 'Cost centre', 'Debit AED', 'Credit AED', 'Account', 'Description')
 DOC_HEAD = ('Document', 'Lines', 'AED', 'Taken to')
 LINE_HEAD = ('Line ID', 'Period', 'Document', 'Invoice', 'Currency', 'Accounted AED', 'Account', 'Comment')
-CHECK_HEAD = ('Document', 'Lines open', 'Lines AED', 'Posted in OF AED', 'Difference AED', 'State')
+CHECK_HEAD = ('Document', 'Open lines', 'Entry AED', 'Posted in OF AED', 'Difference AED', 'State')
 IN_HEAD = ('Entry', 'From', 'To', 'Month', 'Documents', 'Transfer AED', 'OF reference', 'State', 'Generated', 'By')
 IN_DOC_HEAD = ('Document', 'Transfer AED', 'Open lines here', 'Open AED here', 'After the entry AED', 'Result')
 SHOW = 200
@@ -124,6 +124,15 @@ def _values(want, ident, **more):
     return dict(SUB=sub, SUBNO=sub[1:], ENTRY=ident, MONTH=accounts.month_text(want['month']), PERIOD=want['month'], DATE=date.today().strftime('%d %b %Y'), **more)
 
 
+def _said(want, comment, ident, day=None):
+    """The comment an entry gives its lines, as one sentence for all of them: what differs from line to line is named."""
+    return accounts.fill(comment, dict(_values(want, ident, DOC='document', ACCOUNT='account', CUR='currency', TO='subnominal', TONO='subnominal'), **(dict(DATE=_day(day)) if day else {})))
+
+
+def _day(at):
+    return date.fromisoformat(at[:10]).strftime('%d %b %Y')
+
+
 def _side(a, values, aed):
     """One accounting row: [document, nominal, subnominal, cost centre, currency, AED, description, account, to subnominal, 1 for the 17029 side]."""
     get = lambda k: accounts.fill(a[k], values)
@@ -205,8 +214,8 @@ def preview(home, q, allowed=None):
         want = x['want']
         total = len(x['docs'])
         page = min(page, max(0, (total - 1) // size))
-        return dict(sub=want['sub'], month=want['month'], month_text=accounts.month_text(want['month']), remark=want['remark'], after=want['after'], comment=accounts.fill(want['comment'], _values(want, 'E……', DOC='document', ACCOUNT='account', CUR='AED')),
-                    lines=len(x['lines']), docs=total, skipped=x['skipped'], net=str(sum((Decimal(r['aed']) for r in x['lines']), e.ZERO)), debit=str(_debit(x['rows'])), entry_rows=len(x['rows']),
+        return dict(sub=want['sub'], month=want['month'], month_text=accounts.month_text(want['month']), remark=want['remark'], after=want['after'], comment=_said(want, want['comment'], 'E……'),
+                    lines=len(x['lines']), docs=total, skipped=x['skipped'], filled=0 if want['comment'] else sum(accounts.holds_variables(r['comment']) for r in x['lines']), net=str(sum((Decimal(r['aed']) for r in x['lines']), e.ZERO)), debit=str(_debit(x['rows'])), entry_rows=len(x['rows']),
                     without=[x['bare'][0], str(x['bare'][1])], others=x['others'], problems=x['problems'], proof=x['proof'], by=[[k, n, str(v)] for k, (n, v) in x['by'].items()],
                     headers=ROW_HEAD, rows=_shown(x['rows'][:SHOW]), doc_headers=DOC_HEAD, doc_rows=x['docs'][page * size:(page + 1) * size], total=total, page=page)
 
@@ -229,9 +238,10 @@ def generate(home, q, proof, actor, allowed=None):
         kept, notes, moves = [], {}, defaultdict(lambda: e.ZERO)
         for r in x['lines']:
             name = tagging.named(known, r['account'], r['to_sub'])
-            key = (r['ref'], r['account'], r['to_sub'], r['ccy'])
+            text = want['comment'] or (r['comment'] if accounts.holds_variables(r['comment']) else '')
+            key = (text, r['ref'], r['account'], r['to_sub'], r['ccy'])
             if key not in notes:
-                notes[key] = accounts.fill(want['comment'], _values(want, ident, DOC=r['ref'], ACCOUNT=name, CUR=(r['ccy'] or 'AED').upper(), TO=r['to_sub'], TONO=(r['to_sub'] or '')[1:]))
+                notes[key] = accounts.fill(text, _values(want, ident, DOC=r['ref'], ACCOUNT=name, CUR=(r['ccy'] or 'AED').upper(), TO=r['to_sub'], TONO=(r['to_sub'] or '')[1:]))
             comment = notes[key] or r['comment']
             kept.append([r['line_uid'], r['ref'], r['period'], r['doc'], r['inv'], r['ccy'], r['aed'], r['account'], r['to_sub'], name, r['comment'], r['remarks'], comment])
             if r['to_sub']:
@@ -252,7 +262,7 @@ def generate(home, q, proof, actor, allowed=None):
 def _cells(layout, rows, en):
     """The rows of the entry file: one cell for each column of the layout."""
     want = dict(sub=en['sub'], month=en['month'])
-    day = date.fromisoformat(en['at'][:10]).strftime('%d %b %Y')
+    day = _day(en['at'])
     plain = [accounts.VARIABLE.fullmatch(value) for _, value in layout]
     for n, (doc, nominal, sub, centre, cur, aed, text, account, to, _) in enumerate(rows, 1):
         aed = Decimal(aed)
@@ -276,7 +286,7 @@ def export(home, ident, dest, allowed=None):
         aed = Decimal(r[5])
         at[0 if aed > 0 else 1] += abs(aed)
     facts = [('Entry', en['id']), ('Subnominal', en['sub']), ('Month', accounts.month_text(en['month'])), ('Generated', f'{en["at"]} UTC by {people.show(en["actor"])}'), ('OF reference', en['ref']),
-             ('Documents', en['docs']), ('Lines', en['lines']), ('Comment on the lines', en['comment']), *([('State', 'Cancelled: ' + en['closed_reason'])] if en['state'] == 'cancelled' else [])]
+             ('Documents', en['docs']), ('Lines', en['lines']), ('Comment on the lines', _said(en, en['comment'], en['id'], en['at'])), *([('State', 'Cancelled: ' + en['closed_reason'])] if en['state'] == 'cancelled' else [])]
     with report_style.Book(dest, f'Entry {en["id"]}', cover=False) as b:
         b.sheet('Entry', [h for h, _ in layout], _cells(layout, data['rows'], en), money=[i for i, (_, v) in enumerate(layout) if (m := accounts.VARIABLE.fullmatch(v)) and m[1].upper() in accounts.MONEY])
         b.sheet('Totals', ('Nominal', 'Subnominal', 'Account', 'Debit AED', 'Credit AED'), [[*k, *v] for k, v in by.items()] + [['Total', '', '', sum((v[0] for v in by.values()), e.ZERO), sum((v[1] for v in by.values()), e.ZERO)]])
@@ -559,7 +569,7 @@ def detail(home, q, allowed=None):
         en, data = _entry(c, q.get('id'), allowed, True)
         last = c.execute('SELECT last FROM scope WHERE sub=?', (en['sub'],)).fetchone()
         key, words = _state(c, en, last[0] if last else '')
-        out = dict({k: en[k] for k in LISTED.split(',')}, month_text=accounts.month_text(en['month']), key=key, words=words, suggest=_suggest(c, en) if key == 'reference' else '', to=[r[0] for r in c.execute('SELECT DISTINCT sub FROM entry_transfer WHERE entry=? ORDER BY sub', (en['id'],))])
+        out = dict({k: en[k] for k in LISTED.split(',')}, comment=_said(en, en['comment'], en['id'], en['at']), month_text=accounts.month_text(en['month']), key=key, words=words, suggest=_suggest(c, en) if key == 'reference' else '', to=[r[0] for r in c.execute('SELECT DISTINCT sub FROM entry_transfer WHERE entry=? ORDER BY sub', (en['id'],))])
         if view == 'rows':
             headers, rows = ROW_HEAD, _shown(data['rows'])
         elif view == 'lines':
@@ -574,8 +584,9 @@ def detail(home, q, allowed=None):
                 here = own(members)
                 aed = sum((Decimal(r['aed']) for r in here), e.ZERO)
                 rows.append([ref, len(here), str(aed), str(net - aed), str(net), 'Agrees'])
-            rows += [[ref, len(members), str(net), str(posted), str(net + posted), 'Differs' if n else 'Not posted yet'] for ref, members, net, posted, n in left]
-            rows += [[p['doc'] or p['ofdoc'], 0, '0.00', p['aed'], p['aed'], 'Posted, not in the entry'] for p in spare]
+            rows += [[ref, len(members), str(net), str(posted), str(net + posted), 'Differs' if n else 'Posting missing' if key == 'late' else 'Waiting for its posting'] for ref, members, net, posted, n in left]
+            told = {ref for ref, *_, n in left if n}  # their postings are in the rows above
+            rows += [[p['doc'] or p['ofdoc'], 0, '0.00', p['aed'], p['aed'], 'Posted, not in the entry'] for p in spare if (p['doc'] or '').strip() not in told]
             out['agrees'] = len(groups)
         else:
             raise ValueError('Choose a view of the entry.')
@@ -649,7 +660,7 @@ def incoming_detail(home, q, allowed=None):
             rows.append([doc, aed, open_, str(now), str(after), ('Posted. ' if posted else '') + ('Nets to zero' if open_ and not after else 'Open amount remains' if open_ else 'New open line' if not posted else '')])
         seen = c.execute('SELECT actor,at FROM entry_seen WHERE entry=? AND sub=?', (en['id'], sub)).fetchone()
         page = min(page, max(0, (len(rows) - 1) // size))
-        return dict(id=en['id'], source=en['sub'], sub=sub, month=accounts.month_text(en['month']), ref=en['ref'], comment=en['comment'], actor=en['actor'], at=en['at'], state=en['state'], here=mine, clears=clears,
+        return dict(id=en['id'], source=en['sub'], sub=sub, month=accounts.month_text(en['month']), ref=en['ref'], comment=_said(en, en['comment'], en['id'], en['at']), actor=en['actor'], at=en['at'], state=en['state'], here=mine, clears=clears,
                     seen=dict(seen) if seen else None, headers=IN_DOC_HEAD, rows=rows[page * size:(page + 1) * size], total=len(rows), page=page)
 
 

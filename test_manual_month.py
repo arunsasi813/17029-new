@@ -72,6 +72,7 @@ class ManualMonth(Home):
         rows = [r[:7] for r in w['Exceptions'].iter_rows(min_row=2, values_only=True)]
         self.assertEqual([(r[0], r[1], r[5]) for r in rows], [('0000000001', None, 18), (None, '3950992627R', -200)])
         self.assertEqual(sum(r[8] for r in w['Differences'].iter_rows(min_row=2, values_only=True)), 198)
+        self.assertEqual([(d.formula1, d.errorStyle) for d in w['Exceptions'].data_validations.dataValidation if d.sqref.ranges[0].min_col == mm.HEADERS.index('Remarks') + 1], [('Lists!$A$2:$A$3', 'information')])
         w['Exceptions']['F2'] = 20
         w.save(path); w.close()
         r = mm.load(self.home, path, 'Reference 010101 corrected', WHO)

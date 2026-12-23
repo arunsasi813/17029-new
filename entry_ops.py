@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 import accounts
 import dated
+import engine as e
 import entries
 import lookup
 import of_gap
@@ -105,7 +106,7 @@ def uids(q):
 
 
 def _give(b, q, perms, allowed):
-    return b._start(tagging.give, b._data, uids(q), dict(q, amounts=_json(q, 'amounts', [])), b._actor, allowed)
+    return b._start(tagging.give, b._data, uids(q), dict(q, amounts=_json(q, 'amounts', []), filter=_json(q, 'filter', {})), b._actor, allowed)
 
 
 # ---- entries -----------------------------------------------------------------------------------------
@@ -176,6 +177,7 @@ OPS = {
     'sub-from-of': lambda b, q, perms, allowed: b._start(accounts.subs_from_of, b._data, b._actor, b._say),
     'layout-save': lambda b, q, perms, allowed: accounts.save_layout(b._data, _json(q, 'columns', []), b._actor),
     'tag-template': _template, 'tag-file': _file, 'tag-paste': _paste, 'tag-check': _check, 'tag-apply': _apply, 'tag-give': _give,
+    'tag-count': lambda b, q, perms, allowed: tagging.fitting(b._data, q),
     'tag-read': lambda b, q, perms, allowed: tagging.read(b._data, q.get('uid', ''), allowed),
     'tag-summary': lambda b, q, perms, allowed: tagging.summary(b._data, q.get('sub', '')),
     'entry-preview': lambda b, q, perms, allowed: b._start(entries.preview, b._data, _wish(q), allowed),
@@ -215,7 +217,8 @@ def subs(bridge, op, q):
     if op == 'tag-apply':
         return (bridge._files.get(CHECK) or {}).get('subs', ())
     if op == 'tag-give':
-        return tagging.subs_of(home, uids(q))
+        given = str(_json(q, 'filter', {}).get('sub') or '').strip()
+        return [e.normalize_sub(given)] if given else tagging.subs_of(home, uids(q))
     if op == 'entry-ref':
         return entries.sub_of(home, [name for name, _ in entries.listed_refs(q.get('ref', ''), q.get('id', ''))])
     if op in ('entry-clear', 'entry-cancel'):

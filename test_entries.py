@@ -72,7 +72,7 @@ class Accounting(Base):
         self.assertEqual(sum(Decimal(r[4] or 0) - Decimal(r[5] or 0) for r in rows), 0)
         self.assertEqual(self.line(b), ('open', 'Reviewed and cleared in Dec 2026', WAITING))
         self.assertEqual(self.seen['rows'][0][-1], 'E…… RAF, LG, Revenue 2858212345')
-        self.assertEqual((self.seen['debit'], self.seen['by'][0], x['comment'], self.sql('SELECT debit FROM entry')[0][0]), ('197.75', ['RAF', 1, '30.00'], 'Reviewed and cleared in <month>', '197.75'))
+        self.assertEqual((self.seen['debit'], self.seen['by'][0], x['comment'], self.sql('SELECT debit FROM entry')[0][0]), ('197.75', ['RAF', 1, '30.00'], 'Reviewed and cleared in Dec 2026', '197.75'))
 
     def test_what_is_left_out_and_what_stops_an_entry(self):
         a, b = self.item('1', '10', 'M692'), self.item('2', '20', 'M692')
@@ -89,6 +89,18 @@ class Accounting(Base):
             entries.preview(self.home, dict(sub='M692'), {'M164'})
         with self.assertRaisesRegex(ValueError, '<mnth> is not a variable'):
             entries.preview(self.home, dict(sub='M692', comment='Cleared <mnth>'))
+
+    def test_variables_in_the_comment_of_a_line(self):
+        a, b, c = self.item('1', '5', 'M692'), self.item('2', '6', 'M692'), self.item('3', '7', 'M692')
+        for uid, text in ((a, 'Reviewed and cleared in <month>, <ENTRY>'), (b, 'Asked <Airline>  by mail'), (c, '')):
+            tagging.give(self.home, [uid], dict(account='RAF', comment=text), 'tester')
+        q = dict(sub='M692', month='2026-12')
+        x = entries.preview(self.home, q)
+        self.assertEqual((x['comment'], x['filled']), ('', 1))
+        done = entries.generate(self.home, q, x['proof'], 'tester')
+        self.assertEqual([self.line(u)[1] for u in (a, b, c)], [f'Reviewed and cleared in Dec 2026, {done["id"]}', 'Asked <Airline>  by mail', ''])
+        entries.cancel(self.home, done['id'], 'Not posted', 'tester')
+        self.assertEqual(self.line(a)[1], 'Reviewed and cleared in <month>, <ENTRY>')
         self.make(accounts=['RAF']); self.assertEqual(entries.preview(self.home, dict(sub='M692', accounts=['RAF']))['docs'], 0)
         with self.assertRaisesRegex(ValueError, 'No line with this remark'):
             self.make(accounts=['RAF'])
@@ -148,12 +160,12 @@ class Arrival(Base):
 
     def test_small_difference_and_a_document_that_differs(self):
         entries.set_ref(self.home, '000551', 'tester', ident='E000001')
-        self.posted('11', '-99.99', '551'); self.posted('12', '20', '0551')  # leading zeros do not matter
+        self.posted('11', '-99.99', '551'); self.posted('12', '20', '0551'); self.posted('99', '3', '551')  # leading zeros do not matter
         done = entries.clear(self.home, 'E000001', '', 'tester')
         self.assertEqual((done['docs'], done['difference'], done['left']), (1, '0.01', 1))
         self.assertEqual(self.sql("SELECT aed,filename FROM item WHERE branch='Exchange Impact'"), [('0.01', 'Offset ' + done['code'])])
         self.assertEqual(self.states()[0][1:], ('differs', '1 of 3 lines cleared. Posted in OF with other amounts'))
-        self.assertEqual(entries.detail(self.home, dict(id='E000001', view='check'))['rows'], [['12', 2, '-25.00', '20.00', '-5.00', 'Differs'], ['12', 0, '0.00', '20.00', '20.00', 'Posted, not in the entry']])
+        self.assertEqual(entries.detail(self.home, dict(id='E000001', view='check'))['rows'], [['12', 2, '-25.00', '20.00', '-5.00', 'Differs'], ['99', 0, '0.00', '3.00', '3.00', 'Posted, not in the entry']])
         done = entries.cancel(self.home, 'E000001', 'Posted with another amount', 'tester'); self.assertEqual((done['state'], done['lines']), ('closed', 2))
         self.assertEqual((self.line(self.b), self.states()[0][1:]), (('open', '', READY), ('closed', 'Closed: 1 of 3 lines cleared')))
 

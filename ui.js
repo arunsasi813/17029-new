@@ -123,7 +123,7 @@
   const short = n => { const a = Math.abs(n), [d, u] = a >= 1e9 ? [1e9, 'B'] : a >= 1e6 ? [1e6, 'M'] : a >= 1e4 ? [1e3, 'K'] : [1, '']; return (n / d).toLocaleString('en-GB', { maximumFractionDigits: 1 }) + u; };
   function openPool(sub, period) {
     const f = el('pool-filter').elements;
-    f.sub.value = sub; f.period.value = period; f.doc.value = ''; localPages.pool = leftAt = 0; navigate('pool');
+    f.sub.value = sub; f.period.value = period; f.doc.value = f.remark.value = f.account.value = ''; localPages.pool = leftAt = 0; navigate('pool');
   }
   function monthChart(rows) {
     const box = el('home-chart');
@@ -167,14 +167,15 @@
       const late = months(latest) - months(r.last);
       return late > 0 ? [`${late} month${late === 1 ? '' : 's'} behind`, 'wait'] : ['Up to date', ''];
     };
-    const heads = [['Subnominal'], ['Close'], ['Last month'], ['Open lines', 1], ['Open AED', 1], ['Oldest open'], ['Receivables pending', 1], ['Proposals', 1], ['Differences to post', 1]];
+    const heads = [['Subnominal'], ['Close'], ['Last month'], ['Open lines', 1], ['Open AED', 1], ['Oldest open'], ['Receivables pending', 1], ['Proposals', 1], ['Differences to post', 1], ['OF minus pool AED', 1]];
     const number = n => node('td', { class: 'amount', text: n ? count(n) : '–' });
     box.replaceChildren(node('h2', { id: 'home-close-title', text: 'Subnominals' }), node('p', { text: 'Select a subnominal to see its open lines. "Behind" compares its last month with the latest month closed for any active subnominal.' }),
       node('div', { class: 'table-wrap' }, node('table', {}, node('thead', {}, node('tr', {}, ...heads.map(([h, right]) => node('th', { scope: 'col', class: right ? 'amount' : null, text: h })))),
         node('tbody', {}, ...rows.map(r => {
           const [text, tone] = stand(r);
           return node('tr', {}, node('td', {}, node('button', { type: 'button', class: 'link-cell', text: r.sub, onclick: () => openPool(r.sub, '') })), node('td', {}, node('span', { class: 'stand', 'data-tone': tone || null, text })),
-            node('td', { text: month(r.last) }), number(r.open), node('td', { class: 'amount', text: amount(r.net) }), node('td', { text: month(r.oldest) || '–' }), number(r.pending), number(r.proposals), number(r.waiting));
+            node('td', { text: month(r.last) }), number(r.open), node('td', { class: 'amount', text: amount(r.net) }), node('td', { text: month(r.oldest) || '–' }), number(r.pending), number(r.proposals), number(r.waiting),
+            node('td', { class: 'amount' }, Number(r.gap) ? node('button', { type: 'button', class: 'link-cell', text: amount(r.gap), title: 'See what the difference is made of', onclick: () => window.openGap(r.sub) }) : '–'));
         })))));
     labelled(box.querySelector('table'));
   }
@@ -187,6 +188,7 @@
         tile('Receivables pending', count(r.pending), 'Invoices awaiting their breakup', 'ar', r.pending ? 'wait' : ''),
         tile('Proposals to review', count(r.proposals), 'Mixed-source matches', 'reco', r.proposals ? 'wait' : ''),
         tile('Differences to post', count(r.waiting), 'Manual reco impact pool', 'manual', r.waiting ? 'wait' : ''));
+      window.homeTodo(r.todo);
       const latest = {};
       for (const [role, [, m]] of Object.entries(r.inputs)) if (m) (latest[m] = latest[m] || []).push(role);
       el('step-inputs').textContent = Object.keys(latest).sort().reverse().map(m => `${month(m)}: ${latest[m].join(', ')}`).join('; ') || 'OF, SLP, CCD and Exchange IT';
