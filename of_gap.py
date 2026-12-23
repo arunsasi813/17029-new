@@ -1,12 +1,14 @@
 """The difference between OF and the Exception Pool: what it is made of, and an Exchange Impact line for it.
 
-The closing balance in OF less the open lines of a subnominal has up to four parts:
+The closing balance in OF less the open lines of a subnominal has up to five parts:
   monthly      differences accepted without a line when a month was released
   offset       differences of reconciliations saved without a line
   waiting      differences of manual reconciliations that wait to be posted (operations.py)
+  twice        lines an earlier version left in the pool when a split was undone (split.twice)
   unexplained  anything else; it should be 0.00
 post() adds an Exchange Impact line for the parts chosen, so the pool agrees with OF again, and
 marks what the line stands for: reopening a reconciliation it covers takes its share back.
+For lines that count twice it adds nothing: they are taken out.
 take_back() undoes a line that was added by mistake.
 
 A month whose draft differs from OF is released with such a line too (pool.release), up to the
@@ -25,12 +27,14 @@ import generation as g
 import offsets
 import operations
 import pool
+import split
 
 MOST = Decimal('100000000')
 KINDS = {
     'monthly': 'Accepted without a line when a month was released',
     'offset': 'Reconciliations saved without a line',
     'waiting': 'Manual reconciliations waiting to be posted',
+    'twice': 'Lines counted twice after a split was undone',
     'unexplained': 'Not explained',
 }
 HEAD = ('What it is', 'Cases', 'OF minus pool AED', 'Details')
@@ -47,6 +51,10 @@ def prepare(c):
 
 def _pack(values):
     return zlib.compress(json.dumps(values).encode(), 9)
+
+
+def _unpack(detail):
+    return json.loads(zlib.decompress(detail))
 
 
 # ---- the limit for a month ---------------------------------------------------------------------------
@@ -95,9 +103,16 @@ def figures(c, sub='', held=None):
         out[s]['offset'] += Decimal(v)
     for s, v in operations.waiting(c, sub).items():
         out[s]['waiting'] += v
+    for s, v in split.twice(c, sub).items():
+        if s in out:
+            out[s]['twice'] -= sum((Decimal(r['aed']) for r in v['live']), e.ZERO)
     for x in out.values():
-        x['unexplained'] = x['closing'] - x['open'] - x['monthly'] - x['offset'] - x['waiting']
+        x['unexplained'] = x['closing'] - x['open'] - x['monthly'] - x['offset'] - x['waiting'] - x['twice']
     return out
+
+
+def _few(names):
+    return ', '.join(names[:6]) + (f' and {len(names) - 6:,} more' if len(names) > 6 else '')
 
 
 def _parts(c, sub, x):
@@ -105,9 +120,11 @@ def _parts(c, sub, x):
     months = c.execute("SELECT period,residual FROM variance_release WHERE mode='no-line' AND sub=? ORDER BY period", (sub,)).fetchall()
     groups = [r[0] for r in c.execute(f'SELECT id {NO_LINE} AND sub=? ORDER BY id', (sub,))]
     wait = [r[0] for r in c.execute("SELECT code FROM manual_impact WHERE sub=? AND state='waiting' ORDER BY rowid", (sub,))]
+    double = [r['line_uid'] for r in split.twice(c, sub).get(sub, {}).get('live', ())]
     listed = ', '.join(f'{accounts.month_text(p)} {Decimal(v):,.2f}' for p, v in months[:6]) + (f' and {len(months) - 6:,} more' if len(months) > 6 else '')
     out = {'monthly': [x['monthly'], [p for p, _ in months], listed], 'offset': [x['offset'], groups, f'{len(groups):,} documents offset without a line' if groups else ''],
-           'waiting': [x['waiting'], wait, ', '.join(wait[:6]) + (f' and {len(wait) - 6:,} more' if len(wait) > 6 else '')],
+           'waiting': [x['waiting'], wait, _few(wait)],
+           'twice': [x['twice'], double, _few(double) + ': the parts of a line that is back in the pool as a whole' if double else ''],
            'unexplained': [x['unexplained'], [], 'OF closing less the open lines and the differences above']}
     return {k: v for k, v in out.items() if v[0] or v[1]}
 
@@ -134,6 +151,9 @@ def read(home, sub, allowed=None):
         parts = _parts(c, sub, x)
         posted = []
         for r in c.execute('SELECT p.*,i.state AS now FROM gap_post p LEFT JOIN item i ON i.line_uid=p.line_uid WHERE p.sub=? ORDER BY p.id DESC LIMIT 20', (sub,)):
+            if r['kind'] == 'twice':
+                posted.append([r['id'], r['at'][:10], KINDS['twice'], '', '', r['actor'], r['reason'], 'Taken out: ' + _few(_unpack(r['detail']))])
+                continue
             state = f'Taken back: {r["back_reason"]}' if r['back_at'] else {'open': 'Open in the pool', 'offset': 'Offset', 'superseded': 'Split'}.get(r['now'], r['now'] or '')
             posted.append([r['id'], r['at'][:10], KINDS[r['kind']], r['amount'], r['line_uid'], r['actor'], r['reason'], state])
         most = limit(c)
@@ -146,14 +166,14 @@ def listing(home, allowed=None):
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN')
         found = figures(c)
-    rows = [[s, accounts.month_text(x['last']), str(x['closing']), str(x['open']), str(x['closing'] - x['open']), str(x['unexplained'])] for s, x in sorted(found.items()) if x['active'] and x['closing'] != x['open'] and (allowed is None or s in allowed)]
+    rows = [[s, accounts.month_text(x['last']), str(x['closing']), str(x['open']), str(x['closing'] - x['open']), str(x['unexplained'])] for s, x in sorted(found.items()) if x['active'] and (x['closing'] != x['open'] or x['twice']) and (allowed is None or s in allowed)]
     return dict(headers=LIST_HEAD, rows=rows)
 
 
 # ---- the Exchange Impact line ------------------------------------------------------------------------
 
 def post(home, sub, kinds, reason, actor, allowed=None, admin=False, proof=None):
-    """Add an Exchange Impact line for each part chosen, as shown by read()."""
+    """Add an Exchange Impact line for each part chosen, as shown by read(); lines that count twice are taken out instead."""
     from intake import reason_text
     reason, kinds = reason_text(reason), [k for k in KINDS if k in kinds]
     if not kinds:
@@ -170,15 +190,19 @@ def post(home, sub, kinds, reason, actor, allowed=None, admin=False, proof=None)
         most = limit(c)
         if 'unexplained' in kinds and abs(parts['unexplained'][0]) > most and not admin:
             raise ValueError(f'The part that is not explained is more than AED {most:,.2f}. An administrator can add its line, once the reason is known.')
-        rows = []
+        rows, out = [], 0
         for kind in kinds:
             amount, stands, words = parts[kind]
+            if kind == 'twice':
+                out = len(split.take_out(c, sub, reason, actor))
+                c.execute('INSERT INTO gap_post(sub,kind,period,amount,line_uid,detail,actor,reason) VALUES(?,?,?,?,?,?,?,?)', (sub, kind, period, str(amount), '', _pack(stands), actor, reason))
+                continue
             if kind == 'waiting':  # it has a register of its own
                 done = operations.settle(c, sub, None, reason)
                 rows.append([kind, done['amount'], done['line']])
                 continue
             rows.append([kind, str(amount), _post(c, sub, period, kind, amount, stands, words, reason, actor)])
-    return dict(sub=sub, rows=rows, total=str(sum((Decimal(r[1]) for r in rows), e.ZERO)), lines=sum(bool(r[2]) for r in rows))
+    return dict(sub=sub, rows=rows, total=str(sum((Decimal(r[1]) for r in rows), e.ZERO)), lines=sum(bool(r[2]) for r in rows), out=out)
 
 
 def _post(c, sub, period, kind, amount, stands, words, reason, actor):
@@ -222,9 +246,11 @@ def take_back(home, ident, reason, actor, allowed=None):
         r = c.execute('SELECT * FROM gap_post WHERE id=?', (int(ident) if str(ident).isdigit() else 0,)).fetchone()
         if not r or r['back_at']:
             raise ValueError('The posting was not found, or is taken back already.')
+        if r['kind'] == 'twice':
+            raise ValueError('Lines that counted twice were taken out. They cannot be put back.')
         sub, _ = _of(c, r['sub'], allowed)
         offsets.active(c, sub)
-        stands = json.loads(zlib.decompress(r['detail']))
+        stands = _unpack(r['detail'])
         if r['line_uid']:
             line = c.execute("SELECT i.id,i.state,coalesce(a.entry,'') entry FROM item i LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE i.line_uid=?", (r['line_uid'],)).fetchone()
             if not line or line['state'] != 'open' or line['entry']:

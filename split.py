@@ -28,6 +28,7 @@ UID = re.compile(r'[A-Z0-9-]{4,40}')
 def prepare(c):
     c.execute("CREATE TABLE IF NOT EXISTS item_split(id TEXT PRIMARY KEY,line_uid TEXT NOT NULL,sub TEXT NOT NULL,parts TEXT NOT NULL,reason TEXT NOT NULL,actor TEXT NOT NULL,"
               "at TEXT DEFAULT CURRENT_TIMESTAMP,undone_by TEXT NOT NULL DEFAULT '',undone_at TEXT NOT NULL DEFAULT '')")
+    c.execute("CREATE INDEX IF NOT EXISTS item_split_undone ON item_split(sub) WHERE undone_at<>''")  # few, and read with every total: see twice()
 
 
 def line(c, uid, allowed=None):
@@ -163,6 +164,9 @@ def undo(home, uid, reason, actor, allowed=None):
         if not found:
             raise ValueError('This line is not a part of a split line.')
         parts = c.execute('SELECT id,line_uid,state FROM item WHERE parent=?', (r['parent'],)).fetchall()
+        double = twice(c, r['sub']).get(r['sub'])
+        if double and {r['parent'], *(p['id'] for p in parts)} & {p['parent'] for p in double['parts']}:
+            raise ValueError('Lines that an earlier undo left in the pool count twice below this line. Take them out under Difference with OF first.')
         busy = [p['line_uid'] for p in parts if p['state'] != 'open']
         if busy:
             raise ValueError(f'{len(busy)} part(s) are no longer open ({", ".join(busy[:3])}). Reopen the offset or undo their own split first.')
@@ -176,6 +180,50 @@ def undo(home, uid, reason, actor, allowed=None):
         c.execute('UPDATE item_split SET undone_by=?,undone_at=CURRENT_TIMESTAMP,reason=reason||? WHERE id=?', (actor, ' | Undone: ' + reason, found['id']))
         c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (r['sub'],))
     return dict(sub=r['sub'], line_uid=parent['line_uid'], parts=len(parts), aed=parent['aed'])
+
+
+# ---- lines an undone split left behind ----------------------------------------------------------------
+
+def twice(c, sub=''):
+    """The lines that count twice, {subnominal: dict(parts, rows, live)}; undo() cannot leave any now.
+
+    Undoing a split removes its parts. The first version with splits forgot a part that had been split
+    itself: the line came back, and that part or the lines below it stayed in the pool. parts: the parts
+    of undone splits that are still there. rows: these and every line below them, by ID. live: those of
+    rows the pool counts, or an offset holds.
+    """
+    uids = [p[0] for r in c.execute("SELECT parts FROM item_split WHERE undone_at<>'' AND ? IN ('',sub)", (sub,)).fetchall() for p in json.loads(r[0])]
+    out = {}
+    for n in range(0, len(uids), 500):
+        some = uids[n:n + 500]
+        for p in c.execute(f"SELECT id,parent,line_uid,sub,period FROM item WHERE line_uid IN ({','.join('?' * len(some))})", some).fetchall():
+            x = out.setdefault(p['sub'], dict(parts=[], rows={}))
+            x['parts'].append(p)
+            # CROSS JOIN keeps this order, so the index opening_lookup finds the parts of each line
+            for r in c.execute('WITH RECURSIVE b(id) AS (VALUES(?) UNION SELECT i.id FROM b CROSS JOIN item i ON i.sub=? AND i.period=? AND i.parent=b.id) SELECT i.id,i.line_uid,i.aed,i.state FROM b CROSS JOIN item i ON i.id=b.id', (p['id'], p['sub'], p['period'])):
+                x['rows'][r['id']] = r
+    for x in out.values():
+        x['rows'] = [x['rows'][k] for k in sorted(x['rows'])]
+        x['live'] = [r for r in x['rows'] if r['state'] in ('open', 'pending', 'offset')]
+    return {s: x for s, x in out.items() if x['live']}
+
+
+def take_out(c, sub, reason, actor):
+    """Remove the lines that count twice, as undoing the split should have done."""
+    import tagging
+    x = twice(c, sub).get(sub)
+    if not x:
+        raise ValueError('No line counts twice.')
+    uids = [r['line_uid'] for r in x['live']]
+    busy = [r['line_uid'] for r in x['live'] if r['state'] == 'offset']
+    if busy:
+        raise ValueError(f'{len(busy)} of the lines that count twice {"is" if len(busy) == 1 else "are"} offset ({", ".join(busy[:3])}). Reopen that reconciliation first, then take the lines out.')
+    tagging.refuse(c, uids, 'taken out')
+    c.executemany('DELETE FROM item_account WHERE line_uid=?', ((u,) for u in uids))
+    c.executemany('DELETE FROM item WHERE id=?', ((r['id'],) for r in reversed(x['rows'])))  # a part has a higher ID than its line
+    c.executemany("UPDATE item_split SET undone_by=?,undone_at=CURRENT_TIMESTAMP,reason=reason||? WHERE line_uid=? AND undone_at=''", ((actor, ' | Counted twice, taken out: ' + reason, r['line_uid']) for r in x['rows']))
+    c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (sub,))
+    return uids
 
 
 def history(home, sub='', limit=50):

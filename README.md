@@ -76,7 +76,9 @@ A line with several amounts is split into one line for each account. **What the 
 
 ## Difference with OF
 
-**Exception Pool > Difference with OF** lists the subnominals whose open lines do not total the closing balance in OF, and what the difference is made of: accepted when a month was released, reconciliations saved without a line, manual reconciliations waiting to be posted, and what nothing explains. Tick the parts, give a reason and add an **Exchange Impact** line for each. It is a normal open line, and it can be taken back while it is open. If a reconciliation it stands for is reopened, its share is taken back.
+**Exception Pool > Difference with OF** lists the subnominals whose open lines do not total the closing balance in OF, and what the difference is made of: accepted when a month was released, reconciliations saved without a line, manual reconciliations waiting to be posted, lines counted twice, and what nothing explains. Tick the parts, give a reason and add an **Exchange Impact** line for each. It is a normal open line, and it can be taken back while it is open. If a reconciliation it stands for is reopened, its share is taken back.
+
+**Lines counted twice** come from the previous version. When a split was undone after one of its parts had been split as well, it left that part, or its lines, in the pool. They are listed with their Line IDs; tick them and they are taken out, without an Exchange Impact line. This version undoes such a split only from the bottom up.
 
 A month whose draft differs from OF can be released with such a line, up to the limit in **Settings > Largest difference with OF** (AED 10.00 at the start). An operator can clear an unexplained difference up to the same limit, an administrator above it.
 
