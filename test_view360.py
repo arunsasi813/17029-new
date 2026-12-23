@@ -116,6 +116,12 @@ class View360(Home):
         self.assertIn(f'M164 took entry {done["id"]} that moves AED 30.00 to M692. Its OF reference is not entered yet.', v['facts'])
         entries.set_ref(self.home, '262512345', 'me', None, done['id'])
         self.assertEqual({r[8] for r in {x['key']: x for x in self.look(A)['sections']}['accounts']['rows']}, {'Waiting for OF'})
+        # The history of the lines: their accounts, what the entry wrote (kept once, in the entry), and its cancellation.
+        entries.cancel(self.home, done['id'], 'Not posted', 'boss')
+        notes = {x['key']: x for x in self.look(A)['sections']}['notes']['rows']
+        self.assertEqual([r[3] for r in notes], ['Accounts', 'Accounts', *['Entry ' + done['id']] * 2, *['Entry ' + done['id'] + ' cancelled'] * 2])
+        self.assertEqual({tuple(r[4:]) for r in notes[2:4]}, {('Remarks: Reviewed entry to be generated', 'Remarks: Entry generated, waiting for OF; Entry: ' + done['id'])})
+        self.assertEqual({r[5] for r in notes[4:]}, {'Remarks: Reviewed entry to be generated'})
         dest = self.home / 'v.xlsx'; view360.excel(self.look(A), dest)
         self.assertIn('Accounts and entries', load_workbook(dest).sheetnames)
 

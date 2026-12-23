@@ -231,7 +231,7 @@ def generate(home, q, proof, actor, allowed=None):
             raise ValueError(x['problems'][0])
         if not x['lines']:
             raise ValueError('No line with this remark has an account.')
-        want, known, ident, who = x['want'], x['known'], _next_id(c), getpass.getuser()
+        want, known, ident = x['want'], x['known'], _next_id(c)
         rows, docs = _accounting(x['lines'], want, known, ident)
         if sum((Decimal(r[5]) for r in rows), e.ZERO):
             raise ValueError('The entry does not balance. Nothing was saved.')
@@ -250,8 +250,6 @@ def generate(home, q, proof, actor, allowed=None):
                   (ident, want['sub'], want['month'], want['after'], want['comment'], len(docs), len(kept), str(_debit(rows)), actor, pack(dict(rows=rows, lines=kept))))
         c.executemany('UPDATE item_account SET entry=?,ref=? WHERE line_uid=?', ((ident, k[1], k[0]) for k in kept))
         c.executemany('UPDATE item SET comment=?,remarks=?,annotation_version=annotation_version+1 WHERE line_uid=?', ((k[12], want['after'], k[0]) for k in kept))
-        c.executemany('INSERT INTO annotation_audit(line_uid,actor,source,before_json,after_json) VALUES(?,?,?,?,?)',
-                      ((k[0], who, 'Entry ' + ident, json.dumps(dict(comment=k[10], remarks=k[11], account=k[9])), json.dumps(dict(comment=k[12], remarks=want['after'], account=k[9], entry=ident))) for k in kept))
         c.executemany('INSERT INTO entry_transfer VALUES(?,?,?,?)', ((ident, sub, ref, str(aed)) for (sub, ref), aed in moves.items()))
         c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (want['sub'],))
     return dict(id=ident, sub=want['sub'], month=want['month'], docs=len(docs), lines=len(kept), debit=str(_debit(rows)), to=sorted({k[0] for k in moves}))
@@ -532,6 +530,23 @@ def clear(home, ident, tolerance, actor, allowed=None):
     return dict(id=en['id'], sub=en['sub'], docs=docs, lines=lines, difference=str(net), left=left, code=code)
 
 
+def wrote(c, lines, args=()):
+    """What entries wrote on some lines, read from the entries: [when, line ID, who, entry, before, after].
+
+    lines: a SELECT of line IDs. The history of a line keeps only what no entry holds, such as a
+    cancellation; that one also names the entry a line was in.
+    """
+    mine = {r[0] for r in c.execute(lines, args)}
+    names = {r[0] for r in c.execute(f"SELECT DISTINCT entry FROM item_account WHERE entry<>'' AND line_uid IN ({lines})", args)}
+    names |= {r[0].split()[1] for r in c.execute(f"SELECT DISTINCT source FROM annotation_audit WHERE source LIKE 'Entry E% cancelled' AND line_uid IN ({lines})", args)}
+    for name in sorted(names):
+        en, data = _entry(c, name, None, True)
+        for k in data['lines']:
+            if k[0] in mine:
+                before, after = dict(comment=k[10], remarks=k[11]), dict(comment=k[12], remarks=en['remark'], entry=name)
+                yield [en['at'], k[0], en['actor'], 'Entry ' + name, {x: v for x, v in before.items() if v != after[x]}, {x: v for x, v in after.items() if v != before.get(x)}]
+
+
 def cancel(home, ident, reason, actor, allowed=None):
     """Take the lines that are not cleared out of an entry: they keep their account and get back the comment and remark they had."""
     from intake import reason_text
@@ -542,7 +557,7 @@ def cancel(home, ident, reason, actor, allowed=None):
         _, data = _entry(c, en['id'], None, True)
         who, back = getpass.getuser(), 0
         listed, ready = {r['text'].casefold() for r in accounts.remarks(c)}, accounts.remark(c, 'READY')
-        for uid, _, _, _, _, _, _, _, _, name, comment, remarks, given in data['lines']:
+        for uid, *_, comment, remarks, given in data['lines']:
             r = c.execute("SELECT i.comment,i.remarks FROM item i JOIN item_account a ON a.line_uid=i.line_uid WHERE i.line_uid=? AND a.entry=? AND i.state IN ('open','pending')", (uid, en['id'])).fetchone()
             if not r:
                 continue
@@ -551,7 +566,7 @@ def cancel(home, ident, reason, actor, allowed=None):
             c.execute('UPDATE item SET comment=?,remarks=?,annotation_version=annotation_version+1 WHERE line_uid=?', (*new, uid))
             c.execute("UPDATE item_account SET entry='',ref='' WHERE line_uid=?", (uid,))
             c.execute('INSERT INTO annotation_audit(line_uid,actor,source,before_json,after_json) VALUES(?,?,?,?,?)',
-                      (uid, who, f'Entry {en["id"]} cancelled', json.dumps(dict(comment=r['comment'], remarks=r['remarks'], entry=en['id'])), json.dumps(dict(comment=new[0], remarks=new[1], account=name))))
+                      (uid, who, f'Entry {en["id"]} cancelled', json.dumps(dict(comment=r['comment'], remarks=r['remarks'], entry=en['id'])), json.dumps(dict(comment=new[0], remarks=new[1]))))
             back += 1
         if not back:
             raise ValueError(f'Every line of {en["id"]} is cleared. Reopen the offset case first.')

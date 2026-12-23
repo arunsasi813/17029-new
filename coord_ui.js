@@ -8,7 +8,7 @@
     'page-ar': 'sub', 'page-tickets': ['inputs'], 'page-inputs': ['inputs'], 'page-ccd-diff': ['inputs'], 'page-paid': ['inputs'], 'page-emd': ['inputs'], 'page-rates': ['inputs'],
     'page-raf': ['inputs', 'config'], 'page-lg': ['inputs', 'config'], 'page-short': ['short', 'config'],
     'page-reports': ['config'], 'page-settings': ['settings'] };
-  let lastInput = Date.now(), timer = null, state = null, currentPage = '', answered = new Set(), asking = null;
+  let lastInput = Date.now(), timer = null, state = null, currentPage = '', answered = new Set(), asking = null, seenPool = -1;  // seenPool: the version of the pool this page last looked at
 
   function api() { const a = window.pywebview && window.pywebview.api; return a && typeof a.call === 'function' ? a : null; }
   async function call(op, q) {
@@ -332,6 +332,8 @@
       state = await call('coord-status', { page: visiblePage(), idle: String(Math.floor((Date.now() - lastInput) / 1000)),
         events: d.open && wrap.open ? '1' : '0', data: d.open ? '1' : '0' });
       render(state);
+      const pool = state.data && state.data.versions ? state.data.versions.pool : 0;
+      if (pool !== seenPool) { seenPool = pool; if (window.poolChanged) window.poolChanged(); }
     } catch (e) {
       const detail = document.getElementById('coord-detail');
       if (detail) detail.textContent = /not enabled/.test(e.message) ? 'Not available' : 'Status unavailable';

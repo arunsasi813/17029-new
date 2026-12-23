@@ -161,6 +161,8 @@ nav button{display:flex;align-items:center;gap:10px;width:100%;min-height:33px;p
 nav button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 nav button:hover{background:var(--nav-hover);color:var(--nav-strong);filter:none}
 nav button:active{transform:none}
+nav button[data-count]::after{content:attr(data-count);flex:none;margin-left:auto;min-width:20px;padding:1px 6px;border:1px solid transparent;border-radius:999px;background:var(--nav-on);color:var(--nav-on-ink);font:660 11px/1.45 var(--font);text-align:center;font-variant-numeric:tabular-nums}
+nav button[data-count][aria-current=page]::after{background:none;border-color:currentColor}
 nav button[aria-current=page]{background:var(--nav-on);color:var(--nav-on-ink);font-weight:640;border-color:color-mix(in srgb,var(--nav-on-ink) 14%,transparent);box-shadow:var(--sh-1),var(--glow)}
 .nav-group{margin-top:8px}
 nav .nav-head{min-height:24px;padding:3px 10px;font-size:10.6px;font-weight:680;letter-spacing:.1em;text-transform:uppercase;color:var(--nav-dim);justify-content:space-between}
@@ -512,6 +514,8 @@ html[data-rail="1"] .identity{display:block;padding:4px 3px 12px}
 html[data-rail="1"] .identity .app-logo{width:34px;height:34px;margin:auto}
 html[data-rail="1"] aside{padding-inline:8px}
 html[data-rail="1"] nav button{justify-content:center;padding-inline:0}
+html[data-rail="1"] nav button[data-count]{position:relative}
+html[data-rail="1"] nav button[data-count]:is(*,[aria-current=page])::after{position:absolute;top:0;right:1px;min-width:15px;padding:0 3px;border-color:currentColor;background:var(--solid);font-size:9.5px}
 html[data-rail="1"] nav .nav-head{font-size:0;min-height:9px;padding:0;pointer-events:none}
 html[data-rail="1"] nav .nav-head::after{width:22px;height:1px;border:0;rotate:none;background:color-mix(in srgb,var(--nav-dim) 50%,transparent)}
 html[data-rail="1"] nav .nav-head[aria-expanded=false]+div>button:not([aria-current=page]){display:flex}
@@ -524,6 +528,8 @@ html[data-rail="1"] .coord-open{justify-content:center}
   aside :is(nav button>span,.identity strong,.identity span),.coord-open>span:last-child{display:none}
   .identity{display:block;padding:4px 3px 12px}.identity .app-logo{width:34px;height:34px;margin:auto}
   nav button{justify-content:center;padding-inline:0!important}
+  nav button[data-count]{position:relative}
+  nav button[data-count]:is(*,[aria-current=page])::after{position:absolute;top:0;right:1px;min-width:15px;padding:0 3px;border-color:currentColor;background:var(--solid);font-size:9.5px}
   nav .nav-head{font-size:0!important;min-height:9px!important;pointer-events:none}
   nav .nav-head::after{width:22px;height:1px;border:0;rotate:none;background:var(--nav-dim)}
   nav .nav-head[aria-expanded=false]+div>button:not([aria-current=page]){display:flex}

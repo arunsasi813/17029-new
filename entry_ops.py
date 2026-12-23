@@ -47,7 +47,7 @@ def _template(b, q, perms, allowed):
     dest = b._dialog(save=True, filename='17029_Accounts' + ('_' + q['sub'].strip().upper() if q.get('sub', '').strip() else '') + '.xlsx')
     if not dest:
         return None
-    chosen = _json(q, 'chosen', [])
+    chosen = _json(q, 'chosen', []) if 'chosen' in q else None  # every account
     return b._start(lambda: tagging.template(b._data, b._xlsx_path(dest), q.get('sub', ''), q.get('period', ''), q.get('doc', ''), q.get('remark', ''), q.get('only') or 'all', chosen, q.get('account', '')))
 
 

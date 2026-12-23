@@ -379,10 +379,18 @@
   });
   const mark = key => { for (const [k, b] of Object.entries(tab.buttons)) b.setAttribute('aria-pressed', String(k === key)); };
   page.append(tab.bar, entrySaid, entryView);
-  /* The numbers on the buttons: open entries and new transfers. */
+  /* The numbers on the buttons, open entries and new transfers, and on the menu what needs somebody. */
+  let looked = 0, soon = 0;
+  function onMenu(r) {
+    const b = document.querySelector('nav button[data-page=entries]'), n = r.reference.length + r.found.length + r.differs.length + r.late.length + r.new;
+    if (n) b.dataset.count = n > 99 ? '99+' : n; else delete b.dataset.count;
+    b.title = n ? `Entries: ${n} to do` : 'Entries'; looked = Date.now();
+  }
+  window.poolChanged = () => { clearTimeout(soon); soon = setTimeout(counts, Math.max(0, looked + 30000 - Date.now())); };  // also by another PC
   async function counts() {
     try {
       const r = await route('entry-todo', {}), open = ['reference', 'found', 'differs', 'late', 'waiting'].reduce((n, k) => n + r[k].length, 0);
+      onMenu(r);
       tab.buttons.list.textContent = open ? `Entries (${count(open)} open)` : 'Entries'; tab.buttons.in.textContent = r.new ? `From other subnominals (${count(r.new)} new)` : 'From other subnominals';
     } catch (e) { /* the list says what is wrong */ }
   }
@@ -529,7 +537,7 @@
     const few = (list, draw) => { list.slice(0, 4).forEach(draw); if (list.length > 4) add(1, `${some(list.length - 4, 'more subnominal')} like this.`, 'See', () => navigate(list === r.gaps ? 'pool-gap' : 'pool-tags')); };
     few(r.gaps, ([sub, aed]) => add(1, `${sub}: OF and the open pool differ by AED ${amount(aed)}.`, 'See why', () => window.openGap(sub), 'bad'));
     few(r.ready, ([sub, n, given]) => given ? add(1, `${sub}: ${some(given, 'reviewed line is', 'reviewed lines are')} ready for an entry${n > given ? `, ${count(n - given)} still without an account` : ''}.`, 'Preview the entry', () => newEntry(sub)) : add(1, `${sub}: ${some(n, 'reviewed line has', 'reviewed lines have')} no account yet.`, 'Give one', () => load().then(() => { ticks.clear(); every = null; openLines({ sub, remark: lists.ready, account: 'NONE' }); })));
-    box.hidden = !rows.length; box.replaceChildren(node('h2', { id: 'home-todo-title', text: 'To do' }), node('ul', { class: 'todo' }, ...rows));
+    onMenu(r); box.hidden = !rows.length; box.replaceChildren(node('h2', { id: 'home-todo-title', text: 'To do' }), node('ul', { class: 'todo' }, ...rows));
   };
 
   /* ---- opening the screens ---- */

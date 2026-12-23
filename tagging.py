@@ -608,8 +608,10 @@ def _save(c, changes, actor, source):
 
 
 def _write(c, uid, before, after, who, source):
+    """The new texts of a line, and what changed for its history."""
+    changed = [k for k in after if after[k] != before.get(k, '')]
     c.execute('UPDATE item SET comment=?,remarks=?,notes=?,annotation_version=annotation_version+1 WHERE line_uid=?', (*(after[k] for k in reports.META), uid))
-    c.execute('INSERT INTO annotation_audit(line_uid,actor,source,before_json,after_json) VALUES(?,?,?,?,?)', (uid, who, source, json.dumps(before), json.dumps(after)))
+    c.execute('INSERT INTO annotation_audit(line_uid,actor,source,before_json,after_json) VALUES(?,?,?,?,?)', (uid, who, source, json.dumps({k: before.get(k, '') for k in changed}), json.dumps({k: after[k] for k in changed})))
 
 
 # ---- one line on the screen --------------------------------------------------------------------------
