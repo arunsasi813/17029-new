@@ -326,7 +326,7 @@
         : r.months.length ? 'Choose a month.' : 'No CCD file is loaded yet. Load the CCD4009 file of a month in the Input Centre first.';
       ccdLoaded.replaceChildren(...(r.rows.length ? [node('h2', { text: 'Loaded differences' }), table(r.headers, r.rows, { primary: ['File ID', 'Month', 'File', 'New lines', 'Changed lines', 'Taken out', 'State'], actions: row => [
         button('Excel', () => work(null, ccdSaid, 'ccd-diff-export', { id: row[0] }, saved(ccdSaid)), { 'aria-label': `Excel of file ${row[0]}` }),
-        row[row.length - 1] === 'Active' ? button('Remove', () => takeOff(row), { 'aria-label': `Remove file ${row[0]}` }) : null] })] : []));
+        ['Active', 'Official file counts'].includes(row[row.length - 1]) ? button('Remove', () => takeOff(row), { 'aria-label': `Remove file ${row[0]}` }) : null] })] : []));
       if (said) ccdSaid.textContent = said;
     } catch (e) { ccdSaid.textContent = e.message; }
   }

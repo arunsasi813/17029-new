@@ -361,8 +361,10 @@ def listing(home, month=''):
     """What a month holds (without one: the latest that has a CCD file), and every difference loaded, latest first."""
     month = e.period_key(month) if month.strip() else ''
     with closing(e.db(home)) as c:
-        found = [[r['id'], r['coverage'], r['full_name'], r['added'], r['changed'], r['gone'], r['kept'], f'file {r["base"]}', r['reason'], r['actor'], r['at'], 'Removed' if r['removed'] else 'Used by a run' if r['used'] else 'Active']
-                 for r in c.execute('SELECT d.*,f.id,f.coverage,coalesce(i.removed,0) AS removed,EXISTS(SELECT 1 FROM source_use u WHERE u.file=f.id) AS used FROM ccd_difference d JOIN files f ON f.id=d.file LEFT JOIN intake i ON i.file=f.id ORDER BY f.id DESC LIMIT 500')]
+        found = [[r['id'], r['coverage'], r['full_name'], r['added'], r['changed'], r['gone'], r['kept'], f'file {r["base"]}', r['reason'], r['actor'], r['at'], 'Removed' if r['removed'] else 'Used by a run' if r['used'] else 'Official file counts' if r['over'] else 'Active']
+                 for r in c.execute('SELECT d.*,f.id,f.coverage,coalesce(i.removed,0) AS removed,EXISTS(SELECT 1 FROM source_use u WHERE u.file=f.id) AS used,'
+                                    "b.kind='interim' AND EXISTS(SELECT 1 FROM files o LEFT JOIN intake j ON j.file=o.id WHERE o.role='CCD' AND o.kind='official' AND o.coverage=f.coverage AND coalesce(j.removed,0)=0) AS over "
+                                    'FROM ccd_difference d JOIN files f ON f.id=d.file JOIN files b ON b.id=d.base LEFT JOIN intake i ON i.file=f.id ORDER BY f.id DESC LIMIT 500')]
         months = sorted({f['coverage'] for f in g.ccd_files(c, interim=True)}, reverse=True)
         month = month or (months[0] if months else '')
         file = holding(c, month) if month else None

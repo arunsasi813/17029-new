@@ -88,6 +88,7 @@ A month whose draft differs from OF can be released with such a line, up to the 
 - Lines that the newer file does not have stay, unless you tick to take them out.
 - Afterwards, generate the month again. Receivables that already wait in the pool are broken up in **Receivables Pending**.
 - **Loaded differences** lists them with an Excel file each. A difference that no run has used can be removed; the lines it replaced then count again.
+- **Interim files:** for a month without its official CCD file, **Generate Exceptions** offers **Use the interim CCD as well** when an interim one is loaded. A newer interim file is compared in the same way. Once the official file is loaded, only that one counts.
 
 When the CCD file may be the cause, **Generate Exceptions** offers this screen for the month under **What can be done**.
 

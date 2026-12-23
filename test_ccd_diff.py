@@ -246,6 +246,33 @@ class Difference(Home):
         # a newer interim file: a difference on the interim one
         newer = self.dlt('interim2.dlt', [rest[0], self.ccd_line('0000000004', '5', period='2026-10')])
         self.assertEqual(ccd_diff.load(self.home, '2026-10', newer, 'tester', 'later')['added'], 1)
+        blocked = self.generate('interim')
+        self.assertNotEqual(blocked['summary'][0][2], 'TIED TO OF (draft)', 'the invoice has 5 more now')
+        # the official file takes over from the interim one and what was loaded on it
+        official = e.upload(self.home, 'CCD', 'official', '2026-10', 'official.dlt', io.BytesIO(text), len(text), {'mode': 'all'})['id']
+        for treat in ((), ('interim',)):
+            done = self.generate(*treat)
+            self.assertEqual((done['summary'][0][2], done['issues']), ('TIED TO OF (draft)', []))
+            used = {r[0] for r in self.inputs("SELECT u.file FROM source_use u JOIN files f ON f.id=u.file WHERE f.role='CCD' AND f.coverage='2026-10' AND u.run=?", done['run'])}
+            self.assertEqual(used, {official})
+        with closing(e.db(self.home)) as c:
+            self.assertEqual((ccd_diff.holding(c, '2026-10')['id'], len(ccd_diff.holding(c, '2026-10')['parts'])), (official, 1))
+
+    def test_a_difference_on_an_interim_file_once_the_official_one_is_there(self):
+        self.scene()
+        def upload(kind, name, doc):
+            row = self.ccd_line(doc, '50', period='2026-10')
+            text = '\n'.join(['|'.join(row), '|'.join(row.values())]).encode()
+            return e.upload(self.home, 'CCD', kind, '2026-10', name, io.BytesIO(text), len(text), {'mode': 'all'})['id']
+        state = lambda: ccd_diff.listing(self.home, '2026-10')['rows'][0][-1]
+        interim = upload('interim', 'interim.dlt', '0000000003')
+        newer = ccd_diff.load(self.home, '2026-10', self.dlt('interim2.dlt', [self.ccd_line('0000000004', '5', period='2026-10')]), 'tester', 'later')['id']
+        self.assertEqual(state(), 'Active')
+        upload('official', 'official.dlt', '0000000005')
+        self.assertEqual(state(), 'Official file counts')
+        for ident in (newer, interim):  # neither is needed any more: they can go, the difference first
+            intake.remove(self.home, ident, 'the official file is there')
+        self.assertEqual(state(), 'Removed')
 
     def test_excel_of_a_comparison_and_of_a_loaded_difference(self):
         self.scene()
