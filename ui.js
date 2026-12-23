@@ -19,7 +19,7 @@
     return n;
   }
 
-  window.ui = { node, count, month, size, some };
+  window.ui = { node, count, month, size, some, openPool };
 
   /* On a narrow window each row becomes a card, with the heading beside each value. */
   function labelled(t) {
@@ -42,11 +42,11 @@
   density.onchange = () => { root.dataset.density = density.value; save({ density: density.value }); };
 
   window.shellOpen = id => {
-    const b = pages.find(x => x.dataset.page === id);
+    const parent = el('page-' + id).dataset.parent, b = pages.find(x => x.dataset.page === (parent || id));
     if (b) {
       const group = groupOf(b);
-      el('crumb-group').textContent = group ? group.querySelector('.nav-head').textContent : '';
-      el('crumb-page').textContent = title(b);
+      el('crumb-group').textContent = parent ? title(b) : group ? group.querySelector('.nav-head').textContent : '';
+      el('crumb-page').textContent = parent ? el('heading-' + id).textContent : title(b);
       b.scrollIntoView({ block: 'nearest' });
     }
     hideThemes();
@@ -123,7 +123,7 @@
   const short = n => { const a = Math.abs(n), [d, u] = a >= 1e9 ? [1e9, 'B'] : a >= 1e6 ? [1e6, 'M'] : a >= 1e4 ? [1e3, 'K'] : [1, '']; return (n / d).toLocaleString('en-GB', { maximumFractionDigits: 1 }) + u; };
   function openPool(sub, period) {
     const f = el('pool-filter').elements;
-    f.sub.value = sub; f.period.value = period; navigate('pool');
+    f.sub.value = sub; f.period.value = period; f.doc.value = ''; localPages.pool = leftAt = 0; navigate('pool');
   }
   function monthChart(rows) {
     const box = el('home-chart');
@@ -207,6 +207,10 @@
   let shown = [], at = 0;
   function actions() {
     const out = pages.map(b => ({ text: title(b), note: groupOf(b) ? groupOf(b).querySelector('.nav-head').textContent : '', run: () => navigate(b.dataset.page) }));
+    for (const p of document.querySelectorAll('.page[data-parent]')) {
+      const above = pages.find(b => b.dataset.page === p.dataset.parent); if (above.hidden) continue;
+      out.push({ text: p.querySelector('h1').textContent, note: title(above), run: () => navigate(p.id.slice(5)) });
+    }
     out.push({ text: 'Load files of any kind', note: 'Action', run: () => pickFiles('Any') });
     for (const role of Object.keys(ROLES)) if (role !== 'Any') out.push({ text: `Load ${ROLES[role].name} files`, note: 'Action', run: () => pickFiles(role) });
     for (const [key, name] of look ? look.themes : []) out.push({ text: 'Theme: ' + name, note: 'Appearance', run: () => pickTheme(key) });

@@ -30,9 +30,11 @@ import report_style
 import short_over
 import ticket360
 import tickets
+import wildcard
 
 MAX_TICKETS = 60   # documents one search is widened to
 MAX_ROWS = 2000    # rows kept of a section
+MAX_MATCHES = 200  # documents listed for a search with *
 OWN, NEXT, PREVIOUS = 'Searched', 'Next number (possible conjunction)', 'Previous number (possible conjunction)'
 FINANCE = ('Ticket', *ct.HEAD[1:])
 FILE_ROLES = ('OF', 'SLP', 'CCD', 'Exchange IT')
@@ -236,6 +238,53 @@ def _sections(p, c, invoices, also, variants, carriers):
 
 def _noted(text):
     return '; '.join(f'{k.capitalize()}: {v}' for k, v in json.loads(text or '{}').items() if v)
+
+
+MATCH_HEAD = ('Document', 'Type', 'Found in', 'Open lines', 'Open AED')
+
+
+def find(home, text):
+    """The documents that fit a search with * (wildcard.single), with where each is held and its open balance."""
+    text = wildcard.clean(text)
+    ticket360.need(home)
+    emd.need(home)
+    out = {}  # document as shown -> [type, places, open lines, open AED]
+    coded = bool((wildcard.split(text) or ('',))[0])
+
+    def add(value, kind, place, lines=0, aed=e.from_cents(0)):
+        t = tickets.ticket(value)
+        shown = (t if coded else _short(t)) if t else value
+        one = out.setdefault(shown, ['Ticket' if t and kind != 'EMD' else kind, [], 0, e.from_cents(0)])
+        if place not in one[1]:
+            one[1].append(place)
+        one[2] += lines
+        one[3] += aed
+    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c:
+        import related
+        tickets.prepare(p); related.paid_schema(c); ticket360.schema(c); emd.schema(c); short_over.schema(c)
+        p.execute('BEGIN'); c.execute('BEGIN')
+        places = {'open': 'Exception Pool', 'pending': 'Exception Pool', 'offset': 'Offset Pool'}
+        inv = [wildcard.match('inv', text)]
+        if re.fullmatch(r'[0-9*]+/[0-9*]{2}-[0-9*]{2}', text):
+            inv.append(wildcard.match('inv', re.sub('[/-]', '', text) + 'R'))
+        for col, kind, (sql, args) in (('doc', 'Document', wildcard.ticket('doc', text)), ('inv', 'Invoice', wildcard.either(*inv)), ('ofdoc', 'OF DOC', wildcard.match('ofdoc', text))):
+            for value, state, n, total in p.execute(f"SELECT {col},state,count(*),sum({e.cents('aed')}) FROM item WHERE {sql} AND state<>'opening-retired' GROUP BY {col},state", args):
+                now = state in ('open', 'pending')
+                add(value, kind, places.get(state, 'Earlier lines'), n if now else 0, e.from_cents(total if now else 0))
+        sql, args = wildcard.either(*(wildcard.ticket(x, text) for x in ('l.reissued', 'l.original')))
+        for pair in p.execute(f'SELECT l.reissued,l.original FROM ticket_link l WHERE {sql}', args):
+            for value in pair:
+                if wildcard.fits(text, value):
+                    add(value, 'Ticket', 'Reissue Pool')
+        filt, args, _ = ticket360.matching(text)
+        for role, carrier, doc in c.execute('SELECT DISTINCT f.role,l.carrier,l.doc FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE 1=1' + filt, args):
+            add(carrier + doc if carrier and coded else doc, 'Ticket', role + ' Pool')
+        for table, col, kind, place in (('emd_row', 'emd', 'EMD', 'EMD register'), ('emd_row', 'ticket', 'Ticket', 'EMD register'), ('paid_row', 'ticket', 'Ticket', 'Paid Seat'), ('soc_line', 'doc', 'Document', 'Short / Over')):
+            sql, args = wildcard.ticket(col, text)
+            for (value,) in c.execute(f"SELECT DISTINCT {col} FROM {table} WHERE {col}<>'' AND {sql}", args):
+                add(value, kind, place)
+    rows = [[d, kind, ', '.join(sorted(at)), n, str(aed)] for d, (kind, at, n, aed) in sorted(out.items())]
+    return dict(searched=text, headers=MATCH_HEAD, matches=rows[:MAX_MATCHES], total=len(rows))
 
 
 def collect(home, text):

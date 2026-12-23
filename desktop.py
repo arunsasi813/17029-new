@@ -8,7 +8,7 @@ import engine
 import related
 import ticket360
 import short_over
-import split, reopen, notes, open_checks, manual_month, view360, people, solutions
+import split, reopen, notes, open_checks, manual_month, view360, people, solutions, wildcard
 import generation as gen
 import pool
 import opening_workbook as ow
@@ -221,7 +221,7 @@ class Bridge:
         if op=='notes-template':
             workspace.require_scope(perms,q.get('sub',''))
             dest=self._dialog(save=True,filename='17029_Notes_Template.xlsx')
-            return self._start(reports.export,self._data,'template',q.get('sub',''),q.get('period',''),self._xlsx_path(dest)) if dest else None
+            return self._start(reports.export,self._data,'template',q.get('sub',''),q.get('period',''),self._xlsx_path(dest),False,'all',False,q.get('doc','')) if dest else None
         def keep(data,named=True):
             data['named']=named
             with self._lock:self._files['notes list']=data;self._files.pop('notes check',None)
@@ -273,8 +273,14 @@ class Bridge:
 
     def _view360(self,op,q):
         if op=='360-search':
+            unknown=wildcard.single(q.get('doc',''))
             def look():
-                found=view360.collect(self._data,q.get('doc',''))
+                doc=q.get('doc','')
+                if unknown:
+                    found=view360.find(self._data,doc)
+                    if found['total']!=1:return found
+                    doc=found['matches'][0][0]
+                found=view360.collect(self._data,doc)
                 if q.get('files')=='1':found=view360.search_files(self._data,found,self._say)
                 return self._keep360(found)
             return self._start(look)
@@ -424,7 +430,7 @@ class Bridge:
             self._write_preferences(page_size=n)
             return {'page_size':n}
         if op in ('pool-list','ar-pending'):
-            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list')
+            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list',q.get('doc',''))
             return result
         if op=='annotation-read':return reports.read_line(self._data,q['uid'])
         if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in reports.META},allowed)
@@ -509,14 +515,14 @@ class Bridge:
         if op=='reco-all-approve':return self._start(offsets.approve,self._data,None,q['mode'],q['reason'],allowed,q['sub'],q['proof'])
         if op=='reco-detail':return offsets.detail(self._data,q['key'],q.get('page',0),q.get('size',25))
         if op in ('reco-proposals','reco-offsets'):
-            return offsets.listing(self._data,op[5:],q.get('sub',''),q.get('page',0),q.get('size',25))
+            return offsets.listing(self._data,op[5:],q.get('sub',''),q.get('page',0),q.get('size',25),q.get('doc','') if op=='reco-offsets' else '')
         if op in ('export-pool','export-offsets'):
             kind=op[7:]
             dest=self._dialog(save=True,filename='17029_Exception_Pool.xlsx' if kind=='pool' else '17029_Offset_Pool.xlsx')
             if not dest:return None
             if not dest.suffix:dest=dest.with_suffix('.xlsx')
             if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
-            return self._start(offsets.export_data,self._data,kind,q.get('sub',''),q.get('period',''),dest)
+            return self._start(offsets.export_data,self._data,kind,q.get('sub',''),q.get('period',''),dest,q.get('doc',''))
         if op=='opening-dashboard':return self._start(oc.dashboard,self._data)
         if op=='opening-amend-template':
             dest=self._dialog(save=True,filename='17029_Editable_Opening.xlsx')

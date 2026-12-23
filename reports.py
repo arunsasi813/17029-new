@@ -14,6 +14,7 @@ import engine as e
 import offsets
 import pool
 import report_style
+import wildcard
 
 META=('comment','remarks','notes')
 BULK=('Line ID','Comment','Remarks','Notes','Revision')
@@ -127,7 +128,8 @@ def summary(home,sub,detailed=False,next_status=False):
  return dict(monthly=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in m],day=today.isoformat(),summary=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in s],ageing=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in a])
 
 
-def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False):
+def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False,doc=''):
+ doc=wildcard.clean(doc)
  sub=clip(sub);period=e.period_key(period) if period.strip() else '';today=date.today()
  titles=dict(template='Comment Template',report={'summary':'Reconciliation Summary','ageing':'Open-item Ageing','remarks':'Monthly by Remarks'}.get(view,'Reconciliation & Ageing'))
  if kind not in titles:raise ValueError('Unknown export.')
@@ -137,6 +139,7 @@ def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False
   for col,val in (('sub',sub),('period',period)):
    if val:f+=f' AND {col}=?';args.append(val)
   if kind=='template':
+   if doc:more,extra=wildcard.pool(doc);f+=' AND '+more;args+=extra
    rows=c.execute("SELECT line_uid,NULL,NULL,NULL,annotation_version FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f+' ORDER BY item.id',args)
    # Do not silently put rows on tabs that the import does not read.
    n=c.execute("SELECT count(*) FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f,args).fetchone()[0]

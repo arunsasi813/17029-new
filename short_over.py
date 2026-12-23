@@ -14,6 +14,7 @@ import engine
 import tickets
 import offsets
 import report_style
+import wildcard
 from intake import reason_text
 
 POOL = 'Short / Over Collection'
@@ -137,8 +138,10 @@ def listing(home,q,dest=None):
         elif view in ('open','archive'):
             head=HEAD;select=FIELDS;sql=OPEN if view=='open' else ARCHIVE;order=' ORDER BY b.id DESC,l.ref'
             if view=='archive':head=(*HEAD,'First absent extract','Replacement file');select+=',z.day,z.name';order=' ORDER BY z.id DESC,l.ref'
-            doc=q.get('doc','').strip()
-            if doc:
+            doc=wildcard.clean(q.get('doc',''))
+            if wildcard.used(doc):
+                found,extra=wildcard.either(wildcard.match('l.code',doc),wildcard.ticket('l.doc',doc));sql+=' AND '+found;args.extend(extra)
+            elif doc:
                 key=tickets.ticket(doc)
                 sql+=' AND (l.code=? OR l.doc=?)';args.extend((doc,key or doc))
         else:raise ValueError('Invalid Short / Over view.')

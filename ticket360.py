@@ -9,6 +9,7 @@ import engine as e
 import datastore
 import offsets
 import tickets
+import wildcard
 
 DEFAULT={'LG':('41008-135','41008-148'),'RAF':('41061',)}
 REF_HEAD=('Ticket','Carrier','Coupon','Period','Account Code','Currency','Amount','Default AED','Source file','Source line','Other Reference','Reference No','JV Source')
@@ -131,9 +132,14 @@ def browse(home,role,period,page,size):
 def matching(doc='',period=''):
     """(conditions, arguments, month) of the LG or RAF lines for a ticket and a month, each optional."""
     args=[]; filt=''
-    if doc.strip():
+    doc=wildcard.clean(doc)
+    if wildcard.used(doc):
+        code,number=wildcard.split(doc) or ('',doc)
+        if code:found=[wildcard.match('l.doc',number),wildcard.match('l.carrier',code)];filt=' AND '+' AND '.join(x for x,_ in found);args=[a for _,part in found for a in part]
+        else:both,args=wildcard.either(wildcard.match('l.doc',number),(f"l.carrier<>'' AND l.carrier||l.doc LIKE ? ESCAPE '\\'",[wildcard.like(number)]));filt=' AND '+both
+    elif doc:
         t=tickets.ticket(doc)
-        if not t:raise ValueError('Enter a 10-digit or carrier-prefixed ticket.')
+        if not t:raise ValueError('Enter a 10-digit or carrier-prefixed ticket, or part of one with %.')
         filt+=' AND l.doc=?';args.append(t[-10:])
         if len(t)==13:filt+=' AND l.carrier=?';args.append(t[:3])
     period=e.period_key(period) if period else ''

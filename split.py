@@ -52,11 +52,13 @@ def read(home, uid, allowed=None):
     with closing(offsets.connect(home)) as c:
         r = line(c, uid, allowed)
         out = {k: r[k] for k in ('line_uid', 'sub', 'period', 'branch', 'doc', 'ofdoc', 'inv', 'ccy', 'fc', 'aed', 'tag', 'state')}
-        found = _split_of(c, r)
+        found, above = _split_of(c, r), r['parent']
+        if not found and r['state'] == 'superseded':  # the line that was split
+            found, above = c.execute("SELECT * FROM item_split WHERE line_uid=? AND undone_at=''", (r['line_uid'],)).fetchone(), r['id']
         if found:
-            parent = c.execute('SELECT line_uid,doc,aed FROM item WHERE id=?', (r['parent'],)).fetchone()
+            parent = c.execute('SELECT line_uid,doc,aed FROM item WHERE id=?', (above,)).fetchone()
             out['split'] = dict(id=found['id'], line_uid=parent['line_uid'], doc=parent['doc'], aed=parent['aed'], reason=found['reason'], actor=found['actor'], at=found['at'],
-                                parts=[list(x) for x in c.execute('SELECT line_uid,doc,fc,aed,state FROM item WHERE parent=? AND split=? ORDER BY id', (r['parent'], r['split']))])
+                                parts=[list(x) for x in c.execute('SELECT line_uid,doc,fc,aed,state FROM item WHERE parent=? AND split=? ORDER BY id', (above, found['id']))])
         return out
 
 

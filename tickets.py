@@ -110,10 +110,13 @@ def matching(c,doc='',period=''):
  """(WITH clause, FROM and WHERE, arguments, original ticket) of the links for a ticket and a month, each optional.
  The original is None when doc is in no link."""
  import engine
- doc=doc.strip();period=engine.period_key(period) if period.strip() else ''
+ import wildcard
+ doc=wildcard.clean(doc);period=engine.period_key(period) if period.strip() else ''
  where=[];args=[];key=''
- if doc:
-  if not ticket(doc):raise ValueError('Enter a 10- or 13-digit ticket number.')
+ if wildcard.used(doc):  # the links written like this; their families are not added
+  found,args=wildcard.either(wildcard.ticket('l.reissued',doc),wildcard.ticket('l.original',doc));where.append(found);doc=''
+ elif doc:
+  if not ticket(doc):raise ValueError('Enter a 10- or 13-digit ticket number, or part of one with %.')
   key=resolve(c,doc)
   if not key:return '','',[],None
   where.append('l.reissued IN (SELECT t FROM family)');args.append(key)

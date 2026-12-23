@@ -22,13 +22,33 @@ No solution changes an amount: what is missing comes from what OF booked, so the
 
 **Upload the exceptions of a month from Excel** is the way for every other case: a generation that stops with an error, a missing file, a difference of more than AED 10.00 that OF does not explain, or lines entered by hand. Download the template, or select **Edit in Excel** on a draft to start from its lines. The upload is checked against OF and becomes a draft that you release as usual. If the OF file is not loaded, enter the net OF movement in the Setup sheet; the draft says that it was typed. For a month that is already released, lines are only accepted when they total 0.00, because the pool must keep agreeing with OF.
 
+## Exception Pool and its options
+
+**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Next month tagging**, **Split a line**, **Comments and notes**, **Checks** and **Recalculate reissues**. They start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
+
+## Search with % and *
+
+`%` stands for any text and `*` for one character, wherever a document is searched: Exception Pool, Offset Pool, Receivables Pending, the column filters of Manual Reco, LG, RAF, Paid Seat, EMD, Reissue, Short / Over, and an Equals filter on a document in custom reports.
+
+| Search | Finds |
+|---|---|
+| `28582%` | everything that starts with 28582 |
+| `%345` | everything that ends with 345 |
+| `%8212%` | everything that contains 8212 |
+| `285821234*` | ten characters, the last one unknown |
+| `%` | everything |
+
+A ticket is found with and without its airline code. The Excel download of a screen holds what the search shows. In the Offset Pool the list shows the groups that hold the document, also when they were reopened. The original and reissued tickets of a match are added only when the whole number is entered.
+
+**Document 360 does not take `%`**, because it reads every pool and register for what it finds. Write `*` for a character you do not know, at most two: `28582123*5` or `28582123**`. If several documents fit, they are listed with their open balance; click one to open it. This list covers the pools and registers, not the uploaded files. Bulk Lookup compares whole values, as before; use its "ends with" or "contains" there.
+
 ## Split an open line
 
-In **Exception Pool**, click a Line ID and select **Split this line…**. Enter the parts or paste them from Excel (document and AED, or more columns). The parts must total the line exactly; **Put the rest in the last part** does the arithmetic. Up to 500 parts, each with its own Line ID. While every part is still open, **Undo the split** brings the line back. **Lines that were split** lists the latest ones.
+In **Exception Pool > Split a line**, enter the Line ID, or click a Line ID in the pool and select **Split this line…**. Enter the parts or paste them from Excel (document and AED, or more columns). The parts must total the line exactly; **Put the rest in the last part** does the arithmetic. Up to 500 parts, each with its own Line ID. While every part is still open, **Undo the split** brings the line back: enter the Line ID of the line or of any part. **Latest splits** lists the last ones.
 
 ## Comments, remarks and notes for many lines
 
-**Exception Pool > Comments, remarks and notes for many lines** takes an Excel or CSV file, or cells pasted from Excel. The list needs a Line ID, document or invoice, and one or more of Comment, Remarks and Notes; the columns are recognised by their headings and can be changed. Choose whether to replace a text, add after it, or fill only empty ones. An empty cell changes nothing and `[CLEAR]` removes the text. The check shows every change, and the rows it cannot use with the reason; nothing is saved before you confirm.
+**Exception Pool > Comments and notes > Many lines** takes an Excel or CSV file, or cells pasted from Excel. The list needs a Line ID, document or invoice, and one or more of Comment, Remarks and Notes; the columns are recognised by their headings and can be changed. Choose whether to replace a text, add after it, or fill only empty ones. An empty cell changes nothing and `[CLEAR]` removes the text. The check shows every change, and the rows it cannot use with the reason; nothing is saved before you confirm.
 
 ## Reopen offset cases
 
@@ -47,7 +67,7 @@ A ticket is found with or without its three-digit airline code. **PDF report** a
 
 ## Conjunction tickets and tickets in several subnominals
 
-**Exception Pool > Checks on the open pool** has two checks. Both read open lines only:
+**Exception Pool > Checks** has two checks. Both read open lines only:
 
 - **Open in more than one subnominal**: a ticket, together with its original and reissued tickets, has open lines in two or more subnominals. Tickets that net to zero come first: one side was probably booked to the wrong subnominal. The app does not offset across subnominals; correct it in OF.
 - **Conjunction tickets**: a ticket and the next number are both open, with opposite signs. They may share one exception.
@@ -505,7 +525,7 @@ New monthly releases retain the source Sale / Refund tag. For existing releases 
 
 Upgrade with the existing complete local data directory after taking a backup. The first pool access adds permanent Line IDs to existing rows; new lines get IDs on insert. Moving a row to the Offset Pool preserves its ID and annotations. A replacement or split that creates new rows assigns new IDs; old annotations are not copied automatically to new rows.
 
-**Exception Pool > Comments, remarks and notes:** Click a Line ID, or paste it into the lookup field, and save the three text fields. For many lines, see **Comments, remarks and notes for many lines** at the top of this file. Closed/offset records and inactive subnominals are read-only. The app stores before/after annotations, the local account and timestamp.
+**Exception Pool > Comments and notes:** Click a Line ID in the pool, or enter it here, and save the three text fields. For many lines, see **Comments, remarks and notes for many lines** at the top of this file. Closed/offset records and inactive subnominals are read-only. The app stores before/after annotations, the local account and timestamp.
 
 **Reports:** View counts, signed open AED, recorded OF closing balance, cleared lines/groups, known no-line differences and the remaining unexplained balance. Monthly and offset no-line amounts are shown with an OF-minus-pool sign. Ageing uses a valid single OF GL date or explicitly flagged accounting period-end, measured in calendar months against the local current date. Exact 3, 6 and 12 month boundaries are assigned to the younger bucket. Future and unavailable dates are separate. Ageing includes currently open and pending lines, not closed rows. Download the summary, ageing and complete open-item detail for the chosen subnominal (or all). This is a current snapshot, not a historical as-of reconstruction.
 
@@ -542,7 +562,7 @@ See [Original tickets and batch reconciliation](docs/ORIGINAL_TICKETS_AND_OFFSET
 
 ### Related files and Next Month Tagging
 - The **Registers** group of the menu contains LG, RAF, Paid Seat, EMD, Reissue and Short / Over. Paid Seat is upload/search only; register an XLSX containing one worksheet with `Tickets` and `Paid Seat (FC)` headers and a coverage month. Use literal amounts and preserve leading zeros as text. Original bytes and row numbers are retained. No currency is inferred and no amounts flow to accounting pools. Duplicate workbook bytes are rejected across months; distinct rows are kept as supplied.
-- Register interim CCD as shared (All) and interim SLP with Include and exactly one subnominal for the intended next coverage month. Then use **Exception Pool > Next Month Tagging**, enter that active subnominal and month and select **Run Next Month Tagging**. Both feeds are required; for either feed use registered official data instead of interim when available. Rerun to refresh after a source change; existing tags reflect the last successful run, not a live file query. Official exception generation remains separate.
+- Register interim CCD as shared (All) and interim SLP with Include and exactly one subnominal for the intended next coverage month. Then use **Exception Pool > Next month tagging**, enter that active subnominal and month and select **Run next month tagging**. Both feeds are required; for either feed use registered official data instead of interim when available. Rerun to refresh after a source change; existing tags reflect the last successful run, not a live file query. Official exception generation remains separate.
 - A document in CCD, SLP or both gives `Next month = Yes` on earlier open/pending lines only. An unmatched line is blank. Evidence includes source, coverage and file IDs; the latest run replaces tags in that scope atomically and preserves amounts, posting state and reconciliation history. A newer coverage run cannot be overwritten by an older one. Export the Exception Pool to include Next month, coverage and source.
 - In Reports > Ageing select **Use Next month for tagged lines** if you want those lines in their own report bucket rather than the GL date/period-end buckets. This includes the Excel ageing summary and detail. The setting is report-only.
 - Shared grid details expand beneath the row in full-width sections. Windows WebView2 rendering and production concurrency are not yet verified. This is a local source update; use a backup of the existing local workspace and do not place live SQLite databases on a network share.

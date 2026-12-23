@@ -10,6 +10,7 @@ import datastore
 import generation as g
 import opening_workbook as ow
 import rates
+import wildcard
 
 FIELDS=('Invoice/Credit Note','Billing Currency','Document Number','Billed Amount')
 AED='Accounted Value (AED)'
@@ -257,20 +258,23 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
   c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
  return f'{sub} / {p} released locally. {count} source rows.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
 
-def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False):
+def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc=''):
  page=max(0,int(page));size=int(size)
  if size not in (10,25,50,100): raise ValueError('Invalid page size.')
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
  sql="state='pending'" if pending else "state IN ('pending','open')";args=[]
  if sub: sql+=' AND sub=?';args.append(sub)
  if p: sql+=' AND period=?';args.append(p)
+ doc=wildcard.clean(doc)
+ if doc: more,extra=wildcard.pool(doc);sql+=' AND '+more;args+=extra
  with closing(db(home)) as c:
   total=c.execute('SELECT COUNT(*) FROM item WHERE '+sql,args).fetchone()[0];page=min(page,max(0,(total-1)//size))
   rr=c.execute('SELECT * FROM item WHERE '+sql+' ORDER BY id LIMIT ? OFFSET ?',(*args,size,page*size))
   keys=('id','sub','period','inv','ofdoc','ccy','fc','aed','reason','filename','line','gl_date') if pending else ('id','sub','period','branch','doc','inv','ofdoc','ccy','fc','aed','state','tag','line_uid','comment','remarks','notes','gl_date')
   rows=[[r[k] for k in keys]+([r['original_ticket']] if include_original and not pending else [])+(['Yes' if r['next_source'] else '',r['next_period'],r['next_source']] if include_next and not pending else []) for r in rr]
   out=dict(rows=rows,total=total,page=page)
-  if not pending:
+  if doc: out['aed']=str(e.from_cents(c.execute(f"SELECT coalesce(sum({e.cents('aed')}),0) FROM item WHERE "+sql,args).fetchone()[0]))
+  elif not pending:  # differences of the whole subnominal, not of the documents searched
    q="SELECT residual FROM variance_release WHERE mode='no-line'"; bind=[]
    if sub: q+=' AND sub=?';bind.append(sub)
    if p: q+=' AND period=?';bind.append(p)

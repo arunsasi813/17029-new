@@ -5,6 +5,7 @@ from decimal import Decimal
 import engine as e
 import offsets as o
 import pool
+import wildcard
 from tickets import ticket
 
 def prepare(c):
@@ -90,6 +91,9 @@ def search(home,q,allowed=None):
   value=str(q.get(field,'')).strip()
   if len(value)>500:raise ValueError('Filter too long.')
   if not value:continue
+  if wildcard.used(value):
+   if field=='doc' and q.get('conjunction')=='1':raise ValueError('Conjunction tickets need a whole ticket number. Remove the wildcard, or untick the option.')
+   found,extra=(wildcard.ticket if field=='doc' else wildcard.match)(field,value);where+=' AND '+found;args+=extra;continue
   if field=='doc' and (q.get('conjunction')=='1' or ticket(value)):
    near=written(value,q.get('conjunction')=='1');marks=','.join('?'*len(near));where+=f' AND (doc IN ({marks})';args.extend(near)
    if len(ticket(value))==10:where+=f' OR length(doc)>=13 AND substr(doc,-10) IN ({marks})';args.extend(near)

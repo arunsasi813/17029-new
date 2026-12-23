@@ -15,6 +15,7 @@ import datastore
 import pool
 import report_style
 import tickets
+import wildcard
 
 TAGS={'Sale','Refund'}
 OTHER={'others','spreadsheet','receivables','manual','manual invoice'}
@@ -290,22 +291,46 @@ def paging(page,size):
  return page,size
 
 
-def listing(home,kind,sub,page,size):
- page,size=paging(page,size);sub=e.normalize_sub(sub) if sub.strip() else ''
+def find_document(c,text):
+ # temp.doc_found: the groups with a line of this document, also those whose lines were reopened since, and the reconciliation of each.
+ items,a=wildcard.pool(text,'i.');groups,b=wildcard.document('g.doc',text)
+ c.execute(f"""CREATE TEMP TABLE doc_found AS SELECT coalesce(m.code,x.child) AS code,x.child AS child,x.doc AS doc FROM
+  (SELECT i.reco_group AS child,coalesce(nullif(i.doc,''),i.inv) AS doc FROM item i WHERE i.state='offset' AND {items} UNION SELECT g.id,g.doc FROM offset_group g WHERE {groups}) x
+  LEFT JOIN offset_batch_member m ON m.child=x.child""",(*a,*b))
+
+
+def listing(home,kind,sub,page,size,doc=''):
+ page,size=paging(page,size);doc=wildcard.clean(doc);sub=e.normalize_sub(sub) if sub.strip() else ''
  sql={'proposals':"SELECT id,sub,doc,residual,tolerance FROM offset_proposal WHERE state='pending'",'offsets':'SELECT * FROM (SELECT * FROM offset_batch UNION ALL SELECT * FROM offset_group WHERE NOT EXISTS (SELECT 1 FROM offset_batch_member m WHERE m.child=offset_group.id)) WHERE 1=1'}[kind]
  if sub:sql+=' AND sub=?'
  args=(sub,) if sub else ()
+ doc=doc if kind=='offsets' and doc.strip('%') else ''
+ if doc:sql+=' AND id IN (SELECT code FROM temp.doc_found)'
  with closing(connect(home)) as c,c:
-  c.execute('BEGIN');total=c.execute('SELECT count(*) FROM ('+sql+')',args).fetchone()[0];page=min(page,max(0,(total-1)//size))
+  c.execute('BEGIN')
+  if doc:find_document(c,doc)
+  total=c.execute('SELECT count(*) FROM ('+sql+')',args).fetchone()[0];page=min(page,max(0,(total-1)//size))
   rows=[list(r) for r in c.execute(sql+' ORDER BY '+('day DESC,id' if kind=='offsets' else 'doc,id')+' LIMIT ? OFFSET ?',(*args,size,page*size))]
   if kind=='offsets':  # say what was reopened: a whole reconciliation, some of its groups, or nothing
    for r in rows:
     n,of=c.execute('SELECT count(v.child),count(*) FROM (SELECT child FROM offset_batch_member WHERE code=? UNION SELECT id FROM offset_group WHERE id=?) g LEFT JOIN group_reversal v ON v.child=g.child',(r[0],r[0])).fetchone()
     r.append('' if not n else 'Reopened' if n==of else f'{n} of {of} groups')
+   if doc:in_groups(c,rows)
  return dict(total=total,page=page,rows=rows)
 
 
-def export_data(home,kind,sub,period,dest):
+def in_groups(c,rows):
+ # Show the groups that hold the document searched in place of 'Several', for example 'G002: 2858212345'.
+ held={}
+ for code,ref,doc in c.execute(f"""SELECT code,{group_ref('x.child')},doc FROM (SELECT f.*,row_number() OVER (PARTITION BY f.code ORDER BY n.n,f.doc) AS place FROM temp.doc_found f
+  LEFT JOIN offset_group_number n ON n.child=f.child WHERE f.code IN ({','.join('?'*len(rows))})) x WHERE place<=4 ORDER BY code,place""",[r[0] for r in rows]):
+  held.setdefault(code,[]).append(f'{ref}: {doc}' if ref else doc)
+ for r in rows:
+  found=held.get(r[0],[]);r[2]=', '.join(found[:3])+(', …' if len(found)>3 else '') if found else r[2]
+
+
+def export_data(home,kind,sub,period,dest,doc=''):
+ doc=wildcard.clean(doc)
  sub=e.normalize_sub(sub) if sub.strip() else '';period=e.period_key(period) if period.strip() else ''
  if kind not in ('pool','offsets'):raise ValueError('Invalid pool export.')
  money={'Exception Pool':(9,10),'Offset Items':(9,10),'Offset Groups':(5,6,7,8),'Offset No-Line Differences':(5,6,7,8),'Reconciliation Batches':(5,6,7,8),'Group Reversals':(5,),'Monthly No-Line Variances':(2,)}
@@ -315,25 +340,30 @@ def export_data(home,kind,sub,period,dest):
   for r in rows:
    if next_fields:yield (*tuple(r)[:-3],resolve(r[3]) or '',*tuple(r)[-3:])
    else:yield (*r,resolve(r[3]) or '')
- def query(c,sql,clauses):
+ def query(c,sql,clauses,found=None):
   params=[]
   for col,value in clauses:
    if value:sql+=' AND '+col+'=?';params.append(value)
+  if doc and found:sql+=' AND '+found[0];params+=found[1]
   return c.execute(sql,params)
- with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods')]) as b:
+ with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else [])]) as b:
   sheet=lambda name,headers,rows:b.sheet(name,headers,rows,money[name])
   with closing(connect(home)) as c,c:
    c.execute('BEGIN')
    if kind=='pool':
     keys=','.join(ITEM_KEYS)
-    sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source'),with_original(c,query(c,f"SELECT {keys},reco_group,line_uid,comment,remarks,notes,CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END,next_period,next_source FROM item WHERE state IN ('open','pending')",(('sub',sub),('period',period))),True))
+    sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source'),with_original(c,query(c,f"SELECT {keys},reco_group,line_uid,comment,remarks,notes,CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END,next_period,next_source FROM item WHERE state IN ('open','pending')",(('sub',sub),('period',period)),doc and wildcard.pool(doc)),True))
+    if doc:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))
    else:
-    sheet('Reconciliation Batches',GROUP_HEAD,query(c,'SELECT * FROM offset_batch WHERE 1=1',(('sub',sub),)))
+    if doc:find_document(c,doc)
+    code="coalesce((SELECT code FROM offset_batch_member WHERE child=%s),%s)"
+    within=lambda child:doc and (code%(child,child)+' IN (SELECT code FROM temp.doc_found)',[])
+    sheet('Reconciliation Batches',GROUP_HEAD,query(c,'SELECT * FROM offset_batch WHERE 1=1',(('sub',sub),),within('offset_batch.id')))
     if c.execute('SELECT 1 FROM group_reversal LIMIT 1').fetchone():
-     sheet('Group Reversals',('Group ID','Subnominal','Reversed on','Actor','Reason','Reversal AED','Impact Line ID','Reopened lines'),query(c,'SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal WHERE 1=1',(('sub',sub),)))
-    sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),query(c,f"SELECT g.*,coalesce(m.code,g.id),{group_ref('g.id')} FROM offset_group g LEFT JOIN offset_batch_member m ON m.child=g.id WHERE 1=1",(('sub',sub),)))
+     sheet('Group Reversals',('Group ID','Subnominal','Reversed on','Actor','Reason','Reversal AED','Impact Line ID','Reopened lines'),query(c,'SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal WHERE 1=1',(('sub',sub),),within('group_reversal.child')))
+    sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),query(c,f"SELECT g.*,coalesce(m.code,g.id),{group_ref('g.id')} FROM offset_group g LEFT JOIN offset_batch_member m ON m.child=g.id WHERE 1=1",(('sub',sub),),within('g.id')))
     keys=','.join(ITEM_KEYS)
-    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Group ID','Original Document'),with_original(c,query(c,f"SELECT {keys},coalesce((SELECT code FROM offset_batch_member WHERE child=item.reco_group),reco_group),line_uid,comment,remarks,notes,{group_ref('item.reco_group')} FROM item WHERE state='offset'",(('sub',sub),))))
+    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Group ID','Original Document'),with_original(c,query(c,f"SELECT {keys},coalesce((SELECT code FROM offset_batch_member WHERE child=item.reco_group),reco_group),line_uid,comment,remarks,notes,{group_ref('item.reco_group')} FROM item WHERE state='offset'",(('sub',sub),),within('item.reco_group'))))
  return Path(dest).name

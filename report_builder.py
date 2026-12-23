@@ -13,6 +13,7 @@ import datastore
 import emd
 import rates
 import report_style
+import wildcard
 
 OPEN_FILTER="i.state IN ('open','pending')"
 ITEM_FIELDS='line_uid sub period doc inv ofdoc ccy fc aed state branch tag gl_date comment remarks notes original_ticket next_source next_period reco_group filename line'
@@ -36,6 +37,7 @@ MODELS={
  'rates':('Exchange rates to AED','feeds.fx_rate i','i.file=(SELECT max(file) FROM feeds.fx_rate x WHERE x.ccy=i.ccy AND x.period=i.period)',{'ccy':'i.ccy','period':'i.period','rate':'i.rate'},''),
  'paid_files':('Paid Seat file register','feeds.paid_file i','1=1',{k:'i.'+k for k in 'id period name at'.split()},''),
 }
+DOCUMENTS={'doc','inv','ofdoc','original_ticket','ticket','reissued','original','emd','code'}  # Equals takes % and * in these
 LABEL={'sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
 TRANSFORMS={'value':'value','trim':'TRIM(value)','upper_trim':'UPPER(TRIM(value))','ticket':'REPLACE(TRIM(value), "-", "")','suffix10':'RIGHT(REPLACE(TRIM(value), "-", ""),10)','month':'LEFT(TRIM(value),7)'}
 REL={
@@ -208,6 +210,7 @@ def execute(home,raw,dest=None):
    if op not in ('equals','contains','from','to','blank'):raise ValueError('Unknown filter operator.')
    if k in number and op in ('from','to'):raise ValueError('Range filters are available for dates and text; use Equals for amounts.')
    if op=='blank':where.append(f"coalesce(CAST({sql} AS TEXT),'')=''" );continue
+   if op=='equals' and k.split('.')[-1] in DOCUMENTS and wildcard.used(needle):more,extra=wildcard.match(f'CAST({sql} AS TEXT)',needle);where.append(more);args+=extra;continue
    if op=='equals':filtered.add(k)
    where.append({'equals':f'CAST({sql} AS TEXT)=?', 'contains':f'instr(lower(CAST({sql} AS TEXT)),lower(?))>0','from':f'CAST({sql} AS TEXT)>=?', 'to':f'CAST({sql} AS TEXT)<=?'}[op]);args.append(needle)
   fc_sensitive=any(op!='count' and (k=='fc' or (k=='_formula' and re.search(r'\bfc\b',formula))) for k,op in measures)

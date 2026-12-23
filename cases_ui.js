@@ -147,14 +147,13 @@
   /* ---- split one line ---- */
   const cents = t => { const m = /^([+-]?)(\d*)(?:\.(\d{0,2}))?$/.exec(String(t ?? '').replace(/[,\s]/g, '').replace(/^\((.*)\)$/, '-$1')); return m && (m[2] || m[3]) ? BigInt(m[1] + (m[2] || '0') + (m[3] || '').padEnd(2, '0')) : null; };
   const plain = n => { const s = String(n < 0n ? -n : n).padStart(3, '0'); return (n < 0n ? '-' : '') + s.slice(0, -2) + '.' + s.slice(-2); };
-  const splitBody = node('div', { class: 'dialog-body' }), splitFoot = node('div', { class: 'dialog-foot' }), splitTitle = node('h2', { id: 'split-title' }), splitNote = node('p');
-  const splitBox = node('dialog', { id: 'split-dialog', 'aria-labelledby': 'split-title' }, node('div', { class: 'dialog-head' }, node('div', {}, splitTitle, splitNote), button('×', () => splitBox.close(), { class: 'close-x', 'aria-label': 'Close' })), splitBody, splitFoot);
-  document.body.append(splitBox);
-  splitBox.addEventListener('cancel', e => { if (splitFoot.querySelector('button:disabled[data-busy]')) e.preventDefault(); });
+  const splitBody = node('div', { class: 'split-body' }), splitFoot = node('div', { class: 'pager split-foot' }), splitTitle = node('h2', { id: 'split-title' }), splitNote = node('p');
+  const splitBox = el('split-panel'), splitAsk = el('split-lookup'), splitAsked = el('split-status');
+  splitBox.append(node('div', { class: 'split-head' }, splitTitle, splitNote), splitBody, splitFoot);
+  function closeSplit() { splitBox.hidden = true; splitAsk.elements.sub.value = ''; }
   async function afterSplit(text) {
-    splitBox.close(); lineEdit = null; annEdit.hidden = true;
-    await loadLocal('pool', localPages.pool); if (el('splits-panel').open) splits();
-    annStatus.textContent = text;
+    closeSplit(); lineEdit = null; annEdit.hidden = true; annLookup.elements.uid.value = splitAsk.elements.uid.value = '';
+    await splits(); splitAsked.textContent = text;
   }
   function parts(r) {
     const total = cents(r.aed), entered = cents(r.fc), foreign = entered !== null && !(r.ccy === 'AED' && entered === total);  // an AED line has one amount
@@ -194,35 +193,41 @@
     const area = node('textarea', { rows: '4', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder: `Document, AED\nor Document, ${foreign ? 'Entered value' : 'Invoice'}, AED\nor all the columns above` });
     function save() {
       if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); }
-      go.dataset.busy = '1';
-      work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(get()), reason: reason.value }, x => afterSplit(`Line ${r.line_uid} is split into ${x.count} parts.`)).then(() => { delete go.dataset.busy; });
+      work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(get()), reason: reason.value }, x => afterSplit(`Line ${r.line_uid} is split into ${x.count} parts.`));
     }
-    splitTitle.textContent = 'Split a line'; splitNote.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '');
+    splitTitle.textContent = 'Line ' + r.line_uid; splitNote.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '');
     add(); add();
     splitBody.replaceChildren(node('p', { class: 'sub', text: `The parts must total the line. A blank document, invoice or Sale / Refund is taken from the line.${foreign ? ' Leave the entered value blank in every part to share it like the AED.' : ''}` }),
       node('div', { class: 'table-wrap' }, node('table', { class: 'keep split-table' }, node('thead', {}, node('tr', {}, ...COLS.map(([k, label]) => node('th', { scope: 'col', class: k === 'fc' || k === 'aed' ? 'amount' : null, text: label })), node('th', { 'aria-label': 'Remove' }))), rows)),
       node('div', { class: 'pager' }, button('Add a part', () => { add().querySelector('input').focus(); tally(); }), last, left),
       node('details', {}, node('summary', { text: 'Paste the parts from Excel' }), area, node('div', { class: 'pager' }, button('Use the pasted cells', () => paste(area.value)))), field('Reason', reason));
-    splitFoot.replaceChildren(status, button('Cancel', () => splitBox.close()), go); tally();
+    splitFoot.replaceChildren(go, button('Cancel', closeSplit), status); tally();
   }
   function undo(r) {
     const s = r.split, status = line(), reason = input('reason', { maxlength: '500' });
-    const go = button('Undo the split', () => { if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); } work(go, status, 'line-join', { uid: r.line_uid, reason: reason.value }, x => afterSplit(`The ${x.parts} parts are one line again: ${x.line_uid}.`)); }, { class: 'primary' });
-    splitTitle.textContent = 'A part of a split line'; splitNote.textContent = `Line ${s.line_uid}, ${s.doc || 'no document'}, AED ${amount(s.aed)}: split by ${window.person(s.actor)}. ${s.reason}`;
-    splitBody.replaceChildren(table(['Line ID', 'Document', 'Entered value', 'AED', 'State'], s.parts), node('p', { class: 'sub', text: 'The split can be undone while every part is open. To split this part further, use the other button.' }), field('Reason', reason));
-    splitFoot.replaceChildren(status, button('Split this part further', () => parts(r)), go);
+    const go = button('Undo the split', () => { if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); } work(go, status, 'line-join', { uid: s.parts[0][0], reason: reason.value }, x => afterSplit(`The ${x.parts} parts are one line again: ${x.line_uid}.`)); }, { class: 'primary' });
+    splitTitle.textContent = r.line_uid === s.line_uid ? 'A split line' : 'A part of a split line'; splitNote.textContent = `Line ${s.line_uid}, ${s.doc || 'no document'}, AED ${amount(s.aed)}: split by ${window.person(s.actor)}. ${s.reason}`;
+    splitBody.replaceChildren(table(['Line ID', 'Document', 'Entered value', 'AED', 'State'], s.parts), node('p', { class: 'sub', text: 'The split can be undone while every part is open.' }), field('Reason', reason));
+    splitFoot.replaceChildren(go, r.line_uid === s.line_uid ? '' : button('Split this part further', () => parts(r)), button('Cancel', closeSplit), status);
   }
-  async function openSplit(uid, status) {
-    try { const r = await route('split-read', { uid }); r.split ? undo(r) : parts(r); if (!splitBox.open) splitBox.showModal(); } catch (e) { status.textContent = e.message; }
+  async function openSplit(uid) {
+    splitAsk.elements.uid.value = uid; closeSplit(); splitAsked.textContent = '';
+    try {
+      const r = await route('split-read', { uid }); r.split ? undo(r) : parts(r);
+      splitAsk.elements.sub.value = r.sub; splitAsk.elements.sub.dispatchEvent(new Event('change', { bubbles: true }));  // the banner of a locked subnominal
+      splitBox.hidden = false; splitBody.querySelector('input:not([type=hidden])')?.focus({ preventScroll: true });
+    } catch (e) { splitAsked.textContent = e.message; }
   }
-  el('line-split-open').onclick = () => { if (lineEdit) openSplit(lineEdit.line_uid, annStatus); };
+  splitAsk.onsubmit = e => { e.preventDefault(); openSplit(splitAsk.elements.uid.value.trim()); };
+  el('line-split-open').onclick = () => { if (!lineEdit) return; const uid = lineEdit.line_uid; navigate('pool-split'); openSplit(uid); };
   const splitSaid = line(), splitList = node('div');
   async function splits() {
-    await work(null, splitSaid, 'split-list', { sub: el('pool-filter').elements.sub.value }, r => {
-      splitList.replaceChildren(table(r.headers, r.rows, doc360)); splitSaid.textContent = r.rows.length ? 'The latest splits. To undo one, click the Line ID of one of its parts in the table below.' : 'No line is split.';
+    await work(null, splitSaid, 'split-list', {}, r => {
+      splitList.replaceChildren(...(r.rows.length ? [table(r.headers, r.rows, { ...doc360, onID: uid => { openSplit(uid); window.scrollTo(0, 0); } })] : []));
+      splitSaid.textContent = r.rows.length ? 'Click a Line ID to see the parts and undo the split.' : 'No line has been split yet.';
     });
   }
-  el('splits-box').append(splitSaid, splitList); el('splits-panel').ontoggle = e => { if (e.target.open && e.target === el('splits-panel')) splits(); };
+  el('splits-box').append(splitSaid, splitList);
 
   /* ---- comments, remarks and notes for many lines ---- */
   const noteSaid = line(), notePlan = node('div'), noteText = node('textarea', { rows: '6', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder: 'Document\tComment\n2858212345\tRefund claimed on 12 Oct' });
@@ -238,7 +243,7 @@
       for (const [i, s] of picks.entries()) if (s.value) { if (s.value in columns) { status.textContent = `Two columns are chosen as ${s.selectedOptions[0].text}.`; return s.focus(); } columns[s.value] = i; }
       work(check, status, 'notes-check', { columns: JSON.stringify(columns), mode: mode.value }, x => {
         const apply = button(x.lines ? `Save ${some(x.lines, 'line')}` : 'Nothing to save', () => work([apply, check], status, 'notes-apply', { proof: x.proof }, async d => {
-          notePlan.replaceChildren(); noteText.value = ''; noteSaid.textContent = `${some(d.lines, 'line')} saved from ${some(d.rows, 'row')}.` + (d.missing + d.problems ? ` ${some(d.missing + d.problems, 'row')} not used.` : ''); lineEdit = null; annEdit.hidden = true; await loadLocal('pool', localPages.pool);
+          notePlan.replaceChildren(); noteText.value = ''; noteSaid.textContent = `${some(d.lines, 'line')} saved from ${some(d.rows, 'row')}.` + (d.missing + d.problems ? ` ${some(d.missing + d.problems, 'row')} not used.` : ''); lineEdit = null; annEdit.hidden = true;
         }), { class: 'primary' });
         if (!x.lines) apply.disabled = true;
         result.replaceChildren(node('p', { text: [`${some(x.lines, 'line')} would change.`, x.same ? `${some(x.same, 'line already has', 'lines already have')} the text.` : '', x.missing ? `${some(x.missing, 'row was', 'rows were')} not found in the open pool.` : '', x.problems ? `${some(x.problems, 'row has', 'rows have')} a problem.` : '', x.empty ? `${some(x.empty, 'row has', 'rows have')} no text.` : '', 'Nothing is saved yet.'].filter(Boolean).join(' ') }),
@@ -250,7 +255,8 @@
       node('div', { class: 'table-wrap' }, node('table', { class: 'keep' }, node('thead', {}, node('tr', {}, ...r.headers.map((h, i) => node('th', { scope: 'col' }, h, picks[i])))), node('tbody', {}, ...r.rows.map(row => node('tr', {}, ...r.headers.map((_, i) => node('td', { text: row[i] ?? '' }))))))),
       node('div', { class: 'forms' }, field('When a line already has a text', mode), check), status, result);
   }
-  el('notes-box').append(node('p', { class: 'sub', text: 'Load an Excel or CSV list, or paste cells copied from Excel. The template holds the open lines of the filters above. A blank cell leaves the text as it is.' }), node('div', { class: 'pager' }, noteTemplate, noteFile),
+  const noteScope = node('p', { class: 'sub' });
+  el('notes-box').append(node('p', { class: 'sub', text: 'Load an Excel or CSV list, or paste cells copied from Excel. A blank cell leaves the text as it is.' }), noteScope, node('div', { class: 'pager' }, noteTemplate, noteFile),
     node('details', {}, node('summary', { text: 'Paste cells instead' }), noteText, node('div', { class: 'pager' }, notePaste)), noteSaid, notePlan);
 
   /* ---- checks on the open pool ---- */
@@ -321,17 +327,23 @@
 
   /* ---- Document 360 ---- */
   const ask = el('d360-form'), view = el('d360-out'), viewSaid = el('d360-status'), files = ask.elements.files;
-  let turn = 0, chosen = false, shown = null;
+  let turn = 0, chosen = false, shown = null, fromList = null;
   files.onchange = () => { chosen = true; if (files.checked && shown && !shown.searched_files) look(shown, ++turn); };
-  function open360(doc) { navigate('doc360'); ask.elements.doc.value = doc; search(); }
-  window.open360 = open360;
+  function open360(doc, list = null) { navigate('doc360'); ask.elements.doc.value = doc; search(list); }
+  window.open360 = doc => open360(doc);
+  /* The documents that fit a search with *. */
+  function matches(r) {
+    view.replaceChildren(node('section', { class: 'panel' }, node('h2', { text: `${some(r.total, 'document fits', 'documents fit')} ${r.searched}` }),
+      node('p', { class: 'sub', text: (r.total > r.matches.length ? `The first ${count(r.matches.length)} are shown: write more of the number. ` : '') + 'Click one to see everything about it. The pools and registers were searched, not the uploaded files.' }), table(r.headers, r.matches, { onDoc: x => { open360(x, r); window.scrollTo(0, 0); } })));
+    view.hidden = false;
+  }
   function shade(r) {  // a colour for each subnominal, when the document is open in more than one
     const subs = r.position.map(p => p[0]);
     return subs.length > 1 ? s => { const i = subs.indexOf(s); return i < 0 ? null : `hsl(${[212, 44, 276, 172, 322, 96][i % 6]} 68% ${i < 6 ? 52 : 40}%)`; } : null;
   }
   const MAIN = ['Subnominal', 'Period', 'Document', 'Invoice', 'Branch', 'Sale / Refund', 'Accounted AED', 'Currency', 'Amount', 'Default AED', 'Reference No', 'JV Source', 'Other Reference', 'Coverage', 'Source file', 'Billing currency', 'Billed amount', 'Month', 'Document Number', 'Invoice Number', 'GL Date', 'Entered Value'];
   const COLUMNS = { open: [...MAIN.slice(0, 7), 'State', 'Line ID'], offset: [...MAIN.slice(0, 7), 'Reconciliation ID', 'Actual offset date'], replaced: [...MAIN.slice(0, 7), 'State', 'Line ID'] };
-  const edit = uid => { navigate('pool'); loadAnnotation(uid); };
+  const edit = uid => { navigate('pool-notes'); loadAnnotation(uid); };
   function draw(r) {
     shown = r;
     const colour = shade(r), note = line(), main = r.members.find(m => m.relationship === 'Entered') || r.members[0];
@@ -342,6 +354,7 @@
       s.count + s.others > s.rows.length ? node('p', { class: 'sub', text: `The first ${count(s.rows.length)} lines are shown. The Excel report holds more.` }) : null);
     const f = r.searched_files;
     view.replaceChildren(
+      ...(fromList ? [node('div', { class: 'pager' }, button(`Back to the ${count(fromList.total)} documents that fit ${fromList.searched}`, () => { ++turn; const r = fromList; fromList = null; shown = null; viewSaid.textContent = ''; ask.elements.doc.value = r.searched; matches(r); }, { class: 'back' }))] : []),
       node('section', { class: 'panel d360-head' }, node('div', { class: 'd360-title' }, node('div', {}, node('h2', { text: r.searched }), node('p', { class: 'sub', text: r.original && r.original !== main?.ticket ? `Original ticket ${r.original}` : { ticket: 'Ticket', invoice: 'Invoice' }[r.kind] || 'Document' })), node('div', { class: 'pager' }, pdf, xlsx)), note,
         node('ul', { class: 'd360-facts' }, ...r.facts.map(t => node('li', { text: t }))),
         r.position.length ? table(['Subnominal', 'Open lines', 'Open AED', 'Offset lines', 'Offset AED'], r.position, colour ? { rowColor: row => colour(row[0]) } : {}) : null),
@@ -354,11 +367,13 @@
   async function look(r, mine) {
     try { const got = await route('360-files', { doc: r.searched }), full = await poll(got.id, viewSaid); if (mine === turn) { draw(full); viewSaid.textContent = ''; } } catch (e) { if (mine === turn) viewSaid.textContent = e.message; }
   }
-  async function search() {
+  async function search(list = null) {
     const doc = ask.elements.doc.value.trim(), mine = ++turn; if (!doc) return;
-    view.hidden = true; view.replaceChildren(); shown = null; viewSaid.textContent = 'Searching…';
+    view.hidden = true; view.replaceChildren(); shown = null; fromList = list; viewSaid.textContent = 'Searching…';
     try {
       const r = await poll((await route('360-search', { doc })).id, viewSaid); if (mine !== turn) return;
+      if (r.matches) { viewSaid.textContent = r.total ? '' : `No document in the pools and registers fits ${r.searched}.`; if (r.total) matches(r); return; }
+      if (doc.includes('*')) ask.elements.doc.value = r.searched;  // the only one that fits
       if (!chosen) files.checked = !r.files.shared;  // on a shared workspace the files may have to come over the network
       el('d360-files-size').textContent = r.files.count ? `(${some(r.files.count, 'file')}, ${size(r.files.bytes)})` : '(none loaded)';
       viewSaid.textContent = ''; draw(r);
@@ -366,6 +381,20 @@
     } catch (e) { if (mine === turn) viewSaid.textContent = e.message; }
   }
   ask.onsubmit = e => { e.preventDefault(); search(); };
+
+  /* ---- the options of the Exception Pool: each screen starts with the filters of the pool ---- */
+  window.toolOpen = id => {
+    const { sub, period, doc } = el('pool-filter').elements, one = sub.value.trim().toUpperCase();
+    const forms = { 'pool-next': el('next-tag'), 'pool-reissue': el('ticket-recalculate') };
+    if (forms[id] && one) forms[id].elements.sub.value = one;
+    if (id === 'pool-reissue' && /^\d{4}-\d{2}$/.test(period.value.trim())) forms[id].elements.period.value = period.value.trim();
+    if (id === 'pool-checks' && one) checkSub.value = one;
+    if (id === 'pool-split') splits();
+    if (id === 'pool-notes') {
+      const parts = [one, period.value.trim(), doc.value.trim() && 'document ' + doc.value.trim()].filter(Boolean);
+      noteScope.textContent = parts.length ? `The template holds the open lines filtered in the Exception Pool: ${parts.join(', ')}.` : 'The template holds every open line. Filter the Exception Pool first to get fewer.';
+    }
+  };
 
   waitForBridge().then(askName, () => {});
 })();

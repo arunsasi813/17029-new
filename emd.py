@@ -16,6 +16,7 @@ from pathlib import Path
 
 import datastore
 import engine as e
+import wildcard
 
 FIELDS = (('emd', 'EMD number'), ('ticket', 'Linked ticket'), ('ccy', 'Currency'), ('fc', 'Amount FC'), ('aed', 'Amount AED'))
 NAMES = {
@@ -276,10 +277,14 @@ def matched(c):
 def matching(doc='', period=''):
     """(FROM and WHERE, arguments) of the EMD rows for a number and a month, each optional."""
     where, args = [], []
-    if doc.strip():
-        key = number(doc.strip())
+    doc = wildcard.clean(doc)
+    if wildcard.used(doc):
+        found, args = wildcard.either(wildcard.ticket('r.emd', doc), wildcard.ticket('r.ticket', doc))
+        where.append(found)
+    elif doc:
+        key = number(doc)
         if not key:
-            raise ValueError('Enter a 10- or 13-digit EMD or ticket number.')
+            raise ValueError('Enter a 10- or 13-digit EMD or ticket number, or part of one with %.')
         short = [key] if len(key) == 10 else [key, key[3:]]
         marks = ','.join('?' * len(short))
         where.append(f"(r.emd IN ({marks}) OR (r.ticket<>'' AND r.ticket IN ({marks})))")

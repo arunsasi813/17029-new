@@ -12,6 +12,7 @@ import intake
 import pool
 import datastore
 import operations
+import wildcard
 
 def prepare_tags(c):
     cols = {r[1] for r in c.execute('PRAGMA table_info(item)')}
@@ -159,11 +160,13 @@ def paid_upload(home, path, month, actor):
 def paid_matching(ticket='',month=''):
     """(FROM and WHERE, arguments) of the Paid Seat rows for a ticket and a month, each optional."""
     month=e.period_key(month) if month.strip() else ''
-    ticket=ticket.strip().replace('-','')
-    if ticket and not re.fullmatch(r'(?:[0-9]{10}|[0-9]{13})',ticket):raise ValueError('Enter the full ticket number, including leading zeros.')
+    ticket=wildcard.clean(ticket);many=wildcard.used(ticket)
+    if not many:ticket=ticket.replace('-','')
+    if ticket and not many and not re.fullmatch(r'(?:[0-9]{10}|[0-9]{13})',ticket):raise ValueError('Enter the full ticket number, including leading zeros, or part of it with %.')
     filters=[];args=[]
     if month:filters.append('f.period=?');args.append(month)
-    if ticket:filters.append('r.ticket=?');args.append(ticket)
+    if many:found,extra=wildcard.ticket('r.ticket',ticket);filters.append(found);args+=extra
+    elif ticket:filters.append('r.ticket=?');args.append(ticket)
     return ' FROM paid_row r JOIN paid_file f ON f.id=r.file'+(' WHERE '+' AND '.join(filters) if filters else ''),args
 
 
