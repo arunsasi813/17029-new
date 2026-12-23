@@ -75,7 +75,16 @@ class Screens(App):
         self.level('operator', 'M200'); self.assertEqual(self.op('overview')['todo'], dict(reference=[], found=[], differs=[], late=[], waiting=[], new=0, new_rows=[], ready=[], gaps=[]))
 
     def test_who_may_do_what(self):
+        self.op('account-save', key='RAF', nominal='21150', single='0', active='1')
+        self.op('sub-add', text='M200 Cargo'); self.op('tag-give', uids=self.b, amounts=json.dumps([dict(account='TRANSFER', to='M200', aed='-5')]))
+        ident = self.op('entry-generate', sub='M692', proof=self.op('entry-preview', sub='M692')['proof'])['id']; self.save("UPDATE scope SET balance='71' WHERE sub='M692'")
         self.level('operator', 'M164')
+        # What others do can be read, as in the pool; the lists of an operator hold what is assigned to them.
+        self.assertEqual(self.op('entry-detail', id=ident, view='lines', page='0', size='25')['id'], ident)
+        self.assertEqual(self.op('gap-read', sub='M692')['sub'], 'M692')
+        self.assertEqual((self.op('entry-list')['total'], self.op('entry-incoming', show='all')['total'], self.op('gap-list')['rows']), (0, 0, []))
+        for op, q in (('entry-ref', dict(id=ident, ref='551')), ('entry-cancel', dict(id=ident, reason='Test')), ('gap-post', dict(sub='M692', kinds='unexplained', reason='Test')), ('entry-seen', dict(id=ident, sub='M200'))):
+            self.refused('assigned|assignments', op, **q)
         self.refused('requires a workspace administrator', 'account-save', key='RAF', name='RAF')
         self.refused('requires a workspace administrator', 'remark-add', texts='["x"]')
         self.refused('outside your assigned', 'tag-give', uids=self.a, account='RAF')
@@ -83,10 +92,11 @@ class Screens(App):
         self.refused('assigned to your user group', 'entry-generate', sub='M692', proof='x')
         self.op('tag-paste', text='Document\tEntry\n2858212345\tRAF'); self.assertEqual(self.op('tag-check')['not_used'][0][-1], 'Outside your subnominals')
         self.assertEqual(self.op('accounts-read')['accounts'][0]['name'], '17029')
-        self.level('viewer')
+        self.level('viewer', '')  # as Settings saves a group of viewers
         for op in ('tag-give', 'tag-file', 'entry-generate', 'entry-ref', 'entry-cancel', 'entry-seen'):
             self.refused('read-only', op, sub='M692')
-        self.assertEqual(self.op('entry-list')['total'], 0)
+        self.assertEqual((self.op('entry-list')['total'], self.op('entry-incoming', show='all')['total'], len(self.op('gap-list')['rows'])), (1, 1, 1))
+        self.assertEqual((self.op('entry-todo')['reference'], self.op('entry-todo')['new']), ([], 0))  # nothing for a viewer to do
 
     def test_a_subnominal_somebody_else_works_on_is_left_alone(self):
         other = coord.Coordinator(self.home / 'coord', r'CORP\other'); self.addCleanup(other.stop)

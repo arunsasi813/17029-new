@@ -643,7 +643,7 @@ def incoming(home, q, allowed=None):
         rows = []
         for r in c.execute(f"SELECT t.entry,t.sub,n.sub AS source,n.month,n.ref,n.state,n.at,n.actor,count(*) docs,sum({e.cents('t.aed')}) v{base} ORDER BY n.at DESC,t.entry DESC,t.sub LIMIT ? OFFSET ?", (*args, size, page * size)).fetchall():
             here = _arrived(c, r['entry'], r['sub'], r['ref'])
-            rows.append([r['entry'], r['source'], r['sub'], accounts.month_text(r['month']), r['docs'], str(e.from_cents(r['v'])), r['ref'], 'Cancelled' if r['state'] == 'cancelled' else 'In your pool' if here else 'Entry taken', r['at'][:10], r['actor']])
+            rows.append([r['entry'], r['source'], r['sub'], accounts.month_text(r['month']), r['docs'], str(e.from_cents(r['v'])), r['ref'], 'Cancelled' if r['state'] == 'cancelled' else 'In the pool' if here else 'Entry taken', r['at'][:10], r['actor']])
     return dict(headers=IN_HEAD, rows=rows, total=total, page=page)
 
 

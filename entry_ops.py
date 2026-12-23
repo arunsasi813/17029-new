@@ -42,7 +42,7 @@ def _save(fn, *keys):
 # ---- accounts on open lines --------------------------------------------------------------------------
 
 def _template(b, q, perms, allowed):
-    if allowed is not None or q.get('sub', '').strip():
+    if allowed is not None:
         workspace.require_scope(perms, q.get('sub', ''))
     dest = b._dialog(save=True, filename='17029_Accounts' + ('_' + q['sub'].strip().upper() if q.get('sub', '').strip() else '') + '.xlsx')
     if not dest:
@@ -207,7 +207,13 @@ OPS = {
 }
 
 
+OPEN = {'entry-detail', 'entry-export', 'entry-incoming-detail', 'gap-read'}
+
+
 def run(bridge, op, q, perms, allowed):
+    """Reading is open to everybody, as in the pool. An operator's lists hold the subnominals assigned to them, a viewer's hold all."""
+    if op in OPEN or perms['level'] == 'viewer' and op != 'entry-todo':  # a viewer has nothing to do
+        allowed = None
     return OPS[op](bridge, q, perms, allowed)
 
 

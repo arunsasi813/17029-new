@@ -10,6 +10,8 @@
   /* ---- what the drop-downs offer, and who is asking ---- */
   let lists = { accounts: [], remarks: [], subs: [], variables: [], ready: '', waiting: '' }, me = { level: '' };
   const admin = () => me.level === 'admin', writes = () => me.level !== 'viewer';
+  const may = sub => writes() && (me.subs === '*' || String(me.subs || '').split(',').includes(sub));  // an operator changes the subnominals assigned to them
+  const reads = sub => node('p', { class: 'sub', text: writes() ? `${sub} is not assigned to you: you can read this, not change it.` : 'Viewer access is read-only.' });
   async function load() {
     [lists, me] = await Promise.all([route('accounts-lists', {}), route('settings-status', {})]);
     el('all-subs').replaceChildren(...lists.subs.map(([code, name]) => new Option(name || code, code)));
@@ -198,7 +200,8 @@
     const key = name => lists.accounts.find(a => name === a.name || a.kind === 'transfer' && name.startsWith(a.name + ' '))?.key || (name ? 'ANY' : 'NONE');
     summaryBox.replaceChildren(node('h2', { text: 'What the open lines carry' }), r.rows.length ? table(r.headers, r.rows, { actions: row => [button('Show', () => openLines({ sub: row[0], remark: row[1], account: key(row[2]) })), row[1] === lists.ready && row[2] ? button('Entry', () => newEntry(row[0])) : null], actionsWidth: 150, widths: { Subnominal: 110, 'Open lines': 96, AED: 140 } }) : node('p', { text: 'No line is open.' }));
   }
-  el('tags-box').append(
+  const tagNote = node('p', { class: 'sub', text: 'Viewer access is read-only.', hidden: true });
+  el('tags-box').append(tagNote,
     node('section', { class: 'panel' }, node('h2', { text: 'Lines chosen here' }), chosen, tagForm, tagSaid),
     node('section', { class: 'panel' }, node('h2', { text: 'Many lines by Excel' }), node('p', { class: 'sub', text: 'The list has a drop-down for lines that go to one account as a whole, and a column of amounts for each account ticked here. A line with several amounts is split when the list is loaded, and a remark can be chosen for each line.' }), listForm,
       node('div', {}, node('strong', { class: 'small-title', text: 'Amount columns' }), columns), node('div', { class: 'pager' }, download, choose), node('details', {}, node('summary', { text: 'Paste cells instead' }), pasted, node('div', { class: 'pager' }, use)), listSaid, plan),
@@ -211,7 +214,7 @@
       const f = listForm.elements; f.sub.value = poolForm.sub.value.trim().toUpperCase(); f.period.value = /^\d{4}-\d{2}$/.test(poolForm.period.value.trim()) ? poolForm.period.value.trim() : ''; f.doc.value = poolForm.doc.value;
       const off = new Set([...columns.querySelectorAll('input:not(:checked)')].map(x => x.value));
       columns.replaceChildren(...lists.accounts.filter(a => a.kind === 'account').map(a => { const x = node('input', { type: 'checkbox', value: a.key }); x.checked = !off.has(a.key); return node('label', { class: 'inline-switch' }, x, a.name); }));
-      for (const x of [tagSave, download, choose, use]) x.disabled = !writes();
+      for (const x of [tagSave, download, choose, use]) x.disabled = !writes(); tagNote.hidden = writes();
       await drawChosen(); await carried();
     } catch (e) { tagSaid.textContent = e.message; }
   }
@@ -229,19 +232,18 @@
   }
   async function gapOpen(sub, said = '') {
     try {
-      await load(); const r = await route('gap-read', { sub }), limit = Number(r.limit), on = new Set(), over = key => key === 'unexplained' && !admin() && Math.abs(Number(r.rows[r.keys.indexOf(key)][2])) > limit;
+      await load(); const r = await route('gap-read', { sub }), limit = Number(r.limit), on = new Set(), mine = may(r.sub), zero = !Number(r.gap), over = key => key === 'unexplained' && !admin() && Math.abs(Number(r.rows[r.keys.indexOf(key)][2])) > limit;
       const why = input('reason', { required: true, maxlength: '500', placeholder: 'e.g. rounding of the April close' }), go = node('button', { class: 'primary', text: 'Add the Exchange Impact line' });
-      const change = () => { const n = r.keys.reduce((s, k, i) => on.has(k) ? s + cents(r.rows[i][2]) : s, 0n); go.disabled = !on.size || !writes(); go.textContent = on.size ? `Add ${on.size === 1 ? 'an Exchange Impact line' : `${on.size} Exchange Impact lines`} of AED ${amount(plain(n))}` : 'Add the Exchange Impact line'; };
-      const pick = row => { const key = r.keys[r.rows.indexOf(row)], x = node('input', { type: 'checkbox', class: 'pick', 'aria-label': 'Add a line for: ' + row[0], onchange: () => { x.checked ? on.add(key) : on.delete(key); change(); } }); x.checked = !over(key) && r.active; x.disabled = over(key) || !r.active; if (x.checked) on.add(key); return x; };
-      const zero = !Number(r.gap);
+      const change = () => { const n = r.keys.reduce((s, k, i) => on.has(k) ? s + cents(r.rows[i][2]) : s, 0n); go.disabled = !on.size; go.textContent = on.size ? `Add ${on.size === 1 ? 'an Exchange Impact line' : `${on.size} Exchange Impact lines`} of AED ${amount(plain(n))}` : 'Add the Exchange Impact line'; };
+      const pick = row => { const key = r.keys[r.rows.indexOf(row)], x = node('input', { type: 'checkbox', class: 'pick', 'aria-label': 'Add a line for: ' + row[0], onchange: () => { x.checked ? on.add(key) : on.delete(key); change(); } }); x.checked = !over(key) && r.active && mine; x.disabled = over(key) || !r.active || !mine; if (x.checked) on.add(key); return x; };
       gapBody.replaceChildren(node('div', { class: 'pager' }, button('Back to the list', () => gapList(), { class: 'back' }), button('Show its open lines', () => openLines({ sub: r.sub }))),
         node('section', { class: 'panel' }, node('h2', { text: `${r.sub}, closed up to ${month(r.last)}` }), table(['OF closing AED', 'Open pool AED', 'OF minus pool AED'], [[r.closing, r.open, r.gap]]),
           ...(zero && !r.rows.length ? [node('p', { text: 'The open lines total the closing balance in OF.' })] : [node('h3', { text: 'What the difference is made of' }), table(r.headers, r.rows, { pick, pickOn: 'What it is', widths: { Cases: 70, 'OF minus pool AED': 160 } }),
             ...(r.keys.some(over) ? [node('p', { class: 'sub', text: `Up to AED ${amount(limit)} of what nothing explains can be added here. An administrator can add more, once the cause is known.` })] : []),
-            node('form', { onsubmit: e => {
+            ...(!mine ? [reads(r.sub)] : [node('form', { onsubmit: e => {
               e.preventDefault(); work(go, gapSaid, 'gap-post', { sub: r.sub, kinds: [...on].join(','), reason: why.value, proof: r.proof }, d => gapOpen(r.sub, d.lines ? `${some(d.lines, 'Exchange Impact line')} of AED ${amount(d.total)} added to the Exception Pool of ${d.sub}.` : 'The parts cancel each other, so no line was needed.'));
-            } }, node('div', { class: 'forms' }, field('Reason', why), go)), node('p', { class: 'sub', text: 'The line is a normal open line: it can be matched, given an account and taken into an entry. While it is open it can be taken back below.' })])),
-        ...(r.posted.length ? [node('section', { class: 'panel' }, node('h2', { text: 'Lines added before' }), table(r.post_headers, r.posted, { actions: row => [row[7] === 'Open in the pool' && writes() ? button('Take back', () => ask('Take the line back', `${row[4]}, AED ${amount(row[3])}, leaves the Exception Pool and the difference is shown again.`, [reason()], 'Take back', q => ['gap-back', { id: row[0], ...q }, () => gapOpen(r.sub, 'The line is taken back.')], true)) : null], actionsWidth: 112, widths: { Number: 72, Posted: 92, 'Exchange Impact AED': 120, 'Line ID': 104, State: 150 } }))] : []));
+            } }, node('div', { class: 'forms' }, field('Reason', why), go)), node('p', { class: 'sub', text: 'The line is a normal open line: it can be matched, given an account and taken into an entry. While it is open it can be taken back below.' })])])),
+        ...(r.posted.length ? [node('section', { class: 'panel' }, node('h2', { text: 'Lines added before' }), table(r.post_headers, r.posted, { actions: row => [row[7] === 'Open in the pool' && mine ? button('Take back', () => ask('Take the line back', `${row[4]}, AED ${amount(row[3])}, leaves the Exception Pool and the difference is shown again.`, [reason()], 'Take back', q => ['gap-back', { id: row[0], ...q }, () => gapOpen(r.sub, 'The line is taken back.')], true)) : null], actionsWidth: 112, widths: { Number: 72, Posted: 92, 'Exchange Impact AED': 120, 'Line ID': 104, State: 150 } }))] : []));
       change(); gapSaid.textContent = said;
     } catch (e) { gapSaid.textContent = e.message; }
   }
@@ -264,7 +266,7 @@
   function drawPreview(r) {
     const go = button('Generate the entry', () => work([go, newGo], status, 'entry-generate', { ...wish(0), proof: r.proof }, generated), { class: 'primary' }), status = line(), turn = pager(show), again = button('', () => show(0), { class: 'primary', hidden: true }), before = left.size;
     const changed = () => { const same = left.size === before; again.hidden = same; go.disabled = !same || stop; again.textContent = `Preview again without ${some(left.size, 'document')}`; if (!left.size) again.textContent = 'Preview again with every document'; };
-    const stop = !r.docs || r.problems.length > 0 || !writes(), without = Number(r.without[0]);
+    const mine = may(r.sub), stop = !r.docs || r.problems.length > 0, without = Number(r.without[0]);
     const pick = row => { const x = node('input', { type: 'checkbox', class: 'pick', 'aria-label': 'Take ' + (row[0] || 'lines without a document'), onchange: () => { x.checked ? left.delete(row[0]) : left.add(row[0]); changed(); } }); x.checked = !left.has(row[0]); return x; };
     turn.show({ page: r.page, total: r.total, rows: r.doc_rows });
     preview.replaceChildren(node('section', { class: 'panel' }, node('h2', { text: `${r.sub}, ${r.month_text}` }),
@@ -273,8 +275,8 @@
       ...(without ? [node('p', { class: 'confirm' }, `${some(without, 'line')} of AED ${amount(r.without[1])} with this remark ${without === 1 ? 'has' : 'have'} no account and ${without === 1 ? 'is' : 'are'} not in the entry. `, button('Show them', () => openLines({ sub: r.sub, remark: r.remark, account: 'NONE' })))] : []),
       ...(r.others ? [node('p', { class: 'sub', text: `${some(r.others, 'line')} of accounts not ticked ${r.others === 1 ? 'is' : 'are'} left for another entry.` })] : []),
       ...(left.size ? [node('p', { class: 'sub' }, `Left out: ${[...left].slice(0, 12).map(x => x || 'lines without a document').join(', ')}${left.size > 12 ? ` and ${left.size - 12} more` : ''}. `, button('Take them again', () => { left.clear(); show(0); }))] : []),
-      ...(r.docs ? [table(['Account', 'Lines', 'AED'], r.by), node('p', { class: 'sub', text: r.comment ? `The lines get the remark "${r.after}" and the comment "${r.comment}".` : `The lines get the remark "${r.after}" and keep their comments${r.filled ? `; the variables in ${some(r.filled, 'comment')} are filled in` : ''}.` }), node('div', { class: 'pager' }, go, again, status)] : [])),
-      ...(r.docs ? [node('h2', { text: `Documents (${count(r.docs)})` }), node('p', { class: 'sub', text: 'Untick a document to leave it out of this entry.' }), turn.box, table(r.doc_headers, r.doc_rows, { ...doc360, pick, pickOn: 'Document', widths: { Document: 170, Lines: 62, AED: 130 } }),
+      ...(r.docs ? [table(['Account', 'Lines', 'AED'], r.by), node('p', { class: 'sub', text: r.comment ? `The lines get the remark "${r.after}" and the comment "${r.comment}".` : `The lines get the remark "${r.after}" and keep their comments${r.filled ? `; the variables in ${some(r.filled, 'comment')} are filled in` : ''}.` }), mine ? node('div', { class: 'pager' }, go, again, status) : reads(r.sub)] : [])),
+      ...(r.docs ? [node('h2', { text: `Documents (${count(r.docs)})` }), ...(mine ? [node('p', { class: 'sub', text: 'Untick a document to leave it out of this entry.' })] : []), turn.box, table(r.doc_headers, r.doc_rows, { ...doc360, pick: mine ? pick : null, pickOn: 'Document', widths: { Document: 170, Lines: 62, AED: 130 } }),
         node('h2', { text: `Accounting (${r.entry_rows > r.rows.length ? `first ${count(r.rows.length)} of ` : ''}${count(r.entry_rows)} lines)` }), table(r.headers, r.rows, { ...doc360, widths: slim })] : []));
     go.disabled = stop;
   }
@@ -295,7 +297,7 @@
   const referenced = r => `${some(r.saved, 'reference')} saved.` + (r.found ? ` The posting of ${r.found === r.saved ? (r.saved === 1 ? 'it' : 'all of them') : `${count(r.found)} of them`} is in the pool already: clear ${r.found === 1 ? 'it' : 'them'} now, or run the reconciliation.` : '');
   /* The reference of an entry in its row: a field to type it, or the document found in the pool. */
   function refCell(state) {
-    const box = input('ref', { maxlength: '400', placeholder: state.suggest ? '' : 'OF document number', 'aria-label': `OF reference of ${state.id}`, spellcheck: 'false' }); if (state.suggest) box.value = state.suggest;
+    const box = input('ref', { maxlength: '400', placeholder: state.suggest ? '' : 'OF number', 'aria-label': `OF reference of ${state.id}`, spellcheck: 'false' }); if (state.suggest) box.value = state.suggest;
     const go = button(state.suggest ? 'Confirm' : 'Save', () => { if (!box.value.trim()) return box.focus(); work(go, entrySaid, 'entry-ref', { id: state.id, ref: box.value }, async r => { await listEntries(0); entrySaid.textContent = `${state.id}: ${referenced(r)}`; counts(); }); }, { title: state.suggest ? 'This document in the pool has exactly the amounts of the entry' : null });
     box.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go.click(); } };
     return node('div', { class: 'cell-form' }, box, go);
@@ -335,7 +337,7 @@
           node('p', { class: 'sub', text: `${r.sub}, ${r.month_text}. ${some(r.docs, 'document')}, ${some(r.lines, 'line')}, debit AED ${amount(r.debit)}. Generated on ${r.at.slice(0, 10)} by ${window.person(r.actor)}.` })),
         node('div', { class: 'pager' }, button('Save the entry to Excel', e => work(e.currentTarget, said, 'entry-export', { id: r.id }, saved(said)), { class: 'primary' }), button('Show its lines', () => openLines({ sub: r.sub, account: r.id })))),
         node('ul', { class: 'd360-facts' }, ...[r.comment && `Comment on the lines: ${r.comment}`, r.to.length && `Transfers to ${r.to.join(', ')}.`, r.ref && `OF reference ${r.ref}, entered by ${window.person(r.ref_by)} on ${r.ref_at.slice(0, 10)}.`, r.closed_reason && `${r.state === 'cancelled' ? 'Cancelled' : 'Closed'} by ${window.person(r.closed_by)} on ${r.closed_at.slice(0, 10)}: ${r.closed_reason}`].filter(Boolean).map(t => node('li', { text: t }))),
-        ...(open && writes() ? [node('form', { onsubmit: e => { e.preventDefault(); work(save, said, 'entry-ref', { id: r.id, ref: ref.value }, async d => { facts = null; await part(d.found ? 'check' : shown, 0); if (d.found) parts.open('check'); said.textContent = referenced(d); counts(); }); } },
+        ...(open && !may(r.sub) ? [reads(r.sub)] : open ? [node('form', { onsubmit: e => { e.preventDefault(); work(save, said, 'entry-ref', { id: r.id, ref: ref.value }, async d => { facts = null; await part(d.found ? 'check' : shown, 0); if (d.found) parts.open('check'); said.textContent = referenced(d); counts(); }); } },
           node('div', { class: 'forms' }, field(r.suggest && !r.ref ? 'OF document number (found in the pool with the same amounts)' : 'OF document number', ref), save, ...(r.ref ? [field('Tolerance AED', near), clearing(r.id, () => near.value, said, () => { facts = null; return part(shown, 0); })] : []))),
           node('details', {}, node('summary', { text: 'Cancel this entry' }), node('p', { class: 'sub', text: 'Its lines that are not cleared yet get back the comment and remark they had, and keep their account. Use this when the entry was not posted, or was posted wrongly and reversed.' }),
             node('form', { onsubmit: e => { e.preventDefault(); const go = e.submitter; work(go, said, 'entry-cancel', { id: r.id, reason: e.currentTarget.elements.reason.value }, async d => { facts = null; await part('lines', 0); parts.open('lines'); said.textContent = `${some(d.lines, 'line')} taken out of ${d.id}.`; counts(); }); } }, node('div', { class: 'forms' }, reason(), node('button', { class: 'danger', text: 'Cancel the entry' }))))] : []), said);
@@ -362,7 +364,7 @@
       const r = await route('entry-incoming-detail', { id, sub, page: at, size: pageSize }), turn = pager(n => openIncoming(id, sub, n)), said = line(); turn.show(r);
       const seen = button('Mark as seen', () => work(seen, said, 'entry-seen', { id, sub }, () => { counts(); return openIncoming(id, sub, at); }), { class: 'primary' });
       entryView.replaceChildren(node('div', { class: 'pager' }, button('Back to the transfers', () => tab.open('in'), { class: 'back' })),
-        node('section', { class: 'panel' }, node('div', { class: 'd360-title' }, node('div', {}, node('h2', { text: `${r.source} transfers to ${r.sub}: entry ${r.id}` }), node('p', { class: 'sub', text: `${r.month}, ${some(r.total, 'document')}. Generated on ${r.at.slice(0, 10)} by ${window.person(r.actor)}.` })), node('div', { class: 'pager' }, r.seen ? null : seen)),
+        node('section', { class: 'panel' }, node('div', { class: 'd360-title' }, node('div', {}, node('h2', { text: `${r.source} transfers to ${r.sub}: entry ${r.id}` }), node('p', { class: 'sub', text: `${r.month}, ${some(r.total, 'document')}. Generated on ${r.at.slice(0, 10)} by ${window.person(r.actor)}.` })), node('div', { class: 'pager' }, r.seen || !may(r.sub) ? null : seen)),
           node('ul', { class: 'd360-facts' }, ...[r.state === 'cancelled' ? 'The entry was cancelled: nothing will arrive.' : r.ref ? `Posted in OF as ${r.ref}. The posting comes into the pool with the release of its month.` : 'The entry has no OF reference yet. Its posting comes into the pool with the release of its month.', !r.here && `${r.sub} is not worked on in this app.`,
             r.clears && `${some(r.clears, 'document')} of ${r.sub} will net to zero with it.`, r.comment && `Comment: ${r.comment}`, r.seen && `Seen by ${window.person(r.seen.actor)} on ${r.seen.at.slice(0, 10)}.`].filter(Boolean).map(t => node('li', { text: t }))), said),
         turn.box, table(r.headers, r.rows, { ...doc360, widths: slim }));
@@ -480,10 +482,11 @@
       node('div', { class: 'forms' }, field('As on', day), field('Title', input('title', { maxlength: '80', placeholder: 'e.g. November close' })), field('Subnominal', input('sub', { list: 'sub-codes', placeholder: 'All subnominals' })), field('Note', input('note', { maxlength: '500', placeholder: 'Optional' }))),
       node('div', { class: 'forms' }, field('Ageing buckets', options(node('select', { name: 'age_mode' }), [['standard', 'Standard: 0–3, 3–6, 6–12, 12+'], ['detailed', 'Detailed: 0–1, 1–2, 2–3, then standard']])), field('Ageing status', options(node('select', { name: 'age_status' }), [['calendar', 'Calendar ageing'], ['next-month', 'Use Next month for tagged lines']])), go), status);
     try {
+      if (!me.level) await load();
       copies = await route('dated-list', {}); datedSaid.textContent = said;
       const [heads, rows] = cut(copies, ['Copy', 'As on', 'Title', 'Subnominal', 'Open lines', 'Open AED', 'Saved', 'By']);
       const names = rows.map(r => [r[0], `${r[0]}: ${r[1]}, ${r[2]}`]), then = options(node('select', {}), names, names[1]?.[0] || names[0]?.[0]), now = options(node('select', {}), [['now', 'The Exception Pool of today'], ...names]), compare = button('Compare', () => work(compare, datedSaid, 'dated-compare', { then: then.value, now: now.value }, drawCompared), { class: 'primary' });
-      datedView.replaceChildren(node('section', { class: 'panel' }, node('h2', { text: 'Save the report of today' }), node('p', { class: 'sub', text: 'Keeps the reconciliation summary, the ageing, the monthly totals by remarks and every open line with its remarks, comment, notes and account, as they are now. The date is the one the ageing is counted to.' }), form),
+      datedView.replaceChildren(!writes() ? node('p', { class: 'sub', text: rows.length ? 'Viewer access is read-only: saved reports can be opened, compared and saved to Excel.' : 'No report is saved yet.' }) : node('section', { class: 'panel' }, node('h2', { text: 'Save the report of today' }), node('p', { class: 'sub', text: 'Keeps the reconciliation summary, the ageing, the monthly totals by remarks and every open line with its remarks, comment, notes and account, as they are now. The date is the one the ageing is counted to.' }), form),
         ...(rows.length ? [node('h2', { text: `Saved reports (${window.ui.size(copies.bytes)})` }), table(heads, rows, { actions: row => [button('Open', () => openDated(row[0])), button('Excel', e => work(e.currentTarget, datedSaid, 'dated-export', { id: row[0] }, saved(datedSaid))),
           admin() ? button('Remove', () => ask(`Remove ${row[0]}`, `${row[2]}, as on ${row[1]}. The report and its lines are deleted; that it existed, and your reason, stay on record.`, [reason()], 'Remove the report', q => ['dated-remove', { id: row[0], ...q }, () => listDated(`${row[0]} removed.`)], true)) : null], actionsWidth: 200, widths: { Copy: 78, 'As on': 98, Subnominal: 98, 'Open lines': 90, 'Open AED': 122 } }),
           node('section', { class: 'panel' }, node('h2', { text: 'What changed since' }), node('p', { class: 'sub', text: 'Compares two saved reports, or one with the pool of today: new lines, cleared lines with their offset, and lines with another amount, remark, comment or account.' }), node('div', { class: 'forms' }, field('Earlier report', then), field('Compared with', now), compare))] : []));

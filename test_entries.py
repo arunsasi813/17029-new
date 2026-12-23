@@ -209,7 +209,7 @@ class Arrival(Base):
         got = self.posted('11', '100', '551', 'M164')
         entries.set_ref(self.home, '551', 'tester', ident='E000001')
         self.assertEqual(self.line(got)[1], 'From M692, entry E000001')
-        self.assertEqual(entries.incoming(self.home, dict(show='all'))['rows'][0][7], 'In your pool')
+        self.assertEqual(entries.incoming(self.home, dict(show='all'))['rows'][0][7], 'In the pool')
         self.assertEqual(entries.incoming_detail(self.home, dict(id='E000001', sub='M164'))['rows'], [['11', '100.00', 2, '0.00', '0.00', 'Posted. Nets to zero']])
         self.assertEqual(entries.detail(self.home, dict(id='E000001'), {'M164'})['to'], ['M164'])  # the receiver can open it
         with self.assertRaisesRegex(ValueError, 'outside your assigned'):

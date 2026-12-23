@@ -30,7 +30,7 @@
   --accent:#4338ca;--accent-ink:#3a30b5;--accent-soft:#eceafd;--accent-2:#0d9488;--accent-3:#fb8f6f;
   --btn:linear-gradient(180deg,#5a50e0,#4338ca);--btn-ink:#fff;--btn-line:#372eae;--btn-2:linear-gradient(180deg,#fff,#f4f6fb);
   --side:linear-gradient(180deg,#ffffff,#f7f8fd);--side-line:#e1e6f0;--nav:#3d4963;--nav-strong:#0c1427;--nav-dim:#58647f;--nav-hover:#eef0f8;--nav-on:linear-gradient(100deg,#e7e5fd,#eff0fe);--nav-on-ink:#352bb0;
-  --danger:#b93815;--warn:#96590a;--good:#0b7a62;--focus:#2563eb;
+  --danger:#b13411;--warn:#8a5005;--good:#086d57;--focus:#2563eb;
   --sh-1:0 1px 2px rgba(20,28,58,.06);--sh-2:0 1px 2px rgba(20,28,58,.05),0 12px 28px -18px rgba(20,28,58,.28);--sh-3:0 2px 6px rgba(20,28,58,.06),0 28px 56px -26px rgba(20,28,58,.42);
 }
 [data-theme="dark"]{
@@ -53,7 +53,7 @@
   --solid:#f9faff;--panel:rgba(255,255,255,.6);--panel-2:rgba(255,255,255,.56);--soft:rgba(255,255,255,.55);--head:#eef1fc;
   --ink:#1d2540;--ink-strong:#0d1430;--sub:#434f6e;--faint:#4f5b7a;--line:rgba(94,108,160,.2);--line-strong:rgba(84,98,150,.36);
   --accent:#4a41d0;--accent-ink:#3b32b4;--accent-soft:rgba(224,221,255,.72);--accent-2:#0a8f85;--accent-3:#f28261;
-  --btn:linear-gradient(135deg,#4672dc -20%,#4a41d0 55%,#7038c4 130%);--btn-ink:#fff;--btn-line:rgba(255,255,255,.55);--btn-2:linear-gradient(180deg,rgba(255,255,255,.92),rgba(255,255,255,.62));
+  --btn:linear-gradient(135deg,#456fd8 -20%,#4a41d0 55%,#7038c4 130%);--btn-ink:#fff;--btn-line:rgba(255,255,255,.55);--btn-2:linear-gradient(180deg,rgba(255,255,255,.92),rgba(255,255,255,.62));
   --side:linear-gradient(180deg,rgba(255,255,255,.62),rgba(255,255,255,.34));--side-line:rgba(255,255,255,.75);--nav:#36415f;--nav-strong:#0d1430;--nav-dim:#4f5b7a;--nav-hover:rgba(255,255,255,.6);--nav-on:linear-gradient(120deg,rgba(255,255,255,.95),rgba(255,255,255,.62));--nav-on-ink:#352cab;
   --danger:#a93211;--warn:#824c05;--good:#07664f;--focus:#2457d6;
   --panel-line:rgba(255,255,255,.78);--blur:blur(18px) saturate(1.5);--edge:inset 0 1px 0 rgba(255,255,255,.95),inset 1px 0 0 rgba(255,255,255,.45);
@@ -91,7 +91,7 @@
   color-scheme:dark;
   --bg:#121315;--backdrop:linear-gradient(118deg,#17181b 0,#222428 24%,#141517 46%,#25272b 68%,#151618 100%);
   --solid:#1f2124;--panel:linear-gradient(180deg,#1f2124,#191b1d);--panel-2:linear-gradient(180deg,#25272b,#1e2023);--soft:#282a2e;--head:linear-gradient(180deg,#2d2f33,#232528);
-  --ink:#ebe7dd;--ink-strong:#fffaf0;--sub:#bdb7a8;--faint:#a39d8e;--line:#34363a;--line-strong:#4d4f53;
+  --ink:#ebe7dd;--ink-strong:#fffaf0;--sub:#bdb7a8;--faint:#aca697;--line:#34363a;--line-strong:#4d4f53;
   --accent:#d9b45b;--accent-ink:#ecce86;--accent-soft:#38321f;--accent-2:#b98a2f;--accent-3:#e39a64;
   --btn:linear-gradient(180deg,#f3dc9c 0,#d9b45b 47%,#c1973b 53%,#d8b25a 100%);--btn-ink:#231a05;--btn-line:#8d6d25;--btn-2:linear-gradient(180deg,#36383c 0,#292b2e 48%,#232527 52%,#2c2e32 100%);
   --side:linear-gradient(100deg,#0d0e0f,#1b1c1f 36%,#111214 66%,#191a1c);--side-line:#3a3322;--nav:#cfc9ba;--nav-strong:#fff6de;--nav-dim:#a19a88;--nav-hover:rgba(217,180,91,.11);--nav-on:linear-gradient(180deg,#f0d791 0,#d4ad52 50%,#c1973b 53%,#d3ad55 100%);--nav-on-ink:#231a05;
@@ -311,7 +311,7 @@ input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
 [role=status]:not(.status):not(:empty){color:var(--sub);font-size:12.8px;overflow-wrap:anywhere}
 #settings-status:not(:empty),#bridge-status:not(:empty){margin:0 0 14px;padding:9px 13px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);font-weight:550}
 .results,#append-out{min-width:0;margin:16px 0}
-.pending-pill,.chip{display:inline-block;padding:2px 9px;border-radius:var(--r-pill);background:var(--soft);color:var(--sub);font-size:11.6px;font-weight:620;line-height:1.5;border:1px solid var(--line)}
+.pending-pill,.chip{display:inline-block;padding:2px 9px;border-radius:11px;background:var(--soft);color:var(--sub);font-size:11.6px;font-weight:620;line-height:1.5;border:1px solid var(--line)}
 .chip[data-tone=good]{background:var(--good-14);color:var(--good);border-color:transparent}
 .chip[data-tone=wait]{background:var(--warn-14);color:var(--warn);border-color:transparent}
 .chip[data-tone=bad]{background:var(--danger-12);color:var(--danger);border-color:transparent}
