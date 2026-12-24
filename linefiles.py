@@ -147,7 +147,7 @@ class Table:
     def numbers(self):
         """{column: (kind, SQL of the number it is stored as, NULL for a line where it is not)}: the last ten digits of a ticket, a whole
         number, a Line ID as SERIAL has them, an amount in fils."""
-        out = {n: (kind, {T: f'{n}_n', N: f'{n}_n', U: f'{n}_d+{base}', M: f"CAST({f'CAST({n}+coalesce({base},0) AS {M})' if base else n}*100 AS BIGINT)"}[kind]) for n, kind, base in self.columns if kind in (T, N, U, M)}
+        out = {n: (kind, {T: f'{n}_n', N: f'{n}_n', U: f'{n}_d+{base}', M: f"CAST(CAST({n}{f'+coalesce({base},0)' if base else ''} AS DECIMAL(20,2))*100 AS BIGINT)"}[kind]) for n, kind, base in self.columns if kind in (T, N, U, M)}
         same = {n: base[1:-1] for n, kind, base in self.columns if kind == V and base and base[1:-1] in out}  # as another column, unless it is there
         return {**out, **{n: (out[other][0], f'CASE WHEN {n} IS NULL THEN {out[other][1]} END') for n, other in same.items()}}
 

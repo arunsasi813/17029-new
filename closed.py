@@ -42,7 +42,7 @@ ITEM = [n for n in SPEC.names if n != 'pack' and not n.startswith('g_')]
 FIXED = {'state': "CAST('offset' AS TEXT)", 'parent': 'CAST(NULL AS INTEGER)', 'split': 'CAST(NULL AS TEXT)'}
 GROUP = dict(id='reco_group', sub='sub', doc='g_doc', day='g_day', mode='g_mode', residual='g_residual', impact='g_impact', unrepresented='g_unrepresented', tolerance='g_tolerance',
              reason='g_reason', actor='g_actor')
-CENTS = 'CAST(CAST(aed AS DECIMAL(18,2))*100 AS HUGEINT)'
+CENTS = 'CAST(CAST(aed AS DECIMAL(20,2))*100 AS HUGEINT)'
 CHILD = SPEC.shown('reco_group')  # the ID of the group, on the columns as stored and as ask() names them
 VIEWS = ('item', 'offset_group', 'offset_batch_member', 'offset_group_number')
 
@@ -220,27 +220,27 @@ class Closed:
         self._asked = True
         return self
 
-    def originals(self, docs=(), where=None, args=()):
-        """tickets.Originals for these documents, and for those of the closed lines that meet a condition as ask() has it (None: no line does)."""
+    def originals(self, count, docs=(), where=None, args=()):
+        """tickets.among() for these documents, and for those of the closed lines that meet a condition as ask() has it (None: no line does)."""
         import tickets
         found = f'SELECT doc FROM {TABLE} WHERE {where}' if self.any and where is not None else ''
         if found and not self._asked:
             self.make()
-        return tickets.Originals(self.lines, docs, found, args)
+        return tickets.among(self.lines, count, docs, found, args)
 
     def codes(self, sub='', only=''):
         """[(reconciliation, lines)] in files, of one subnominal or all. only: a condition on closed_code."""
         return self.c.execute(f"SELECT code,lines FROM closed_code WHERE ? IN ('',sub){only and ' AND ' + only} ORDER BY sub,code", (sub,)).fetchall() if self.any else []
 
-    def rows(self, columns, sub='', only='', where='', most=200_000):
-        """The lines of the files, or of one subnominal, by reconciliation, group and ID. only: a condition on closed_code, where: one on
-        closed. They are read a few reconciliations at a time, so any number of them takes little memory."""
-        codes, count = [], 0
-        for code, n in [*self.codes(sub, only), (None, most)] if self.any else ():
-            if codes and count + n > most:
-                yield from self.ask(f"SELECT {columns} FROM {TABLE} WHERE g_code IN ({','.join(map(linefiles.lit, codes))}){where and ' AND ' + where} ORDER BY sub,g_code,g_n,id")
-                codes, count = [], 0
-            codes.append(code)
+    def batches(self, codes, most=200_000):
+        """Conditions on closed for the lines of these reconciliations, given as codes() does, a few of them at a time: read one after
+        another, any number of lines takes little memory."""
+        some, count = [], 0
+        for code, n in [*codes, (None, most)]:
+            if some and count + n > most:
+                yield f"g_code IN ({','.join(map(linefiles.lit, some))})"
+                some, count = [], 0
+            some.append(code)
             count += n
 
     # ---- long lists in the order of the lines' IDs. main: a condition on item in the database; where: the same on the files, on
@@ -276,9 +276,9 @@ class Closed:
             self.find((f"id IN ({','.join(map(str, ids))})", []))
         return total, page, ids
 
-    def listed(self, columns, where, args, most=50_000):
-        """The closed lines of a list in the order of their IDs, straight from the files. They are read some at a time, so that a
-        list of any length takes little memory."""
+    def spans(self, where, args, most=50_000):
+        """[(first ID, last ID)] of the closed lines of a list, some at a time and in their order: read one after another, a list of any
+        length takes little memory."""
         steps = self._steps('0', (), where, args)
         low = count = 0
         for i, (step, n) in enumerate(steps, 1):
@@ -286,7 +286,7 @@ class Closed:
             if i < len(steps) and count + steps[i][1] <= most:
                 continue
             high = (step + 1) * self.STEP - 1
-            yield from self.ask(f'SELECT {columns} FROM {TABLE} WHERE id BETWEEN ? AND ? AND ({where}) ORDER BY id', (low, high, *args))
+            yield low, high
             low, count = high + 1, 0
 
 

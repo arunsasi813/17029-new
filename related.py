@@ -174,7 +174,8 @@ def paid_matching(ticket='',month=''):
 
 
 PAID_HEAD=('Month','Ticket','Paid Seat (FC)','Source file','Source line')
-PAID_SELECT,PAID_ORDER='SELECT f.period,r.ticket,r.fc,f.name,r.line',' ORDER BY f.period DESC,f.id DESC,r.line'
+PAID_COLUMNS=('f.period','r.ticket','r.fc','f.name','r.line')
+PAID_SELECT,PAID_ORDER='SELECT '+','.join(PAID_COLUMNS),' ORDER BY f.period DESC,f.id DESC,r.line'
 
 
 def paid_uploads(c,month=''):

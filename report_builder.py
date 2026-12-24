@@ -335,7 +335,7 @@ def by_group(ask,rows,measures):
   for k,op in measures:
    text='' if k=='_rows' else f"nullif(CAST({fields[k]} AS TEXT),'')"
    if op=='count':out.append(f"count({text or '*'})")
-   else:out+=[f'sum({e.cents(fields[k])})' if lite else f'CAST(sum(CAST({text} AS DECIMAL(18,2))*100) AS BIGINT)',f"max(instr({text},'.'))"]
+   else:out+=[f'sum({e.cents(fields[k])})' if lite else f'CAST(sum(CAST({text} AS DECIMAL(18,2)))*100 AS BIGINT)',f"max(instr({text},'.'))"]
   return out
  kinds=[x for _,op in measures for x in ((op,) if op=='count' else (op,'point'))];n=len(rows)
  found={} if rows else {():[0]*len(kinds)}

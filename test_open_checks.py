@@ -41,6 +41,16 @@ class Checks(Home):
         self.assertEqual([(r[0], r[2], r[4]) for r in self.rows('inter')], [('2850000001', 2, '0.00')])
         self.assertEqual([r[2] for r in operations.search(self.home, dict(sub='M692', doc='2850000501'))['rows']], ['1762850000501'])
 
+    def test_a_ticket_is_the_same_however_it_is_written(self):
+        """Among many lines the tickets are compared as numbers; one with a space or a line break around it is still found."""
+        for i, (a, b) in enumerate((('0000000001', ' 0000000001'), ('176-0000000002', '1760000000002 '), ('0000000003', '\t235-0000000003\n'), ('A 1', 'A 1'), ('28-2100000004', '2821000000 04'), ('two\nlines', 'two\nlines'), ('two', 'lines'))):
+            self.item(a, '7.10'); self.item(b, '-7.10', 'M692')
+        self.assertEqual(sorted(r[0] for r in self.rows('inter')), ['0000000001', '0000000002', '0000000003', 'A 1', 'two\nlines'])
+        self.item(' 0000000051', '3'); self.item('235-0000000052\n', '-3'); self.item('1760000000053', '3')
+        self.assertEqual([(r[0], r[1]) for r in self.rows('conjunction') if '000005' in r[0]], [(' 0000000051', '235-0000000052\n')])
+        self.item('0000000001', '1', branch='Exchange Impact'); self.item('0000000061', '1', branch='Exchange Impact'); self.item('0000000061', '1', 'M692')
+        self.assertEqual(sorted(r[0] for r in self.rows('inter')), ['0000000001', '0000000002', '0000000003', 'A 1', 'two\nlines'])
+
     def test_conjunction_pairs(self):
         self.item('1760000000001', '80'); self.item('0000000002', '-80', branch='CCD')
         self.item('1760000000011', '80'); self.item('2350000000012', '-80')  # other airline

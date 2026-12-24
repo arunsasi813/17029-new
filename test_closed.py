@@ -1,4 +1,5 @@
 """Closed offset lines in files: put back they are what they were, every screen shows the same, and other PCs get them."""
+import json
 import random
 import shutil
 import tempfile
@@ -275,7 +276,6 @@ class Screens(Files):
             app.bridge._close()
 
     def test_every_screen_shows_the_same(self):
-        import json
         pack = self.pack()
         self.assertGreater(pack, 60)
         with closing(offsets.connect(self.home)) as c:
@@ -287,6 +287,7 @@ class Screens(Files):
         docs = closed_docs[:7] + ['176' + closed_docs[0][-10:], '3950992627R', '395099/26-27', '900', closed_docs[1][-10:-2] + '%', '%' + closed_docs[2][-5:], closed_docs[3][:-1] + '*', 'nothing', '']
         asked = [('overview', {}), ('report-summary', {}), ('report-summary', dict(sub='M692')), ('gap-list', {}), ('gap-read', dict(sub='M164')), ('reco-proposals', {}), ('pool-list', {})]
         asked += [('reco-offsets', dict(doc=d, sub=s)) for d in docs for s in ('', 'M164')] + [('reco-offsets', dict(page=1, size=2))]
+        asked += [('reco-offsets', dict(period=p, sub=s, doc=d)) for p in ('2026-08', '2026-10', '2027-01') for s in ('', 'M692') for d in ('', closed_docs[0], '%2')]
         some = keys[:4] + keys[4::6]
         asked += [('reconciled-detail', dict(key=k)) for k in some] + [('reopen-check', dict(keys=k)) for k in some]
         asked += [('period-transactions', dict(period=p, sub=s, page=n)) for p in ('2026-08', '2026-09', '2026-10') for s in ('', 'M692') for n in (0, 1)]
@@ -297,7 +298,7 @@ class Screens(Files):
                                       ('all_items', [[cond('doc', 'contains')]], ['doc', 'state', 'aed']), ('offset_groups', [[cond('doc', 'same')]], ['doc', 'residual', 'actor'])):
             asked += [('lookup-paste', dict(text='\n'.join(['Value'] + docs + closed_docs[7:20]), header='1', sep='none')),
                       ('lookup-run', dict(definition=json.dumps(dict(table=table, rules=rules, columns=columns, keep=['Value'], mode='all', missing=True))))]
-        asked += [('export-offsets', q) for q in ({}, dict(sub='M164'), dict(period='2026-09'), dict(doc=closed_docs[0]))] + [('export-pool', {}), ('report-export', dict(kind='report')), ('reconciled-export', dict(key=keys[0])),
+        asked += [('export-offsets', q) for q in ({}, dict(sub='M164'), dict(period='2026-09'), dict(doc=closed_docs[0]), dict(period='2026-08', doc='%1', sub='M164'))] + [('export-pool', {}), ('report-export', dict(kind='report')), ('reconciled-export', dict(key=keys[0])),
                                                                                                              ('period-export', dict(period='2026-09'))]
         plain, packed = self.ask(self.home, asked), self.ask(self.packed, asked)
         good = 0
@@ -310,6 +311,35 @@ class Screens(Files):
                 self.assertEqual(b, a)
                 good += a.get('ok', True)
         self.assertGreater(good, len(asked) * .9, [(q, a) for q, a in zip(asked, plain) if not a.get('ok', True)][:6])
+
+
+    def test_the_offset_pool_of_a_month(self):
+        """A reconciliation belongs to a month when one of its groups has a line of it, also a group reopened since. The export has
+        those groups whole."""
+        self.pack()
+        with closing(offsets.connect(self.home)) as c:
+            lines = c.execute("SELECT m.code,i.reco_group,i.period,i.sub,i.line_uid FROM item i JOIN offset_batch_member m ON m.child=i.reco_group WHERE i.state='offset'").fetchall()
+            back = [(c.execute('SELECT code FROM offset_batch_member WHERE child=?', (r[0],)).fetchone()[0], r[0], json.loads(r[1])['period'], json.loads(r[1])['sub'], None) for r in c.execute('SELECT child,payload FROM group_reversal_item')]
+        lines = [tuple(r) for r in lines]
+        self.assertTrue(back)
+        part = spanning = 0
+        for period in ('2026-08', '2026-09', '2026-10', '2025-01'):
+            for sub in ('', 'M692'):
+                codes = {x[0] for x in lines + back if x[2] == period and sub in ('', x[3])}
+                groups, gone = ({x[1] for x in some if x[2] == period and sub in ('', x[3])} for some in (lines, back))
+                uids = {x[4] for x in lines if x[1] in groups}
+                spanning += len({x[2] for x in lines if x[1] in groups}) > 1
+                for home in (self.home, self.packed):
+                    q = dict(period=period, sub=sub)
+                    found, book = self.ask(home, [('reco-offsets', q), ('export-offsets', q)])
+                    self.assertEqual({r[0] for r in found['value']['rows']}, codes, (home.name, q))
+                    self.assertEqual({r[15] for r in book['Offset Items'][1:]} | {r[16] for r in book['Offset Items'][1:]}, {x[0] for x in lines if x[4] in uids} | uids, (home.name, q))
+                    self.assertEqual((len(book['Offset Items']) - 1, len(book['Offset Groups']) - 1, {r[0] for r in book['Reconciliation Batches'][1:]}), (len(uids), len(groups | gone), codes), (home.name, q))
+                    self.assertEqual(len(book.get('Group Reversals', [''])) - 1, len(gone), (home.name, q))
+                part += 0 < len(uids) < len(lines)
+        self.assertGreater(part, 3)
+        self.assertGreater(spanning, 2)
+        self.assertIn('accounting month', self.ask(self.home, [('reco-offsets', dict(period='2026-13'))])[0]['error'])
 
 
 if __name__ == '__main__':

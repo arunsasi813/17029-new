@@ -4,7 +4,6 @@ from contextlib import closing
 from datetime import datetime, timezone
 from decimal import Decimal
 from heapq import merge
-from operator import itemgetter
 from pathlib import Path
 from tempfile import TemporaryDirectory, NamedTemporaryFile
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
@@ -78,17 +77,24 @@ def closed_query(period='',sub='',key='',state='all'):
  return (' AND '.join(sql for sql,_ in found) or 'true',[value for _,value in found]) if state in ('all','offset') else (None,[])
 
 
-def values(home,c,where,args,also=None):
- """The lines that where holds for, as HEAD lists them, by ID. also: (Closed, a condition on the files, its arguments) for a long list: where is then about
- main.item, and the closed lines come straight from their files."""
- keys=','.join('item.'+k for k in o.ITEM_KEYS);table='main.item AS item' if also else 'item';every=None
- rows=c.execute(f'SELECT {keys},{COMMON},line_uid,comment,remarks,notes,(SELECT day FROM offset_group WHERE id=item.reco_group) ,{o.group_ref("item.reco_group")} FROM {table} WHERE {where} ORDER BY item.id',args)
- if also:
-  x,found,more=also
-  rows=merge(rows,x.listed(','.join("'offset'" if k=='state' else k for k in o.ITEM_KEYS)+",g_code,line_uid,comment,remarks,notes,g_day,printf('G%03d',g_n)",found,more),key=itemgetter(0))
-  every=lambda _:x.originals((r[0] for r in c.execute(f'SELECT item.doc FROM {table} WHERE {where}',args)),found,more)
- for r,original in tickets.originals(home,c,rows,every=every):
+LINE=(*('item.'+k for k in o.ITEM_KEYS),COMMON,'line_uid','comment','remarks','notes');DAY='(SELECT day FROM offset_group WHERE id=item.reco_group)'
+
+
+def values(home,c,where,args):
+ """The lines that where holds for, as HEAD lists them, by ID."""
+ rows=c.execute(f'SELECT {",".join(LINE)},{DAY},{o.group_ref("item.reco_group")} FROM item WHERE {where} ORDER BY item.id',args)
+ for r,original in tickets.originals(home,c,rows):
   yield [*r[:-2],original,r[-2] or '',r[-1] or '']
+
+
+def ready(c,x,cells,where,args,found,more):
+ """values() for a sheet of any length. where, args: about main.item; found, more: the same about the closed lines in files x, None when none can fit."""
+ count=c.execute(f'SELECT count(*) FROM main.item AS item WHERE {where}',args).fetchone()[0];spans=list(x.spans(found,more)) if x.any and found is not None else []
+ if spans:count+=x.ask(f'SELECT count(*) FROM closed WHERE {found}',more).fetchone()[0]
+ c.create_function('original_of',1,x.originals(count,(r[0] for r in c.execute(f'SELECT item.doc FROM main.item AS item WHERE {where}',args)),found,more))
+ mine=cells.rows(c,(*LINE,'original_of(item.doc)',DAY,o.group_ref('item.reco_group')),f'FROM main.item AS item WHERE {where} ORDER BY item.id',args,whole=[0],keys=['item.id'])
+ join,original=tickets.with_original('doc');theirs=(*("'offset'" if k=='state' else k for k in o.ITEM_KEYS),'g_code','line_uid','comment','remarks','notes',original,'g_day',"printf('G%03d',g_n)")
+ return report_style.merged(mine,(r for low,high in spans for r in cells.rows(x.lines,theirs,f'FROM closed {join} WHERE id BETWEEN ? AND ? AND ({found}) ORDER BY id',(low,high,*more),whole=[0],keys=['id'])))
 
 
 def transactions(home,period,sub='',state='all',page=0,size=25,key=''):
@@ -119,7 +125,7 @@ def workbook(home,dest,period='',sub='',state='all',key=''):
     add('Groups',o.GROUP_HEAD+('Group ID',),(tuple(r)[:-1] for r in merge(mine,theirs,key=lambda r:r[-1] or 0)))
    else:
     add('Period releases',('Subnominal','Period','Run','Net OF AED','Independent closing AED','Released at'),c.execute('SELECT * FROM release WHERE period=? AND (? = \'\' OR sub=?) ORDER BY sub',(period,sub,sub)))
-   add('Reconciled lines' if key else 'Pool transactions',HEAD,values(home,c,where,args,(x,*search[2:])))
+   add('Reconciled lines' if key else 'Pool transactions',HEAD,lambda cells:ready(c,x,cells,*search))
  return Path(dest).name
 
 

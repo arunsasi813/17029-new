@@ -13,16 +13,21 @@ in threads as they come (_Rows): the text of a long sheet, ten times the size of
 never on the disk, and nothing is left to compress when the last row is written.
 """
 import getpass
+import json
 import os
 import re
 import shutil
+import sqlite3
 import zlib
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from functools import partial, reduce
+from heapq import merge
+from itertools import count
 from math import isfinite
+from operator import itemgetter
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryFile
 from zipfile import ZIP64_LIMIT, ZIP_DEFLATED, LargeZipFile, ZipFile, ZipInfo
@@ -74,6 +79,9 @@ def check(key):
 def _named(rows, columns):
     """The rows with the name of each user beside the Windows account."""
     for row in rows:
+        if row[0] is READY:
+            yield row
+            continue
         row = list(row)
         for i in columns:
             if i < len(row) and row[i]:
@@ -179,6 +187,86 @@ class _Zip(ZipFile):
         self.start_dir = self.fp.tell()
 
 
+ROW = '\x02'      # in cells a database put together: the number of their row
+READY = object()  # begins a row of such cells: (READY, cells, what it adds to the total in fils)
+_EDGE = r'[ \x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]'
+# Whether Python has to look at a row: at its texts with | between them, and at its amounts with | after each.
+ODD_DUCK = rf'[&<>\x00-\x1f\x{{fffe}}\x{{ffff}}]|_x|(^|\|){_EDGE}|{_EDGE}(\||$)'
+ODD_TEXTS = re.compile(r'[&<>\x00-\x1f\ufffe\uffff]|_x|(?:\A|\|)\s|\s(?:\||\Z)').search
+USUAL_AMOUNTS = re.compile(r'(?:(?:0|0\.00|-?(?!0\.00)(?:0|[1-9][0-9]{0,11})\.[0-9]{2})?\|)*').fullmatch
+_looks = count()
+JOINS = sqlite3.sqlite_version_info >= (3, 44)  # SQLite has concat(), which takes half the time of ||
+
+
+def _odd(texts, amounts):
+    usual = (texts.isascii() and texts.isprintable() and not ('&' in texts or '<' in texts or '>' in texts or '_x' in texts or '| ' in texts or ' |' in texts)
+             and texts[:1] != ' ' and texts[-1:] != ' ') or not ODD_TEXTS(texts)  # nearly every row passes the first, which is quicker
+    return not usual or len(texts) > 32766 or texts[:6] == 'Total|' or not USUAL_AMOUNTS(amounts + '|')
+
+
+class Cells:
+    """Rows for Book.sheet() that the database puts together as the sheet holds them, several times faster than Python does it from
+    their values. sheet() makes it for rows that are given as a function of it."""
+
+    def __init__(self, columns, amounts, paid, total):
+        self.columns, self.amounts, self.paid, self.total = columns, amounts, paid, total if total in paid else None
+
+    def rows(self, run, columns, rest, args=(), whole=(), keys=()):
+        """The rows of SELECT columns + rest, in its order. run: line files (linefiles.Lines) or a SQLite connection that executes it.
+        columns: SQL of each cell, a text, an amount as text or, at the places in whole, a whole number. keys: SQL of what comes with
+        each row, as (its keys, the row), for merged().
+
+        A row Python has to look at comes as its values: the first ones, which set the widths, and those with a text to escape or an
+        amount in another form."""
+        duck, x = not isinstance(run, sqlite3.Connection), [f'c{j}' for j in range(len(columns))]
+        inner = ', '.join([*(f'{sql} AS {name}' for sql, name in zip(columns, x)), *(f'{sql} AS k{i}' for i, sql in enumerate(keys))])
+        texts, paid = [c for j, c in enumerate(x) if j not in self.paid and j not in whole], [c for j, c in enumerate(x) if j in self.paid]
+        cells = [self._cell(j, c, j in whole) for j, c in enumerate(x)]
+        fils, given = 'NULL' if self.total is None else f"CASE WHEN NOT odd THEN CAST(CAST(nullif({x[self.total]}, '') AS DECIMAL(18,2))*100 AS BIGINT) END" if duck else f'CAST(round({x[self.total]}*100) AS INTEGER)', ''.join(f', k{i}' for i in range(len(keys)))
+        if duck:
+            joined = f"concat_ws('|', {', '.join(texts)})"
+            odd = [f'n<={SAMPLE}', f"regexp_matches({joined}, '{ODD_DUCK}')", f'length({joined})>32766', *(["c0='Total'"] if texts[:1] == ['c0'] else []),
+                   *(f"NOT ({c} IN ('', '0') OR {c}<>'-0.00' AND regexp_full_match({c}, '-?(0|[1-9][0-9]{{0,11}})\\.[0-9]{{2}}'))" for c in paid)]
+            cur = run.execute(f"SELECT CASE WHEN NOT odd THEN concat({', '.join(cells)}) END, {fils}, CASE WHEN odd THEN [{', '.join(f'CAST({c} AS VARCHAR)' for c in x)}] END{given} "
+                              f"FROM (SELECT *, coalesce({' OR '.join(odd)}, false) AS odd FROM (SELECT row_number() OVER () AS n, * FROM (SELECT {inner} {rest})))", args)
+            value = lambda raw: [int(v) if j in whole and v is not None else v for j, v in enumerate(raw)]
+        else:
+            first, look = iter(range(SAMPLE)), f'odd_row_{next(_looks)}'  # a name of its own: one in use cannot be given anew
+            run.create_function(look, 2, lambda texts, amounts: next(first, None) is not None or _odd(texts, amounts))
+            joined = lambda some: "''" if not some else f"concat_ws('|', {', '.join(some)})" if JOINS else "||'|'||".join(f"coalesce({c}, '')" for c in some)
+            # The condition at the end keeps the inner query apart, so that a value it works out is not worked out again for each use.
+            cur = run.execute(f"SELECT CASE WHEN {look}({joined(texts)}, {joined(paid)}) THEN json_array({', '.join(x)}) ELSE {f'concat({chr(44).join(cells)})' if JOINS else '||'.join(cells)} END, {fils}, 0{given} "
+                              f'FROM (SELECT {inner} {rest} LIMIT -1) WHERE 1', args)
+            value = json.loads
+        while batch := cur.fetchmany(2000):
+            for cells, total, raw, *key in batch:
+                if not duck and cells[:1] == '[':
+                    raw, cells = cells, None
+                row = (READY, cells, total) if cells is not None else value(raw)
+                yield (key, row) if keys else row
+
+    @staticmethod
+    def person(sql, accounts):
+        """SQL that shows the users in a column with their names. accounts: those it can hold."""
+        lit = lambda text: "'" + text.replace("'", "''") + "'"
+        named = ' '.join(f'WHEN {lit(a)} THEN {lit(people.show(a))}' for a in accounts if a and people.show(a) != a)
+        return f'CASE {sql} {named} ELSE {sql} END' if named else sql
+
+    def _cell(self, j, c, whole):
+        start = f'<c r="{self.columns[j]}{ROW}"'
+        if whole:
+            return f"CASE WHEN {c} IS NULL THEN '' ELSE '{start}><v>'||{c}||'</v></c>' END"
+        if j in self.paid:
+            start += self.amounts[j] + '><v>'
+            return f"CASE WHEN {c} IS NULL OR {c}='' THEN '' WHEN {c} IN ('0', '0.00') THEN '{start}0</v></c>' ELSE '{start}'||{c}||'</v></c>' END"
+        return f"CASE WHEN {c}<>'' THEN '{start} t=\"inlineStr\"><is><t>'||{c}||'</t></is></c>' ELSE '' END"
+
+
+def merged(*sources):
+    """One list of rows from several that rows() of Cells gave with keys, each in the order of the keys."""
+    return (row for _, row in merge(*sources, key=itemgetter(0)))
+
+
 class Book:
     """A workbook written to dest when the with block ends without an error."""
 
@@ -194,7 +282,7 @@ class Book:
         self.book.set_properties({'title': title, 'comments': 'Saved by Project 17029'})
         self.book.set_calc_mode('auto')
         self.formats = {}
-        self.sheets, self.rows, self.threads = [], [], ThreadPoolExecutor(min(3, os.cpu_count() or 1), 'compress')
+        self.sheets, self.rows, self.threads = [], [], ThreadPoolExecutor(min(2, os.cpu_count() or 1), 'compress')
         self.cover = self.book.add_worksheet(REPORT) if cover and self.coloured else None
 
     def __enter__(self):
@@ -231,6 +319,7 @@ class Book:
     def sheet(self, name, headers, rows, money=(), colors=None, widths=None, freeze=1, capacity=ROWS, listed=True, text=()):
         """Write rows below headers, continued on '<name> 2' and so on when a sheet is full.
 
+        rows: an iterable, or a function of a Cells that gives one.
         money: columns holding amounts (or rates, by their heading) as text; Decimals are always numbers.
         colors: a function giving the fill of a row, or None.  text: columns formatted as text for typing in.
         """
@@ -239,16 +328,18 @@ class Book:
         kinds = [RATE if RATES.search(h) else MONEY for h in headers]
         total = next((i for i, h in enumerate(headers) if TOTAL.match(h)), None)
         who = [i for i, h in enumerate(headers) if people.ACCOUNT_HEAD.match(h)]
+        if callable(rows):
+            rows = rows(Cells([xl_col_to_name(j) for j in range(len(headers))], self._row_looks(None, False, kinds, len(headers))[1], money, total))
         if who:
             rows = _named(rows, who)
-        rows, part, count, aed = iter(rows), 0, 0, Decimal(0)
+        rows, part, count, aed, fils = iter(rows), 0, 0, Decimal(0), 0
         first = next(rows, None)
         columns = [xl_col_to_name(j) for j in range(max(len(headers), len(first or ())))]
+        figures = {j for j, v in enumerate(first or ()) if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)}
         while part == 0 or first is not None:
             part += 1
             title = name if part == 1 else f'{name} {part}'
             ws = self.book.add_worksheet(title[:31])
-            figures = {j for j, v in enumerate(first or ()) if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)}
             self._head(ws, headers, money | figures)
             sized, n, row = [0] * len(headers), 0, first
             # Whole rows are put together here, about three times faster than a call of the library (pinned
@@ -269,6 +360,12 @@ class Book:
             paid = [j in money for j in range(len(columns))]
             while row is not None and n < capacity:
                 n += 1
+                if row[0] is READY:
+                    put(f'<row r="{n + 1}">{row[1].replace(ROW, str(n + 1))}</row>')
+                    fils += row[2] or 0
+                    count += 1
+                    row = next(rows, None)
+                    continue
                 closing = row[0] == 'Total'  # a total the sheet itself ends with: bold, and not added again
                 key = (colors(row) if colors else None, closing)
                 if key not in looks:
@@ -322,7 +419,7 @@ class Book:
                 ws.previous_row, ws.dim_rowmax, ws.dim_colmax = n + 1, n, max(ws.dim_colmax, len(columns) - 1)
             self._finish(ws, headers, n, sized, widths, freeze, text, bool(colors))
         if listed:
-            self.sheets.append((name, count, aed if total is not None and count else None, part))
+            self.sheets.append((name, count, aed + Decimal(fils) / 100 if total is not None and count else None, part))
         return count
 
     def chart(self, title, names, values):

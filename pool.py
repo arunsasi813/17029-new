@@ -346,7 +346,8 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
  summed=f"coalesce(sum({e.cents('aed')}),0)" if searched else 'NULL'
  with closing(db(home)) as c:
   total,net=c.execute(f"SELECT count(*),{summed} FROM item WHERE {count}{sql}",args).fetchone();page=min(page,max(0,(total-1)//size))
-  rr=c.execute(f'SELECT * FROM item WHERE {rows}{sql} ORDER BY id LIMIT ? OFFSET ?',(*args,size,page*size)).fetchall()
+  # The IDs of the page first: only those are sorted, not whole lines.
+  rr=c.execute(f'SELECT * FROM item WHERE id IN (SELECT id FROM item WHERE {rows}{sql} ORDER BY id LIMIT ? OFFSET ?) ORDER BY id',(*args,size,page*size)).fetchall()
   keys=('id','sub','period','inv','ofdoc','ccy','fc','aed','reason','filename','line','gl_date') if pending else ('id','sub','period','branch','doc','inv','ofdoc','ccy','fc','aed','state','tag','line_uid','comment','remarks','notes','gl_date')
   rows=[[r[k] for k in keys]+([r['original_ticket']] if include_original and not pending else [])+(['Yes' if r['next_source'] else '',r['next_period'],r['next_source']] if include_next and not pending else []) for r in rr]
   out=dict(rows=rows,total=total,page=page)

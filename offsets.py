@@ -5,7 +5,6 @@ Closed lines may be in files (closed.py). What reads offset lines here asks both
 from contextlib import closing
 from datetime import date
 from decimal import Decimal
-from heapq import merge
 from itertools import groupby
 from pathlib import Path
 from uuid import uuid4
@@ -398,10 +397,6 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
  sub=e.normalize_sub(sub) if sub.strip() else '';period=e.period_key(period) if period.strip() else ''
  if kind not in ('pool','offsets'):raise ValueError('Invalid pool export.')
  money={'Exception Pool':(9,10),'Offset Items':(9,10),'Offset Groups':(5,6,7,8),'Offset No-Line Differences':(5,6,7,8),'Reconciliation Batches':(5,6,7,8),'Group Reversals':(5,),'Monthly No-Line Variances':(2,)}
- def with_original(c,rows,every,next_fields=False):
-  for r,original in tickets.originals(home,c,rows,every=every):
-   if next_fields:yield (*tuple(r)[:-3],original,*tuple(r)[-3:])
-   else:yield (*r,original)
  def query(c,sql,clauses,first=()):
   params=[*first]
   for col,value in clauses:
@@ -412,9 +407,13 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
   with closing(connect(home)) as c,closed.Closed(home,c) as x,c:
    c.execute('BEGIN')
    if kind=='pool':
-    keys=','.join(ITEM_KEYS);given=tagging.labels(c,sub);none=('','')
-    lines=lambda what:query(c,f"SELECT {what} FROM item WHERE state IN ('open','pending'){more}",(('sub',sub),('period',period)),first=extra)
-    sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry'),((*r,*given.get(r[16],none)) for r in with_original(c,lines(f"{keys},reco_group,line_uid,comment,remarks,notes,CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END,next_period,next_source"),lambda _:x.originals(r[0] for r in lines('doc')),True)))
+    given=tagging.labels(c,sub);none=('','');params=[*extra];where=f"FROM item WHERE state IN ('open','pending'){more}"
+    for col,value in (('sub',sub),('period',period)):
+     if value:where+=f' AND {col}=?';params.append(value)
+    c.create_function('original_of',1,tickets.among(x.lines,c.execute('SELECT count(*) '+where,params).fetchone()[0],(r[0] for r in c.execute('SELECT doc '+where,params))))
+    c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
+    sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry'),lambda cells:cells.rows(c,
+     (*ITEM_KEYS,'reco_group','line_uid','comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''"))),where,params,whole=[0]))
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))
@@ -426,22 +425,24 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
     some=lambda code:''.join(f' AND {code} {found}' for found in here)
     ours=lambda child:f' AND {child} IN (SELECT child FROM temp.month_group)' if period else ''
     theirs=' AND (g_code,g_n) IN (SELECT code,n FROM month_group)' if period else '';only=some('code')[5:]
-    def both(sql,at,code,child,columns,where='true'):
-     # What the database and the files hold, by subnominal, reconciliation, group and ID. at: where the reconciliation is; the last column, the number of the group, is only for the order.
-     mine=c.execute(f"{sql}{some(code)}{ours(child)} AND ? IN ('',sub) ORDER BY sub,code,n,id",(sub,))
-     return (tuple(r)[:-1] for r in merge(mine,x.rows(columns+',g_n',sub,only,where+theirs),key=lambda r:(r[1],r[at],r[-1] or 0,r[0])))
+    codes=x.codes(sub,only)
+    def both(cells,mine,tail,columns,more,by,whole=()):
+     # What the database and the files hold, by subnominal, reconciliation, group and ID. by: SQL of these on both sides; more: what comes after closed in the SQL on the files.
+     here=cells.rows(c,mine,f"{tail} AND ? IN ('',{by[0][0]}) ORDER BY {','.join(by[0])}",(sub,),whole,by[0])
+     return report_style.merged(here,(r for batch in (x.batches(codes) if x.any else ()) for r in cells.rows(x.lines,columns,f"FROM closed {more} AND {batch}{theirs} ORDER BY {','.join(by[1])}",(),whole,by[1])))
     held=lambda child:(f'LEFT JOIN main.offset_batch_member m ON m.child={child} LEFT JOIN main.offset_group_number n ON n.child={child}',f'coalesce(m.code,{child})')
     sheet('Reconciliation Batches',GROUP_HEAD,c.execute(f"SELECT * FROM offset_batch WHERE ? IN ('',sub){some('id')}",(sub,)))
     if c.execute('SELECT 1 FROM group_reversal LIMIT 1').fetchone():
      sheet('Group Reversals',('Group ID','Subnominal','Reversed on','Actor','Reason','Reversal AED','Impact Line ID','Reopened lines'),c.execute(
       f"SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal r WHERE ? IN ('',sub){some('coalesce((SELECT code FROM main.offset_batch_member WHERE child=r.child),r.child)')}{ours('r.child')}",(sub,)))
-    joined,code=held('g.id')
-    sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),both(f"SELECT {','.join('g.'+k for k in closed.GROUP)},{code} AS code,{group_ref('g.id')},n.n AS n FROM main.offset_group g {joined} WHERE 1=1",11,code,'g.id',
-     ','.join(closed.GROUP.values())+",g_code,printf('G%03d',g_n)",'g_first=1'))
-    joined,code=held('i.reco_group');more='line_uid,comment,remarks,notes';lines=f"FROM main.item i {joined} WHERE i.state='offset'"
-    codes=[r[0] for r in x.codes(sub,only)];listed,codes=linefiles.many(codes)
-    every=lambda _:x.originals((r[0] for r in c.execute(f"SELECT i.doc {lines}{some(code)}{ours('i.reco_group')} AND ? IN ('',i.sub)",(sub,))),f'g_code IN (SELECT {listed})'+theirs if codes else None,[codes])
-    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Group ID','Original Document'),with_original(c,both(
-     f"SELECT {','.join('i.'+k for k in ITEM_KEYS)},{code} AS code,{more},{group_ref('i.reco_group')},n.n AS n {lines}",len(ITEM_KEYS),code,'i.reco_group',
-     ','.join("'offset'" if k=='state' else k for k in ITEM_KEYS)+f",g_code,{more},printf('G%03d',g_n)"),every))
+    joined,code=held('g.id');users=[r[0] for r in c.execute('SELECT DISTINCT actor FROM main.offset_group')]+[r[0] for r in (x.ask('SELECT DISTINCT g_actor FROM closed') if x.any else ())]
+    sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),lambda cells:both(cells,(*(cells.person('g.'+k,users) if k=='actor' else 'g.'+k for k in closed.GROUP),code,group_ref('g.id')),
+     f"FROM main.offset_group g {joined} WHERE 1=1{some(code)}{ours('g.id')}",(*(cells.person(k,users) if k=='g_actor' else k for k in closed.GROUP.values()),'g_code',"printf('G%03d',g_n)"),'WHERE g_first=1',
+     (('g.sub',code,'coalesce(n.n,0)','g.id'),('sub','g_code','g_n','reco_group'))))
+    joined,code=held('i.reco_group');more=('line_uid','comment','remarks','notes');lines=f"FROM main.item i {joined} WHERE i.state='offset'{some(code)}{ours('i.reco_group')}"
+    count=c.execute(f"SELECT count(*) {lines} AND ? IN ('',i.sub)",(sub,)).fetchone()[0]+sum(n for _,n in codes);listed,given=linefiles.many(code for code,_ in codes)
+    c.create_function('original_of',1,x.originals(count,(r[0] for r in c.execute(f"SELECT i.doc {lines} AND ? IN ('',i.sub)",(sub,))),f'g_code IN (SELECT {listed})'+theirs if codes else None,[given]))
+    join,original=tickets.with_original('doc')
+    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Group ID','Original Document'),lambda cells:both(cells,(*('i.'+k for k in ITEM_KEYS),code,*('i.'+k for k in more),group_ref('i.reco_group'),'original_of(i.doc)'),lines,
+     (*("'offset'" if k=='state' else k for k in ITEM_KEYS),'g_code',*more,"printf('G%03d',g_n)",original),join+' WHERE true',(('i.sub',code,'coalesce(n.n,0)','i.id'),('sub','g_code','g_n','id')),whole=[0]))
  return Path(dest).name

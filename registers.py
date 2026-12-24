@@ -194,47 +194,34 @@ def export(home, role, q, dest):
         facts.append(('Currency', ccy.upper() or 'All currencies'))
     else:
         facts.append(('Ticket' if role != 'EMD' else 'EMD or ticket', doc or 'All'))
-    count = 0
 
-    def counted(rows):
-        nonlocal count
-        for r in rows:
-            count += 1
-            yield list(r)
+    def lines(c, cells):
+        """The rows of a register in line files, for its sheet."""
+        with opened(c) as found:
+            for sql, part in _turns(found, _tables(role)[1], alias, not doc and uploads(c), tail, args):
+                yield from cells.rows(found, columns, sql + order, part, whole=[columns.index(alias + '.line')])
     if role in ('LG', 'RAF'):
         filt, args, month = ticket360.matching(doc, month)
-        head, money = ticket360.REF_HEAD, (6, 7)
-
-        def rows(c):
-            ids = ticket360.uploads(c, role, month)
-            with linefiles.search(home, c, 'ref_line', ('doc',), wildcard.clean(doc), ids) as found:
-                for tail, part in _turns(found, 'ref_line', 'l', not doc and ids, ticket360.READ + filt, (role, *args)):
-                    yield from found.execute(tail + ticket360.ORDER, part)
+        head, money, columns, order, alias, tail, args = ticket360.REF_HEAD, (6, 7), ticket360.COLUMNS, ticket360.ORDER, 'l', ticket360.FROM + filt, (role, *args)
+        uploads = lambda c: ticket360.uploads(c, role, month)
+        opened = lambda c: linefiles.search(home, c, 'ref_line', ('doc',), wildcard.clean(doc), uploads(c))
     elif role == 'EMD':
         tail, args = emd.matching(doc, month)
-        head, money = emd.HEAD, (4, 5)
-
-        def rows(c):
-            with emd.opened(home, c, doc, month) as found:
-                for sql, part in _turns(found, 'emd_row', 'r', not doc and emd.newest(c, month), f'SELECT {emd.SELECT}{tail}', args):
-                    yield from found.execute(sql + emd.ORDER, part)
+        head, money, columns, order, alias = emd.HEAD, (4, 5), emd.SELECT.split(','), emd.ORDER, 'r'
+        uploads, opened = lambda c: emd.newest(c, month), lambda c: emd.opened(home, c, doc, month)
     elif role == 'Paid Seat':
         tail, args = related.paid_matching(doc, month)
-        head, money = related.PAID_HEAD, (2,)
-
-        def rows(c):
-            with related.paid_opened(home, c, doc, month) as found:
-                for sql, part in _turns(found, 'paid_row', 'r', not doc and related.paid_uploads(c, month), related.PAID_SELECT + tail, args):
-                    yield from found.execute(sql + related.PAID_ORDER, part)
+        head, money, columns, order, alias = related.PAID_HEAD, (2,), related.PAID_COLUMNS, related.PAID_ORDER, 'r'
+        uploads, opened = lambda c: related.paid_uploads(c, month), lambda c: related.paid_opened(home, c, doc, month)
     elif role == 'Reissue':
         head, money = tickets.REISSUE_HEAD, ()
-        rows = lambda c: tickets.links(home, c, tickets.matching(home, c, doc, month))
+        lines = lambda c, cells: tickets.links(home, c, tickets.matching(home, c, doc, month), cells=cells)
     else:
         tail, args = rates.matching(ccy, month)
         head, money = rates.LIST_HEAD, ()
-        rows = lambda c: ([r[0], r[1], Decimal(r[2]), *r[3:]] for r in c.execute(rates.SELECT + tail + rates.ORDER, args))
+        lines = lambda c, cells: ([r[0], r[1], Decimal(r[2]), *r[3:]] for r in c.execute(rates.SELECT + tail + rates.ORDER, args))
     title = {'LG': 'LG Pool', 'RAF': 'RAF Pool', 'EMD': 'EMD Register', 'Reissue': 'Reissue Pool'}.get(role, role)
     with report_style.Book(dest, title, facts) as b, closing(_open(home, role)) as c:
         c.execute('BEGIN')
-        b.sheet(title, head, counted(rows(c)), money)
+        count = b.sheet(title, head, lambda cells: lines(c, cells), money)
     return dict(file=dest.name, rows=count)

@@ -66,7 +66,7 @@ def climb(lines,either=False,exact=False):
 
  A ticket is the number its digits make with a 1 before them. The register is read once for each step up the chains, however many tickets there are.
  either: as in resolve(). exact: they are reissued tickets as the register has them, of which root() is wanted."""
- db=lines.db;source=lines.source('ticket_link');db.execute('CREATE OR REPLACE TEMP TABLE top(k BIGINT,t BIGINT)')
+ db=lines.db;source=lines.source('ticket_link');db.execute('CREATE OR REPLACE TABLE top(k BIGINT,t BIGINT)')
  if not source:return
  above=f"SELECT {_number('reissued')} AS reissued,{_number('original')} AS original FROM {source} WHERE reissued_n IN (SELECT n FROM {{}})"
  db.execute(f'CREATE OR REPLACE TEMP TABLE seen AS SELECT DISTINCT k%{TEN} AS n FROM asked')
@@ -89,24 +89,34 @@ def climb(lines,either=False,exact=False):
  for name in ('seen','link','walk','more'):db.execute(f'DROP TABLE IF EXISTS {name}')
 
 
+def _key(sql):
+ """SQL: the number the digits of a document make with a 1 before them, NULL when it is no ticket(). sql: the document."""
+ text=f"CASE WHEN length({sql})<15 AND right({sql},1) BETWEEN '0' AND '9' AND left({sql},1) BETWEEN '0' AND '9' THEN {sql} ELSE trim({sql},'{_SPACE}') END"
+ return f"CASE WHEN regexp_full_match({text},'([0-9]{{3}}-?)?[0-9]{{10}}') THEN CAST('1'||replace({text},'-','') AS BIGINT) END"
+
+
+def with_original(sql):
+ """(join, column): SQL for the original ticket of the document sql, '' without one, from the table top that climb() and among() leave."""
+ return f'LEFT JOIN top ON top.k={_key(sql)}',"coalesce(substr(CAST(top.t AS VARCHAR),2),'')"
+
+
 class Originals:
  """What resolve() says on any number of documents. One that has an original takes 16 bytes here.
 
  lines: open line files of the pool. docs: the documents, or texts with many of them on a line each. found, args: SQL as for lines.execute() that gives more.
- either, exact: as for climb()."""
+ either, exact: as for climb(), whose table top stays for with_original()."""
  def __init__(self,lines,docs=(),found='',args=(),either=False,exact=False):
   self.tickets,self.roots=array('q'),array('q')
-  if not lines.source('ticket_link'):return
-  db=lines.db;db.execute('CREATE OR REPLACE TEMP TABLE asked(k BIGINT)');text=lines.listed('d',docs)
+  db=lines.db;db.execute('CREATE OR REPLACE TEMP TABLE asked(k BIGINT)')
+  if not lines.source('ticket_link'):climb(lines);return
+  text=lines.listed('d',docs)
   for sql,more in ([(f'SELECT d FROM {text}',())] if text else [])+([(lines.dialect(found,args),args)] if found else []):
-   db.execute("""INSERT INTO asked SELECT DISTINCT CAST('1'||replace(d,'-','') AS BIGINT) FROM
-    (SELECT CASE WHEN length(d)<15 AND right(d,1) BETWEEN '0' AND '9' AND left(d,1) BETWEEN '0' AND '9' THEN d ELSE trim(d,?) END AS d FROM ({}) x(d))
-    WHERE regexp_full_match(d,'([0-9]{{3}}-?)?[0-9]{{10}}')""".format(sql),[_SPACE,*more])
+   db.execute(f"INSERT INTO asked SELECT DISTINCT k FROM (SELECT {_key('d')} AS k FROM ({sql}) x(d)) WHERE k IS NOT NULL",list(more))
   climb(lines,either,exact)
   cur=db.execute('SELECT k,t FROM top ORDER BY k')
   while batch:=cur.fetchmany(50000):
    for held,values in zip((self.tickets,self.roots),zip(*batch)):held.extend(values)
-  for name in ('asked','top'):db.execute('DROP TABLE '+name)
+  db.execute('DROP TABLE asked')
 
  def items(self):
   """(ticket as a number, its original) for the documents that have one."""
@@ -118,6 +128,17 @@ class Originals:
   if not t:return ''
   k=int('1'+t);i=bisect_left(self.tickets,k)
   return str(self.roots[i])[1:] if i<len(self.tickets) and self.tickets[i]==k else ''
+
+
+def among(lines,count,docs=(),found='',args=()):
+ """A function that gives the original ticket of one of some documents, or '', and the table top for with_original(). count: how many they are: for a
+ few the register is searched, for many it is read once. docs, found, args: as for Originals."""
+ if count>2000:return Originals(lines,docs,found,args)
+ docs={*docs,*(r[0] for r in lines.execute(found,args))} if found else set(docs)
+ links=Known(lines.chains(docs));of={d:t for d in docs if d and (t:=resolve(links,d))}
+ (k,ks),(t,ts)=(linefiles.many(('1'+x for x in found),'BIGINT') for found in (zip(*{ticket(d):o for d,o in of.items()}.items()) if of else ((),())))
+ lines.db.execute(f'CREATE OR REPLACE TABLE top AS SELECT {k} AS k,{t} AS t',[ks,ts])
+ return lambda doc:of.get(doc,'')
 
 
 def originals(home,c,rows,at=3,every=None,block=2000):
@@ -253,8 +274,9 @@ def matching(home,c,doc='',period=''):
  return cte,' FROM ticket_link l JOIN ticket_file t ON t.id=l.file'+(' WHERE '+' AND '.join(where) if where else ''),args,key,wanted
 
 
-def links(home,c,found,limit=None):
- """The register's rows for what matching() found, each with the first ticket of its chain. limit: (rows, rows before them)."""
+def links(home,c,found,limit=None,cells=None):
+ """The register's rows for what matching() found, each with the first ticket of its chain. limit: (rows, rows before them). cells: that of
+ report_style, for rows of a sheet."""
  cte,tail,args,key,wanted=found
  if key is None:return
  sql=cte+'SELECT l.original,l.reissued,t.period,t.name,t.actor,t.at'+tail+' ORDER BY l.reissued '+('LIMIT ? OFFSET ?' if limit else '');args=(*args,*(limit or ()))
@@ -262,11 +284,14 @@ def links(home,c,found,limit=None):
   for r in c.execute(sql,args):yield [r[0],r[1],root(c,r[1]),*r[2:]]
   return
  with linefiles.Lines(home,pool=c) as lines:
-  rows=lines.register(c,'ticket_link',wanted=wanted).execute(sql,args)
-  if limit:
-   rows=rows.fetchall();links=Known(lines.chains(r[1] for r in rows));top=lambda t:root(links,t)
-  else:top=Originals(lines,found='SELECT l.reissued'+tail,args=args,exact=True)
-  for r in rows:yield [r[0],r[1],top(r[1]),*r[2:]]
+  lines.register(c,'ticket_link',wanted=wanted)
+  if cells:
+   Originals(lines,found='SELECT l.reissued'+tail,args=args,exact=True);join,top=with_original('l.reissued');on='t.id=l.file'
+   actor=cells.person('t.actor',[r[0] for r in c.execute('SELECT DISTINCT actor FROM ticket_file')])
+   yield from cells.rows(lines,('l.original','l.reissued',top,'t.period','t.name',actor,'t.at'),tail.replace(on,f'{on} {join}',1)+' ORDER BY l.reissued',args)
+   return
+  rows=lines.execute(sql,args).fetchall();links=Known(lines.chains(r[1] for r in rows))
+  for r in rows:yield [r[0],r[1],root(links,r[1]),*r[2:]]
 
 
 def search(home,doc='',period='',page=0,size=25):

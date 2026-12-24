@@ -104,7 +104,9 @@ def upload(home,role,path,period,actor):
     finally:
         if tmp:tmp.unlink(missing_ok=True)
 
-READ='SELECT l.doc,l.carrier,l.coupon,f.period,l.account,l.ccy,l.fc,l.aed,f.name,l.line,'+OTHER+',l.refno,l.jv FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE f.role=?'
+COLUMNS=('l.doc','l.carrier','l.coupon','f.period','l.account','l.ccy','l.fc','l.aed','f.name','l.line',OTHER,'l.refno','l.jv')
+FROM=' FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE f.role=?'
+READ='SELECT '+','.join(COLUMNS)+FROM
 ORDER=' ORDER BY l.file,l.line'
 
 def reader(c,role,where='',args=(),tail=''):

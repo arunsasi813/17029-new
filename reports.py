@@ -143,8 +143,21 @@ def open_lines(c,sub,today,detailed=False,next_status=False,more='',order=''):
   b,d,fb=bucket(r[5],r[2],today,detailed);yield (*tuple(r)[:6],d.isoformat() if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable','Next month' if next_status and r[10] else b,Decimal(r[6]),*tuple(r)[7:10],'Yes' if r[10] else '',r[11],r[10],*given.get(r[0],none),*tuple(r)[12:])
 
 
+def open_cells(c,sub,today,detailed=False,next_status=False):
+ """open_lines() for a sheet of any length."""
+ import tagging
+ given=tagging.labels(c,sub);none=('','')
+ @lru_cache(maxsize=65536)
+ def aged(gl,period,i):
+  b,d,fb=bucket(gl,period,today,detailed);return (d.isoformat() if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable',b)[i]
+ c.create_function('aged',3,aged);c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
+ later="CASE WHEN next_source<>'' THEN '{}' ELSE {} END"
+ return lambda cells:cells.rows(c,('line_uid','sub','period','doc','inv','gl_date','aged(gl_date,period,0)','aged(gl_date,period,1)',later.format('Next month','aged(gl_date,period,2)') if next_status else 'aged(gl_date,period,2)','aed','comment','remarks','notes',
+  later.format('Yes',"''"),'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''"))),"FROM item WHERE state IN ('open','pending')"+(' AND sub=?' if sub else ''),(sub,) if sub else ())
+
+
 def write_report(b,view,s,a,months,lines,detailed,basis,head=OPEN_HEAD):
- """The sheets of the report: s and a from snapshot(), months from remarks_month(), lines from open_lines()."""
+ """The sheets of the report: s and a from snapshot(), months from remarks_month(), lines from open_lines() or open_cells()."""
  if view in ('all','remarks'):b.sheet('Monthly by Remarks',REMARKS_HEAD,months)
  if view in ('all','summary'):b.sheet('Reconciliation Summary',SUMMARY_HEAD,s)
  if view in ('all','ageing'):
@@ -155,7 +168,7 @@ def write_report(b,view,s,a,months,lines,detailed,basis,head=OPEN_HEAD):
    order=('Next month',*age_labels(detailed));b.sheet('Ageing Totals',('Ageing bucket','Open lines','Open AED'),[[k,*total[k]] for k in order if k in total])
    b.chart('Open AED by age',names=0,values=2)
   b.sheet('Ageing Summary',AGE_HEAD,a)
-  b.sheet('Open Items',head,lines)
+  b.sheet('Open Items',head,lines,money=[head.index('Accounted AED')])
  b.sheet('Report Basis',('Field','Value'),listed=False,rows=basis)
 
 
@@ -185,6 +198,6 @@ def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False
   elif kind=='report':
    if view not in ('all','summary','ageing','remarks'):raise ValueError('Choose a supported report.')
    s,a=snapshot(c,sub,today,detailed,next_status) if view!='remarks' else ([],[])
-   write_report(b,view,s,a,remarks_month(c,sub),open_lines(c,sub,today,detailed,next_status),detailed,
+   write_report(b,view,s,a,remarks_month(c,sub),open_cells(c,sub,today,detailed,next_status),detailed,
     [('Ageing date',today.isoformat()),('Scope',sub or 'All subnominals'),('Population','Current local pool snapshot, not a historical as-of reconstruction. Reports > Save as on a date keeps one.'),('Ageing','Single valid OF GL Date; else period-end (flagged).')])
  return Path(dest).name
