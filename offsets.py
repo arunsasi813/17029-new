@@ -6,6 +6,7 @@ from contextlib import closing
 from datetime import date
 from decimal import Decimal
 from heapq import merge
+from itertools import groupby
 from pathlib import Path
 from uuid import uuid4
 import getpass
@@ -136,14 +137,19 @@ def recover_tags(c,home,sub):
  c.execute("""UPDATE item AS i SET tag=COALESCE((SELECT CASE WHEN COUNT(DISTINCT t.tag)=1 THEN MIN(t.tag) END FROM tag_source t WHERE t.period=i.period AND t.branch=i.branch AND t.doc=i.doc AND t.ofdoc=i.ofdoc AND t.inv=i.inv AND t.ccy=i.ccy AND t.aed=i.aed AND t.filename=i.filename AND t.line=i.line AND t.gl_date=i.gl_date),'') WHERE i.sub=? AND i.tag='' AND i.state='open' AND i.branch IN ('SLP','CCD','Exch docs-IT')""",(sub,))
 
 
-def propose(c,sub,doc,rows,net,tol):
- key='P-'+uuid4().hex[:16].upper();members=[]
- for r in rows:
-  token=r['row_token'] or uuid4().hex
-  if not r['row_token']:c.execute('UPDATE item SET row_token=? WHERE id=?',(token,r['id']))
-  members.append((r['id'],token))
- c.execute('INSERT INTO offset_proposal VALUES(?,?,?,?,?,?,?)',(key,sub,doc,str(net),str(tol),json.dumps(members),'pending'))
- return key
+def propose(c,sub,tol,lines,by_ticket=False):
+ """A proposal of each document in lines: (document, net in fils, line, its token), those of one document together. Returns how many."""
+ new=[];made=[]
+ for (doc,net),rows in groupby(lines,key=lambda r:(r[0],r[1])):
+  members=[]
+  for _,_,ident,token in rows:
+   if not token:token=uuid4().hex;new.append((token,ident))
+   members.append((ident,token))
+  made.append(('P-'+uuid4().hex[:16].upper(),sub,doc,str(e.from_cents(net)),str(tol),json.dumps(members),'pending'))
+ c.executemany('UPDATE item SET row_token=? WHERE id=?',new)
+ c.executemany('INSERT INTO offset_proposal VALUES(?,?,?,?,?,?,?)',made)
+ if by_ticket:c.executemany('INSERT INTO proposal_ticket VALUES(?)',[r[:1] for r in made])
+ return len(made)
 
 
 PAIR=' + '  # joins the two tickets in the document of a conjunction proposal
@@ -159,10 +165,6 @@ def one_kind(rows):
  return '' not in kinds and not {'Sale','Refund'}<=kinds
 
 
-def lines_of(c,which,args):
- return c.execute('SELECT i.id,i.row_token FROM temp.scan s CROSS JOIN item i ON i.id=s.id WHERE '+which+' ORDER BY s.id',args).fetchall()
-
-
 def conjunctions(c,sub,tol):
  # A ticket and the one with the next number share an exception: neither is within the tolerance
  # alone, together they are. Consecutive numbers can also be two travellers, so a pair is only proposed.
@@ -171,13 +173,15 @@ def conjunctions(c,sub,tol):
  nets=c.execute('SELECT key,min(id),sum(v),min(v),max(v) FROM temp.scan GROUP BY key')
  c.executemany('INSERT INTO temp.ticket_net VALUES(?,?,?,?,?,?)',((r[0],n,*r[1:]) for r in nets if (n:=number(r[0])) is not None))
  c.execute('CREATE INDEX temp.ticket_number ON ticket_net(number)')
- fils=int(tol*100);count=mixed=0;used=set()
+ fils=int(tol*100);count=mixed=0;used=set();found=[]
  for a,b,net in c.execute('''SELECT a.doc,b.doc,a.net+b.net FROM temp.ticket_net a JOIN temp.ticket_net b ON b.number=a.number+1
    WHERE abs(a.net)>? AND abs(b.net)>? AND abs(a.net+b.net)<=? AND min(a.lo,b.lo)<0 AND max(a.hi,b.hi)>0 ORDER BY a.number,a.first,b.first''',(fils,)*3).fetchall():
   if a in used or b in used or not follows(a,b):continue
   kinds={r[0] for r in c.execute('SELECT DISTINCT kind FROM temp.scan WHERE key IN (?,?)',(a,b))}
   if '' in kinds or {'Sale','Refund'}<=kinds:mixed+=1;continue
-  propose(c,sub,a+PAIR+b,lines_of(c,'s.key=?',(a,))+lines_of(c,'s.key=?',(b,)),e.from_cents(net),tol);used.update((a,b));count+=1
+  for doc in (a,b):found.extend((a+PAIR+b,net,*r) for r in c.execute('SELECT i.id,i.row_token FROM temp.scan s CROSS JOIN item i ON i.id=s.id WHERE s.key=? ORDER BY s.id',(doc,)))
+  used.update((a,b));count+=1
+ propose(c,sub,tol,found)
  return count,mixed
 
 
@@ -200,19 +204,18 @@ def scan(c,home,sub,basis):
 
 def match(c,home,sub,tol,mode,reason):
  """Within a save, over temp.scan: offset the Sale lines and the Refund lines of each document that net within the tolerance, and
- propose what can be matched with other lines. Returns (reconciliation ID, groups, lines, net AED, [(document, type, net AED)] to propose)."""
+ leave what can be matched with other lines in temp.pairs. Returns (reconciliation ID, groups, lines, net AED)."""
  fits='lo<0 AND hi>0 AND abs(net)<=:tol';fils=dict(tol=int(tol*100))
  c.execute('CREATE TEMP TABLE sums AS SELECT key,kind,count(*) AS lines,sum(v) AS net,min(v) AS lo,max(v) AS hi FROM temp.scan GROUP BY key,kind')
  c.execute('CREATE INDEX temp.sums_key ON sums(key)')
  c.execute(f"CREATE TEMP TABLE fits AS SELECT row_number() OVER (ORDER BY key,kind DESC) AS n,key,kind,lines,net FROM temp.sums WHERE kind IN ('Sale','Refund') AND {fits} ORDER BY 1",fils)
  groups,moved,net=c.execute('SELECT count(*),coalesce(sum(lines),0),coalesce(sum(net),0) FROM temp.fits').fetchone()
  # One of Sale and Refund is left with other lines, and the type of every line is known: do not choose among competing components or unknown rows.
- pairs=c.execute(f"""WITH rest AS (SELECT * FROM temp.sums WHERE NOT (kind IN ('Sale','Refund') AND {fits}))
-  SELECT o.key,s.kind,s.net+o.net FROM rest o CROSS JOIN rest s ON s.key=o.key AND s.kind IN ('Sale','Refund')
+ c.execute(f"""CREATE TEMP TABLE pairs AS WITH rest AS (SELECT * FROM temp.sums WHERE NOT (kind IN ('Sale','Refund') AND {fits}))
+  SELECT o.key,s.kind,s.net+o.net AS net FROM rest o CROSS JOIN rest s ON s.key=o.key AND s.kind IN ('Sale','Refund')
   WHERE o.kind='Other' AND NOT EXISTS(SELECT 1 FROM rest x WHERE x.key=o.key AND x.kind NOT IN ('Other',s.kind))
-  AND min(s.lo,o.lo)<0 AND max(s.hi,o.hi)>0 AND abs(s.net+o.net)<=:tol ORDER BY o.key""",fils).fetchall()
- pairs=[(k,kind,e.from_cents(v)) for k,kind,v in pairs]
- if not groups:return '',0,0,e.ZERO,pairs
+  AND min(s.lo,o.lo)<0 AND max(s.hi,o.hi)>0 AND abs(s.net+o.net)<=:tol ORDER BY o.key""",fils)
+ if not groups:return '',0,0,e.ZERO
  code=next_code(c);child=f"'AUTO-{code}'||printf('G%03d',f.n)";money="printf('%.2f',f.net/100.0)"
  c.execute(f'CREATE TEMP TABLE made({",".join(k+" TEXT" for k in closed.GROUP)},n INTEGER,PRIMARY KEY(id)) WITHOUT ROWID')
  c.execute(f"INSERT INTO temp.made SELECT {child},?,f.key,?,?,{money},{money if mode=='exchange' else repr('0')},{repr('0') if mode=='exchange' else f'CASE f.net WHEN 0 THEN 0 ELSE {money} END'},?,?||f.kind,?,f.n FROM temp.fits f",
@@ -225,7 +228,7 @@ def match(c,home,sub,tol,mode,reason):
  c.execute('INSERT INTO offset_group_number SELECT id,?,n FROM temp.made ORDER BY n',(code,))
  count+=c.execute("UPDATE item SET state='offset',reco_group=v.child FROM temp.moved v WHERE item.id=v.id AND item.state='open' AND item.sub=?",(sub,)).rowcount
  if count!=moved:raise ValueError('Items changed. Regenerate reconciliation candidates.')
- return code,groups,moved,e.from_cents(net),pairs
+ return code,groups,moved,e.from_cents(net)
 
 
 def generate(home,sub,tolerance,mode,basis='document'):
@@ -244,10 +247,9 @@ def generate(home,sub,tolerance,mode,basis='document'):
   if basis=='conjunction':out['proposed'],out['mixed']=conjunctions(c,sub,tol)
   else:
    out['unclassified']=c.execute("SELECT count(*) FROM temp.scan WHERE kind=''").fetchone()[0]
-   code,out['auto'],out['moved'],net,pairs=match(c,home,sub,tol,mode,'Same original ticket and ' if basis=='original' else 'Same document and ')
-   for doc,kind,left in pairs:
-    key=propose(c,sub,doc,lines_of(c,"s.key=? AND s.kind=?",(doc,kind))+lines_of(c,"s.key=? AND s.kind='Other'",(doc,)),left,tol);out['proposed']+=1
-    if basis=='original':c.execute('INSERT INTO proposal_ticket VALUES(?)',(key,))
+   code,out['auto'],out['moved'],net=match(c,home,sub,tol,mode,'Same original ticket and ' if basis=='original' else 'Same document and ')
+   out['proposed']=propose(c,sub,tol,c.execute("""SELECT p.key,p.net,i.id,i.row_token FROM temp.pairs p CROSS JOIN temp.scan s ON s.key=p.key AND s.kind IN (p.kind,'Other')
+     CROSS JOIN item i ON i.id=s.id ORDER BY p.rowid,s.kind='Other',s.id"""),basis=='original')
    if code:out['code'],out['difference'],out['unrepresented']=code,net,net if mode=='no-line' else e.ZERO
    post_batch(c,code,sub,period,mode,net,groups=out['auto'])
   closed.sweep(c,home)
@@ -255,22 +257,24 @@ def generate(home,sub,tolerance,mode,basis='document'):
  return {k:str(v) if isinstance(v,Decimal) else v for k,v in out.items()}
 
 
-def proposal(c,key):
+def proposal(c,key,links=None):
  r=c.execute('SELECT * FROM offset_proposal WHERE id=? AND state=?',(key,'pending')).fetchone()
  if not r:raise ValueError('Proposal is no longer pending. Refresh or regenerate the list.')
  by_ticket=c.execute('SELECT 1 FROM proposal_ticket WHERE id=?',(key,)).fetchone() is not None
  rows=[]
  for ident,token in json.loads(r['members']):
   item=c.execute("SELECT * FROM item WHERE id=? AND row_token=? AND state='open' AND sub=?",(ident,token,r['sub'])).fetchone()
-  if not item or (item['doc'] not in paired(r['doc']) if paired(r['doc']) else (tickets.resolve(c,item['doc']) if by_ticket else item['doc'])!=r['doc']):raise ValueError('Proposal items changed. Regenerate the list before approval.')
+  if not item or (item['doc'] not in paired(r['doc']) if paired(r['doc']) else (tickets.resolve(links or c,item['doc']) if by_ticket else item['doc'])!=r['doc']):raise ValueError('Proposal items changed. Regenerate the list before approval.')
   rows.append(item)
  return r,rows
 
 
 def load_links(home,c,where,args):
- # What the reissue register says on the lines of the pending proposals that were matched by their original ticket.
+ # What the reissue register says on the lines of the pending proposals that were matched by their original ticket: for proposal().
  docs=[r[0] for r in c.execute("SELECT DISTINCT i.doc FROM offset_proposal p JOIN proposal_ticket t ON t.id=p.id JOIN json_each(p.members) m JOIN item i ON i.id=json_extract(m.value,'$[0]') WHERE p.state='pending' AND "+where,args)]
- if docs:tickets.load(home,c,docs)
+ if docs:
+  tickets.load(home,c,docs)
+  return tickets.Known(c)
 
 
 def pending_snapshot(c, sub):
@@ -301,10 +305,10 @@ def approve(home,key,mode,reason,allowed=None,all_sub=None,proof=None):
    if allowed is not None and scope not in allowed:raise ValueError('Subnominal is outside your assignments.')
    active(c,scope);keys,current,_=pending_snapshot(c,scope)
    if not keys or current!=proof:raise ValueError('Pending proposals changed. Select all again; nothing was moved.')
-   load_links(home,c,'p.sub=?',(scope,))
-  else:load_links(home,c,f"p.id IN ({','.join('?'*len(keys))})",keys)
+   links=load_links(home,c,'p.sub=?',(scope,))
+  else:links=load_links(home,c,f"p.id IN ({','.join('?'*len(keys))})",keys)
   for proposal_key in keys:
-   r,rows=proposal(c,proposal_key)
+   r,rows=proposal(c,proposal_key,links)
    if allowed is not None and r['sub'] not in allowed:raise ValueError('Proposal is outside your assigned subnominals.')
    if sub and sub!=r['sub']:raise ValueError('Select proposals for one subnominal only.')
    sub=r['sub'];period=active(c,sub);tol=Decimal(r['tolerance']);net=eligible(rows,tol)
@@ -320,7 +324,7 @@ def approve(home,key,mode,reason,allowed=None,all_sub=None,proof=None):
 def detail(home,key,page,size):
  page,size=paging(page,size)
  with closing(connect(home)) as c,c:
-  c.execute('BEGIN');load_links(home,c,'p.id=?',(key,));r,rows=proposal(c,key);start=page*size
+  c.execute('BEGIN');r,rows=proposal(c,key,load_links(home,c,'p.id=?',(key,)));start=page*size
   return dict(key=key,sub=r['sub'],doc=r['doc'],difference=r['residual'],tolerance=r['tolerance'],rows=[[x[k] for k in ITEM_KEYS] for x in rows[start:start+size]],total=len(rows),page=page)
 
 

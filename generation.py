@@ -128,7 +128,8 @@ class CcdLines:
         if lack:
             self._files.fetch(self._c,'ccd',uploads=lack,**({} if self._wanted is None else dict(where='invoice IN (SELECT unnest(?))',args=(self._wanted,))))
             self._ready.update(lack)
-        sql='SELECT file_id,line,doc,amount AS billed,charge,tag,charge_ccy,identity FROM ccd WHERE invoice=? AND currency=? AND file_id'
+        # By invoice: left to itself, SQLite may read all lines of the file for each one.
+        sql='SELECT file_id,line,doc,amount AS billed,charge,tag,charge_ccy,identity FROM ccd INDEXED BY tmp_ccd_0 WHERE invoice=? AND currency=? AND file_id'
         if len(ids)==1: found=self._c.execute(sql+'=? ORDER BY line',(inv,ccy,*ids)).fetchall()
         else:
             marks=','.join('?'*len(ids))
@@ -156,6 +157,7 @@ UNMATCHED=('Subnominal','Period','Invoice Number','OF file','OF line','OF DOC','
 
 
 def picked_ccd(find,by_month,order,inv,ccy,expected,trace=None):
+    """The CCD lines that make up an invoice: [(line, its file, (billed, charge, type, currency of the charge), amounts at 2 decimals)]."""
     combined={}; total=e.ZERO
     trace=trace if trace is not None else {}
     trace.update(coverage=[],found=None)
@@ -180,9 +182,9 @@ def picked_ccd(find,by_month,order,inv,ccy,expected,trace=None):
             if k in local: raise ValueError(f'Repeated CCD payment identity within {period}; not allocating automatically.')
             local[k]=(r,owner.get(r['file_id'],f),payload)
             if k in combined and combined[k][2]!=payload: raise ValueError(f'CCD payment identity has conflicting values in {period}.')
-        standalone=sum((e.round2(a[0]['billed']) for a in local.values()),e.ZERO)
+        standalone=sum((a[2][0] for a in local.values()),e.ZERO)
         for k,v in local.items():
-            if k not in combined: combined[k]=v; total+=e.round2(v[0]['billed'])
+            if k not in combined: combined[k]=v; total+=v[2][0]
         trace['found']=total
         trace['coverage'][-1]=f'{period}: {len(local)} rows, signed {standalone}{note}'
         if standalone==expected and total==expected and set(local)!=set(combined):
@@ -218,7 +220,7 @@ TREATMENTS=('placeholder','ccd','of-lines','repeats','zero','interim')
 
 
 def slp_key(r):
-    return tuple(r.get(k,'') for k in ('Reference No','Fin. Year','Cost Centre','Currency Code','Reco. Code'))
+    return r.get('Reference No',''),r.get('Fin. Year',''),r.get('Cost Centre',''),r.get('Currency Code',''),r.get('Reco. Code','')
 
 
 def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None,ccd=None,fx=None,used=None,treat=(),bridge=lambda row: None):
@@ -293,7 +295,8 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             else: problem(code,ref,text)
         for role in ('SLP','Exchange IT'):
             try:
-                for f in required(c,role,period,sub):
+                files=required(c,role,period,sub)
+                for f in files:
                     path=archive(home,f,used)
                     if role=='SLP':
                         feed=lines.slp_rows(path,sub) if lines and not from_of else None
@@ -302,14 +305,15 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                             if r['JV Source'] in ('PGE Invoice','PGE Exchange Rate JV'):
                                 if from_of and r['JV Source']=='PGE Exchange Rate JV': jv.add(slp_key(r))
                                 continue
-                            sig=e.hashlib.sha256(json.dumps(r,sort_keys=True).encode()).digest()
-                            seen=c.execute('SELECT file FROM slp_seen WHERE sig=?',(sig,)).fetchone()
-                            if seen and seen[0]!=f['id']:
-                                text=f'Line {n} repeats another SLP file'
-                                if 'repeats' in treat or from_of: issue((sub,period,REPEAT_NOTE,f['name'],text+' and was left out.'))
-                                else: problem('SLP_OVERLAP',f['name'],text+'; consolidate or replace inputs.')
-                                continue
-                            if not seen:c.execute('INSERT INTO slp_seen VALUES(?,?)',(sig,f['id']))
+                            if len(files)>1:  # a line may repeat one of another file
+                                sig=e.hashlib.sha256(e.record(r).encode()).digest()
+                                seen=c.execute('SELECT file FROM slp_seen WHERE sig=?',(sig,)).fetchone()
+                                if seen and seen[0]!=f['id']:
+                                    text=f'Line {n} repeats another SLP file'
+                                    if 'repeats' in treat or from_of: issue((sub,period,REPEAT_NOTE,f['name'],text+' and was left out.'))
+                                    else: problem('SLP_OVERLAP',f['name'],text+'; consolidate or replace inputs.')
+                                    continue
+                                if not seen:c.execute('INSERT INTO slp_seen VALUES(?,?)',(sig,f['id']))
                             v=e.money(r['Amount in Default Currency']);parts=r['Other Reference'].split('-');doc=parts[1] if len(parts)>1 and parts[1].isdigit() else ''
                             tag=('Sale' if v>0 else 'Refund') if r['JV Source']=='PAX Level2' and v else 'Others'
                             key=slp_key(r); fc=e.money(r['Amount'])
@@ -359,7 +363,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                         used.update(p['id'] for p in whole['parts'])
                         if whole['kind']=='interim': interim[whole['coverage'],whole['name']].add((inv,ccy))
                     code='OF_CCD_RATE';action='Check Currency Conv Rate on the listed OF source lines, or upload the exchange rate file, then rerun.'
-                    billed=[e.round2(r['billed']) for r,_,_ in matches]
+                    billed=[x[2][0] for x in matches]
                     rate,source,note=rates.choose(ccy,[r[5] for r in refs],billed,posted,dates[inv,ccy],period,fx)
                     if note: issue((sub,period,RATE_NOTE,inv,f'{ccy}: {note}'))
                     code='CCD_ALLOCATION';action='Check the CCD payment references, then rerun.'
@@ -367,9 +371,10 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                     if ids & claimed: raise ValueError('CCD payment already assigned in another scope in this batch.')
                     claimed.update(ids)
                     ofdocs=sorted({r[0] for r in refs if r[0]});gls=sorted({r[1] for r in refs if r[1]})
-                    for (r,f,_),amount in zip(matches,billed):
-                        row('CCD',r['doc'],', '.join(ofdocs),inv,r['tag'],r['charge_ccy'],e.round2(r['charge']),amount,e.round2(amount*rate),f,r['line'],', '.join(gls),ccy,rate,source)
-                        ccd_made+=e.round2(amount*rate)
+                    ofdocs,gls=', '.join(ofdocs),', '.join(gls)
+                    for r,f,(amount,charge,_,_) in matches:
+                        aed=e.round2(amount*rate); ccd_made+=aed
+                        row('CCD',r['doc'],ofdocs,inv,r['tag'],r['charge_ccy'],charge,amount,aed,f,r['line'],gls,ccy,rate,source)
                 except ValueError as err:
                     take='ccd' in treat
                     if take:
@@ -426,7 +431,7 @@ def batch(home,selection,runid,allow_missing_slp_doc=False,treat=()):
     def sink(stream,preview,limit):
         def write(row):
             values=[str(v) if isinstance(v,Decimal) else v for v in row]
-            stream.write(json.dumps(values,ensure_ascii=False)+'\n')
+            stream.write(e.line(values)+'\n')
             if len(preview)<limit: preview.append(values)
         return write
     out=lambda name: datastore.write_run(folder,name)

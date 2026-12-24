@@ -62,7 +62,7 @@ def _todo(c, name):
         index = c.execute("SELECT 1 FROM main.sqlite_master WHERE type='index' AND name='ticket_item_doc'").fetchone()
         return [k for k, v in dict(ticket_link=old('ticket_link', 'source'), lines=bool(linefiles.old_tables(c)), ticket_item_doc=bool(index),
                                    opening_history='opening_history_item' in have and 'lines' not in _cols(c, 'opening_history_item'),
-                                   closed={'item', 'id_registry', 'offset_batch_member'} <= set(have) and closed.waiting(c) >= closed.SWEEP).items() if v]
+                                   closed=_many_closed(c, have)).items() if v]
     return []
 
 
@@ -203,13 +203,19 @@ def upgrade(c, home, name, objects, say=lambda text: None):
     return notes
 
 
-def pack_closed(home, say=lambda text: None):
-    """The closed lines of the Offset Pool to files, when there are many. After upgrade(): it takes the tables of this version, and
-    amounts at 2 decimals (amounts.py), for groups in files are not worked out again. Returns how many lines."""
+def _many_closed(c, have):
+    """Whether the closed lines in the database are to go to files: they are many, and rounded (amounts.py), for groups in files are not
+    worked out again. have: the names of its tables."""
     import amounts
+    return {'item', 'id_registry', 'offset_batch_member', amounts.MARK} <= set(have) and closed.waiting(c) >= closed.SWEEP
+
+
+def pack_closed(home, say=lambda text: None):
+    """The closed lines of the Offset Pool to files, when there are many. After upgrade(): it takes the tables of this version.
+    Returns how many lines."""
     import offsets
     with closing(offsets.connect(home)) as c:
-        if closed.waiting(c) < closed.SWEEP or not c.execute('SELECT 1 FROM main.sqlite_master WHERE name=?', (amounts.MARK,)).fetchone():
+        if not _many_closed(c, [n for (n,) in c.execute("SELECT name FROM main.sqlite_master WHERE type='table'")]):
             return 0
         c.execute('PRAGMA foreign_keys=OFF')
         c.execute('BEGIN IMMEDIATE')

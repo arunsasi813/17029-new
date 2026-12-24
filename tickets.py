@@ -7,6 +7,7 @@ import csv
 import re
 import getpass
 from pathlib import Path
+from collections import defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
 from itertools import islice
@@ -25,6 +26,28 @@ def load(home,c,docs,whole=False):
  with linefiles.Lines(home,pool=c) as lines:lines.links(c,docs,whole)
 
 
+class Asked:
+ """What temp.ticket_link says, one question at a time."""
+ def __init__(self,c):self.c=c
+ def above(self,value):
+  """The ticket this one was issued for, or None."""
+  row=self.c.execute('SELECT original FROM ticket_link WHERE reissued=?',(value,)).fetchone()
+  return row and row[0]
+ def named(self,short):
+  """The tickets of the register that end in these ten digits; two at most are of interest."""
+  return {r[0] for r in self.c.execute('SELECT reissued FROM ticket_link WHERE reissued=? UNION SELECT original FROM ticket_link WHERE original=? UNION SELECT reissued FROM ticket_link WHERE length(reissued)=13 AND substr(reissued,4)=? UNION SELECT original FROM ticket_link WHERE length(original)=13 AND substr(original,4)=?',(short,)*4)}
+
+
+class Known(Asked):
+ """The same from memory, for many documents: a question to the table takes far longer."""
+ def __init__(self,c):
+  self.up={r[0]:r[1] for r in c.execute('SELECT reissued,original FROM ticket_link')};self.ends=defaultdict(set)
+  for link in self.up.items():
+   for t in link:self.ends[t[-10:]].add(t)
+ def above(self,value):return self.up.get(value)
+ def named(self,short):return self.ends.get(short,())
+
+
 def originals(home,c,rows,at=3,block=20000,keep=False):
  """(row, its original ticket or '') for rows of c with their document in column at. The links of a block of rows are loaded at a time.
  keep: the links that are loaded already stay, because more than this reads them."""
@@ -32,45 +55,44 @@ def originals(home,c,rows,at=3,block=20000,keep=False):
  with linefiles.Lines(home,pool=c) as lines:
   while batch:=list(islice(rows,block)):
    if not keep:linefiles.clear(c,'ticket_link')
-   docs={r[at] for r in batch if r[at]};lines.links(c,docs)
-   found={d:resolve(c,d) for d in docs}
+   docs={r[at] for r in batch if r[at]};lines.links(c,docs);known=Known(c)
+   found={d:resolve(known,d) for d in docs}
    for r in batch:yield r,found.get(r[at],'')
 
 
+_ticket=re.compile(r'[0-9]{10}|[0-9]{13}|[0-9]{3}-[0-9]{10}').fullmatch
+
 def ticket(value):
  s=str(value if value is not None else '').strip()
- return s.replace('-', '') if re.fullmatch(r'[0-9]{10}|[0-9]{13}|[0-9]{3}-[0-9]{10}',s) else ''
+ return s.replace('-', '') if _ticket(s) else ''
 
 
 def root(c, value, more={}):
- """The first ticket of a chain. more: links {reissued: original} that are not in the table yet."""
- seen=set()
+ """The first ticket of a chain. c: a connection with the links loaded, or Known. more: links {reissued: original} that are not in the table yet."""
+ links=c if isinstance(c,Asked) else Asked(c);seen=set()
  while value not in seen:
   seen.add(value)
-  row=(more[value],) if value in more else c.execute('SELECT original FROM ticket_link WHERE reissued=?',(value,)).fetchone()
-  if row is None:return value
-  value=row[0]
+  above=more.get(value) or links.above(value)
+  if above is None:return value
+  value=above
  raise ValueError('Circular reissue chain is not permitted.')
 
 
-def resolve(c,doc):
+def resolve(c,doc,either=False):
+ """The original ticket of a document, '' when the register does not say. A ticket without its airline code is found by its ten digits when only one
+ ends in them. either: a ticket with its airline code also when the register holds it only without one. c: as for root()."""
  key=ticket(doc)
  if not key:return ''
- if len(key)==10:
-  candidates=[r[0] for r in c.execute('SELECT reissued FROM ticket_link WHERE reissued=? UNION SELECT original FROM ticket_link WHERE original=? UNION SELECT reissued FROM ticket_link WHERE length(reissued)=13 AND substr(reissued,4)=? UNION SELECT original FROM ticket_link WHERE length(original)=13 AND substr(original,4)=? LIMIT 2',(key,key,key,key))]
-  if len(candidates)!=1:return ''
-  key=candidates[0]
- if not c.execute('SELECT 1 FROM ticket_link WHERE reissued=? OR original=? LIMIT 1',(key,key)).fetchone():return ''
- return root(c,key)
+ links=c if isinstance(c,Asked) else Asked(c);named=links.named(key[-10:])
+ if key not in named or len(key)==10:
+  if len(named)!=1 or len(key)==13 and not (either and key[3:] in named):return ''
+  key,=named
+ return root(links,key)
 
 
 def resolve_any(c,doc):
  """resolve(), and for a ticket with its airline code also when the register holds it without one. For views and checks."""
- key=ticket(doc);found=resolve(c,key) if key else ''
- if found or not key or len(key)!=13:return found
- short=key[3:]
- if c.execute('SELECT 1 FROM ticket_link WHERE length(reissued)=13 AND substr(reissued,4)=? UNION ALL SELECT 1 FROM ticket_link WHERE length(original)=13 AND substr(original,4)=? LIMIT 1',(short,short)).fetchone():return ''
- return resolve(c,short)
+ return resolve(c,doc,True)
 
 
 def pairs(path):
@@ -164,8 +186,8 @@ def links(home,c,found,limit=None):
  with linefiles.Lines(home,pool=c) as lines:
   rows=iter(lines.register(c,'ticket_link').execute(sql,args))
   while batch:=list(islice(rows,20000)):
-   linefiles.clear(c,'ticket_link');lines.links(c,(r[1] for r in batch))
-   for r in batch:yield [r[0],r[1],root(c,r[1]),*r[2:]]
+   linefiles.clear(c,'ticket_link');lines.links(c,(r[1] for r in batch));known=Known(c)
+   for r in batch:yield [r[0],r[1],root(known,r[1]),*r[2:]]
 
 
 def search(home,doc='',period='',page=0,size=25):

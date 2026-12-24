@@ -204,7 +204,7 @@ def twice(c, sub=''):
         for p in c.execute(f"SELECT id,parent,line_uid,sub,period FROM item WHERE line_uid IN ({','.join('?' * len(some))})", some).fetchall():
             x = out.setdefault(p['sub'], dict(parts=[], rows={}))
             x['parts'].append(p)
-            # CROSS JOIN keeps this order, so the index opening_lookup finds the parts of each line
+            # CROSS JOIN keeps this order, so the index item_parent finds the parts of each line
             for r in c.execute('WITH RECURSIVE b(id) AS (VALUES(?) UNION SELECT i.id FROM b CROSS JOIN item i ON i.sub=? AND i.period=? AND i.parent=b.id) SELECT i.id,i.line_uid,i.aed,i.state FROM b CROSS JOIN item i ON i.id=b.id', (p['id'], p['sub'], p['period'])):
                 x['rows'][r['id']] = r
     for x in out.values():

@@ -86,6 +86,10 @@ def texts(values):
  """json.dumps(values, ensure_ascii=False, separators=(',',':')) of a list of texts, several times faster."""
  return '['+','.join(map(quoted,values))+']'
 
+def line(values):
+ """json.dumps(values, ensure_ascii=False) of a list, several times faster when most of it is text."""
+ return '['+', '.join([quoted(v) if v.__class__ is str else 'null' if v is None else json.dumps(v,ensure_ascii=False) for v in values])+']'
+
 @lru_cache(64)
 def _keys(names):
  return [(k,quoted(k)+':') for k in sorted(names)]

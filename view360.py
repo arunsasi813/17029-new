@@ -58,6 +58,11 @@ def _short(t):
     return t[-10:]
 
 
+def _named(p, where, value):
+    """The documents of these lines: those with an open line first, and in the order they came into the pool."""
+    return [r[0] for r in p.execute(f"SELECT doc FROM item WHERE {where} AND doc<>'' GROUP BY doc ORDER BY min(state NOT IN ('open','pending')),min(id)", (value,))]
+
+
 def _identify(p, c, files, shut, text):
     """(what the text is, documents, invoices, (condition, arguments) of pool lines without a document) for the text typed.
 
@@ -77,18 +82,18 @@ def _identify(p, c, files, shut, text):
     if m:
         shut.groups((m[1], int(m[2])))
         child = p.execute('SELECT child FROM offset_group_number WHERE code=? AND n=?', (m[1], int(m[2]))).fetchone()
-        docs = [r[0] for r in p.execute("SELECT DISTINCT doc FROM item WHERE reco_group=? AND doc<>''", (child[0],))] if child else []
+        docs = _named(p, 'reco_group=?', child[0]) if child else []
         return 'Reconciliation group', [tickets.ticket(d) or d for d in docs], [], ('item.reco_group=?', [child[0] if child else '-'])
     inv = e.ccd_ref(t) if re.fullmatch(r'\d+/\d{2}-\d{2}', t) else up
     files.fetch(c, 'ccd', where='invoice=?', args=(inv,))
     shut.document(t)
-    docs = [r[0] for r in p.execute("SELECT DISTINCT doc FROM item WHERE inv=? AND doc<>''", (inv,))]
+    docs = _named(p, 'inv=?', inv)
     if docs or p.execute('SELECT 1 FROM item WHERE inv=? LIMIT 1', (inv,)).fetchone() or c.execute('SELECT 1 FROM ccd WHERE invoice=? LIMIT 1', (inv,)).fetchone():
-        docs += [r[0] for r in c.execute("SELECT DISTINCT doc FROM ccd WHERE invoice=? AND doc<>'' AND " + intake.CCD_CURRENT.format(db='', t='ccd'), (inv,)) if r[0] not in docs]
+        docs += [r[0] for r in c.execute("SELECT doc FROM ccd WHERE invoice=? AND doc<>'' AND " + intake.CCD_CURRENT.format(db='', t='ccd') + ' GROUP BY doc ORDER BY min(file_id),min(line)', (inv,)) if r[0] not in docs]
         return 'Invoice', [tickets.ticket(d) or d for d in docs], [inv], None
     if p.execute('SELECT 1 FROM item WHERE doc=? LIMIT 1', (t,)).fetchone():
         return 'Document', [t], [], None
-    docs = [r[0] for r in p.execute("SELECT DISTINCT doc FROM item WHERE ofdoc=? AND doc<>''", (t,))]
+    docs = _named(p, 'ofdoc=?', t)
     if docs or p.execute('SELECT 1 FROM item WHERE ofdoc=? LIMIT 1', (t,)).fetchone():
         return 'OF DOC', [tickets.ticket(d) or d for d in docs], [], ("item.doc='' AND item.ofdoc=?", [t])
     return 'Document', [t], [], None

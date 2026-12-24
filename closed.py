@@ -38,7 +38,8 @@ LEAST = _forced or 20_000   # a reconciliation of this many lines goes straight 
 SWEEP = _forced or 50_000   # that many closed lines in the database are packed together
 PACK = 500_000   # lines in one pack when many are gathered
 ITEM = [n for n in SPEC.names if n != 'pack' and not n.startswith('g_')]
-FIXED = {'state': "'offset'", 'parent': 'NULL', 'split': 'NULL'}  # what these columns hold for every packed line
+# What these columns hold for every packed line, with the type they have in item: SQLite then reads both kinds of lines as if they were one table.
+FIXED = {'state': "CAST('offset' AS TEXT)", 'parent': 'CAST(NULL AS INTEGER)', 'split': 'CAST(NULL AS TEXT)'}
 GROUP = dict(id='reco_group', sub='sub', doc='g_doc', day='g_day', mode='g_mode', residual='g_residual', impact='g_impact', unrepresented='g_unrepresented', tolerance='g_tolerance',
              reason='g_reason', actor='g_actor')
 CENTS = 'CAST(CAST(aed AS DECIMAL(18,2))*100 AS HUGEINT)'
@@ -176,6 +177,11 @@ class Closed:
         self.show()
         self.ask('SELECT 1')  # makes closed
         return self._with_groups(self.lines.pull(self.c, TABLE, f"SELECT {','.join('i.' + n for n in SPEC.names)} FROM {TABLE} i WHERE {where}", args))
+
+    def sort(self, columns):
+        """An index on what was brought, for a list that is not in the order of the IDs."""
+        with linefiles.quiet(self.c):
+            self.c.execute(f'CREATE INDEX IF NOT EXISTS temp.closed_order ON {TABLE}({columns})')
 
     def document(self, text):
         """Bring the lines of a document, invoice or OF DOC typed without wildcards, and those of groups for this document. A few

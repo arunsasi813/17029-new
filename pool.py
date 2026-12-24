@@ -1,5 +1,5 @@
 """Local monthly pool with exact controls and transactional Receivables allocation."""
-import csv, getpass, json, re, hashlib, os, tempfile, zlib
+import csv, getpass, itertools, json, re, hashlib, os, tempfile, zlib
 from contextlib import closing, contextmanager
 from collections import defaultdict
 from pathlib import Path
@@ -99,6 +99,32 @@ NEXT_ID="(SELECT 1+max(coalesce((SELECT max(id) FROM item),0),coalesce((SELECT l
 
 def insert(c,sub,p,branch,doc,ofdoc,inv,ccy,fc,aed,name,line,state,reason='',parent=None,split=None,gl_date='',tag='',reco_group=''):
  return c.execute(f'INSERT INTO item(id,sub,period,branch,doc,ofdoc,inv,ccy,fc,aed,filename,line,state,reason,parent,split,gl_date,tag,reco_group) VALUES({NEXT_ID},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(sub,p,branch,doc,ofdoc,inv.upper(),ccy.upper(),None if fc is None or str(fc)=='' else str(e.round2(fc)),str(e.round2(aed)),name,str(line),state,reason,parent,split,gl_date,tag,reco_group)).lastrowid
+
+# The columns of a line insert_all() takes, in this order.
+LINE=('sub','period','branch','doc','ofdoc','inv','ccy','fc','aed','filename','line','state','reason','gl_date','tag','comment','remarks','notes')
+_DIGITS='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+_three=[]  # every three of these digits
+_amount=re.compile(r'(?!-0\.00$)-?(?:0|[1-9][0-9]*)\.[0-9]{2}').fullmatch  # as amounts are kept
+
+def line_uid(n):
+ """The nth Line ID, as the trigger item_serial_uid_v2 writes it."""
+ if not _three:_three.extend(map(''.join,itertools.product(_DIGITS,repeat=3)))
+ return 'L'+_three[n//46656**2]+_three[n//46656%46656]+_three[n%46656]
+
+def insert_all(c,rows):
+ """insert() for the many lines of one save, with the columns in LINE. They get the IDs and Line IDs that insert() would give them one by
+ one, in a fraction of the time. Returns how many."""
+ aed=lambda v:v if isinstance(v,str) and _amount(v) else str(e.round2(v))
+ first=c.execute(f'SELECT {NEXT_ID}').fetchone()[0];last=c.execute("SELECT last FROM id_registry WHERE kind='line'").fetchone()[0];count=0
+ def numbered():
+  nonlocal count
+  for sub,p,branch,doc,ofdoc,inv,ccy,fc,av,name,line,*rest in rows:
+   count+=1
+   if last+count>=36**9:raise ValueError('Line ID registry missing or exhausted.')
+   yield (first+count-1,line_uid(last+count),sub,p,branch,doc,ofdoc,inv.upper(),ccy.upper(),None if fc is None or str(fc)=='' else aed(fc),aed(av),name,str(line),*rest)
+ c.executemany(f"INSERT INTO item(id,line_uid,{','.join(LINE)}) VALUES(?,?{',?'*len(LINE)})",numbered())
+ c.execute("UPDATE id_registry SET last=? WHERE kind='line'",(last+count,))
+ return count
 
 @contextmanager
 def opening_source(path):
@@ -229,11 +255,13 @@ def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason=''):
    if not enabled(c,sub):raise ValueError('Inactive subnominal is read-only.')
    c.execute('INSERT INTO scope VALUES(?,?,1,?)',(sub,p,str(control)))
    c.execute('INSERT INTO opening_history(sub,action,period,balance,reason,actor) VALUES(?,?,?,?,?,?)',(sub,'register',p,str(control),'Initial opening',getpass.getuser()))
-  for n,row in rows:
-   annotations=opening_annotations(n,row)
-   doc,inv,ofdoc,ccy,fc,av,branch,gl,pending,tag=opening_row(n,row);total+=av;count+=1
-   item_id=insert(c,sub,p,branch,doc,ofdoc,inv,ccy,fc,av,path.name,n,'pending' if pending else 'open','Awaiting breakup' if pending else '',gl_date=gl,tag=tag)
-   c.execute('UPDATE item SET comment=?,remarks=?,notes=? WHERE id=?',(*annotations,item_id))
+  def lines():
+   nonlocal total
+   for n,row in rows:
+    annotations=opening_annotations(n,row)
+    doc,inv,ofdoc,ccy,fc,av,branch,gl,pending,tag=opening_row(n,row);total+=av
+    yield sub,p,branch,doc,ofdoc,inv,ccy,fc,av,path.name,n,'pending' if pending else 'open','Awaiting breakup' if pending else '',gl,tag,*annotations
+  count=insert_all(c,lines())
   if total!=control:raise ValueError(f'Opening lines total {total}; independent OF closing is {control}.')
   if expected_sha and ow.digest(path)!=expected_sha:raise ValueError('The opening file changed during registration. No rows were committed.')
  return f"{sub} opening {'replaced' if revision is not None else 'registered'} through {p}. {count} open item(s); AED {total}."
@@ -263,17 +291,19 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
   if not scope['active']: raise ValueError('Inactive subnominal is read-only.')
   if p!=next_month(scope['last']): raise ValueError('Release only the next consecutive month: '+next_month(scope['last']))
   if Decimal(scope['balance'])+net!=control: raise ValueError('Opening/previous pool plus monthly OF movement does not tie to the independent closing balance.')
-  with datastore.open_text(datastore.run_file(folder,'detail.jsonl'),'utf-8') as f:
+  head=json.dumps([sub,p],ensure_ascii=False)[:-1]+','  # how the lines of this scope begin: those of others are not read any further
+  def lines(f):
+   nonlocal total
    for line in f:
-    r=json.loads(line)
-    if r[:2]!=[sub,p]: continue
-    count+=1;total+=Decimal(r[11]);pending=r[3]=='Receivables' and not r[4]
+    if not line.startswith(head):continue
+    r=json.loads(line);total+=Decimal(r[11]);pending=r[3]=='Receivables' and not r[4]
     if len(r)>18 and (r[18] or '').startswith(rates.SOURCE):
      month=r[18][len(rates.SOURCE):];now=fx.get((r[16],month))
      if now is None or now!=Decimal(r[17]):raise ValueError(f'The {r[16]} rate for {month} was {r[17]} when this draft was generated and is now '+(f'{now}' if now else 'no longer loaded')+'. Generate again before releasing.')
     slp_fallback=(r[2]==g.SLP_PLACEHOLDER_TYPE and r[3]=='SLP' and r[4]==g.SLP_PLACEHOLDER)
-    ident=insert(c,sub,p,r[3],'' if slp_fallback else r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else f'SLP document missing: {g.SLP_PLACEHOLDER} display placeholder' if slp_fallback else '',gl_date=r[15],tag=r[7])
-    if len(r)>21 and any(r[19:22]):c.execute('UPDATE item SET comment=?,remarks=?,notes=? WHERE id=?',(*r[19:22],ident))  # notes of a month loaded by hand
+    notes=r[19:22] if len(r)>21 else ('','','')  # of a month loaded by hand
+    yield sub,p,r[3],'' if slp_fallback else r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else f'SLP document missing: {g.SLP_PLACEHOLDER} display placeholder' if slp_fallback else '',r[15],r[7],*notes
+  with datastore.open_text(datastore.run_file(folder,'detail.jsonl'),'utf-8') as f:count=insert_all(c,lines(f))
   if total!=generated or count!=summary[4]: raise ValueError('Stored detail does not tie to the run summary.')
   if residual:
    c.execute('INSERT INTO variance_release(sub,period,run,mode,residual,reason,actor) VALUES(?,?,?,?,?,?,?)',(sub,p,run,mode,str(residual),reason.strip(),getpass.getuser()))

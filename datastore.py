@@ -304,6 +304,7 @@ def connect(home, name, *, readonly=False, publish=True):
     try:
         c.row_factory = sqlite3.Row
         c.execute('PRAGMA foreign_keys=ON')
+        c.execute('PRAGMA cache_size=-16000')  # 16 MB at most: with SQLite's 2 MB, a save of many lines reads the indexes again and again
         if readonly:
             c.execute('PRAGMA query_only=ON')
         elif wal:

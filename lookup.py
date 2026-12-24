@@ -76,9 +76,9 @@ def _ref(role):
 
 
 # Tables that have some of their lines in files, among the closed lines of the Offset Pool: what report_builder.CLOSED calls them, and
-# both kinds of lines in the order they were made. LIMIT -1 has SQLite keep that order in the join.
+# both kinds of lines in the order the database alone has them. LIMIT -1 has SQLite keep that order in the join.
 _ITEMS = '(SELECT * FROM item ORDER BY id LIMIT -1) i'
-CLOSED = {'offset': ('offset', _ITEMS), 'all_items': ('offset', _ITEMS), 'opening_lines': ('opening_lines', _ITEMS),
+CLOSED = {'offset': ('offset', "(SELECT * FROM item WHERE state='offset' ORDER BY sub,period,id LIMIT -1) i"), 'all_items': ('offset', _ITEMS), 'opening_lines': ('opening_lines', _ITEMS),
           'offset_groups': ('offset_groups', '(SELECT g.* FROM offset_group g LEFT JOIN offset_group_number n ON n.child=g.id ORDER BY n.code,n.n LIMIT -1) i')}
 SOURCES = {
     'exception': _model('exception', 'Pools', 'doc'),
@@ -525,6 +525,7 @@ def run(home, data, raw, dest=None, actor=''):
                 _, where, own = rb.closed_side(c, kind)
                 fits, args = _fitting(own, source['numeric'], q, data)
                 files.bring(f'({where}) AND ({fits})', args)
+                files.sort('sub,period,id')
                 source = dict(source, frm=frm)
             c.execute('CREATE TEMP TABLE lk_in(rid INTEGER PRIMARY KEY, '
                       + ', '.join(f'c{i} TEXT' for i in range(len(headers))) + ')')

@@ -71,6 +71,12 @@ class Bridge:
         """Work on a shared workspace: saves go through sharing (replica.Sharing), which also catches up in the background."""
         self._sharing=sharing; sharing.coordinator=self._coord; sharing.start()
 
+    def _shrink(self):
+        """While the window is open: give back what the closed lines of a month took in the databases. Not worth a message when it cannot."""
+        import compact
+        try: compact.shrink(self._data)
+        except Exception: logging.info('The databases were not compacted; next time.',exc_info=True)
+
     def _close(self):
         if self._sharing: self._sharing.stop()
         self._coord.stop(); self._pool.shutdown(cancel_futures=True)
@@ -888,7 +894,7 @@ def main():
         if joining or upgrading: webview.start(opening,b._window,gui='edgechromium', debug=False, http_server=False)
         else:
             notices()
-            webview.start(gui='edgechromium', debug=False, http_server=False)
+            webview.start(b._shrink, gui='edgechromium', debug=False, http_server=False)
     finally: b._close()
 
 if __name__=='__main__': sys.exit(main())
