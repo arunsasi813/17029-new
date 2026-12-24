@@ -315,6 +315,14 @@ def _mb(n):
     return f'{n / 1048576:,.1f} MB'
 
 
+def room(folder, size):
+    """Refuse an upgrade that would fill the drive half way. size: that of the databases. At the worst moment the copy of one, the
+    compressed backup and the new files took as much together."""
+    need, free = size * 11 // 10, shutil.disk_usage(folder).free
+    if free < need:
+        raise ValueError(f'The one-time upgrade of the stored data needs about {_mb(need)} free on the drive of {folder}, and {_mb(free)} is free.')
+
+
 def _backup(home, name, folder):
     copy = folder / (datastore.path(home, name).name + '.part')
     try:
@@ -338,11 +346,12 @@ def migrate(home, say=lambda text: None, now=None):
                     names.append(name)
     if not names:
         return None
+    size = lambda name: datastore.path(home, name).stat().st_size
+    room(home, sum(map(size, names)))
     stamp = (now or datetime.now()).strftime('%Y%m%d-%H%M%S')
     folder = home / 'backups' / f'before-compact-{stamp}'
     folder.mkdir(parents=True, exist_ok=True)
     sizes, notes = {}, []
-    size = lambda name: datastore.path(home, name).stat().st_size
     files = lambda: sum(f[2] for f in linefiles.present(home))
     filed = files()
     for name in names:

@@ -156,6 +156,7 @@ def convert(plan, account, progress=None):
             raise replica.Unshared(f'The shared data in {root} was saved by the previous version of the app and must be converted '
                                    'once, by an administrator. Ask an administrator to start this version first; then start it again here.')
         say('Preparing the data for the new format')
+        compact.room(work, sum(datastore.path(copy, d).stat().st_size for d in replica.DATASETS if datastore.exists(copy, d)) + segments.size(copy, root))
         local = work / 'local'
         local.mkdir()
         for dataset in replica.DATASETS:

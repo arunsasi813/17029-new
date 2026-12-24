@@ -1,4 +1,5 @@
 """Data of every earlier version, made by those versions themselves (testdata/make.py), opens in this one and shows the same."""
+import gzip
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import threading
 import time
 import unittest
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 from unittest import mock
 
@@ -179,6 +181,33 @@ class Folder(Earlier):
         self.assertEqual({k: v for k, v in after.items() if k in before}, before)
         self.assertFalse([p for p in self.root.iterdir() if p.name.startswith('.previous-version-')])
         self.check(self.convert())  # and it can be converted after all
+
+    def test_refused_when_the_drive_of_this_pc_has_no_room(self):
+        self.start(LATEST)
+        with mock.patch('shutil.disk_usage', lambda folder: mock.Mock(free=5)):
+            with self.assertRaisesRegex(ValueError, 'free on the drive of'):
+                self.convert()
+        self.assertEqual(replica.marker(self.root), self.old)
+        self.check(self.convert())
+
+    def test_a_line_file_is_read_as_it_was_written(self):
+        folder = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, folder)
+        rows = [[1, 'a\u2028b\x85c\r\nd', None], [2, {'$b': 'AAE='}, 'é'], [3, '', '1.00']]
+        head = dict(shared='x', table='ref_line', file=7, cols=['line', 'doc', 'aed'])
+
+        def written(*lines):
+            data = gzip.compress(('\n'.join(json.dumps(x, ensure_ascii=False) for x in lines) + '\n').encode())
+            path = folder / f'{sha256(data).hexdigest()}.gz'; path.write_bytes(data)
+            return path
+        cols, got = segments.read(written(head, rows[:2], rows[2:], ['end', 3]), 'x', 'ref_line', 7)
+        self.assertEqual((cols, list(got)), (head['cols'], [rows[0], [2, b'\0\1', 'é'], rows[2]]))
+        self.assertEqual(list(segments.read(written(head, ['end', 0]), 'x', 'ref_line', 7)[1]), [])
+        for lines in ((head, rows), (head,)):  # its end is missing
+            with self.assertRaisesRegex(ValueError, 'does not hold the ref_line lines of upload 7'):
+                list(segments.read(written(*lines), 'x', 'ref_line', 7)[1])
+        for ident, table, file in (('y', 'ref_line', 7), ('x', 'ccd', 7), ('x', 'ref_line', 8)):
+            with self.assertRaisesRegex(ValueError, 'does not hold'):
+                segments.read(written(head, rows, ['end', 3]), ident, table, file)
 
     def test_a_damaged_line_file_stops_the_conversion(self):
         self.start(LATEST, copy=False)

@@ -11,8 +11,10 @@ import base64
 import gzip
 import hashlib
 import json
+from contextlib import closing
 from pathlib import Path
 
+import datastore
 import linefiles
 
 UPLOAD = {'ccd': 'file_id', 'ref_line': 'file', 'emd_row': 'file'}  # the tables and their upload column
@@ -36,15 +38,44 @@ def _value(v):
 
 
 def read(path, ident, table, file):
-    """(columns, rows) of one file, checked against what it should hold."""
-    data = Path(path).read_bytes()
-    if hashlib.sha256(data).hexdigest() != Path(path).name.split('.')[0]:
-        raise ValueError(f'Line file {Path(path).name} in the shared folder is damaged (its checksum differs).')
-    lines = gzip.decompress(data).decode('utf-8').rstrip('\n').split('\n')
-    head, end = json.loads(lines[0]), json.loads(lines[-1])
-    if head.get('shared') != ident or head.get('table') != table or head.get('file') != file or end[0] != 'end':
-        raise ValueError(f'Line file {Path(path).name} does not hold the {table} lines of upload {file}.')
-    return head['cols'], ([_value(v) for v in r] for x in lines[1:-1] for r in json.loads(x))
+    """(columns, rows) of one file, checked against what it should hold. Read as the rows are taken: the text of a long upload is hundreds of MB."""
+    path = Path(path)
+    with open(path, 'rb') as f:
+        if hashlib.file_digest(f, 'sha256').hexdigest() != path.name.split('.')[0]:
+            raise ValueError(f'Line file {path.name} in the shared folder is damaged (its checksum differs).')
+    wrong = ValueError(f'Line file {path.name} does not hold the {table} lines of upload {file}.')
+    lines = gzip.open(path, 'rt', encoding='utf-8', newline='\n')
+    head = json.loads(next(lines))
+    if head.get('shared') != ident or head.get('table') != table or head.get('file') != file:
+        lines.close()
+        raise wrong
+
+    def rows():
+        with lines:
+            held = next(lines, '[null]')
+            for after in lines:
+                for r in json.loads(held):
+                    yield [_value(v) for v in r]
+                held = after
+            if json.loads(held)[0] != 'end':
+                raise wrong
+    return head['cols'], rows()
+
+
+def lacking(c):
+    """The uploads whose lines this copy of the old database lacks: [(table, upload, name of the file)]."""
+    return c.execute(f'SELECT s.tbl,s.file,s.name FROM main.{SEGMENTS} s WHERE NOT EXISTS(SELECT 1 FROM main.{LOADED} l WHERE l.tbl=s.tbl AND l.file=s.file) '
+                     'ORDER BY s.tbl,s.file,s.part').fetchall() if _has(c, SEGMENTS) else []
+
+
+def size(home, root):
+    """About how many bytes fill() will add to the copies of the databases at home."""
+    total = 0
+    for name in ('inputs', 'pool'):
+        if datastore.exists(home, name):
+            with closing(datastore.connect(home, name, readonly=True)) as c:
+                total += sum((Path(root) / 'lines' / table / file).stat().st_size for table, _, file in lacking(c))
+    return total * 5  # as rows, and once more in the journal until they are saved
 
 
 def fill(c, root, ident, say=lambda text: None):
@@ -55,7 +86,7 @@ def fill(c, root, ident, say=lambda text: None):
         c.execute(f'DROP INDEX main.{index}')  # the lines go on to files: only adding them has to be fast
     for trigger in UPLOAD:
         c.execute(f'DROP TRIGGER IF EXISTS main.{TRIGGER}{trigger}')
-    parts = c.execute(f'SELECT s.tbl,s.file,s.name FROM main.{SEGMENTS} s WHERE NOT EXISTS(SELECT 1 FROM main.{LOADED} l WHERE l.tbl=s.tbl AND l.file=s.file) ORDER BY s.tbl,s.file,s.part').fetchall()
+    parts = lacking(c)
     for i, (table, file, name) in enumerate(parts, 1):
         say(f'Collecting the input lines from the shared folder, file {i} of {len(parts)}')
         if not _has(c, table):

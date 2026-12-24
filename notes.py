@@ -110,6 +110,7 @@ def _where(row, spot):
 
 def _by_ofdoc(c):
     """The open lines by OF DOC, which the pool has no index for: a long list would read every open line for each of its rows."""
+    c.execute('DROP TABLE IF EXISTS temp.note_ofdoc')
     c.execute('CREATE TEMP TABLE note_ofdoc AS SELECT ofdoc,id FROM item WHERE state IN (\'open\',\'pending\') AND ofdoc<>\'\'')
     c.execute('CREATE INDEX temp.note_ofdoc_at ON note_ofdoc(ofdoc)')
 

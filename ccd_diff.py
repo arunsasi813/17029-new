@@ -84,8 +84,10 @@ def _stage(lines, path, sha, keep=None):
         text.unlink()
         os.replace(part, done)
         for other in Path(keep).glob('*.parquet') if keep else ():
-            if other != done:
-                other.unlink(missing_ok=True)
+            try:
+                other == done or other.unlink()
+            except OSError:  # still open: it goes with the folder
+                pass
     lines.db.execute(f'CREATE OR REPLACE VIEW fresh AS SELECT * FROM read_parquet({linefiles.lit(done)})')
     return lines.db.execute('SELECT count(*) FROM fresh').fetchone()[0]
 

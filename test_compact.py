@@ -164,6 +164,18 @@ class Upgrade(unittest.TestCase):
         with datastore.open_text(datastore.run_file(run, 'detail.jsonl'), 'utf-8') as f:
             self.assertEqual(f.read(), '["M164","2026-09"]\n')
 
+    def test_a_drive_without_room_is_refused_before_anything_is_done(self):
+        with mock.patch('shutil.disk_usage', lambda folder: mock.Mock(free=2 << 20)):
+            with mock.patch.object(compact, '_backup', side_effect=AssertionError('started')):
+                compact.room(self.home, 1 << 20)
+                with self.assertRaisesRegex(ValueError, r'needs about 11\.0 MB free on the drive of .*, and 2\.0 MB is free'):
+                    compact.room(self.home, 10 << 20)
+        with mock.patch('shutil.disk_usage', lambda folder: mock.Mock(free=5)):
+            with self.assertRaisesRegex(ValueError, 'free on the drive'):
+                compact.migrate(self.home)
+        self.assertFalse((self.home / 'backups').exists())
+        self.assertTrue(compact.needed(self.home))
+
     def test_a_backup_is_kept_and_a_failure_changes_nothing(self):
         with mock.patch.object(linefiles, 'move_in', side_effect=RuntimeError('stopped')):
             with self.assertRaisesRegex(RuntimeError, 'stopped'):
