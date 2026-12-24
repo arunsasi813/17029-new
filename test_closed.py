@@ -266,7 +266,7 @@ class Screens(Files):
                 r.pop('seconds', None)
                 if dest.exists():
                     book = load_workbook(dest)
-                    r = {ws.title: [[str(v) for v in row] for row in ws.iter_rows(values_only=True)] for ws in book}
+                    r = {ws.title: [[str(v) for v in row] for row in ws.iter_rows(values_only=True) if row[1:2] != ('Saved',)] for ws in book}  # without the time it was saved
                     book.close()
                     dest.unlink()
                 out.append(r)
