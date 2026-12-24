@@ -25,6 +25,7 @@ import io
 import os
 import shutil
 import sqlite3
+import sys
 import threading
 import uuid
 from collections import Counter
@@ -286,8 +287,13 @@ def duck(temp=None):
 
 
 def give_back():
-    """Hand memory that is free again back to the system. Without this, the C library keeps much of what a step with many lines took
-    for the next one, and the PC lacks it for other programs. Takes a few hundredths of a second; the app does it when it is idle."""
+    """Hand memory that is free again back to the system. Without this, Python and the C library keep much of what a step with many
+    lines took for the next one, and the PC lacks it for other programs. Takes a few hundredths of a second; the app does it when idle."""
+    # DuckDB's binding looks up names it makes anew each time. Python's attribute cache holds on to them, and each one,
+    # made while a step used much memory, keeps a whole block of 1 MB from being returned.
+    clear = getattr(sys, '_clear_internal_caches', None) or getattr(sys, '_clear_type_cache', None)  # from Python 3.13; before
+    if clear:
+        clear()
     gc.collect()
     try:
         if os.name == 'nt':

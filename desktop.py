@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Timer, local
+from time import perf_counter
 from uuid import uuid4
 import engine
 import related
@@ -53,7 +54,7 @@ class Bridge:
     def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None, defer=False):
         self._actor=workspace.account();self._profile=profile;self._selected_folder=None
         data.mkdir(parents=True,exist_ok=True)
-        self._data=data; self._window=None; self._files={}; self._jobs={}; self._steps={}; self._sharing=None; self._resting=None; self._engines=0
+        self._data=data; self._window=None; self._files={}; self._jobs={}; self._steps={}; self._sharing=None; self._resting=None; self._engines=datastore.engines()
         if not defer: self._open()
         self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
         self._prefs=read_preferences(self._prefs_path); report_style.use(self._prefs['report_style'])
@@ -78,16 +79,17 @@ class Bridge:
         try: compact.shrink(self._data)
         except Exception: logging.info('The databases were not compacted; next time.',exc_info=True)
 
-    def _rest(self, job=False):
-        """After a job, or a call that read lines from files: once nothing more came for some seconds, give the memory it took back."""
+    def _rest(self, much=False):
+        """After a job, a slow call or one that read lines from files: once nothing more came for some seconds, give the memory back."""
         with self._lock:
-            if self._engines==datastore.engines() and not job: return
+            if self._engines==datastore.engines() and not much: return
             self._engines=datastore.engines()
             if self._resting: self._resting.cancel()
             self._resting=Timer(self.REST,self._rested); self._resting.daemon=True; self._resting.start()
 
     def _rested(self):
-        if all(j.done() for j in self._jobs.values()): datastore.give_back()  # else after the job that runs now
+        with self._lock: busy=any(not j.done() for j in self._jobs.values())
+        if not busy: datastore.give_back()  # else after the job that runs now
 
     def _close(self):
         if self._resting: self._resting.cancel()
@@ -168,7 +170,7 @@ class Bridge:
             def job(*args):
                 self._tl.job=ident
                 try: return bound(*args)
-                finally: self._tl.job=None; self._steps.pop(ident,None); self._rest(job=True)
+                finally: self._tl.job=None; self._steps.pop(ident,None); self._rest(True)
             self._jobs[ident]=self._pool.submit(job,*args)
         return {'id':ident}
 
@@ -731,8 +733,9 @@ class Bridge:
         raise ValueError('Unknown operation.')
 
     def call(self, op, q):
+        t=perf_counter()
         try: return self._guard(self._call,op,q)
-        finally: self._rest()
+        finally: self._rest(perf_counter()-t>.3)
 
 
 # Operations open to viewers that still save something, so on a shared workspace they are retried like other saves.

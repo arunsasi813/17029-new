@@ -1,6 +1,6 @@
 """What a step with many lines took, the app gives back when it rests, so the PC has it for other programs."""
+import contextlib
 import ctypes
-import gc
 import json
 import os
 import subprocess
@@ -8,7 +8,6 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -17,10 +16,11 @@ import desktop
 import pool
 from testkit import MONTH
 
-LINES = 500_000
+LINES = 60_000
+KEEPS = 40  # MB a session may hold on to; it was 11 on Linux and 20 on Windows with more lines
 
 
-def own(whole=False):
+def own():
     """The memory only this process uses, in MB: what the Task Manager shows for it."""
     if os.name == 'nt':
         class Counters(ctypes.Structure):
@@ -31,7 +31,7 @@ def own(whole=False):
         k.GetCurrentProcess.restype = ctypes.c_void_p
         k.K32GetProcessMemoryInfo.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32)
         assert k.K32GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(x), x.size)
-        return dict(working=round(x.working / 1e6), peak_working=round(x.peak_working / 1e6), peak_private=round(x.peak_pagefile / 1e6)) if whole else x.private / 1e6
+        return x.private / 1e6
     words = Path('/proc/self/status').read_text().split()
     return int(words[words.index('RssAnon:') + 1]) / 1000
 
@@ -39,6 +39,8 @@ def own(whole=False):
 def session(folder):
     """A session of the app in a process of its own: what it uses after each step, before and after giving back."""
     folder = Path(folder)
+    with contextlib.closing(datastore.duck()) as db:  # loads the engine, and pandas where that is installed
+        db.execute('SELECT ?', [1]).fetchall()
     out = [['start', own(), own()]]
     bridge = desktop.Bridge(folder / 'data')
     bridge.REST = 3600
@@ -55,21 +57,8 @@ def session(folder):
         assert r['ok'], r
         value, r = r['value'], None
         t, before = time.time() - t, own()
-        parts = [before]
-        gc.collect()
-        parts.append(own())
-        if os.name == 'nt':
-            k = ctypes.WinDLL('kernel32')
-            k.HeapSetInformation.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t)
-            k.GetProcessHeap.restype = ctypes.c_void_p
-            k.HeapCompact.argtypes, k.HeapCompact.restype = (ctypes.c_void_p, ctypes.c_uint32), ctypes.c_size_t
-            optimize = (ctypes.c_uint32 * 2)(1, 0)
-            parts.append(k.HeapSetInformation(None, 3, optimize, ctypes.sizeof(optimize)))
-            parts.append(own())
-            parts.append(k.HeapCompact(k.GetProcessHeap(), 0) / 1e6)
-            parts.append(own())
         datastore.give_back()
-        out.append([f'{name} {t:.1f} s', before, own(), parts, own(True)])
+        out.append([f'{name} {t:.1f} s', before, own()])
         return value
     files = {'LG': folder / 'LG.txt', 'EMD': folder / 'EMD.csv'}
     bridge._dialog = lambda *a, **k: [files[k['slot']]] if k.get('slot') in files else folder / 'out.xlsx'
@@ -79,9 +68,9 @@ def session(folder):
     with open(files['EMD'], 'w') as f:
         f.write('EMD Number,Linked Ticket,Currency,Amount FC,Amount AED\n')
         f.writelines(f'176{4500000000 + i},176{2850000000 + i * 104729 % 4000000},AED,{i % 700}.10,{i % 700}.10\n' for i in range(LINES))
-    with closing(pool.db(folder / 'data')) as c, c:
+    with contextlib.closing(pool.db(folder / 'data')) as c, c:
         c.execute("INSERT INTO scope(sub,last,active,balance) VALUES('M164',?,1,'0')", (MONTH,))
-        for i in range(LINES // 5):
+        for i in range(LINES // 2):
             for sign in ('', '-') if i % 2 else ('',):
                 pool.insert(c, 'M164', MONTH, 'SLP', f'{2850000000 + i}', '2611934556', '', 'AED', f'{sign}{i % 900}.25', f'{sign}{i % 900}.25', 'SLP3209.txt', i, 'open', gl_date='09/18/2026', tag='Sale')
     out.append(['data written', own(), own()])
@@ -111,16 +100,28 @@ class Memory(unittest.TestCase):
             r = subprocess.run([sys.executable, __file__, folder], capture_output=True, text=True, cwd=Path(__file__).parent)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         steps = json.loads(r.stdout.splitlines()[-1])
-        for name, before, after, *more in steps:
-            print(f'   {name:<24}{before:6.0f} MB, after giving back {after:6.0f} MB', *([round(x) for x in p] if isinstance(p, list) else p for p in more), file=sys.stderr)
+        text = '\n'.join(f'{name:<24}{before:6.0f} MB, after giving back {after:6.0f} MB' for name, before, after in steps)
+        for name, before, after in steps:
+            self.assertLess(after, before + 1, text)
+            self.assertLess(after, steps[0][1] + KEEPS, text)
+
+    def test_pythons_attribute_cache_lets_go_of_names_made_anew(self):
+        name = ''.join(('a_name_', 'made_anew'))
+        held = sys.getrefcount(name)
+        hasattr(self, name)  # as DuckDB's binding does with each error it looks at
+        datastore.give_back()
+        self.assertEqual(sys.getrefcount(name), held)
 
     def test_it_is_given_back_when_the_app_rests(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(desktop.Bridge, 'REST', .05), mock.patch.object(datastore, 'give_back') as given:
-            b = desktop.Bridge(Path(folder))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        datastore.duck().close()  # by something before
+        with mock.patch.object(desktop.Bridge, 'REST', .2), mock.patch.object(datastore, 'give_back') as given:
+            b = desktop.Bridge(Path(folder.name))
             self.addCleanup(b._close)
 
             def rested():
-                time.sleep(.3)
+                time.sleep(.8)
                 n = given.call_count
                 given.reset_mock()
                 return n
@@ -128,8 +129,13 @@ class Memory(unittest.TestCase):
             self.assertEqual(rested(), 0, 'a call that read no line files')
             for _ in range(3):
                 datastore.duck().close()
-                b.call('settings-status', {})
+                self.assertTrue(b.call('settings-status', {})['ok'])
             self.assertEqual(rested(), 1, 'once, after the last of them')
+            self.assertTrue(b.call('open-check', {'kind': 'inter'})['ok'])
+            self.assertEqual(rested(), 1, 'after a job')
+            with mock.patch.object(desktop.workspace, 'permissions', side_effect=lambda *a, real=desktop.workspace.permissions: time.sleep(.4) or real(*a)):
+                self.assertTrue(b.call('settings-status', {})['ok'])
+            self.assertEqual(rested(), 1, 'after a slow call')
 
 
 if __name__ == '__main__':

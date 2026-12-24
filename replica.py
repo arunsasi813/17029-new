@@ -929,7 +929,8 @@ class Sharing:
             pause = interval
             while not self._stop.wait(pause):
                 try:
-                    self.sync()
+                    if self.sync():
+                        datastore.give_back()  # a large change of another PC takes memory while it is applied
                     self._maybe_checkpoint()
                     if time.monotonic() >= self._next_trim:
                         self._next_trim = time.monotonic() + 3600
