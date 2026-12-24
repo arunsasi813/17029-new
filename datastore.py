@@ -17,7 +17,9 @@ File areas beside the databases (uploaded originals, generation runs, receivable
 reached through area(). On a shared workspace (phase 4, replica.py) they live in the shared
 folder, and the databases are this PC's private copy whose commits are published there.
 """
+import ctypes
 import errno
+import gc
 import gzip
 import io
 import os
@@ -218,6 +220,11 @@ def _count(key):
         _counts[key] += 1
 
 
+def engines():
+    """How many DuckDB engines were opened so far."""
+    return _counts['lines', 'engine']
+
+
 def counts():
     """How often each dataset was opened, by mode, since the app started (for measurement)."""
     with _counts_lock:
@@ -276,6 +283,25 @@ def duck(temp=None):
         config['temp_directory'] = str(temp)
     _count(('lines', 'engine'))
     return duckdb.connect(':memory:', config=config)
+
+
+def give_back():
+    """Hand memory that is free again back to the system. Without this, the C library keeps much of what a step with many lines took
+    for the next one, and the PC lacks it for other programs. Takes a few hundredths of a second; the app does it when it is idle."""
+    gc.collect()
+    try:
+        if os.name == 'nt':
+            k = ctypes.WinDLL('kernel32')
+            k.HeapSetInformation.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t)
+            k.GetProcessHeap.restype = ctypes.c_void_p
+            k.HeapCompact.argtypes, k.HeapCompact.restype = (ctypes.c_void_p, ctypes.c_uint32), ctypes.c_size_t
+            optimize = (ctypes.c_uint32 * 2)(1, 0)  # HEAP_OPTIMIZE_RESOURCES_INFORMATION: version, flags
+            k.HeapSetInformation(None, 3, optimize, ctypes.sizeof(optimize))  # of every heap in the process
+            k.HeapCompact(k.GetProcessHeap(), 0)
+        else:
+            ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):  # another C library: it keeps what it keeps
+        pass
 
 
 def is_workspace(folder):

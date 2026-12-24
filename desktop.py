@@ -2,7 +2,7 @@ import argparse, json, logging, os, sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock, local
+from threading import Lock, Timer, local
 from uuid import uuid4
 import engine
 import related
@@ -49,10 +49,11 @@ def read_preferences(path):
 
 
 class Bridge:
+    REST=4  # seconds
     def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None, defer=False):
         self._actor=workspace.account();self._profile=profile;self._selected_folder=None
         data.mkdir(parents=True,exist_ok=True)
-        self._data=data; self._window=None; self._files={}; self._jobs={}; self._steps={}; self._sharing=None
+        self._data=data; self._window=None; self._files={}; self._jobs={}; self._steps={}; self._sharing=None; self._resting=None; self._engines=0
         if not defer: self._open()
         self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
         self._prefs=read_preferences(self._prefs_path); report_style.use(self._prefs['report_style'])
@@ -77,7 +78,19 @@ class Bridge:
         try: compact.shrink(self._data)
         except Exception: logging.info('The databases were not compacted; next time.',exc_info=True)
 
+    def _rest(self, job=False):
+        """After a job, or a call that read lines from files: once nothing more came for some seconds, give the memory it took back."""
+        with self._lock:
+            if self._engines==datastore.engines() and not job: return
+            self._engines=datastore.engines()
+            if self._resting: self._resting.cancel()
+            self._resting=Timer(self.REST,self._rested); self._resting.daemon=True; self._resting.start()
+
+    def _rested(self):
+        if all(j.done() for j in self._jobs.values()): datastore.give_back()  # else after the job that runs now
+
     def _close(self):
+        if self._resting: self._resting.cancel()
         if self._sharing: self._sharing.stop()
         self._coord.stop(); self._pool.shutdown(cancel_futures=True)
 
@@ -155,7 +168,7 @@ class Bridge:
             def job(*args):
                 self._tl.job=ident
                 try: return bound(*args)
-                finally: self._tl.job=None; self._steps.pop(ident,None)
+                finally: self._tl.job=None; self._steps.pop(ident,None); self._rest(job=True)
             self._jobs[ident]=self._pool.submit(job,*args)
         return {'id':ident}
 
@@ -717,7 +730,9 @@ class Bridge:
             return None
         raise ValueError('Unknown operation.')
 
-    def call(self, op, q): return self._guard(self._call,op,q)
+    def call(self, op, q):
+        try: return self._guard(self._call,op,q)
+        finally: self._rest()
 
 
 # Operations open to viewers that still save something, so on a shared workspace they are retried like other saves.
