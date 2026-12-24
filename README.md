@@ -14,6 +14,8 @@ The architecture is the same: one app per PC, small databases for what people wo
 - **A closed line can still be reopened.** Its lines go back into the database with the same Line IDs. Lines with an account, an entry, a split or an Exchange Impact always stay in the database.
 - **When lines move.** A reconciliation that offsets 20,000 lines or more writes them straight to files. Smaller ones wait in the database until 50,000 have gathered, and move together during the next reconciliation or entry. At its start the app gives back space the databases no longer need.
 - **On the shared folder** the same files serve every PC. A PC copies a file when a screen first needs it, so a new PC starts with the small databases only: about 40 MB for the test data below, where the earlier version downloaded 2.4 GB.
+- **Searches stay quick as the data grows.** A search with `%` or `*`, a Bulk Lookup, a check of the open pool or a report joined with the Reissue Pool compares ticket numbers first, and the text only of the few lines that are left.
+- **Excel files** are compressed while they are written. Before, the rows of a long sheet first went to the disk twice as plain text, 1.4 GB for a month of the LG register.
 
 ## What was measured
 
@@ -24,28 +26,49 @@ Test data: 3,000,000 lines each in LG, RAF, EMD, Reissue and the Offset Pool, 80
 | Data on a PC (databases and line files), before the month | 3.9 GB | 0.41 GB |
 | Data on a PC, after the month | 5.2 GB | 0.52 GB |
 | Shared folder, after the month | 3.1 GB | 0.47 GB |
-| Load 1,000,000 lines: LG, RAF, EMD, Reissue | 44, 48, 47, 25 s | 15, 15, 12, 5 s |
-| Generate 12 subnominals | 211 s | 14 s |
-| Release them, 1,000,000 lines | 77 s | 34 s |
-| Reconcile them, 920,000 lines offset | 147 s | 39 s |
+| Load 1,000,000 lines: LG, RAF, EMD, Reissue | 44, 48, 47, 25 s | 15, 14, 12, 5 s |
+| Generate 12 subnominals | 211 s | 12 s |
+| Release them, 1,000,000 lines | 77 s | 32 s |
+| Reconcile them, 920,000 lines offset | 147 s | 45 s |
 | All steps of the month | 10.5 minutes | 2.5 minutes |
-| Overview | 3.4 s | 1.0 s |
-| Offset Pool, first page | 7.9 s | 0.05 s |
+| Overview | 3.4 s | 0.1 s |
+| Exception Pool, one document | 1.6 s | less than 0.1 s |
+| Offset Pool, first page | 7.9 s | less than 0.1 s |
 | EMD register, first page | 12 s | 0.1 s |
-| Details of a reconciliation | 25 s | 0.4 s |
-| Document 360 | 21 s | 1.8 s |
-| Inter-subnominal check | 20 s, 840 MB of memory | 6.4 s, 230 MB |
-| Conjunction check | 7.5 s, 530 MB | 4.0 s, 60 MB |
+| EMD register, a search with `%` | 8.3 s | 0.3 s |
+| Details of a reconciliation | 25 s | 0.3 s |
+| Document 360 | 21 s | 0.5 s |
+| Bulk Lookup of 3,000 documents: LG, RAF, Offset Pool | 1.2, 3.2, 2.4 s | 0.3, 0.4, 0.5 s |
+| Inter-subnominal check | 20 s, 840 MB of memory | 0.9 s, 220 MB |
+| Conjunction check | 7.5 s, 530 MB | 1.7 s, 170 MB |
+| Custom report: open lines with their original ticket | 19 s | 2 s |
+| Custom report: all closed lines by subnominal and month | refused, too many lines | 0.2 s |
 | Comments for 60,000 lines from a list | over 5 minutes | 5 s |
-| Excel: open pool, 480,000 lines | 28 s | 19 s |
-| Excel: Offset Pool of a subnominal and month, 506,000 lines | 37 s | 21 s |
-| Excel: exception report | 20 s | 12 s |
-| Excel: a month of the LG register, 1,000,000 lines | 30 s | 21 s |
+| Excel: open pool, 480,000 lines | 28 s | 9 s |
+| Excel: Offset Pool of a subnominal, 506,000 lines | 37 s | 5 s |
+| Excel: exception report | 20 s | 6 s |
+| Excel: a month of the LG register, 1,000,000 lines | 30 s | 5 s |
+
+**After a full year of such months** the registers held 15,000,000 lines each, the Offset Pool 14,000,000 and the open pool 1,360,000 (the test data leaves 80,000 more lines open every month):
+
+| | After the first month | After a year |
+|---|---|---|
+| All steps of a month | 2.5 minutes | 2.8 minutes |
+| Overview | 0.1 s | 0.2 s |
+| Document 360 | 0.5 s | 0.9 s |
+| A search with `%` in a register | 0.3 s | 1.0 s |
+| Bulk Lookup of 3,000 documents | 0.3 to 0.5 s | 0.8 to 1.2 s |
+| Inter-subnominal check | 0.9 s | 1.8 s |
+| Conjunction check | 1.7 s | 9 s |
+| Reports: summary and ageing | 1.3 s | 2.1 s |
+| Excel: open pool | 9 s for 480,000 lines | 23 s for 1,360,000 |
+| Excel: a month of the LG register | 5 s | 5 s |
+| Data on a PC that has every file | 0.52 GB | 1.5 GB |
 
 - **After starting the PC** the difference is larger, because the earlier version first read gigabytes from the disk: the Overview took 30 s instead of 1, the EMD register 34 s instead of 0.1, Document 360 52 s instead of 3.
-- **Growth.** A month of this size adds about 180 MB to the shared folder: 72 MB for the uploaded files themselves (compressed), 65 MB line files, 27 MB changes and 17 MB generated runs. Before, it added about 320 MB, and each full copy of the data was 2.4 GB instead of 40 MB. The data on a PC grows by about 110 MB a month instead of 1.3 GB.
-- **What is slower.** The first page of LG or RAF, or one ticket in a register, takes 0.1 to 0.2 s where an index gave it at once, and the first page of the Reissue Pool 0.4 s instead of 0.2. A Bulk Lookup of 3,000 documents in the Offset Pool took 3.4 s instead of 2.4.
-- **Memory.** No measured step took more than about 300 MB, where the largest took 840 before; the one-time conversion takes up to 400. Most other steps take more than before while they run, because they read files: a page of a register 90 MB instead of 30, loading a register or reconciling 200 to 300 MB instead of 30. A few seconds after a step the app gives this memory back to Windows. At rest it holds 80 to 130 MB; the earlier version held 30 to 135. The window itself (WebView2) comes on top, as before.
+- **Growth.** A month of this size adds about 180 MB to the shared folder: 72 MB for the uploaded files themselves (compressed), 65 MB line files, 27 MB changes and 17 MB generated runs. Before, it added about 320 MB, and each full copy of the data was 2.4 GB instead of 40 MB. The data on a PC grows by about 85 MB a month instead of 1.3 GB.
+- **What is slower.** The first page of LG or RAF, or one ticket in a register, takes 0.1 s where an index gave it at once, and the first page of the Reissue Pool 0.25 s instead of 0.2.
+- **Memory.** After the first month no step took more than about 330 MB, where the largest took 840 before; the one-time conversion takes up to 400. After a year two custom reports that join every line with the Reissue Pool took 510 and 580 MB, and the other steps up to 400. Most steps take more than before while they run, because they read files: a page of a register 80 MB instead of 30, loading a register or reconciling 200 to 270 MB instead of 30. A few seconds after a step the app gives this memory back to Windows. At rest it holds 80 to 130 MB; the earlier version held 30 to 135. The window itself (WebView2) comes on top, as before.
 - **Your PC and network differ.** Times on the network drive also depend on its speed.
 
 ## The first start with this version
@@ -60,6 +83,7 @@ Nothing is thrown away: a local folder keeps a compressed copy of its databases 
 **Do not start an earlier EXE on a converted local folder.** It shows some registers as empty. No data is lost: this version shows everything again, with what was loaded in between.
 
 **What looks different.**
+- The Offset Pool has a **Period** filter. The list then shows the reconciliations that have a line of that accounting month, and the Excel export holds every group with such a line, with all its lines. Without a period both hold everything, as before.
 - The Offset Pool export lists lines by reconciliation and group.
 - An opening amendment workbook downloaded with an earlier version must be downloaded again.
 - The internal ID of a group that is offset automatically is built from its reconciliation, for example `AUTO-00002LG001`, instead of a random code. It is the first column of the sheet Offset Groups, and a field in Bulk Lookup and custom reports. Earlier groups keep theirs. The common code and Group ID (`00002L/G001`) work as before.
@@ -686,7 +710,7 @@ Open **Exception Pool > Manage existing opening**, enter the subnominal and chec
 1. Back up and reuse the same complete data directory when upgrading. In **Exception Pool**, select the subnominal and/or period, then select **Download Exception Pool (.xlsx)**. Blank filters export all matching open and pending lines. Export includes separate tabs for monthly no-line variances (by period) and offset no-line differences (by subnominal and actual offset date, not source period). Original references retain their leading zeros. Exports include all matches, not just the current screen page.
 2. In **Reconciliation**, enter one active subnominal, an absolute AED tolerance (default AED 0.01, inclusive), and an automatic residual treatment. The run automatically offsets eligible groups within one document and one subnominal: Sale with Sale or Refund with Refund. The rule uses the signed sum of Accounted AED and requires both a positive and a negative row. It looks at complete same-type groups, not a combinatorial subset, and does not match a Sale to a Refund. Blank document references, pending Receivables and unclassified records do not auto-offset. This tolerance is separate from the monthly release variance of AED 10.
 3. After same-type groups are handled, the app lists qualifying same-document Sale-or-Refund groups involving Others, Spreadsheet, Receivables or Manual. It keeps these lines open until acceptance; it does not choose between competing Sale and Refund components. Review the member lines and signed difference, choose a treatment, enter the reason, and select **Accept and move to Offset Pool**. A rerun replaces the pending list; completed groups remain. If the members are no longer open, approval is blocked. This update does not introduce a cross-document manual workflow.
-4. In **Offset Pool**, view the reconciliation ID, original signed residual, actual local offset date, tolerance, treatment and unrepresented amount. `AUTO-` IDs identify automatic groups; `MAN-` IDs identify accepted proposals. Download the workbook for both the group and original item details. Nothing posts to OF.
+4. In **Offset Pool**, view the reconciliation ID, original signed residual, actual local offset date, tolerance, treatment and unrepresented amount. `AUTO-` IDs identify automatic groups; `MAN-` IDs identify accepted proposals. Filter by subnominal, accounting month (**Period**), and document or invoice. Download the workbook for both the group and original item details; with a period it holds the groups that have a line of that month. Nothing posts to OF.
 
 ### Residual example
 

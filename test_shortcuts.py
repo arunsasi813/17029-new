@@ -252,7 +252,10 @@ class Sheets(Home):
             raise RuntimeError('stopped')
         with self.assertRaisesRegex(RuntimeError, 'stopped'):
             self.book('a.xlsx', broken)
-        self.assertEqual((list(self.home.glob('*.xlsx')), rs._Rows.marked), ([], {}))
+        self.assertEqual((list(self.home.iterdir()), rs._Rows.marked), ([], {}))
+        with mock.patch.object(rs, 'ZIP64_LIMIT', 100_000), self.assertRaisesRegex(ValueError, 'Export fewer lines'):
+            self.book('a.xlsx', ([i, 'x' * 50] for i in range(4000)))
+        self.assertEqual((list(self.home.iterdir()), rs._Rows.marked), ([], {}))
 
 
 class Reports(Home):

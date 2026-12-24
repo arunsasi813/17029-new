@@ -13,6 +13,7 @@ in threads as they come (_Rows): the text of a long sheet, ten times the size of
 never on the disk, and nothing is left to compress when the last row is written.
 """
 import getpass
+import itertools
 import json
 import os
 import re
@@ -25,12 +26,11 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from functools import partial, reduce
 from heapq import merge
-from itertools import count
 from math import isfinite
 from operator import itemgetter
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryFile
-from zipfile import ZIP64_LIMIT, ZIP_DEFLATED, LargeZipFile, ZipFile, ZipInfo
+from zipfile import ZIP64_LIMIT, ZIP_DEFLATED, ZipFile, ZipInfo
 
 import people
 
@@ -174,7 +174,8 @@ class _Zip(ZipFile):
         self.fp.seek(self.start_dir)
         info.header_offset = self.fp.tell()
         if max(info.file_size, info.header_offset + info.compress_size) > ZIP64_LIMIT:
-            raise LargeZipFile('The workbook is too large for Excel.')
+            self.close()
+            raise ValueError('A sheet of this export holds more text than an Excel file takes (2 GB). Export fewer lines at a time: filter by subnominal, month or document.')
         self._writecheck(info)
         self._didModify = True
         self.fp.write(info.FileHeader(False))
@@ -194,7 +195,7 @@ _EDGE = r'[ \x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f
 ODD_DUCK = rf'[&<>\x00-\x1f\x{{fffe}}\x{{ffff}}]|_x|(^|\|){_EDGE}|{_EDGE}(\||$)'
 ODD_TEXTS = re.compile(r'[&<>\x00-\x1f\ufffe\uffff]|_x|(?:\A|\|)\s|\s(?:\||\Z)').search
 USUAL_AMOUNTS = re.compile(r'(?:(?:0|0\.00|-?(?!0\.00)(?:0|[1-9][0-9]{0,11})\.[0-9]{2})?\|)*').fullmatch
-_looks = count()
+_looks = itertools.count()
 JOINS = sqlite3.sqlite_version_info >= (3, 44)  # SQLite has concat(), which takes half the time of ||
 
 
