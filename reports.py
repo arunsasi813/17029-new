@@ -11,6 +11,7 @@ import json
 import re
 
 import accounts
+import closed
 import engine as e
 import offsets
 import pool
@@ -27,8 +28,8 @@ SUMMARY_HEAD=('Subnominal','OF closing AED','Open lines','Open pool AED','Offset
 def writable(c,uid):
  if not re.fullmatch(r'(?:[0-9]{10}|L[0-9A-Z]{9}|L-[0-9A-F]{32})',uid):raise ValueError('Invalid Line ID.')
  r=c.execute('SELECT i.*,s.active FROM item i JOIN scope s USING(sub) WHERE line_uid=?',(uid,)).fetchone()
- if not r:raise ValueError('Line ID was not found.')
- if not r['active'] or r['state'] not in ('open','pending'):raise ValueError('Line is no longer editable (inactive or not open).')
+ if not r and not closed.was(c,uid):raise ValueError('Line ID was not found.')
+ if not r or not r['active'] or r['state'] not in ('open','pending'):raise ValueError('Line is no longer editable (inactive or not open).')
  return r
 
 
@@ -106,12 +107,13 @@ def snapshot(c,sub,today,detailed=False,next_status=False):
  scopes={r[0]:Decimal(r[1]) for r in c.execute('SELECT sub,balance FROM scope WHERE 1=1'+f,args)}
  ageing=defaultdict(lambda:[0,e.ZERO,0]);out=defaultdict(lambda:[0,e.ZERO,0,0,e.ZERO,e.ZERO])
  for k,n in c.execute("SELECT sub,count(*) FROM item WHERE state='offset'"+f+' GROUP BY sub',args):out[k][2]=n
+ for k,(n,cases) in closed.by_sub(c,sub).items():out[k][2]+=n;out[k][3]+=cases  # in files; no difference without a line among them
  # One row for each date, not for each line: the database adds the amounts up.
  aed=e.cents('aed')
  for k,p,gl,later,n,net in c.execute(f"SELECT sub,period,gl_date,coalesce(next_source,'')<>'' later,count(*),sum({aed}) FROM item WHERE state IN ('open','pending')"+f+' GROUP BY sub,period,gl_date,later',args):
   x=out[k];net=e.from_cents(net);x[0]+=n;x[1]+=net;label,_,fallback=bucket(gl,p,today,detailed);label='Next month' if next_status and later else label;a=ageing[k,label];a[0]+=n;a[1]+=net;a[2]+=n*fallback
  for k,v in c.execute("SELECT sub,residual FROM variance_release WHERE mode='no-line'"+f,args):out[k][4]+=Decimal(v)
- for k,v in c.execute('SELECT sub,unrepresented FROM offset_group WHERE NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)'+f,args):out[k][3]+=1;out[k][5]+=Decimal(v)
+ for k,n,v in c.execute(f"SELECT sub,count(*),sum({e.cents('unrepresented')}) FROM offset_group WHERE NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)"+f+' GROUP BY sub',args):out[k][3]+=n;out[k][5]+=e.from_cents(v)
  import operations
  waits=operations.waiting(c,sub)
  summary=[];ages=[]

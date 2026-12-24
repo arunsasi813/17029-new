@@ -22,6 +22,7 @@ from itertools import islice
 from pathlib import Path
 from uuid import uuid4
 
+import closed
 import datastore
 import engine as e
 import offsets
@@ -336,9 +337,11 @@ def compare(home, then, now, folder, say=lambda text: None):
     return dict(then=side(a), now=side(b), sub=sub, headers=TOTAL_HEAD, rows=rows, remark_headers=REMARK_HEAD, remark_rows=marks, count={k: count.get(k, 0) for k in CHANGE})
 
 
-def _became(c, uids):
-    """What the pool says today about lines that are not in the later report."""
-    out = {}
+def _became(files, uids):
+    """What the pool says today about lines that are not in the later report. files: closed.Closed."""
+    out, c = {}, files.c
+    files.clear()
+    files.ids(uids)
     for i in range(0, len(uids), 500):
         some = uids[i:i + 500]
         for uid, state, group, code in c.execute("SELECT i.line_uid,i.state,i.reco_group,coalesce((SELECT code FROM offset_batch_member WHERE child=i.reco_group),i.reco_group) FROM item i "
@@ -362,9 +365,9 @@ def _changes(home, db, folder, kind, sub, tail=''):
     if kind != 'cleared':
         yield from rows
         return
-    with closing(offsets.connect(home)) as c:
+    with closing(offsets.connect(home)) as c, closed.Closed(home, c) as files:
         while some := list(islice(rows, 5000)):
-            now = _became(c, [r[0] for r in some])
+            now = _became(files, [r[0] for r in some])
             yield from ((*r, now.get(r[0], 'Not in the pool any more')) for r in some)
 
 

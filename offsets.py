@@ -1,8 +1,11 @@
-"""Transactional, document-scoped offset and review workflow for the local pool."""
+"""Transactional, document-scoped offset and review workflow for the local pool.
+
+Closed lines may be in files (closed.py). What reads offset lines here asks both: the database and the files.
+"""
 from contextlib import closing
 from datetime import date
 from decimal import Decimal
-from itertools import groupby
+from heapq import merge
 from pathlib import Path
 from uuid import uuid4
 import getpass
@@ -10,6 +13,7 @@ from hashlib import sha256
 import json
 import re
 
+import closed
 import engine as e
 import datastore
 import pool
@@ -34,17 +38,15 @@ def prepare(c):
  CREATE TABLE IF NOT EXISTS offset_batch_member(child TEXT PRIMARY KEY,code TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS offset_batch(id TEXT PRIMARY KEY,sub TEXT,doc TEXT,day TEXT,mode TEXT,residual TEXT,impact TEXT,unrepresented TEXT,tolerance TEXT,reason TEXT,actor TEXT);
  CREATE INDEX IF NOT EXISTS offset_batch_code ON offset_batch_member(code);
- CREATE TABLE IF NOT EXISTS offset_group_number(child TEXT PRIMARY KEY,code TEXT NOT NULL,n INTEGER NOT NULL CHECK(n>0),UNIQUE(code,n));
  CREATE TABLE IF NOT EXISTS proposal_ticket(id TEXT PRIMARY KEY);
  CREATE INDEX IF NOT EXISTS item_reco_group ON item(reco_group);''')
-
-
-def ensure_group_numbers(c):
- # Backfill prior batches once, in their stored commit order. The assigned number is then immutable.
- if c.execute('SELECT 1 FROM offset_batch_member m WHERE NOT EXISTS (SELECT 1 FROM offset_group_number n WHERE n.child=m.child) LIMIT 1').fetchone():
-  with c:
+ numbered="SELECT 1 FROM sqlite_master WHERE type='table' AND name='offset_group_number'"
+ if not c.execute(numbered).fetchone():
+  with c:  # the groups of an earlier version get their number once, in the order they were saved
    c.execute('BEGIN IMMEDIATE')
-   c.execute("""INSERT INTO offset_group_number SELECT child,code,row_number() OVER (PARTITION BY code ORDER BY rowid)+coalesce((SELECT max(n) FROM offset_group_number WHERE code=m.code),0) FROM offset_batch_member m WHERE NOT EXISTS (SELECT 1 FROM offset_group_number n WHERE n.child=m.child)""")
+   if not c.execute(numbered).fetchone():
+    c.execute('CREATE TABLE offset_group_number(child TEXT PRIMARY KEY,code TEXT NOT NULL,n INTEGER NOT NULL CHECK(n>0),UNIQUE(code,n))')
+    c.execute('INSERT INTO offset_group_number SELECT child,code,row_number() OVER (PARTITION BY code ORDER BY rowid) FROM offset_batch_member')
 
 
 def group_ref(child):
@@ -53,10 +55,7 @@ def group_ref(child):
 
 
 def connect(home):
- c=pool.db(home)
- try:prepare(c);tickets.prepare(c);ensure_group_numbers(c)
- except Exception:c.close();raise
- return c
+ return pool.db(home)
 
 
 def active(c,sub):
@@ -108,11 +107,11 @@ def next_code(c):
  return ''.join(reversed(digits))
 
 
-def post_batch(c,code,sub,period,mode,net,line=True,note='See match details'):
- # line=False: Manual Reco keeps the difference waiting in manual_impact instead of a line now.
+def post_batch(c,code,sub,period,mode,net,line=True,note='See match details',groups=None):
+ # line=False: Manual Reco keeps the difference waiting in manual_impact instead of a line now. groups: how many, when they are not all in the database.
  if not code:return
  impact=net if mode=='exchange' else e.ZERO
- n=c.execute('SELECT count(*) FROM offset_batch_member WHERE code=?',(code,)).fetchone()[0]
+ n=c.execute('SELECT count(*) FROM offset_batch_member WHERE code=?',(code,)).fetchone()[0] if groups is None else groups
  c.execute('INSERT INTO offset_batch VALUES(?,?,?,?,?,?,?,?,?,?,?)',(code,sub,f'{n} group(s)',date.today().isoformat(),mode,str(net),str(impact),str(net-impact),'',note,getpass.getuser()))
  if impact and line:
   pool.insert(c,sub,period,'Exchange Impact','','','','AED',None,net,'Offset '+code,'','open',gl_date=date.today().isoformat(),reco_group=code)
@@ -160,69 +159,99 @@ def one_kind(rows):
  return '' not in kinds and not {'Sale','Refund'}<=kinds
 
 
+def lines_of(c,which,args):
+ return c.execute('SELECT i.id,i.row_token FROM temp.scan s CROSS JOIN item i ON i.id=s.id WHERE '+which+' ORDER BY s.id',args).fetchall()
+
+
 def conjunctions(c,sub,tol):
  # A ticket and the one with the next number share an exception: neither is within the tolerance
  # alone, together they are. Consecutive numbers can also be two travellers, so a pair is only proposed.
  from open_checks import follows,number
- lines={}
- for r in c.execute('SELECT * FROM scan ORDER BY id'):lines.setdefault(r['doc'],[]).append(r)
- by={}
- for doc in lines:
-  n=number(doc)
-  if n is not None:by.setdefault(n,[]).append(doc)
- count=mixed=0;used=set()
- for n in sorted(by):
-  for a in by[n]:
-   for b in by.get(n+1,()):
-    if a in used or b in used or not follows(a,b):continue
-    rows=lines[a]+lines[b];net=eligible(rows,tol)
-    if net is None or any(abs(sum((Decimal(r['aed']) for r in lines[x]),e.ZERO))<=tol for x in (a,b)):continue
-    if not one_kind(rows):mixed+=1;continue
-    propose(c,sub,a+PAIR+b,rows,net,tol);used.update((a,b));count+=1
+ c.execute('CREATE TEMP TABLE ticket_net(doc TEXT,number INTEGER,first INTEGER,net INTEGER,lo INTEGER,hi INTEGER)')
+ nets=c.execute('SELECT key,min(id),sum(v),min(v),max(v) FROM temp.scan GROUP BY key')
+ c.executemany('INSERT INTO temp.ticket_net VALUES(?,?,?,?,?,?)',((r[0],n,*r[1:]) for r in nets if (n:=number(r[0])) is not None))
+ c.execute('CREATE INDEX temp.ticket_number ON ticket_net(number)')
+ fils=int(tol*100);count=mixed=0;used=set()
+ for a,b,net in c.execute('''SELECT a.doc,b.doc,a.net+b.net FROM temp.ticket_net a JOIN temp.ticket_net b ON b.number=a.number+1
+   WHERE abs(a.net)>? AND abs(b.net)>? AND abs(a.net+b.net)<=? AND min(a.lo,b.lo)<0 AND max(a.hi,b.hi)>0 ORDER BY a.number,a.first,b.first''',(fils,)*3).fetchall():
+  if a in used or b in used or not follows(a,b):continue
+  kinds={r[0] for r in c.execute('SELECT DISTINCT kind FROM temp.scan WHERE key IN (?,?)',(a,b))}
+  if '' in kinds or {'Sale','Refund'}<=kinds:mixed+=1;continue
+  propose(c,sub,a+PAIR+b,lines_of(c,'s.key=?',(a,))+lines_of(c,'s.key=?',(b,)),e.from_cents(net),tol);used.update((a,b));count+=1
  return count,mixed
+
+
+def scan(c,home,sub,basis):
+ # temp.scan: the open lines to match, with what they are matched by (key), their type and AED in fils. A snapshot, so changing their state does not disturb it.
+ c.execute(f"""CREATE TEMP TABLE found AS SELECT id,doc,tag,branch,{e.cents('aed')} AS v FROM item WHERE sub=? AND state='open' AND trim(doc)<>'' AND branch<>'Exchange Impact'
+  AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')""",(sub,))
+ c.execute('CREATE TEMP TABLE kinds(tag TEXT,branch TEXT,kind TEXT)')
+ c.executemany('INSERT INTO temp.kinds VALUES(?,?,?)',[(r['tag'],r['branch'],category(r)) for r in c.execute('SELECT DISTINCT tag,branch FROM temp.found')])
+ key,roots='f.doc',''
+ if basis=='original':
+  c.execute('CREATE TEMP TABLE roots(doc TEXT PRIMARY KEY,root TEXT NOT NULL) WITHOUT ROWID')
+  c.executemany('INSERT INTO temp.roots VALUES(?,?)',((d,original) for (d,),original in tickets.originals(home,c,c.execute('SELECT DISTINCT doc FROM temp.found'),0) if original))
+  key,roots='r.root',' JOIN temp.roots r ON r.doc=f.doc'
+ c.execute('CREATE TEMP TABLE scan(id INTEGER PRIMARY KEY,key TEXT NOT NULL,kind TEXT NOT NULL,v INTEGER NOT NULL)')
+ c.execute(f'INSERT INTO temp.scan SELECT f.id,{key},k.kind,f.v FROM temp.found f JOIN temp.kinds k ON k.tag IS f.tag AND k.branch IS f.branch{roots} ORDER BY f.id')
+ c.execute('DROP TABLE temp.found')
+ c.execute('CREATE INDEX temp.scan_key ON scan(key,kind,v)')
+
+
+def match(c,home,sub,tol,mode,reason):
+ """Within a save, over temp.scan: offset the Sale lines and the Refund lines of each document that net within the tolerance, and
+ propose what can be matched with other lines. Returns (reconciliation ID, groups, lines, net AED, [(document, type, net AED)] to propose)."""
+ fits='lo<0 AND hi>0 AND abs(net)<=:tol';fils=dict(tol=int(tol*100))
+ c.execute('CREATE TEMP TABLE sums AS SELECT key,kind,count(*) AS lines,sum(v) AS net,min(v) AS lo,max(v) AS hi FROM temp.scan GROUP BY key,kind')
+ c.execute('CREATE INDEX temp.sums_key ON sums(key)')
+ c.execute(f"CREATE TEMP TABLE fits AS SELECT row_number() OVER (ORDER BY key,kind DESC) AS n,key,kind,lines,net FROM temp.sums WHERE kind IN ('Sale','Refund') AND {fits} ORDER BY 1",fils)
+ groups,moved,net=c.execute('SELECT count(*),coalesce(sum(lines),0),coalesce(sum(net),0) FROM temp.fits').fetchone()
+ # One of Sale and Refund is left with other lines, and the type of every line is known: do not choose among competing components or unknown rows.
+ pairs=c.execute(f"""WITH rest AS (SELECT * FROM temp.sums WHERE NOT (kind IN ('Sale','Refund') AND {fits}))
+  SELECT o.key,s.kind,s.net+o.net FROM rest o CROSS JOIN rest s ON s.key=o.key AND s.kind IN ('Sale','Refund')
+  WHERE o.kind='Other' AND NOT EXISTS(SELECT 1 FROM rest x WHERE x.key=o.key AND x.kind NOT IN ('Other',s.kind))
+  AND min(s.lo,o.lo)<0 AND max(s.hi,o.hi)>0 AND abs(s.net+o.net)<=:tol ORDER BY o.key""",fils).fetchall()
+ pairs=[(k,kind,e.from_cents(v)) for k,kind,v in pairs]
+ if not groups:return '',0,0,e.ZERO,pairs
+ code=next_code(c);child=f"'AUTO-{code}'||printf('G%03d',f.n)";money="printf('%.2f',f.net/100.0)"
+ c.execute(f'CREATE TEMP TABLE made({",".join(k+" TEXT" for k in closed.GROUP)},n INTEGER,PRIMARY KEY(id)) WITHOUT ROWID')
+ c.execute(f"INSERT INTO temp.made SELECT {child},?,f.key,?,?,{money},{money if mode=='exchange' else repr('0')},{repr('0') if mode=='exchange' else f'CASE f.net WHEN 0 THEN 0 ELSE {money} END'},?,?||f.kind,?,f.n FROM temp.fits f",
+           (sub,date.today().isoformat(),mode,str(tol),reason,getpass.getuser()))
+ c.execute('CREATE TEMP TABLE moved(child TEXT,id INTEGER,PRIMARY KEY(child,id)) WITHOUT ROWID')
+ c.execute(f'INSERT INTO temp.moved SELECT {child},s.id FROM temp.fits f CROSS JOIN temp.scan s ON s.key=f.key AND s.kind=f.kind')
+ count=closed.keep(c,home,code)  # a large one goes straight to files
+ c.execute(f'INSERT INTO offset_group SELECT {",".join(closed.GROUP)} FROM temp.made ORDER BY n')
+ c.execute('INSERT INTO offset_batch_member SELECT id,? FROM temp.made ORDER BY n',(code,))
+ c.execute('INSERT INTO offset_group_number SELECT id,?,n FROM temp.made ORDER BY n',(code,))
+ count+=c.execute("UPDATE item SET state='offset',reco_group=v.child FROM temp.moved v WHERE item.id=v.id AND item.state='open' AND item.sub=?",(sub,)).rowcount
+ if count!=moved:raise ValueError('Items changed. Regenerate reconciliation candidates.')
+ return code,groups,moved,e.from_cents(net),pairs
 
 
 def generate(home,sub,tolerance,mode,basis='document'):
  sub=e.normalize_sub(sub);tol=e.typed_money(tolerance,'tolerance')
  if tol<0 or mode not in ('exchange','no-line'):raise ValueError('Use a nonnegative AED tolerance and select a treatment.')
- out=dict(auto=0,proposed=0,mixed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO)
+ if basis not in ('document','original','conjunction'):raise ValueError('Invalid reconciliation basis.')
+ out=dict(auto=0,proposed=0,mixed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO,code='')
  with closing(connect(home)) as c,c:
   c.execute('BEGIN IMMEDIATE');period=active(c,sub);recover_tags(c,home,sub)
-  c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'",(sub,))
-  # Snapshot eligible rows before updates so changing state cannot disturb the scan.
+  c.execute('DELETE FROM proposal_ticket WHERE id IN (SELECT id FROM offset_proposal WHERE sub=?)',(sub,))
+  c.execute('DELETE FROM offset_proposal WHERE sub=?',(sub,))  # this run makes new ones
   # Lines in an entry wait for its posting: those that arrived are offset first, the others are left alone.
   import entries,operations
   done=entries.clear_all(c,sub,period,min(tol,operations.maximum(c)))
-  c.execute("CREATE TEMP TABLE scan AS SELECT id,sub,doc,tag,branch,aed,row_token FROM item WHERE sub=? AND state='open' AND trim(doc)<>'' AND branch<>'Exchange Impact' AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')",(sub,))
-  if basis not in ('document','original','conjunction'):raise ValueError('Invalid reconciliation basis.')
-  if basis=='original':
-   c.execute('CREATE TEMP TABLE roots(doc TEXT PRIMARY KEY,root TEXT NOT NULL)')
-   c.executemany('INSERT INTO roots VALUES(?,?)',((d,original) for (d,),original in tickets.originals(home,c,c.execute('SELECT DISTINCT doc FROM scan'),0) if original))
-   items=c.execute('SELECT scan.*, roots.root AS match_key FROM scan JOIN roots USING(doc) ORDER BY match_key,id')
-  elif basis=='conjunction':items=()
-  else:items=c.execute('SELECT scan.*,doc AS match_key FROM scan ORDER BY match_key,id')
-  batch=''
-  for doc,bucket in groupby(items,key=lambda r:r['match_key']):
-   parts={k:[] for k in ('Sale','Refund','Other','')}
-   for r in bucket:parts[category(r)].append(r)
-   out['unclassified']+=len(parts[''])
-   for kind in ('Sale','Refund'):
-    rows=parts[kind];net=eligible(rows,tol)
-    if net is None:continue
-    batch=batch or next_code(c)
-    move(c,sub,doc,rows,net,tol,mode,('Same original ticket and ' if basis=='original' else 'Same document and ')+kind,True,period,batch)
-    out['auto']+=1;out['moved']+=len(rows);out['difference']+=net
-    if mode=='no-line':out['unrepresented']+=net
-    parts[kind]=[]
-   # Do not choose among competing Sale/Refund components or unknown rows.
-   if bool(parts['Sale'])==bool(parts['Refund']) or not parts['Other'] or parts['']:continue
-   rows=parts['Sale']+parts['Refund']+parts['Other'];net=eligible(rows,tol)
-   if net is None:continue
-   key=propose(c,sub,doc,rows,net,tol);out['proposed']+=1
-   if basis=='original':c.execute('INSERT INTO proposal_ticket VALUES(?)',(key,))
+  scan(c,home,sub,basis)
   if basis=='conjunction':out['proposed'],out['mixed']=conjunctions(c,sub,tol)
-  post_batch(c,batch,sub,period,mode,out['difference'])
-  out['code']=batch;out['entries']=done['entries'];out['entry_docs']=done['docs'];out['entry_codes']=', '.join(done['codes'])
+  else:
+   out['unclassified']=c.execute("SELECT count(*) FROM temp.scan WHERE kind=''").fetchone()[0]
+   code,out['auto'],out['moved'],net,pairs=match(c,home,sub,tol,mode,'Same original ticket and ' if basis=='original' else 'Same document and ')
+   for doc,kind,left in pairs:
+    key=propose(c,sub,doc,lines_of(c,"s.key=? AND s.kind=?",(doc,kind))+lines_of(c,"s.key=? AND s.kind='Other'",(doc,)),left,tol);out['proposed']+=1
+    if basis=='original':c.execute('INSERT INTO proposal_ticket VALUES(?)',(key,))
+   if code:out['code'],out['difference'],out['unrepresented']=code,net,net if mode=='no-line' else e.ZERO
+   post_batch(c,code,sub,period,mode,net,groups=out['auto'])
+  closed.sweep(c,home)
+  out['entries']=done['entries'];out['entry_docs']=done['docs'];out['entry_codes']=', '.join(done['codes'])
  return {k:str(v) if isinstance(v,Decimal) else v for k,v in out.items()}
 
 
@@ -282,8 +311,9 @@ def approve(home,key,mode,reason,allowed=None,all_sub=None,proof=None):
    types={category(x) for x in rows}
    if (types not in ({'Sale','Other'},{'Refund','Other'}) if not paired(r['doc']) else not one_kind(rows)) or net is None or net!=Decimal(r['residual']):raise ValueError('Proposal no longer qualifies. Regenerate the list.')
    move(c,sub,r['doc'],rows,net,tol,mode,reason.strip(),False,period,batch)
-   c.execute("UPDATE offset_proposal SET state='accepted' WHERE id=?",(proposal_key,));count+=len(rows);total+=net
+   c.execute('DELETE FROM offset_proposal WHERE id=?',(proposal_key,));c.execute('DELETE FROM proposal_ticket WHERE id=?',(proposal_key,));count+=len(rows);total+=net  # the group has it all
   post_batch(c,batch,sub,period,mode,total)
+  closed.sweep(c,home)
  return f'{batch}: moved {count} items. Difference AED {total:+.2f}; Exchange Impact AED {(total if mode=="exchange" else e.ZERO):+.2f}.'
 
 
@@ -300,29 +330,36 @@ def paging(page,size):
  return page,size
 
 
-def find_document(c,text):
- # temp.doc_found: the groups with a line of this document, also those whose lines were reopened since, and the reconciliation of each.
- items,a=wildcard.pool(text,'i.');groups,b=wildcard.document('g.doc',text)
- c.execute(f"""CREATE TEMP TABLE doc_found AS SELECT coalesce(m.code,x.child) AS code,x.child AS child,x.doc AS doc FROM
+def find_document(x,text):
+ # temp.doc_found: the groups with a line of this document, also those whose lines were reopened since, with their reconciliation and
+ # number in it. Of those a search with a wildcard finds in the files, the first four of each reconciliation: more are not shown.
+ c=x.c;items,a=wildcard.pool(text,'i.');groups,b=wildcard.document('g.doc',text)
+ if not wildcard.used(text):x.document(text)
+ c.execute(f"""CREATE TEMP TABLE doc_found AS SELECT coalesce(m.code,x.child) AS code,x.child AS child,x.doc AS doc,n.n AS n FROM
   (SELECT i.reco_group AS child,coalesce(nullif(i.doc,''),i.inv) AS doc FROM item i WHERE i.state='offset' AND {items} UNION SELECT g.id,g.doc FROM offset_group g WHERE {groups}) x
-  LEFT JOIN offset_batch_member m ON m.child=x.child""",(*a,*b))
+  LEFT JOIN offset_batch_member m ON m.child=x.child LEFT JOIN offset_group_number n ON n.child=x.child""",(*a,*b))
+ if x.any and wildcard.used(text):
+  items,a=wildcard.pool(text);groups,b=wildcard.document('g_doc',text)
+  c.executemany('INSERT INTO temp.doc_found VALUES(?,?,?,?)',x.ask(f"""SELECT * FROM (SELECT g_code,reco_group,coalesce(nullif(doc,''),inv) AS doc,g_n FROM closed WHERE {items}
+   UNION SELECT g_code,reco_group,g_doc,g_n FROM closed WHERE {groups}) QUALIFY row_number() OVER (PARTITION BY g_code ORDER BY g_n,doc)<=4""",(*a,*b)))
 
 
 def listing(home,kind,sub,page,size,doc=''):
  page,size=paging(page,size);doc=wildcard.clean(doc);sub=e.normalize_sub(sub) if sub.strip() else ''
- sql={'proposals':"SELECT id,sub,doc,residual,tolerance FROM offset_proposal WHERE state='pending'",'offsets':'SELECT * FROM (SELECT * FROM offset_batch UNION ALL SELECT * FROM offset_group WHERE NOT EXISTS (SELECT 1 FROM offset_batch_member m WHERE m.child=offset_group.id)) WHERE 1=1'}[kind]
+ sql={'proposals':"SELECT id,sub,doc,residual,tolerance FROM offset_proposal WHERE state='pending'",'offsets':'SELECT * FROM (SELECT * FROM offset_batch UNION ALL SELECT * FROM main.offset_group g WHERE NOT EXISTS (SELECT 1 FROM main.offset_batch_member m WHERE m.child=g.id)) WHERE 1=1'}[kind]
  if sub:sql+=' AND sub=?'
  args=(sub,) if sub else ()
  doc=doc if kind=='offsets' and doc.strip('%') else ''
  if doc:sql+=' AND id IN (SELECT code FROM temp.doc_found)'
- with closing(connect(home)) as c,c:
+ with closing(connect(home)) as c,closed.Closed(home,c) as x,c:
   c.execute('BEGIN')
-  if doc:find_document(c,doc)
+  if doc:find_document(x,doc)
   total=c.execute('SELECT count(*) FROM ('+sql+')',args).fetchone()[0];page=min(page,max(0,(total-1)//size))
   rows=[list(r) for r in c.execute(sql+' ORDER BY '+('day DESC,id' if kind=='offsets' else 'doc,id')+' LIMIT ? OFFSET ?',(*args,size,page*size))]
   if kind=='offsets':  # say what was reopened: a whole reconciliation, some of its groups, or nothing
    for r in rows:
-    n,of=c.execute('SELECT count(v.child),count(*) FROM (SELECT child FROM offset_batch_member WHERE code=? UNION SELECT id FROM offset_group WHERE id=?) g LEFT JOIN group_reversal v ON v.child=g.child',(r[0],r[0])).fetchone()
+    n,of=c.execute("""SELECT count(v.child),count(*)+coalesce((SELECT cases FROM closed_code WHERE code=?),0) FROM (SELECT child FROM main.offset_batch_member WHERE code=?
+     UNION SELECT id FROM main.offset_group WHERE id=?) g LEFT JOIN group_reversal v ON v.child=g.child""",(r[0],)*3).fetchone()
     r.append('' if not n else 'Reopened' if n==of else f'{n} of {of} groups')
    if doc:in_groups(c,rows)
  return dict(total=total,page=page,rows=rows)
@@ -331,8 +368,8 @@ def listing(home,kind,sub,page,size,doc=''):
 def in_groups(c,rows):
  # Show the groups that hold the document searched in place of 'Several', for example 'G002: 2858212345'.
  held={}
- for code,ref,doc in c.execute(f"""SELECT code,{group_ref('x.child')},doc FROM (SELECT f.*,row_number() OVER (PARTITION BY f.code ORDER BY n.n,f.doc) AS place FROM temp.doc_found f
-  LEFT JOIN offset_group_number n ON n.child=f.child WHERE f.code IN ({','.join('?'*len(rows))})) x WHERE place<=4 ORDER BY code,place""",[r[0] for r in rows]):
+ for code,ref,doc in c.execute(f"""SELECT code,CASE WHEN n IS NULL THEN {group_ref('x.child')} ELSE printf('G%03d',n) END,doc FROM (SELECT f.*,row_number() OVER (PARTITION BY f.code ORDER BY f.n,f.doc) AS place
+  FROM temp.doc_found f WHERE f.code IN ({','.join('?'*len(rows))})) x WHERE place<=4 ORDER BY code,place""",[r[0] for r in rows]):
   held.setdefault(code,[]).append(f'{ref}: {doc}' if ref else doc)
  for r in rows:
   found=held.get(r[0],[]);r[2]=', '.join(found[:3])+(', …' if len(found)>3 else '') if found else r[2]
@@ -357,7 +394,7 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
   return c.execute(sql,params)
  with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else []),*([('Remarks',remark)] if more and remark.strip() else [])]) as b:
   sheet=lambda name,headers,rows:b.sheet(name,headers,rows,money[name])
-  with closing(connect(home)) as c,c:
+  with closing(connect(home)) as c,closed.Closed(home,c) as x,c:
    c.execute('BEGIN')
    if kind=='pool':
     keys=','.join(ITEM_KEYS);given=tagging.labels(c,sub);none=('','')
@@ -366,13 +403,22 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))
    else:
-    if doc:find_document(c,doc)
-    code="coalesce((SELECT code FROM offset_batch_member WHERE child=%s),%s)"
-    within=lambda child:doc and (code%(child,child)+' IN (SELECT code FROM temp.doc_found)',[])
-    sheet('Reconciliation Batches',GROUP_HEAD,query(c,'SELECT * FROM offset_batch WHERE 1=1',(('sub',sub),),within('offset_batch.id')))
+    if doc:find_document(x,doc)
+    here=' IN (SELECT code FROM temp.doc_found)'
+    def both(sql,at,within,columns,where=''):
+     # What the database and the files hold, by subnominal, reconciliation, group and ID. at: where the reconciliation is; the last column, the number of the group, is only for the order.
+     mine=c.execute(f"{sql}{' AND '+within+here if doc else ''} AND ? IN ('',sub) ORDER BY sub,code,n,id",(sub,))
+     theirs=x.rows(columns+',g_n',sub,'code'+here if doc else '',where)
+     return (tuple(r)[:-1] for r in merge(mine,theirs,key=lambda r:(r[1],r[at],r[-1] or 0,r[0])))
+    held=lambda child:(f'LEFT JOIN main.offset_batch_member m ON m.child={child} LEFT JOIN main.offset_group_number n ON n.child={child}',f'coalesce(m.code,{child})')
+    sheet('Reconciliation Batches',GROUP_HEAD,query(c,'SELECT * FROM offset_batch WHERE 1=1',(('sub',sub),),doc and ('id'+here,[])))
     if c.execute('SELECT 1 FROM group_reversal LIMIT 1').fetchone():
-     sheet('Group Reversals',('Group ID','Subnominal','Reversed on','Actor','Reason','Reversal AED','Impact Line ID','Reopened lines'),query(c,'SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal WHERE 1=1',(('sub',sub),),within('group_reversal.child')))
-    sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),query(c,f"SELECT g.*,coalesce(m.code,g.id),{group_ref('g.id')} FROM offset_group g LEFT JOIN offset_batch_member m ON m.child=g.id WHERE 1=1",(('sub',sub),),within('g.id')))
-    keys=','.join(ITEM_KEYS)
-    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Group ID','Original Document'),with_original(c,query(c,f"SELECT {keys},coalesce((SELECT code FROM offset_batch_member WHERE child=item.reco_group),reco_group),line_uid,comment,remarks,notes,{group_ref('item.reco_group')} FROM item WHERE state='offset'",(('sub',sub),),within('item.reco_group'))))
+     sheet('Group Reversals',('Group ID','Subnominal','Reversed on','Actor','Reason','Reversal AED','Impact Line ID','Reopened lines'),query(c,'SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal r WHERE 1=1',(('sub',sub),),doc and ('coalesce((SELECT code FROM main.offset_batch_member WHERE child=r.child),r.child)'+here,[])))
+    joined,code=held('g.id')
+    sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),both(f"SELECT {','.join('g.'+k for k in closed.GROUP)},{code} AS code,{group_ref('g.id')},n.n AS n FROM main.offset_group g {joined} WHERE 1=1",11,code,
+     ','.join(closed.GROUP.values())+",g_code,printf('G%03d',g_n)",'g_first=1'))
+    joined,code=held('i.reco_group');more='line_uid,comment,remarks,notes'
+    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Group ID','Original Document'),with_original(c,both(
+     f"SELECT {','.join('i.'+k for k in (*ITEM_KEYS,))},{code} AS code,{more},{group_ref('i.reco_group')},n.n AS n FROM main.item i {joined} WHERE i.state='offset'",len(ITEM_KEYS),code,
+     ','.join("'offset'" if k=='state' else k for k in ITEM_KEYS)+f",g_code,{more},printf('G%03d',g_n)")))
  return Path(dest).name

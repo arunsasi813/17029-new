@@ -4,6 +4,8 @@ What changes, and why nothing a screen or report shows is lost:
 
   registers       LG, RAF, EMD, Paid Seat, Reissue and CCD lines move from database tables to files,
                   each upload's lines once (linefiles.py): about 12 bytes a line instead of 160
+  offset lines    when there are many closed lines in the Offset Pool, they move to such files too, with
+                  their reconciliation groups (closed.py): about 20 bytes a line instead of 550
   of versions before the first storage upgrade, on the way there:
   ccd             the second copy of each line (gen_ccd) and the unused File Name column are gone; the
                   payment identity is a fingerprint
@@ -14,9 +16,11 @@ What changes, and why nothing a screen or report shows is lost:
   opening_history the lines before an opening change as one compressed copy per change
   objects, runs   uploaded text files and generation run files are stored compressed
 
-The databases are copied (compressed) to backups/before-compact-<time>/ first. Each database is
-changed in one transaction, so an interrupted upgrade leaves it as it was and runs again at the
-next start. A shared workspace is upgraded by shared_mode.convert(), with the same functions.
+The databases are copied (compressed) to backups/before-compact-<time>/ first. Each step changes a
+database in one transaction, so an interrupted upgrade leaves it as it was and goes on at the next
+start. A shared workspace is upgraded by shared_mode.convert(), with the same functions.
+
+shrink() is no upgrade: it gives back the space a database no longer needs, after a month was closed.
 """
 import gzip
 import json
@@ -29,6 +33,7 @@ from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 
+import closed
 import datastore
 import engine as e
 import linefiles
@@ -56,7 +61,8 @@ def _todo(c, name):
     if name == 'pool':
         index = c.execute("SELECT 1 FROM main.sqlite_master WHERE type='index' AND name='ticket_item_doc'").fetchone()
         return [k for k, v in dict(ticket_link=old('ticket_link', 'source'), lines=bool(linefiles.old_tables(c)), ticket_item_doc=bool(index),
-                                   opening_history='opening_history_item' in have and 'lines' not in _cols(c, 'opening_history_item')).items() if v]
+                                   opening_history='opening_history_item' in have and 'lines' not in _cols(c, 'opening_history_item'),
+                                   closed={'item', 'id_registry', 'offset_batch_member'} <= set(have) and closed.waiting(c) >= closed.SWEEP).items() if v]
     return []
 
 
@@ -197,6 +203,51 @@ def upgrade(c, home, name, objects, say=lambda text: None):
     return notes
 
 
+def pack_closed(home, say=lambda text: None):
+    """The closed lines of the Offset Pool to files, when there are many. After upgrade(): it takes the tables of this version, and
+    amounts at 2 decimals (amounts.py), for groups in files are not worked out again. Returns how many lines."""
+    import amounts
+    import offsets
+    with closing(offsets.connect(home)) as c:
+        if closed.waiting(c) < closed.SWEEP or not c.execute('SELECT 1 FROM main.sqlite_master WHERE name=?', (amounts.MARK,)).fetchone():
+            return 0
+        c.execute('PRAGMA foreign_keys=OFF')
+        c.execute('BEGIN IMMEDIATE')
+        try:  # nearly every line goes, so the indexes are made anew for those that stay
+            again = [tuple(r) for r in c.execute("SELECT name,sql FROM main.sqlite_master WHERE type='index' AND sql IS NOT NULL AND name<>'item_reco_group' "
+                                                 "AND tbl_name IN ('item','offset_group','offset_batch_member','offset_group_number')")]
+            for name, _ in again:
+                c.execute(f'DROP INDEX main."{name}"')
+            count = closed.sweep(c, home, 1, say)
+            for _, sql in again:
+                c.execute(sql)
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
+    return count
+
+
+def vacuum(home, name):
+    with closing(datastore.connect(home, name, publish=False)) as c:
+        c.execute('VACUUM')
+        c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchall()
+
+
+def shrink(home, least=64 << 20):
+    """Give back the space in the databases that is no longer used, when it is much: the lines of a month go to files once they are
+    offset. Takes a second or two, during which saves wait. Returns how many bytes."""
+    out = 0
+    for name in ('inputs', 'pool'):
+        if datastore.exists(home, name):
+            with closing(datastore.connect(home, name, readonly=True)) as c:
+                page, free, pages = (c.execute(f'PRAGMA {x}').fetchone()[0] for x in ('page_size', 'freelist_count', 'page_count'))
+            if free * page >= least and free * 4 >= pages:
+                vacuum(home, name)
+                out += free * page
+    return out
+
+
 # ---- files -------------------------------------------------------------------------------------------
 
 def _pack(src, dst, sha=None):
@@ -303,11 +354,12 @@ def migrate(home, say=lambda text: None, now=None):
             except BaseException:
                 c.rollback()
                 raise
-            say(f'Compacting the {name} data')
-            c.execute('VACUUM')
-            c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchall()
+        if name == 'pool':
+            pack_closed(home, say)
+        say(f'Compacting the {name} data')
+        vacuum(home, name)
         sizes[datastore.path(home, name).name] = (before, size(name))
-    sizes['Register lines in files'] = (filed, files())
+    sizes['Lines in files'] = (filed, files())
     count, before, after = pack_files(objects, datastore.area(home, 'exception-runs'), say)
     if count:
         sizes[f'{count:,} uploaded and run files'] = (before, after)
@@ -322,11 +374,12 @@ def migrate(home, say=lambda text: None, now=None):
     lines += [f'{k:<34}{_mb(a):>14}{_mb(b):>14}' for k, (a, b) in sizes.items()]
     lines += [f'{"Total":<34}{_mb(total[0]):>14}{_mb(total[1]):>14}', '',
               'LG, RAF, EMD, Paid Seat, Reissue and CCD lines are now in compact files in the lines folder, about 12 bytes a line,',
-              'and no longer in the databases, where a line with its indexes took about 160.',
+              'and no longer in the databases, where a line with its indexes took about 160. So are closed lines of the Offset Pool',
+              'when there are many: about 20 bytes a line with its reconciliation group instead of 550.',
               'Removed from data of earlier versions: the copy of every source column on LG, RAF and Short/Over lines, the second',
               'copy of the CCD lines, the file details repeated on every reissue link, lines of replaced Short/Over snapshots that',
               'are in the next one, and one unused index. Uploaded files are kept complete, compressed, in the objects folder.']
     lines += ['', 'To review', *('  ' + n for n in notes)] if notes else []
     report.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    return (f'Storage was reduced once from {_mb(total[0])} to {_mb(total[1])}: register lines are now in compact files. '
+    return (f'Storage was reduced once from {_mb(total[0])} to {_mb(total[1])}: register lines and closed offset lines are now in compact files. '
             f'A backup was saved first in {folder}. See {report.name} in the data folder.' + (f' {len(notes)} CCD file(s) need a look.' if notes else ''))

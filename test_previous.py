@@ -27,7 +27,7 @@ import ticket360
 import tickets
 import view360
 import workspace
-from testkit import held_lines
+from testkit import held_lines, pool_sql
 
 VERSIONS = {n: f'p17029-data-{n}' for n in (2, 3, 4, 5)}
 LATEST = max(VERSIONS)
@@ -51,8 +51,7 @@ def shown(home):
     out['EMD'] = pages(emd.search)
     out['Short'] = [short_over.listing(home, dict(view=v))['rows'] for v in ('open', 'archive')]
     out['CCD'] = [list(r) for r in held_lines(home, 'ccd', 'file_id,line,invoice,currency,amount,carrier,doc', order='file_id,line')]
-    with closing(offsets.connect(home)) as c:
-        out['Pool'] = [list(r) for r in c.execute('SELECT id,line_uid,sub,period,doc,state,aed FROM item ORDER BY id')]
+    out['Pool'] = [list(r) for r in pool_sql(home, 'SELECT id,line_uid,sub,period,doc,state,aed FROM item ORDER BY id')]
     out['Offsets'] = offsets.listing(home, 'offsets', '', 0, 50)['rows']
     out['360'] = {d: {k: v for k, v in view360.collect(home, d).items() if k in ('original', 'members', 'position', 'sections')} for d in ('2858263802', '1762858263605', '1768200000004', '100001/26-27')}
     return json.loads(json.dumps(out, default=str))

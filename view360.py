@@ -19,6 +19,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import close_tools as ct
+import closed
 import datastore
 import emd
 import engine as e
@@ -57,8 +58,10 @@ def _short(t):
     return t[-10:]
 
 
-def _identify(p, c, files, text):
-    """(what the text is, documents, invoices, (condition, arguments) of pool lines without a document) for the text typed."""
+def _identify(p, c, files, shut, text):
+    """(what the text is, documents, invoices, (condition, arguments) of pool lines without a document) for the text typed.
+
+    shut: closed.Closed, which brings the closed lines in files that SQL on item then finds too."""
     t = ' '.join(str(text or '').split())
     if not t or len(t) > 150:
         raise ValueError('Enter a ticket, document, invoice, OF DOC, Line ID, EMD number or reconciliation group.')
@@ -66,16 +69,19 @@ def _identify(p, c, files, text):
     if key:
         return 'Ticket', [key], [], None
     up = t.upper()
+    shut.ids([up] if up[0] == 'L' else [])
     found = p.execute('SELECT doc,inv FROM item WHERE line_uid=?', (up,)).fetchone()
     if found:
         return 'Line ID', [tickets.ticket(found['doc']) or found['doc']] if found['doc'] else [], [found['inv']] if found['inv'] and not found['doc'] else [], ('item.line_uid=?', [up])
     m = re.fullmatch(r'([A-Z0-9-]{6,30})/G([0-9]{3,9})', up)
     if m:
+        shut.groups((m[1], int(m[2])))
         child = p.execute('SELECT child FROM offset_group_number WHERE code=? AND n=?', (m[1], int(m[2]))).fetchone()
         docs = [r[0] for r in p.execute("SELECT DISTINCT doc FROM item WHERE reco_group=? AND doc<>''", (child[0],))] if child else []
         return 'Reconciliation group', [tickets.ticket(d) or d for d in docs], [], ('item.reco_group=?', [child[0] if child else '-'])
     inv = e.ccd_ref(t) if re.fullmatch(r'\d+/\d{2}-\d{2}', t) else up
     files.fetch(c, 'ccd', where='invoice=?', args=(inv,))
+    shut.document(t)
     docs = [r[0] for r in p.execute("SELECT DISTINCT doc FROM item WHERE inv=? AND doc<>''", (inv,))]
     if docs or p.execute('SELECT 1 FROM item WHERE inv=? LIMIT 1', (inv,)).fetchone() or c.execute('SELECT 1 FROM ccd WHERE invoice=? LIMIT 1', (inv,)).fetchone():
         docs += [r[0] for r in c.execute("SELECT DISTINCT doc FROM ccd WHERE invoice=? AND doc<>'' AND " + intake.CCD_CURRENT.format(db='', t='ccd'), (inv,)) if r[0] not in docs]
@@ -204,9 +210,10 @@ def _neighbours(p, c, members, beside):
     return out
 
 
-def _load(p, c, files, numbers):
-    """The register lines of these documents, and what the reissue register says on them, for the queries below."""
+def _load(p, c, files, shut, numbers, invoices):
+    """The register and closed lines of these documents, and what the reissue register says on them, for the queries below."""
     files.links(p, numbers, whole=True)
+    shut.find(*wildcard.either(files.matching(closed.TABLE, ('doc',), numbers), closed.SPEC.among('inv', invoices)))
     for table, columns in (('ref_line', ('doc',)), ('emd_row', ('emd', 'ticket')), ('paid_row', ('ticket',))):
         files.fetch(c, table, columns, numbers)
 
@@ -294,7 +301,7 @@ def find(home, text):
             one[1].append(place)
         one[2] += lines
         one[3] += aed
-    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files:
+    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files, closed.Closed(home, p) as shut:
         import related
         tickets.prepare(p); related.paid_schema(c); ticket360.schema(c); emd.schema(c); short_over.schema(c)
         p.execute('BEGIN'); c.execute('BEGIN')
@@ -307,6 +314,8 @@ def find(home, text):
             for value, state, n, total in p.execute(f"SELECT {col},state,count(*),sum({e.cents('aed')}) FROM item WHERE {sql} AND state<>'opening-retired' GROUP BY {col},state", args):
                 now = state in ('open', 'pending')
                 add(value, kind, places.get(state, 'Earlier lines'), n if now else 0, e.from_cents(total if now else 0))
+            for (value,) in shut.ask(f'SELECT DISTINCT {col} FROM closed WHERE {sql}', args) if shut.any else ():
+                add(value, kind, places['offset'])
         sql, args = wildcard.either(*(wildcard.ticket(x, text) for x in ('l.reissued', 'l.original')))
         for pair in files.execute(f'SELECT l.reissued,l.original FROM ticket_link l WHERE {sql}', args):
             for value in pair:
@@ -325,15 +334,15 @@ def find(home, text):
 
 def collect(home, text):
     """Everything the databases hold about a document, its originals, reissues and conjunction tickets."""
-    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files:
+    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files, closed.Closed(home, p) as shut:
         import related
         tickets.prepare(p); related.paid_schema(c); ticket360.schema(c); emd.schema(c); short_over.schema(c)
         p.execute('BEGIN'); c.execute('BEGIN')
-        kind, docs, invoices, also = _identify(p, c, files, text)
+        kind, docs, invoices, also = _identify(p, c, files, shut, text)
         files.links(p, docs[:MAX_TICKETS], whole=True)
         members, original, cut = _relate(p, kind, docs)
         beside = _beside(members)
-        _load(p, c, files, [*members, *(x for x, _, _ in beside)])
+        _load(p, c, files, shut, [*members, *(x for x, _, _ in beside)], invoices)
         near = _neighbours(p, c, members, beside)
         everyone = OrderedDict(members, **near)
         typed = tickets.ticket(' '.join(str(text or '').split()))

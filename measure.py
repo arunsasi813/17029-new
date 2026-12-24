@@ -18,12 +18,13 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
+import closed
 import datastore
 
 AMOUNT = re.compile(r'(amount|aed|fc|balance|residual|impact|unrepresented|tolerance|net|closing|charge|billed|base|rate|value)'
                     r'|.*_(aed|fc|amount|delta)', re.I)
 NUMBER = re.compile(r'[+-]?([0-9]*)(?:\.([0-9]*))?')
-FOLDERS = ('objects', 'inputs', 'exception-runs', 'receivables-input', 'saved-reports', 'coord')
+FOLDERS = ('objects', 'lines', 'inputs', 'exception-runs', 'receivables-input', 'saved-reports', 'coord')
 SCALE, DIGITS = 10, 38
 
 
@@ -115,8 +116,9 @@ def run(folder):
             entry['tables'], entry['free_bytes'], entry['dbstat'] = _tables(c)
             entry['amounts'] = _precision(c)
             if dataset == 'pool' and c.execute("SELECT 1 FROM sqlite_master WHERE name='item'").fetchone():
-                entry['pool_by_sub'] = [dict(sub=r[0], lines=r[1], open=r[2], cleared=r[3]) for r in c.execute(
-                    "SELECT sub,COUNT(*),SUM(state IN ('open','pending')),SUM(state='offset') FROM item GROUP BY sub ORDER BY 2 DESC")]
+                files, found = closed.by_sub(c), {r[0]: r[1:] for r in c.execute("SELECT sub,COUNT(*),SUM(state IN ('open','pending')),SUM(state='offset') FROM item GROUP BY sub")}
+                entry['pool_by_sub'] = sorted((dict(sub=sub, lines=n + files.get(sub, (0,))[0], open=waiting, cleared=offset + files.get(sub, (0,))[0])
+                                               for sub, (n, waiting, offset) in {**{sub: (0, 0, 0) for sub in files}, **found}.items()), key=lambda r: -r['lines'])
         report['datasets'][dataset] = entry
     report['seconds'] = round(time.monotonic() - started, 1)
     return report

@@ -2,6 +2,7 @@ import hashlib,json,getpass
 from datetime import date
 from contextlib import closing
 from decimal import Decimal
+import closed
 import engine as e
 import offsets as o
 import pool
@@ -131,6 +132,7 @@ def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
   # No line per reconciliation: the difference waits to be posted with others as one line.
   o.post_batch(c,code,sub,period,'exchange',net,line=False,note='Exchange Impact waits in the manual reco impact pool' if net else 'See match details')
   if net:c.execute('INSERT INTO manual_impact(code,sub,period,amount,tolerance,lines,actor,reason) VALUES(?,?,?,?,?,?,?,?)',(code,sub,period,str(net),str(tol),len(rows),getpass.getuser(),reason))
+  closed.sweep(c,home)
   return dict(code=code,net=str(net),count=len(rows),waiting=bool(net))
 
 

@@ -27,6 +27,7 @@ from itertools import groupby
 from pathlib import Path
 
 import accounts
+import closed
 import engine as e
 import offsets
 import operations
@@ -568,6 +569,7 @@ def clear(home, ident, tolerance, actor, allowed=None):
         docs, lines, net, left, code = _offset(c, en, offsets.active(c, en['sub']), tol)
         if not docs:
             raise ValueError(f'No posting of OF {en["ref"]} agrees with a document of {en["id"]} within AED {tol}. Open the entry to compare them.')
+        closed.sweep(c, home)
     return dict(id=en['id'], sub=en['sub'], docs=docs, lines=lines, difference=str(net), left=left, code=code)
 
 
@@ -677,14 +679,19 @@ def incoming(home, q, allowed=None):
     elif show != 'all':
         raise ValueError('Choose which transfers to list.')
     base = ' FROM entry_transfer t JOIN entry n ON n.id=t.entry' + where + ' GROUP BY t.entry,t.sub'
-    with closing(offsets.connect(home)) as c, c:
+    with closing(offsets.connect(home)) as c, closed.Closed(home, c) as files, c:
         c.execute('BEGIN')
         total = c.execute('SELECT count(*) FROM (SELECT 1' + base + ')', args).fetchone()[0]
         page = min(page, max(0, (total - 1) // size))
-        rows = []
-        for r in c.execute(f"SELECT t.entry,t.sub,n.sub AS source,n.month,n.ref,n.state,n.at,n.actor,count(*) docs,sum({e.cents('t.aed')}) v{base} ORDER BY n.at DESC,t.entry DESC,t.sub LIMIT ? OFFSET ?", (*args, size, page * size)).fetchall():
-            here = _arrived(c, r['entry'], r['sub'], r['ref'])
-            rows.append([r['entry'], r['source'], r['sub'], accounts.month_text(r['month']), r['docs'], str(e.from_cents(r['v'])), r['ref'], 'Cancelled' if r['state'] == 'cancelled' else 'In the pool' if here else 'Entry taken', r['at'][:10], r['actor']])
+        found = c.execute(f"SELECT t.entry,t.sub,n.sub AS source,n.month,n.ref,n.state,n.at,n.actor,count(*) docs,sum({e.cents('t.aed')}) v{base} ORDER BY n.at DESC,t.entry DESC,t.sub LIMIT ? OFFSET ?", (*args, size, page * size)).fetchall()
+        here = lambda rows: {(r['entry'], r['sub']) for r in rows if _arrived(c, r['entry'], r['sub'], r['ref'])}
+        posted = here(found)
+        left = [r for r in found if r['ref'] and r['state'] != 'cancelled' and (r['entry'], r['sub']) not in posted]
+        if left and files.any:  # their postings may be among the closed lines in files
+            files.find(docs=[doc for r in left for (doc,) in c.execute('SELECT doc FROM entry_transfer WHERE entry=? AND sub=?', (r['entry'], r['sub']))])
+            posted |= here(left)
+        rows = [[r['entry'], r['source'], r['sub'], accounts.month_text(r['month']), r['docs'], str(e.from_cents(r['v'])), r['ref'],
+                 'Cancelled' if r['state'] == 'cancelled' else 'In the pool' if (r['entry'], r['sub']) in posted else 'Entry taken', r['at'][:10], r['actor']] for r in found]
     return dict(headers=IN_HEAD, rows=rows, total=total, page=page)
 
 

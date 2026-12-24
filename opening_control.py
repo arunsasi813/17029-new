@@ -4,6 +4,7 @@ from decimal import Decimal
 import hashlib
 import json
 
+import closed
 import engine as e
 import offsets
 import pool
@@ -27,19 +28,24 @@ def info(c,sub,tokens=False):
  else:raise ValueError('Opening provenance is unavailable for this legacy release. Do not assume the latest closing is the opening.')
  roots=[];locked=0;protected=Decimal(0);actual=Decimal(0);digest=hashlib.sha256(str((sub,period,control,h['id'] if h else None,released,s['active'])).encode())
  where=" FROM item WHERE sub=? AND period=? AND parent IS NULL AND state<>'opening-retired' AND branch<>'Exchange Impact' AND coalesce(reco_group,'') NOT LIKE 'REV-%'"
+ files,cases,fils=closed.month(c,sub,period);aed=e.cents('aed')  # closed lines in files: each is offset, and none is a part of another
  if not tokens:  # the list of openings needs the totals only
-  free="state IN ('open','pending') AND NOT coalesce(split,0) AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')";aed=e.cents('aed')
+  free="state IN ('open','pending') AND NOT coalesce(split,0) AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')"
   total,locked,held=c.execute(f'SELECT sum({aed}),sum(NOT ({free})),sum(CASE WHEN {free} THEN 0 ELSE {aed} END)'+where,(sub,period)).fetchone()
-  actual,locked,protected=e.from_cents(total),locked or 0,e.from_cents(held)
+  actual,locked,protected=e.from_cents((total or 0)+fils),(locked or 0)+files,e.from_cents((held or 0)+fils)
+ else:  # of the offset lines only their number and total: they cannot be amended
+  n,total=c.execute(f"SELECT count(*),coalesce(sum({aed}),0){where} AND state='offset'",(sub,period)).fetchone()
+  locked,actual=n+files,e.from_cents(total+fils);protected=actual;digest.update(str((locked,total+fils)).encode())
  held={u for (u,) in c.execute("SELECT i.line_uid FROM item i JOIN item_account a USING(line_uid) WHERE i.sub=? AND a.entry<>''",(sub,))} if tokens else ()  # in an entry: not to be amended
- for r in c.execute('SELECT *'+where+' ORDER BY id',(sub,period)) if tokens else ():
+ for r in c.execute('SELECT *'+where+" AND state<>'offset' ORDER BY id",(sub,period)) if tokens else ():
   can=r['state'] in ('open','pending') and not r['split'] and r['line_uid'] not in held;actual+=Decimal(r['aed'])
   digest.update(json.dumps(dict(r),sort_keys=True).encode())
   if not can:locked+=1;protected+=Decimal(r['aed'])
   else:roots.append(r)
  stats=c.execute("SELECT count(*),count(DISTINCT nullif(reco_group,'')) FROM item WHERE sub=? AND period=? AND state='offset' AND branch<>'Exchange Impact'",(sub,period)).fetchone()
  count=c.execute("SELECT count(*) FROM item WHERE sub=? AND period=? AND parent IS NULL AND state<>'opening-retired' AND branch<>'Exchange Impact'",(sub,period)).fetchone()[0]
- return dict(sub=sub,period=period,closing=control,rows=count,editable=count-locked,protected=locked,protected_aed=str(protected),cleared=stats[0],cleared_cases=stats[1],difference=str(actual-Decimal(control)),released=released,active=bool(s['active']),revision=digest.hexdigest() if tokens else ''),roots
+ count+=files
+ return dict(sub=sub,period=period,closing=control,rows=count,editable=count-locked,protected=locked,protected_aed=str(protected),cleared=stats[0]+files,cleared_cases=stats[1]+cases,difference=str(actual-Decimal(control)),released=released,active=bool(s['active']),revision=digest.hexdigest() if tokens else ''),roots
 
 
 def dashboard(home):

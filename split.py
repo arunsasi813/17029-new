@@ -15,6 +15,7 @@ from contextlib import closing
 from decimal import Decimal
 from uuid import uuid4
 
+import closed
 import engine as e
 import generation as g
 import offsets
@@ -31,9 +32,13 @@ def prepare(c):
     c.execute("CREATE INDEX IF NOT EXISTS item_split_undone ON item_split(sub) WHERE undone_at<>''")  # few, and read with every total: see twice()
 
 
-def line(c, uid, allowed=None):
+def line(home, c, uid, allowed=None):
     uid = str(uid).strip().upper()
-    r = c.execute('SELECT i.*,s.active FROM item i JOIN scope s USING(sub) WHERE line_uid=?', (uid,)).fetchone() if UID.fullmatch(uid) else None
+    find = lambda: c.execute('SELECT i.*,s.active FROM item i JOIN scope s USING(sub) WHERE line_uid=?', (uid,)).fetchone() if UID.fullmatch(uid) else None
+    r = find()
+    if not r and closed.was(c, uid):  # closed: nothing can be done with it, but it can be looked at
+        with closed.Closed(home, c) as files:
+            r = find() if files.ids([uid]) else None
     if not r:
         raise ValueError('Line ID was not found.')
     if allowed is not None and r['sub'] not in allowed:
@@ -45,13 +50,13 @@ def line(c, uid, allowed=None):
 
 def sub_of(home, uid):
     with closing(offsets.connect(home)) as c:
-        return line(c, uid)['sub']
+        return line(home, c, uid)['sub']
 
 
 def read(home, uid, allowed=None):
     """The line as the split screen shows it, with the split of it, or else the split it is a part of."""
     with closing(offsets.connect(home)) as c:
-        r = line(c, uid, allowed)
+        r = line(home, c, uid, allowed)
         out = {k: r[k] for k in ('line_uid', 'sub', 'period', 'branch', 'doc', 'ofdoc', 'inv', 'ccy', 'fc', 'aed', 'tag', 'state')}
         found, above = c.execute("SELECT * FROM item_split WHERE line_uid=? AND undone_at=''", (r['line_uid'],)).fetchone() if r['state'] == 'superseded' else None, r['id']
         if not found:
@@ -147,7 +152,7 @@ def split(home, uid, parts, reason, actor, allowed=None):
     reason = reason_text(reason)
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        r = line(c, uid, allowed)
+        r = line(home, c, uid, allowed)
         done = check(r, parts)
         uids = _apply(c, r, done, reason, actor, 'SPLIT-' + uuid4().hex)
     return dict(sub=r['sub'], line_uid=r['line_uid'], parts=uids, count=len(uids), aed=r['aed'])
@@ -159,7 +164,7 @@ def undo(home, uid, reason, actor, allowed=None):
     reason = reason_text(reason)
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        r = line(c, uid, allowed)
+        r = line(home, c, uid, allowed)
         found = _split_of(c, r)
         if not found:
             raise ValueError('This line is not a part of a split line.')

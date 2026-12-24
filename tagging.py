@@ -619,7 +619,7 @@ def _write(c, uid, before, after, who, source):
 def read(home, uid, allowed=None):
     """A line with its account, for the form that gives it one."""
     with closing(pool.db(home)) as c:
-        r = split.line(c, uid, allowed)
+        r = split.line(home, c, uid, allowed)
         a = c.execute('SELECT account,to_sub,entry,actor,at FROM item_account WHERE line_uid=?', (r['line_uid'],)).fetchone()
         out = {k: r[k] for k in ('line_uid', 'sub', 'period', 'branch', 'doc', 'ofdoc', 'inv', 'ccy', 'aed', 'tag', 'state', 'comment', 'remarks', 'notes')}
         out['given'] = dict(a, name=named(accounts.by_key(c), a['account'], a['to_sub'])) if a else None

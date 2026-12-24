@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from openpyxl import Workbook
 
+import closed
 import datastore
 import engine as e
 import generation as g
@@ -31,6 +32,13 @@ def held_lines(home, table, columns='*', where='true', order='ALL', args=()):
     """The register lines a workspace holds."""
     with linefiles.Lines(home) as files:
         return files.view(table).execute(f'SELECT {columns} FROM {table} WHERE {where} ORDER BY {order}', args).fetchall()
+
+
+def pool_sql(home, query, args=()):
+    """What SQL finds in the pool, the closed lines in files among it."""
+    with closing(offsets.connect(home)) as c, closed.Closed(home, c) as files:
+        files.find()
+        return [tuple(r) for r in c.execute(query, args)]
 
 
 class Home(unittest.TestCase):
@@ -89,8 +97,7 @@ class Home(unittest.TestCase):
             return c.execute('SELECT line_uid FROM item WHERE id=?', (i,)).fetchone()[0]
 
     def sql(self, query, *args):
-        with closing(offsets.connect(self.home)) as c:
-            return [tuple(r) for r in c.execute(query, args)]
+        return pool_sql(self.home, query, args)
 
     def save(self, query, *args):
         with closing(offsets.connect(self.home)) as c, c:

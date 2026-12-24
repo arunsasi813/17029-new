@@ -13,6 +13,7 @@ from contextlib import closing
 from datetime import date
 from decimal import Decimal
 
+import closed
 import engine as e
 import offsets
 import pool
@@ -33,12 +34,18 @@ def keys_of(text):
     return keys
 
 
-def _groups(c, key):
-    """The groups a key names: one group (000001/G002), or every group still offset of a reconciliation (000001)."""
+def _groups(x, key):
+    """The groups a key names: one group (000001/G002), or every group still offset of a reconciliation (000001). x: closed.Closed, whose files may hold them."""
+    c = x.c
     m = re.fullmatch(r'([A-Z0-9-]{6,30})(?:/G([0-9]{3,9}))?', key)
     if not m:
         raise ValueError(f'{key[:40]}: enter the reconciliation and group, for example 000001/G002.')
     code, n = m[1], m[2]
+    files = c.execute('SELECT cases FROM closed_code WHERE code=?', (code,)).fetchone()
+    if files and not n and files[0] > LIMIT:
+        raise ValueError(f'Reopen at most {LIMIT} groups at a time.')
+    if files:
+        x.groups((code, int(n) if n else None))
     rows = c.execute('SELECT g.*,n.code,n.n FROM offset_group_number n JOIN offset_group g ON g.id=n.child WHERE n.code=?' + (' AND n.n=?' if n else '') + ' ORDER BY n.n', (code, int(n)) if n else (code,)).fetchall()
     if not rows and (not n or int(n) == 1):
         rows = c.execute('SELECT g.*,g.id AS code,1 AS n FROM offset_group g WHERE g.id=? AND NOT EXISTS (SELECT 1 FROM offset_batch_member WHERE child=?)', (code, code)).fetchall()
@@ -51,8 +58,8 @@ def _groups(c, key):
     return rows
 
 
-def _examine(c, g, allowed, chosen):
-    """What reopening one group does; raises when it cannot be reopened."""
+def _examine(c, g, allowed, chosen, found):
+    """What reopening one group does; raises when it cannot be reopened. found: the Exchange Impact lines of each reconciliation looked at."""
     child, sub, link = g['id'], g['sub'], f'{g["code"]}/G{g["n"]:03}'
     if allowed is not None and sub not in allowed:
         raise ValueError(f'{link}: {sub} is outside your assigned subnominals.')
@@ -69,7 +76,9 @@ def _examine(c, g, allowed, chosen):
     if sum((Decimal(x['aed']) for x in members), e.ZERO) != Decimal(g['residual']):
         raise ValueError(f'{link} no longer ties to its reconciliation.')
     code = g['code']
-    impacts = c.execute("SELECT * FROM item WHERE (reco_group=? OR filename=?) AND branch='Exchange Impact' AND sub=?", (code, 'Offset ' + code, sub)).fetchall()
+    if (code, sub) not in found:
+        found[code, sub] = c.execute("SELECT * FROM main.item WHERE (reco_group=? OR filename=?) AND branch='Exchange Impact' AND sub=?", (code, 'Offset ' + code, sub)).fetchall()
+    impacts = found[code, sub]
     for x in impacts:
         if x['state'] != 'open':
             raise ValueError(f'{link}: its Exchange Impact line {x["line_uid"]} is no longer open. Reopen the case that offset it first.')
@@ -86,17 +95,17 @@ def _examine(c, g, allowed, chosen):
 
 
 def subs(home, keys):
-    with closing(offsets.connect(home)) as c:
-        return sorted({g['sub'] for k in keys_of(keys) for g in _groups(c, k)})
+    with closing(offsets.connect(home)) as c, closed.Closed(home, c) as files:
+        return sorted({g['sub'] for k in keys_of(keys) for g in _groups(files, k)})
 
 
 def reopen(home, keys, actor, allowed=None, proof=None, reason=''):
     """Check the cases; with the proof of that check and a reason, reopen them."""
     keys = keys_of(keys)
-    with closing(offsets.connect(home)) as c, c:
+    with closing(offsets.connect(home)) as c, closed.Closed(home, c) as files, c:
         c.execute('BEGIN IMMEDIATE' if proof is not None else 'BEGIN')
-        chosen = set()
-        cases = [_examine(c, g, allowed, chosen) for k in keys for g in _groups(c, k)]
+        chosen, found = set(), {}
+        cases = [_examine(c, g, allowed, chosen, found) for k in keys for g in _groups(files, k)]
         if len(cases) > LIMIT:
             raise ValueError(f'Reopen at most {LIMIT} groups at a time.')
         token = hashlib.sha256(json.dumps([x['token'] for x in cases], sort_keys=True).encode()).hexdigest()
@@ -109,6 +118,7 @@ def reopen(home, keys, actor, allowed=None, proof=None, reason=''):
         reason = reason_text(reason)
         if token != proof:
             raise ValueError('The cases changed since they were checked. Check them again.')
+        closed.back(c, home, *((x['code'], x['group']['n']) for x in cases))
         import accounts
         day, cleared = date.today().isoformat(), accounts.remark(c, 'CLEARED')
         for x in cases:

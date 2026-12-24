@@ -2,11 +2,14 @@
 import ast
 from contextlib import closing, contextmanager
 from decimal import Decimal, DecimalException
+from itertools import islice
 import json
 import re
+import sqlite3
 import time
 
 import accounts
+import closed
 import engine as e
 import offsets
 import related
@@ -27,10 +30,12 @@ ACCOUNT_NAME="coalesce((SELECT name FROM account WHERE key=x.account),CASE x.acc
 ITEM_EXTRAS['account']=f"coalesce((SELECT {ACCOUNT_NAME} FROM item_account x WHERE x.line_uid=i.line_uid),'')"
 ITEM_EXTRAS['entry']="coalesce((SELECT x.entry FROM item_account x WHERE x.line_uid=i.line_uid),'')"
 ITEM_EXTRAS['entry_ref']="coalesce((SELECT n.ref FROM item_account x JOIN entry n ON n.id=x.entry WHERE x.line_uid=i.line_uid),'')"
+# The month a subnominal was opened with, for lines i.
+OPENING_MONTH="(SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM release z WHERE z.sub=i.sub) THEN (SELECT last FROM scope WHERE sub=i.sub) ELSE (SELECT period FROM opening_history h WHERE h.sub=i.sub AND h.action IN ('register','replace-result','amend') ORDER BY id DESC LIMIT 1) END)"
 MODELS={
  'exception':('Exception Pool','item i',OPEN_FILTER,ITEM_EXTRAS,'fc aed'),
  'offset':('Offset Pool','item i',"i.state='offset'",ITEM_EXTRAS,'fc aed'),
- 'opening_lines':('Opening breakup','item i',"i.parent IS NULL AND i.branch<>'Exchange Impact' AND i.state<>'opening-retired' AND i.period=(SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM release z WHERE z.sub=i.sub) THEN (SELECT last FROM scope WHERE sub=i.sub) ELSE (SELECT period FROM opening_history h WHERE h.sub=i.sub AND h.action IN ('register','replace-result','amend') ORDER BY id DESC LIMIT 1) END)",ITEM_EXTRAS,'fc aed'),
+ 'opening_lines':('Opening breakup','item i',"i.parent IS NULL AND i.branch<>'Exchange Impact' AND i.state<>'opening-retired' AND i.period="+OPENING_MONTH,ITEM_EXTRAS,'fc aed'),
  'opening_log':('Opening controls and amendments','opening_history i','1=1',{k:'i.'+k for k in 'id sub period action balance reason actor at'.split()},'balance'),
  'offset_groups':('Reconciliation groups','offset_group i','1=1',{**{k:'i.'+k for k in 'id sub doc day mode residual impact unrepresented tolerance reason actor'.split()},'code':"coalesce((SELECT code FROM offset_batch_member WHERE child=i.id),i.id)",'group_id':offsets.group_ref('i.id'),'reversed':"CASE WHEN EXISTS (SELECT 1 FROM group_reversal WHERE child=i.id) THEN 'Yes' ELSE '' END"},'residual impact unrepresented tolerance'),
  'reversals':('Group reversals','group_reversal i','1=1',{k:'i.'+k for k in 'child code sub day actor reason impact line_uid member_count'.split()},'impact member_count'),
@@ -48,6 +53,11 @@ MODELS={
  'paid_files':('Paid Seat file register','feeds.paid_file i','1=1',{k:'i.'+k for k in 'id period name at'.split()},''),
 }
 LINES={'ccd':'ccd','reissue':'ticket_link','paid':'paid_row','emd':'emd_row'}  # models whose lines are in files (linefiles.py)
+# Closed lines of the Offset Pool are in files too, beside those of the database: for the models that can have some, the same
+# fields and condition on closed i (closed.py). None: the opening lines, see closed_side().
+_LINE={**ITEM_EXTRAS,'state':"'offset'",**dict.fromkeys(('account','entry','entry_ref'),"''")}
+CLOSED={'offset':('1=1',_LINE),'opening_lines':(None,_LINE),
+ 'offset_groups':('i.g_first=1',{**{k:'i.'+v for k,v in closed.GROUP.items()},'code':'i.g_code','group_id':"printf('G%03d',i.g_n)",'reversed':"''"})}
 DOCUMENTS={'doc','inv','ofdoc','original_ticket','ticket','reissued','original','emd','code'}  # Equals takes % and * in these
 LABEL={'account':'Account','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
 TRANSFORMS={'value':'value','trim':'TRIM(value)','upper_trim':'UPPER(TRIM(value))','ticket':'REPLACE(TRIM(value), "-", "")','suffix10':'RIGHT(REPLACE(TRIM(value), "-", ""),10)','month':'LEFT(TRIM(value),7)'}
@@ -116,37 +126,54 @@ def assert_unique(c,target,right):
   raise ValueError('The target key has duplicates after transformation. A many-to-one join would duplicate amounts; choose another key or equation.')
 
 
+def closed_side(c,base):
+ """(source, condition, fields) of a model on the closed lines in files."""
+ where,fields=CLOSED[base]
+ if where is None:
+  found=c.execute(f'SELECT i.sub,{OPENING_MONTH} FROM (SELECT DISTINCT sub FROM closed_sum) i').fetchall()
+  where=' OR '.join(f'i.sub={linefiles.lit(sub)} AND i.period={linefiles.lit(month)}' for sub,month in found if month) or 'false'
+ return 'closed i',where,fields
+
+
 @contextmanager
 def runner(home,c,base,key='',r=None):
- """What the SQL of a report runs on, with the join of relationship key as r defines it (link_parts) checked: DuckDB for a
- base table in line files, else c, with the reissue links the base table can join put beside it."""
- left,right,target=link_parts(key,r) if key else (None,None,None);other=REL[key][1] if key else ''
- with linefiles.Lines(home,pool=c) as lines:
-  for model in {base,other}&set(LINES):
-   if model=='reissue':lines.register(c,'ticket_link')
+ """What the SQL of a report runs on, with the join of relationship key as r defines it (link_parts) checked: a list of
+ (what executes it, source, condition, fields). Either DuckDB, for a base table in line files, or c, with the reissue links the
+ base table can join put beside it, and DuckDB for the closed lines in files where there can be some."""
+ left,right,target=link_parts(key,r) if key else (None,None,None);other=REL[key][1] if key else '';model=MODELS[base][1:4]
+ with linefiles.Lines(home,pool=c) as lines,closed.Closed(home,c) as files:
+  for x in {base,other}&set(LINES):
+   if x=='reissue':lines.register(c,'ticket_link')
    else:
-    lines.view(LINES[model])
-    if model=='ccd':lines.give(c,'ccd_replaced','old_file#,old_line#')
-    if model=='emd':lines.give(c,'emd_file','id,period,name')
+    lines.view(LINES[x])
+    if x=='ccd':lines.give(c,'ccd_replaced','old_file#,old_line#')
+    if x=='emd':lines.give(c,'emd_file','id,period,name')
   if base in LINES:
    if other=='input':lines.give(c,'files','id,role,coverage,kind,name,row_count#,uploaded').give(c,'intake','file#,mode,subs,removed#')
    if other=='paid_files':lines.give(c,'paid_file','id,period,name,at')
    if key:assert_unique(lines,target,right)
-   yield lines
+   yield [(lines,*model)]
    return
   if key:assert_unique(lines if other in LINES else c,target,right)
   if other in LINES:
    wanted=[x[0] for x in c.execute(f"SELECT DISTINCT {left} FROM {MODELS[base][1]} WHERE {MODELS[base][2]}") if x[0]]
    lines.pull(c,LINES[other],f"SELECT i.* FROM {target[1]} WHERE {right} IN (SELECT unnest(?::VARCHAR[]))",[wanted])
-  yield c
+  out=[(c,*model)]
+  if base in CLOSED and files.any:
+   files.ask('SELECT 1')  # makes the view
+   if other=='reissue':files.lines.register(c,'ticket_link')
+   elif other=='scope':files.lines.give(c,'scope','sub,last,active#,balance')
+   out.append((files.lines,*closed_side(c,base)))
+  yield out
 
 
 def relation_preview(home,key,change=None):
  with closing(connection(home)) as c,c:
-  c.execute('BEGIN');r=change or settings(c,key);left,right,target=link_parts(key,r)
-  base=MODELS[REL[key][0]]
-  q=f"SELECT count(*), count(d.k) FROM (SELECT {left} AS k FROM {base[1]} WHERE {base[2]}) s LEFT JOIN (SELECT {right} AS k FROM {target[1]} WHERE {target[2]}) d ON s.k=d.k AND s.k<>''"
-  with runner(home,c,REL[key][0],key,r) as run:count,matched=run.execute(q).fetchone()
+  c.execute('BEGIN');r=change or settings(c,key);left,right,target=link_parts(key,r);count=matched=0
+  with runner(home,c,REL[key][0],key,r) as sides:
+   for run,source,where,fields in sides:
+    q=f"SELECT count(*), count(d.k) FROM (SELECT {transform(fields[r['left']],r['left_transform'])} AS k FROM {source} WHERE {where}) s LEFT JOIN (SELECT {right} AS k FROM {target[1]} WHERE {target[2]}) d ON nullif(s.k,'')=d.k"
+    found=run.execute(q).fetchone();count+=found[0];matched+=found[1]
   return dict(rows=count,matched=matched,unmatched=count-matched,left=left,right=right)
 
 
@@ -203,17 +230,17 @@ def execute(home,raw,dest=None):
  q=config(raw);a=q['model'];base=MODELS[a];link=q.get('relationship','');headers=[]
  with closing(connection(home)) as c,c:
   c.execute('BEGIN');stop=time.monotonic()+60;c.set_progress_handler(lambda:int(time.monotonic()>stop),20000)
-  fields=base[3].copy();number=set(base[4].split());src=base[1];basis={}
+  number=set(base[4].split());related_fields={};joined='';setup=None
   if link:
    if link not in REL or REL[link][0]!=a:raise ValueError('Choose a relationship for this base table.')
-   setup=settings(c,link);l,r,target=link_parts(link,setup)
+   setup=settings(c,link);_,r,target=link_parts(link,setup)
    ts=', '.join(f'{v} AS "{k}"' for k,v in target[3].items())
-   src+=f" LEFT JOIN (SELECT {r} AS join_key, {ts} FROM {target[1]} WHERE {target[2]}) d ON {l}=d.join_key AND {l}<>''"
-   fields.update({f'ref.{k}':f'd."{k}"' for k in target[3]});number.update('ref.'+k for k in target[4].split());basis=setup
-  rows=q['rows'];measures=[];selected=set()
+   joined=f" LEFT JOIN (SELECT {r} AS join_key, {ts} FROM {target[1]} WHERE {target[2]}) d ON "
+   related_fields={f'ref.{k}':f'd."{k}"' for k in target[3]};number.update('ref.'+k for k in target[4].split())
+  rows=q['rows'];measures=[];selected=set();known={*base[3],*related_fields}
   def field(k):
-   if not isinstance(k,str) or k not in fields:raise ValueError('Select fields from the base or its approved relationship.')
-   selected.add(k);return fields[k]
+   if not isinstance(k,str) or k not in known:raise ValueError('Select fields from the base or its approved relationship.')
+   selected.add(k)
   for k in rows:field(k);headers.append(LABEL.get(k,k))
   if len(set(rows))!=len(rows):raise ValueError('Remove repeated row fields.')
   formula=q.get('formula','');expression=None
@@ -233,47 +260,85 @@ def execute(home,raw,dest=None):
   if not headers:raise ValueError('Add at least one row field or value.')
   # Never silently add monetary values across currencies or sum a joined one-side financial value across detail rows.
   if link and any(k.startswith('ref.') and op!='count' for k,op in measures):raise ValueError('To sum a related table amount, use that table as the base to avoid counting amounts twice.')
-  where=[base[2]];args=[];filtered=set()
+  tests=[];filtered=set()
   for v in q['filters']:
-   k,op,needle=v.get('field'),v.get('op'),v.get('value','');sql=field(k)
+   k,op,needle=v.get('field'),v.get('op'),v.get('value','');field(k)
    if not isinstance(needle,str) or len(needle)>500:raise ValueError('Filter value too long.')
    if op not in ('equals','contains','from','to','blank'):raise ValueError('Unknown filter operator.')
    if k in number and op in ('from','to'):raise ValueError('Range filters are available for dates and text; use Equals for amounts.')
-   if op=='blank':where.append(f"coalesce(CAST({sql} AS TEXT),'')=''" );continue
-   if op=='equals' and k.split('.')[-1] in DOCUMENTS and wildcard.used(needle):more,extra=wildcard.match(f'CAST({sql} AS TEXT)',needle);where.append(more);args+=extra;continue
+   if op=='equals' and k.split('.')[-1] in DOCUMENTS and wildcard.used(needle):op='like'
    if op=='equals':filtered.add(k)
-   where.append({'equals':f'CAST({sql} AS TEXT)=?', 'contains':f'instr(lower(CAST({sql} AS TEXT)),lower(?))>0','from':f'CAST({sql} AS TEXT)>=?', 'to':f'CAST({sql} AS TEXT)<=?'}[op]);args.append(needle)
+   tests.append((k,op,needle))
   fc_sensitive=any(op!='count' and (k=='fc' or (k=='_formula' and re.search(r'\bfc\b',formula))) for k,op in measures)
-  ccy='ccy' if 'ccy' in fields else 'currency' if 'currency' in fields else None
+  ccy='ccy' if 'ccy' in known else 'currency' if 'currency' in known else None
   if a=='ccd' and any((k=='amount' or (k=='_formula' and re.search(r'\bamount\b',formula))) and op!='count' for k,op in measures):fc_sensitive=True
   if fc_sensitive and (not ccy or ccy not in {*rows,*filtered}):raise ValueError('Combine FC only within one currency. Group or filter by currency; Paid Seat has no supplied currency.')
   if a=='paid' and any(k=='fc' and op!='count' for k,op in measures):raise ValueError('Paid Seat has no supplied currency; use detail and Count, not an FC sum.')
-  ks=sorted(selected);query='SELECT '+(', '.join(fields[k] for k in ks) or '1')+' FROM '+src+' WHERE '+' AND '.join('('+x+')' for x in where)
-  with runner(home,c,a,link,setup if link else None) as run:
-   cur=run.execute(query,args);out=[];count=0
-   if not measures:
-    limit=250001 if dest else 201
-    out=[tuple(dict(zip(ks,row))[k] for k in rows) for row in cur.fetchmany(limit)]
-    if dest and len(out)==limit:raise ValueError('Export exceeds 250,000 detail rows; add filters.')
-   else:
-    acc={};count=0
-    if not rows:acc[()]=[Decimal(0)]*len(measures)
-    for rr in cur:
-     count+=1
-     if count>3_000_000 or time.monotonic()>stop:raise ValueError('Report limit reached; filter to a smaller accounting scope.')
-     rr=dict(zip(ks,rr));key=tuple(rr[k] for k in rows)
-     if key not in acc:
-      if len(acc)>=50000:raise ValueError('Too many groups; narrow the filters or group by fewer fields.')
-      acc[key]=[Decimal(0)]*len(measures)
-     values=acc[key]
-     for i,(k,op) in enumerate(measures):
-      v=1 if k=='_rows' else expression(rr) if k=='_formula' else rr[k]
-      if v is None or v=='':continue
-      values[i]+=1 if op=='count' else Decimal(str(v))
-    out=[(*k,*v) for k,v in sorted(acc.items(),key=lambda kv:tuple(str(x or '') for x in kv[0]))]
+  with runner(home,c,a,link,setup) as sides:
+   def ask(columns,tail=''):
+    """The rows of every side. columns: their SQL, given the fields and whether SQLite runs it."""
+    for run,source,condition,own in sides:
+     fields={**own,**related_fields};where=[condition];args=[]
+     for k,op,needle in tests:
+      text=f'CAST({fields[k]} AS TEXT)'
+      if op=='like':more,extra=wildcard.match(text,needle);where.append(more);args+=extra
+      elif op=='blank':where.append(f"coalesce({text},'')=''")
+      else:where.append({'equals':f'{text}=?','contains':f'instr(lower({text}),lower(?))>0','from':f'{text}>=?','to':f'{text}<=?'}[op]);args.append(needle)
+     if link:left=transform(own[setup['left']],setup['left_transform']);source+=f"{joined}nullif({left},'')=d.join_key"
+     yield from run.execute('SELECT '+', '.join(columns(fields,run is c) or ('1',))+' FROM '+source+' WHERE '+' AND '.join('('+x+')' for x in where)+tail,args)
+   try:
+    if not measures:
+     limit=250001 if dest else 201
+     out=[tuple(r) for r in islice(ask(lambda fields,_:[fields[k] for k in rows],f' LIMIT {limit}'),limit)]
+     if dest and len(out)==limit:raise ValueError('Export exceeds 250,000 detail rows; add filters.')
+    else:
+     acc=by_row(ask,rows,measures,sorted(selected),expression,stop) if any(k=='_formula' for k,_ in measures) else by_group(ask,rows,measures)
+     out=[(*k,*v) for k,v in sorted(acc.items(),key=lambda kv:tuple(str(x or '') for x in kv[0]))]
+   except sqlite3.OperationalError as ex:
+    if 'interrupted' in str(ex):raise ValueError('Report limit reached; filter to a smaller accounting scope.') from None
+    raise
   if dest:
-   return export(dest,headers,out,dict(definition=q,relationship=basis))
+   return export(dest,headers,out,dict(definition=q,relationship=setup or {}))
   return dict(headers=headers,rows=[[format(x,'f') if isinstance(x,Decimal) else x for x in row] for row in out[:200]],truncated=len(out)>200,detail=not measures)
+
+
+GROUPS=50000
+MANY='Too many groups; narrow the filters or group by fewer fields.'
+
+
+def by_group(ask,rows,measures):
+ """{values of the row fields: measures}, added up in SQL. A sum is of whole fils; like the amounts it adds, it has no decimals when none of them has."""
+ def columns(fields,lite):
+  out=[fields[k] for k in rows]
+  for k,op in measures:
+   text='' if k=='_rows' else f"nullif(CAST({fields[k]} AS TEXT),'')"
+   if op=='count':out.append(f"count({text or '*'})")
+   else:out+=[f'sum({e.cents(fields[k])})' if lite else f'CAST(sum(CAST({text} AS DECIMAL(18,2))*100) AS BIGINT)',f"max(instr({text},'.'))"]
+  return out
+ kinds=[x for _,op in measures for x in ((op,) if op=='count' else (op,'point'))];n=len(rows)
+ found={} if rows else {():[0]*len(kinds)}
+ for r in ask(columns,(' GROUP BY '+','.join(str(i+1) for i in range(n)) if rows else '')+f' LIMIT {GROUPS+1}'):
+  key=tuple(r[:n]);at=found.setdefault(key,[0]*len(kinds))
+  if len(found)>GROUPS:raise ValueError(MANY)
+  for i,v in enumerate(r[n:]):at[i]=max(at[i],v or 0) if kinds[i]=='point' else at[i]+(v or 0)
+ return {key:[Decimal(v) if kind=='count' else e.from_cents(v) if at[i+1] else Decimal(v//100) for i,(kind,v) in enumerate(zip(kinds,at)) if kind!='point'] for key,at in found.items()}
+
+
+def by_row(ask,rows,measures,selected,expression,stop):
+ """The same line by line, for a calculation."""
+ acc={} if rows else {():[Decimal(0)]*len(measures)}
+ for count,rr in enumerate(ask(lambda fields,_:[fields[k] for k in selected]),1):
+  if count>3_000_000 or time.monotonic()>stop:raise ValueError('Report limit reached; filter to a smaller accounting scope.')
+  rr=dict(zip(selected,rr));key=tuple(rr[k] for k in rows)
+  if key not in acc:
+   if len(acc)>=GROUPS:raise ValueError(MANY)
+   acc[key]=[Decimal(0)]*len(measures)
+  values=acc[key]
+  for i,(k,op) in enumerate(measures):
+   v=1 if k=='_rows' else expression(rr) if k=='_formula' else rr[k]
+   if v is None or v=='':continue
+   values[i]+=1 if op=='count' else Decimal(str(v))
+ return acc
 
 
 def export(dest,headers,rows,basis):

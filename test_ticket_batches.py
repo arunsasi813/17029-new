@@ -4,15 +4,14 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from decimal import Decimal
 import pool, offsets, tickets, view360
-from testkit import held_lines
+from testkit import held_lines, pool_sql
 
 class TicketBatches(unittest.TestCase):
  def setUp(self):
   temp=TemporaryDirectory();self.addCleanup(temp.cleanup);self.home=Path(temp.name)
   with closing(pool.db(self.home)) as c,c:
    c.executemany('INSERT INTO scope VALUES (?,?,?,?)',[(s,'2026-09',1,'0') for s in ('M164','M692')])
- def sql(self,q):
-  with closing(offsets.connect(self.home)) as c:return [tuple(r) for r in c.execute(q)]
+ def sql(self,q):return pool_sql(self.home,q)
  def upload(self,data,month='2026-09'):
   p=self.home/'upload.csv';p.write_text('ORIGINAL TICKET,REISSUED TICKET\n'+data)
   return tickets.upload(self.home,p,month)

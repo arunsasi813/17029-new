@@ -3,10 +3,12 @@ import json, os, re, shutil
 from contextlib import closing
 from datetime import datetime, timezone
 from decimal import Decimal
+from heapq import merge
 from pathlib import Path
 from tempfile import TemporaryDirectory, NamedTemporaryFile
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
+import closed
 import engine as e
 import intake
 import offsets as o
@@ -59,12 +61,20 @@ def row_query(period='',sub='',key='',state='all'):
  if key:
   key=key.strip().upper()
   if not re.fullmatch(r'(?:[A-Z0-9]{6}|(?:MAN|AUTO)-[A-Z0-9]{1,40})',key):raise ValueError('Enter a six-character reconciliation code or a full legacy code.')
-  where.extend(["item.state='offset'",f'({COMMON}=? OR item.reco_group=?)']);args.extend((key,key))
+  where.extend(["item.state='offset'",'item.reco_group IN (SELECT child FROM offset_batch_member WHERE code=? UNION SELECT ?)']);args.extend((key,key))
   if group:where.append(f"{o.group_ref('item.reco_group')}=?");args.append(group)
  if state!='all':
   if state not in ('open','pending','offset','superseded','deleted'):raise ValueError('Invalid status filter.')
   where.append('item.state=?');args.append(state)
  return (' AND '.join(where) or '1=1',args)
+
+
+def closed_query(period='',sub='',key='',state='all'):
+ """row_query() for the closed lines in files, or None for the condition when none can fit."""
+ key,group=split_key(key)
+ found=[(sql,value) for sql,value in (('period=?',period and e.period_key(period)),('sub=?',e.normalize_sub(sub) if sub.strip() else ''),('g_n=?',int(group[1:]) if group else 0)) if value]
+ if key:found.append((f'? IN (g_code,{closed.CHILD})',key))
+ return (' AND '.join(sql for sql,_ in found) or 'true',[value for _,value in found]) if state in ('all','offset') else (None,[])
 
 
 def values(home,c,where,args,tail='',extra=(),keep=False):
@@ -76,33 +86,33 @@ def values(home,c,where,args,tail='',extra=(),keep=False):
 
 def transactions(home,period,sub='',state='all',page=0,size=25,key=''):
  if not key:e.period_key(period)
- page,size=o.paging(page,size);where,args=row_query(period,sub,key,state)
- with closing(o.connect(home)) as c,c:
-  c.execute('BEGIN');total=c.execute('SELECT count(*) FROM item WHERE '+where,args).fetchone()[0]
-  page=min(page,max(0,(total-1)//size));rows=list(values(home,c,where,args,'LIMIT ? OFFSET ?',(size,page*size)))
+ page,size=o.paging(page,size)
+ with closing(o.connect(home)) as c,closed.Closed(home,c) as x,c:
+  c.execute('BEGIN');total,page,ids=x.page(*row_query(period,sub,key,state),*closed_query(period,sub,key,state),page,size)
+  rows=list(values(home,c,f"item.id IN ({','.join(map(str,ids))})",()))
  return dict(headers=HEAD,total=total,page=page,rows=rows)
 
 
 def workbook(home,dest,period='',sub='',state='all',key=''):
  if not key:e.period_key(period)
- where,args=row_query(period,sub,key,state)
+ where,args=row_query(period,sub,key,state);search=(where,args,*closed_query(period,sub,key,state))
  facts=[('Subnominal',sub or 'All subnominals'),('Accounting period',period or 'All member periods'),('Reconciliation code',key),('Status',state)]
  with report_style.Book(dest,'Reconciled Detail' if key else 'Period Transactions',facts) as b:
   def add(name,headers,rows):b.sheet(name,headers,rows,(9,10) if name in ('Pool transactions','Reconciled lines') else [i for i,h in enumerate(headers) if h.endswith('AED')],listed=name!='Report basis')
-  with closing(o.connect(home)) as c,c:
+  with closing(o.connect(home)) as c,closed.Closed(home,c) as x,c:
    c.execute('BEGIN')
-   if key and c.execute('SELECT 1 FROM item WHERE '+where+' LIMIT 1',args).fetchone() is None:raise ValueError('No reconciled lines found for that code.')
+   if key and not x.page(*search,0,1)[0]:raise ValueError('No reconciled lines found for that code.')
    add('Report basis',('Field','Value'),[*facts,('Basis','Current stored state; not a historical closing snapshot. Original Document is resolved against the current ticket register.')])
    if key:
     code,group=split_key(key)
     if not group:add('Reconciliation',o.GROUP_HEAD,c.execute('SELECT * FROM offset_batch WHERE id=? UNION ALL SELECT * FROM offset_group WHERE id=?',(code,code)))
-    sql=f"SELECT g.*,{o.group_ref('g.id')} FROM offset_group g LEFT JOIN offset_batch_member m ON m.child=g.id WHERE (m.code=? OR g.id=?)"
-    args2=(code,code)
-    if group:sql+=f" AND {o.group_ref('g.id')}=?";args2+=(group,)
-    add('Groups',o.GROUP_HEAD+('Group ID',),c.execute(sql+' ORDER BY g.rowid',args2))
+    mine=c.execute(f"""SELECT {','.join('g.'+k for k in closed.GROUP)},{o.group_ref('g.id')} AS ref,n.n FROM main.offset_group g LEFT JOIN main.offset_group_number n ON n.child=g.id
+     WHERE g.id IN (SELECT child FROM main.offset_batch_member WHERE code=? UNION SELECT ?) AND ? IN ('',ref) ORDER BY n.n""",(code,code,group))
+    theirs=x.ask(f"SELECT {','.join(closed.GROUP.values())},printf('G%03d',g_n),g_n FROM closed WHERE g_first=1 AND {search[2]} ORDER BY g_n",search[3]) if x.any else ()
+    add('Groups',o.GROUP_HEAD+('Group ID',),(tuple(r)[:-1] for r in merge(mine,theirs,key=lambda r:r[-1] or 0)))
    else:
     add('Period releases',('Subnominal','Period','Run','Net OF AED','Independent closing AED','Released at'),c.execute('SELECT * FROM release WHERE period=? AND (? = \'\' OR sub=?) ORDER BY sub',(period,sub,sub)))
-   add('Reconciled lines' if key else 'Pool transactions',HEAD,values(home,c,where,args))
+   add('Reconciled lines' if key else 'Pool transactions',HEAD,(r for low,high in x.spans(*search) for r in values(home,c,f'item.id BETWEEN {low} AND {high} AND ({where})',args)))
  return Path(dest).name
 
 

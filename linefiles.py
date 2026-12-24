@@ -41,9 +41,13 @@ FOLDER = 'lines'
 CATALOG = 'line_file'
 GROUP_ROWS = 20480    # lines a search reads at a time
 KEEP_LOOSE = 3600     # seconds a file no upload names is kept: a save may be about to name it
-I, V, M, T = 'INTEGER', 'VARCHAR', 'DECIMAL(18,2)', 'ticket'
+I, V, M = 'INTEGER', 'VARCHAR', 'DECIMAL(18,2)'
+T, N, U = 'ticket', 'number', 'line ID'  # texts that nearly always are a ticket, a plain whole number, or a Line ID, stored as numbers
 NUMBER = re.compile(r'(?:[0-9]{3}-?)?[0-9]{10}')
 REGULAR = "regexp_full_match({0}, '([0-9]{{3}}-?)?[0-9]{{10}}')"
+PLAIN = "regexp_full_match({0}, '0|[1-9][0-9]{{0,17}}')"
+SERIAL = "regexp_full_match({0}, 'L[0-9A-Z]{{9}}')"  # as the pool numbers its lines
+DIGITS = "'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'"
 
 
 class Table:
@@ -52,7 +56,9 @@ class Table:
     def __init__(self, dataset, upload, columns, order, key, indexes=(), signatures='', files=None, part=250_000):
         self.dataset, self.upload, self.order, self.files = dataset, upload, order, files  # files: the table of the uploads, and its columns
         self.part = part  # lines in one file, about 3 MB: what is sorted in memory at a time, however long the upload is
-        self.columns = [(c + (None,))[:3] for c in columns]  # (name, type, the amount it is stored as a difference to)
+        # (name, type, what it usually is). For an amount or a Line ID the column it is stored as a difference to; for a text the
+        # expression that usually gives it, with {column} for another one: it is stored only where it differs.
+        self.columns = [(c + (None,))[:3] for c in columns]
         self.names = [c[0] for c in self.columns]
         self.key, self.indexes, self.signatures = key, indexes, signatures
 
@@ -64,6 +70,13 @@ class Table:
                 fits = REGULAR.format(name)
                 out += [f'CASE WHEN {fits} THEN left({name},length({name})-10) END AS {name}_c', f'CASE WHEN {fits} THEN CAST(right({name},10) AS BIGINT) END AS {name}_n',
                         f'CASE WHEN {fits} THEN NULL ELSE {name} END AS {name}_x']
+            elif kind == N:
+                out += [f'CASE WHEN {PLAIN.format(name)} THEN CAST({name} AS BIGINT) END AS {name}_n', f'CASE WHEN {PLAIN.format(name)} THEN NULL ELSE {name} END AS {name}_x']
+            elif kind == U:  # numbered in the order of the lines, so the difference hardly changes
+                value = '+'.join(f'(strpos({DIGITS},substr({name},{i + 2},1))-1)*{36 ** (8 - i)}' for i in range(9))
+                out += [f'CASE WHEN {SERIAL.format(name)} THEN {value}-{base} END AS {name}_d', f'CASE WHEN {SERIAL.format(name)} THEN NULL ELSE {name} END AS {name}_x']
+            elif kind == V and base:
+                out.append(f"nullif({name},{base.format_map({n: n for n in self.names})}) AS {name}")
             elif base:  # mostly the same amount again
                 out.append(f'CAST({name}-coalesce({base},0) AS {M}) AS {name}')
             else:
@@ -74,9 +87,30 @@ class Table:
         kind, base = next((k, b) for n, k, b in self.columns if n == name)
         if kind == T:
             return f"CASE WHEN {name}_n IS NULL THEN {name}_x ELSE {name}_c||lpad(CAST({name}_n AS VARCHAR),10,'0') END"
+        if kind == N:
+            return f'coalesce(CAST({name}_n AS VARCHAR),{name}_x)'
+        if kind == U:
+            return f"CASE WHEN {name}_d IS NULL THEN {name}_x ELSE 'L'||" + '||'.join(f'substr({DIGITS},CAST((({name}_d+{base})//{36 ** (8 - i)})%36 AS INTEGER)+1,1)' for i in range(9)) + ' END'
+        if kind == V and base:
+            return f"coalesce({name},{base.format_map({n: self.shown(n) for n in self.names if '{' + n + '}' in base})})"
         if kind == M:
             return f"CAST(CAST({name}+coalesce({base},0) AS {M}) AS VARCHAR)" if base else f'CAST({name} AS VARCHAR)'
         return name
+
+    def among(self, name, texts):
+        """(condition, arguments) on the stored columns: the column holds one of these texts."""
+        kind = next(k for n, k, _ in self.columns if n == name)
+        texts = sorted({str(t) for t in texts})
+        if kind == T:  # by the number first, which is quick, then exactly
+            whole, other = parted(texts)
+            return (f'(({name}_n IN (SELECT unnest(?::BIGINT[])) OR {name}_x IN (SELECT unnest(?::VARCHAR[]))) AND {self.shown(name)} IN (SELECT unnest(?::VARCHAR[])))',
+                    [sorted(whole), sorted(other), texts])
+        if kind not in (N, U):
+            return f'{self.shown(name)} IN (SELECT unnest(?::VARCHAR[]))', [texts]
+        numbers = [t for t in texts if re.fullmatch('0|[1-9][0-9]{0,17}' if kind == N else 'L[0-9A-Z]{9}', t)]
+        whole = f'{name}_n' if kind == N else f'{name}_d+{next(b for n, _, b in self.columns if n == name)}'
+        return (f'({whole} IN (SELECT unnest(?::BIGINT[])) OR {name}_x IN (SELECT unnest(?::VARCHAR[])))',
+                [[int(t) if kind == N else int(t[1:], 36) for t in numbers], [t for t in texts if t not in set(numbers)]])
 
     def logical(self):
         """SELECT list that gives the lines back as they came, amounts as text."""
@@ -84,14 +118,14 @@ class Table:
 
     def sorting(self):
         kinds = {n: k for n, k, _ in self.columns}
-        return ', '.join(f'{n}_n NULLS LAST, {n}_x' if kinds[n] == T else n for n in self.order)
+        return ', '.join(f'{n}_n NULLS LAST, {n}_x' if kinds[n] in (T, N) else n for n in self.order)
 
     def empty(self):
-        kind = {T: V, M: V}
+        kind = dict.fromkeys((T, M, N, U), V)
         return ', '.join(f'CAST(NULL AS {kind.get(k, k)}) AS {n}' for n, k, _ in self.columns)
 
     def create(self, name):
-        kind = {T: 'TEXT', M: 'TEXT', V: 'TEXT'}
+        kind = dict.fromkeys((T, M, N, U, V), 'TEXT')
         return f"CREATE TEMP TABLE IF NOT EXISTS {name}({', '.join(f'{n} {kind.get(k, k)}' for n, k, _ in self.columns)}, PRIMARY KEY({', '.join(self.key)})) WITHOUT ROWID"
 
 
@@ -108,11 +142,19 @@ TABLES = {
                  files=('files', 'id,role,coverage,kind,name')),
     'ticket_link': Table('pool', 'file', (('reissued', T), ('original', T), ('file', I)), ('reissued',), ('reissued',),
                          ('(original)', '(substr(reissued,4)) WHERE length(reissued)=13', '(substr(original,4)) WHERE length(original)=13'), files=('ticket_file', 'id,period,name,actor,at'), part=500_000),
+    # The closed lines of the Offset Pool, each with its reconciliation group (closed.py).
+    'closed': Table('pool', 'pack', (('pack', I), ('id', 'BIGINT'), ('sub', V), ('period', V), ('branch', V), ('doc', T), ('ofdoc', N), ('inv', V), ('ccy', V), ('fc', M), ('aed', M, 'fc'),
+                                     ('filename', V), ('line', N), ('reason', V), ('gl_date', V), ('tag', V), ('row_token', V),
+                                     ('reco_group', V, "'AUTO-'||{g_code}||printf('G%03d',{g_n})"), ('original_ticket', T), ('line_uid', U, 'id'), ('comment', V), ('remarks', V), ('notes', V),
+                                     ('annotation_version', I), ('next_period', V), ('next_source', V),
+                                     ('g_doc', V, '{doc}'), ('g_day', V), ('g_mode', V), ('g_residual', V), ('g_impact', V), ('g_unrepresented', V), ('g_tolerance', V), ('g_reason', V), ('g_actor', V),
+                                     ('g_code', V), ('g_n', I), ('g_first', I)),
+                    ('g_code', 'doc', 'g_n', 'id'), ('id',), ('(doc)', '(line_uid)', '(reco_group)')),
     'ref_sig': SIGNATURES, 'emd_sig': SIGNATURES,
 }
 
 
-WORDS = dict(ref_line='LG and RAF lines', emd_row='EMD rows', paid_row='Paid Seat rows', ccd='CCD lines', ticket_link='Reissue links',
+WORDS = dict(ref_line='LG and RAF lines', emd_row='EMD rows', paid_row='Paid Seat rows', ccd='CCD lines', ticket_link='Reissue links', closed='closed offset lines',
              ref_sig='LG and RAF signatures', emd_sig='EMD signatures')
 
 
@@ -356,7 +398,7 @@ class Lines:
     @staticmethod
     def _text(text, columns):
         """The work file of stage() as a DuckDB relation. columns: [(name, type)]."""
-        columns = '{' + ', '.join(f'{lit(n)}: {lit(V if k == T else k)}' for n, k in columns) + '}'
+        columns = '{' + ', '.join(f'{lit(n)}: {lit(V if k in (T, N, U) else k)}' for n, k in columns) + '}'
         return (f"read_csv({lit(text)}, header=false, delim=',', quote='\"', escape='\"', columns={columns}, auto_detect=false, strict_mode=true, parallel=false, new_line='\\n', "
                 'allow_quoted_nulls=false, max_line_size=1000000)')
 

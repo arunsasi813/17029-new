@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from decimal import Decimal
 from openpyxl import load_workbook
 import pool, offsets, reopen, workspace, opening_control as oc, report_builder as rb, tickets
+from testkit import pool_sql
 
 class OpeningAndCustom(unittest.TestCase):
  def setUp(self):
@@ -15,8 +16,7 @@ class OpeningAndCustom(unittest.TestCase):
   import opening_workbook as ow
   p=self.home/"opening.xlsx"; ow.save(p,dict(sub="M164",period="2026-08",closing="20.02"),[(doc,"","OF"+str(i),"AED",v,v,"SLP","","","C" if i==0 else "","R" if i==0 else "","N" if i==0 else "","") for i,(doc,v) in enumerate(zip(("000123","000456","000456","000789","000789"),("20","100","-99.99","50","-49.99")))])
   pool.opening(self.home,'M164','2026-08','20.02',p,ow.digest(p))
- def rows(self,sql):
-  with closing(offsets.connect(self.home)) as c:return [tuple(r) for r in c.execute(sql)]
+ def rows(self,sql):return pool_sql(self.home,sql)
  def offsets(self,mode='exchange'):
   with closing(pool.db(self.home)) as c,c:c.execute("UPDATE item SET tag='Sale' WHERE doc IN ('000456','000789')")
   return offsets.generate(self.home,'M164','0.01',mode)['code']

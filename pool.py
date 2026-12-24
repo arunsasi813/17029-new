@@ -5,6 +5,7 @@ from collections import defaultdict
 from pathlib import Path
 from decimal import Decimal
 from uuid import uuid4
+import closed
 import engine as e
 import datastore
 import generation as g
@@ -29,6 +30,7 @@ def _schema(c):
  CREATE TABLE IF NOT EXISTS item(id INTEGER PRIMARY KEY,sub TEXT REFERENCES scope(sub),period TEXT,branch TEXT,doc TEXT,ofdoc TEXT,inv TEXT,ccy TEXT,fc TEXT,aed TEXT,filename TEXT,line TEXT,state TEXT,reason TEXT,parent INTEGER REFERENCES item(id),split TEXT);
  CREATE INDEX IF NOT EXISTS item_state ON item(state,sub,period,id);
  CREATE INDEX IF NOT EXISTS item_invoice ON item(inv,state);
+ CREATE INDEX IF NOT EXISTS item_parent ON item(parent) WHERE parent IS NOT NULL;
  CREATE TABLE IF NOT EXISTS allocation(id TEXT PRIMARY KEY,parent INTEGER UNIQUE REFERENCES item(id),sha TEXT,filename TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);
  CREATE TABLE IF NOT EXISTS input_used(sha TEXT,line INTEGER,split TEXT REFERENCES allocation(id),PRIMARY KEY(sha,line));''')
  if 'gl_date' not in {r[1] for r in c.execute('PRAGMA table_info(item)')}:
@@ -73,6 +75,8 @@ def _schema(c):
  from entries import prepare as prepare_entries
  from of_gap import prepare as prepare_gap
  from dated import prepare as prepare_dated
+ from offsets import prepare as prepare_offsets
+ from tickets import prepare as prepare_tickets
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -82,13 +86,19 @@ def _schema(c):
  prepare_entries(c)
  prepare_gap(c)
  prepare_dated(c)
+ prepare_offsets(c)
+ prepare_tickets(c)
+ closed.prepare(c)
  return c
 
 def next_month(p):
  y,m=map(int,p.split('-'));return f'{y+(m==12):04d}-{m%12+1:02d}'
 
+# Above every line there ever was, also those in files (closed.py).
+NEXT_ID="(SELECT 1+max(coalesce((SELECT max(id) FROM item),0),coalesce((SELECT last FROM id_registry WHERE kind='closed'),0)))"
+
 def insert(c,sub,p,branch,doc,ofdoc,inv,ccy,fc,aed,name,line,state,reason='',parent=None,split=None,gl_date='',tag='',reco_group=''):
- return c.execute('INSERT INTO item(sub,period,branch,doc,ofdoc,inv,ccy,fc,aed,filename,line,state,reason,parent,split,gl_date,tag,reco_group) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(sub,p,branch,doc,ofdoc,inv.upper(),ccy.upper(),None if fc is None or str(fc)=='' else str(e.round2(fc)),str(e.round2(aed)),name,str(line),state,reason,parent,split,gl_date,tag,reco_group)).lastrowid
+ return c.execute(f'INSERT INTO item(id,sub,period,branch,doc,ofdoc,inv,ccy,fc,aed,filename,line,state,reason,parent,split,gl_date,tag,reco_group) VALUES({NEXT_ID},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(sub,p,branch,doc,ofdoc,inv.upper(),ccy.upper(),None if fc is None or str(fc)=='' else str(e.round2(fc)),str(e.round2(aed)),name,str(line),state,reason,parent,split,gl_date,tag,reco_group)).lastrowid
 
 @contextmanager
 def opening_source(path):
@@ -142,9 +152,10 @@ def opening_management(c,sub):
  reason=''
  if not scope['active']:reason='Inactive subnominal is read-only.'
  elif c.execute('SELECT 1 FROM release WHERE sub=? UNION ALL SELECT 1 FROM variance_release WHERE sub=? LIMIT 1',(sub,sub)).fetchone():reason='A monthly release already depends on this opening pool.'
- elif c.execute("""SELECT 1 FROM item i WHERE i.sub=? AND (i.period IS NOT ? OR i.state IS NULL OR i.state NOT IN ('open','pending') OR i.parent IS NOT NULL OR i.split IS NOT NULL OR EXISTS(SELECT 1 FROM allocation a WHERE a.parent=i.id)) LIMIT 1""",(sub,scope['last'])).fetchone():reason='Reconciliation activity already depends on this opening pool.'
+ elif c.execute("""SELECT 1 FROM item i WHERE i.sub=? AND (i.period IS NOT ? OR i.state IS NULL OR i.state NOT IN ('open','pending') OR i.parent IS NOT NULL OR i.split IS NOT NULL OR EXISTS(SELECT 1 FROM allocation a WHERE a.parent=i.id)) LIMIT 1""",(sub,scope['last'])).fetchone() or closed.by_sub(c,sub):reason='Reconciliation activity already depends on this opening pool.'
  if not reason and c.execute("SELECT 1 FROM item i JOIN item_account a USING(line_uid) WHERE i.sub=? AND a.entry<>'' LIMIT 1",(sub,)).fetchone():reason='An accounting entry already depends on this opening pool.'
- return dict(sub=sub,period=scope['last'],closing=scope['balance'],reason=reason,revision=str(latest or 0),rows=c.execute('SELECT count(*) FROM item WHERE sub=?',(sub,)).fetchone()[0])
+ rows=c.execute('SELECT count(*) FROM item WHERE sub=?',(sub,)).fetchone()[0]+sum(n for n,_ in closed.by_sub(c,sub).values())
+ return dict(sub=sub,period=scope['last'],closing=scope['balance'],reason=reason,revision=str(latest or 0),rows=rows)
 
 
 def opening_status(home,sub):

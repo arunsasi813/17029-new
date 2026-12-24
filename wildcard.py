@@ -124,6 +124,11 @@ def pool(text, at=''):
         if re.fullmatch(r'[0-9%*]+/[0-9*]{2}-[0-9*]{2}', text):  # 10002*/26-27 is stored as 10002*2627R
             found.append(match(at + 'inv', re.sub('[/-]', '', text) + 'R'))
     elif not whole(text):
-        inv = [text.upper()] + ([e.ccd_ref(text)] if re.fullmatch(r'\d+/\d{2}-\d{2}', text) else [])
+        inv = invoices(text)
         found += [(f"{at}inv IN ({','.join('?' * len(inv))})", inv), (f'{at}ofdoc=?', [text])]
     return either(*found)
+
+
+def invoices(text):
+    """The ways an invoice typed without wildcards is written in the pool."""
+    return [text.upper()] + ([e.ccd_ref(text)] if re.fullmatch(r'\d+/\d{2}-\d{2}', text) else [])

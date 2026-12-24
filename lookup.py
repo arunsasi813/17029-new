@@ -19,6 +19,7 @@ from contextlib import closing
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
+import closed
 import datastore
 import linefiles
 import report_builder as rb
@@ -62,7 +63,7 @@ def label(key):
 def _model(key, group, default, **change):
     name, frm, where, fields, numeric = rb.MODELS[key]
     return dict(dict(label=name, group=group, frm=frm, where=where, fields=dict(fields), numeric=set(numeric.split()),
-                     ident='i.rowid', default=default), **change)
+                     ident='i.id' if frm in ('item i', 'offset_group i') else 'i.rowid', default=default), **change)
 
 
 def _ref(role):
@@ -74,6 +75,11 @@ def _ref(role):
                 order='i.file, i.line')
 
 
+# Tables that have some of their lines in files, among the closed lines of the Offset Pool: what report_builder.CLOSED calls them, and
+# both kinds of lines in the order they were made. LIMIT -1 has SQLite keep that order in the join.
+_ITEMS = '(SELECT * FROM item ORDER BY id LIMIT -1) i'
+CLOSED = {'offset': ('offset', _ITEMS), 'all_items': ('offset', _ITEMS), 'opening_lines': ('opening_lines', _ITEMS),
+          'offset_groups': ('offset_groups', '(SELECT g.* FROM offset_group g LEFT JOIN offset_group_number n ON n.child=g.id ORDER BY n.code,n.n LIMIT -1) i')}
 SOURCES = {
     'exception': _model('exception', 'Pools', 'doc'),
     'offset': _model('offset', 'Pools', 'doc'),
@@ -441,36 +447,42 @@ def describe(q):
     return out
 
 
-def _load(home, c, source, q, data):
-    """Put the register lines that can match into the temporary table the lookup reads: for each rule, those that agree with
-    the list in one of its equal pairs. The lookup itself then decides, with every condition."""
-    table, col = source['lines'], {h: i for i, h in enumerate(data['headers'])}
-    spec, found, args = linefiles.TABLES[table], [], []
-    if not datastore.exists(home, spec.dataset):
-        raise ValueError(f'{source["label"]} has no data in this workspace yet.')
+def _fitting(fields, numeric, q, data):
+    """(condition, arguments) for DuckDB that lets through every line a rule can match: those that agree with the list in each of
+    its equal pairs. The lookup itself then decides, with every condition. Text is compared there the way SQLite does it; here
+    at least the same lines have to pass."""
+    col, found, args = {h: i for i, h in enumerate(data['headers'])}, [], []
     for rule in q['rules']:
+        pairs = []
         for x in rule:
             if not KINDS[x['how']][1] or not x['input']:
                 continue
-            field, values = source['fields'][x['field']], sorted({r[col[x['input']]] for r in data['rows']} - {''})
+            field, values = fields[x['field']], sorted({r[col[x['input']]] for r in data['rows']} - {''})
             if not x['how'].startswith('amount'):
-                found.append(f"{_key(x['how'], field, x['n'])} IN (SELECT {_key(x['how'], 'v', x['n'])} FROM (SELECT unnest(?) AS v))")
-            elif x['field'] in source['numeric']:
+                pairs.append(f"{_key(x['how'], field, x['n'])} IN (SELECT k FROM (SELECT {_key(x['how'], 'v', x['n'])} AS k FROM (SELECT unnest(?::VARCHAR[]) AS v)) WHERE k<>'')")
+            elif x['field'] in numeric:
                 values = sorted({n if x['how'] == 'amount' else abs(n) for v in values if (n := _cents(v)) is not None})
-                key = f'CAST(CAST({field} AS DECIMAL(18,2))*100 AS BIGINT)'
-                found.append(f"{key if x['how'] == 'amount' else f'abs({key})'} IN (SELECT unnest(?::BIGINT[]))")
-            else:
+                key = f"CAST(CAST(nullif({field},'') AS DECIMAL(18,2))*100 AS BIGINT)"
+                pairs.append(f"{key if x['how'] == 'amount' else f'abs({key})'} IN (SELECT unnest(?::BIGINT[]))")
+            else:  # an amount in a column of texts
                 continue
             args.append(values)
-            break
-        else:  # an amount in a column of texts: every line is looked at
-            found, args = ['1=1'], []
-            break
+        if not pairs:  # every line is looked at
+            return '1=1', []
+        found.append('(' + ' AND '.join(pairs) + ')')
+    return ' OR '.join(found), args
+
+
+def _load(home, c, source, q, data):
+    """Put the register lines that can match into the temporary table the lookup reads."""
+    table, spec = source['lines'], linefiles.TABLES[source['lines']]
+    if not datastore.exists(home, spec.dataset):
+        raise ValueError(f'{source["label"]} has no data in this workspace yet.')
+    found, args = _fitting(source['fields'], source['numeric'], q, data)
     with closing(datastore.connect(home, spec.dataset, readonly=True)) as at, linefiles.Lines(home, **{spec.dataset: at}) as files:
         files.register(at, table)
-        # Text is compared the way SQLite does it below; here it only has to let through at least the same lines.
         where = source['where'] if table != 'ccd' else '1=1'
-        files.pull(c, table, f"SELECT {', '.join('i.' + n for n in spec.names)} FROM {source['frm'].replace('feeds.', '')} WHERE ({where}) AND ({' OR '.join(found)})", args)
+        files.pull(c, table, f"SELECT {', '.join('i.' + n for n in spec.names)} FROM {source['frm'].replace('feeds.', '')} WHERE ({where}) AND ({found})", args)
 
 
 def _connect(home):
@@ -502,12 +514,18 @@ def run(home, data, raw, dest=None, actor=''):
     seen = set()          # (row, line) already counted, when only the first match is kept
     looked = set()        # input rows with a value to look up
     total = 0
-    with closing(_connect(home)) as c:
+    with closing(_connect(home)) as c, closed.Closed(home, c) as files:
         stop = started + TIME_LIMIT
         c.set_progress_handler(lambda: int(time.monotonic() > stop), 100_000)
         try:
             if source.get('lines'):
                 _load(home, c, source, q, data)
+            elif q['table'] in CLOSED and files.any:
+                kind, frm = CLOSED[q['table']]
+                _, where, own = rb.closed_side(c, kind)
+                fits, args = _fitting(own, source['numeric'], q, data)
+                files.bring(f'({where}) AND ({fits})', args)
+                source = dict(source, frm=frm)
             c.execute('CREATE TEMP TABLE lk_in(rid INTEGER PRIMARY KEY, '
                       + ', '.join(f'c{i} TEXT' for i in range(len(headers))) + ')')
             c.executemany(f'INSERT INTO temp.lk_in VALUES (?{", ?" * len(headers)})', ((n, *r) for n, r in enumerate(rows, 1)))

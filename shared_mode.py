@@ -171,7 +171,9 @@ def convert(plan, account, progress=None):
                     c.execute('BEGIN IMMEDIATE')
                     compact.upgrade(c, local, dataset, root / 'objects', say)
                     c.commit()
-                    c.execute('VACUUM')
+                if dataset == 'pool':
+                    compact.pack_closed(local, say)
+                compact.vacuum(local, dataset)
         aside = root / f'.previous-version-{clock.strftime("%Y%m%d-%H%M%S")}'
         aside.mkdir()
         moved = []

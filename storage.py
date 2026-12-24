@@ -12,6 +12,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import closed
 import compact
 import datastore
 import linefiles
@@ -71,7 +72,8 @@ def status(home, days=KEEP_DAYS):
         ('Uploaded files (archive)', where, [datastore.area(home, 'objects'), datastore.area(home, 'receivables-input')]),
         ('Generated runs', where, [datastore.area(home, 'exception-runs')]),
         ('Reports saved as on a date', where, [datastore.area(home, 'saved-reports')]),
-        ('Register lines (LG, RAF, EMD, Paid Seat, Reissue, CCD)', 'data folder', [linefiles.folder(home)]),
+        ('Register lines (LG, RAF, EMD, Paid Seat, Reissue, CCD)', 'data folder', [linefiles.folder(home, t) for t in linefiles.TABLES if t != closed.TABLE]),
+        ('Closed lines of the Offset Pool', 'data folder', [linefiles.folder(home, closed.TABLE)]),
         ('Input line files', 'data folder', [home / 'inputs']),
         ('Backups made before upgrades', 'data folder', [home / 'backups']),
     ):
