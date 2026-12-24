@@ -121,6 +121,10 @@ class Memory(unittest.TestCase):
             self.addCleanup(b._close)
 
             def rested():
+                """How often it was given back once nothing more came: a slow PC may take seconds over the job before."""
+                until = time.time() + (0 if b._resting is None and not b._jobs else 20)
+                while time.time() < until and not given.call_count:
+                    time.sleep(.02)
                 time.sleep(.8)
                 n = given.call_count
                 given.reset_mock()

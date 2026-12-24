@@ -158,7 +158,7 @@ def open_cells(c,sub,today,detailed=False,next_status=False):
  c.create_function('aged',3,aged);c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
  later="CASE WHEN next_source<>'' THEN '{}' ELSE {} END"
  return lambda cells:cells.rows(c,('line_uid','sub','period','doc','inv','gl_date','aged(gl_date,period,0)','aged(gl_date,period,1)',later.format('Next month','aged(gl_date,period,2)') if next_status else 'aged(gl_date,period,2)','aed','comment','remarks','notes',
-  later.format('Yes',"''"),'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''"))),"FROM item WHERE state IN ('open','pending')"+(' AND sub=?' if sub else ''),(sub,) if sub else ())
+  later.format('Yes',"''"),'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''"))),"FROM item WHERE state IN ('open','pending')"+(' AND sub=?' if sub else '')+pool.in_order(sub),(sub,) if sub else ())
 
 
 def write_report(b,view,s,a,months,lines,detailed,basis,head=OPEN_HEAD):

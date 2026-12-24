@@ -413,7 +413,7 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
     c.create_function('original_of',1,tickets.among(x.lines,c.execute('SELECT count(*) '+where,params).fetchone()[0],(r[0] for r in c.execute('SELECT doc '+where,params))))
     c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
     sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry'),lambda cells:cells.rows(c,
-     (*ITEM_KEYS,'reco_group','line_uid','comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''"))),where,params,whole=[0]))
+     (*ITEM_KEYS,'reco_group','line_uid','comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''"))),where+pool.in_order(sub,period),params,whole=[0]))
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))

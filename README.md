@@ -45,7 +45,7 @@ Test data: 3,000,000 lines each in LG, RAF, EMD, Reissue and the Offset Pool, 80
 | Custom report: all closed lines by subnominal and month | refused, too many lines | 0.2 s |
 | Comments for 60,000 lines from a list | over 5 minutes | 5 s |
 | Excel: open pool, 480,000 lines | 28 s | 9 s |
-| Excel: Offset Pool of a subnominal, 506,000 lines | 37 s | 5 s |
+| Excel: Offset Pool of a subnominal, 506,000 lines | 37 s | 6 s |
 | Excel: exception report | 20 s | 6 s |
 | Excel: a month of the LG register, 1,000,000 lines | 30 s | 5 s |
 

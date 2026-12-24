@@ -30,6 +30,10 @@ INDEXES=dict(item_state='(state,sub,period,id,aed)',  # pages in the order of th
  item_long='(substr(doc,-10)) WHERE length(doc)>=13',  # tickets with their airline code, by their number
  item_remark="(trim(remarks) COLLATE NOCASE,state,sub,period,aed) WHERE trim(remarks)<>''")  # lines with a remark, see accounts.carries()
 
+def in_order(sub='',period=''):
+ # The open lines of an export: those of one subnominal by document, others by subnominal, month and ID. An index gives both.
+ return ' ORDER BY state,doc,id' if sub and not period else ' ORDER BY state,sub,period,id'
+
 def _index(c):
  # Those of an earlier version are made anew, once: about 3 seconds for a million open lines.
  def lack():
