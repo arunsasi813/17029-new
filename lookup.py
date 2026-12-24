@@ -20,6 +20,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 import datastore
+import linefiles
 import report_builder as rb
 import report_style
 
@@ -68,8 +69,8 @@ def _ref(role):
     fields = {'ticket': 'i.doc', 'carrier': 'i.carrier', 'coupon': 'i.coupon', 'period': 'f.period', 'account': 'i.account',
               'ccy': 'i.ccy', 'fc': 'i.fc', 'aed': 'i.aed', 'source_file': 'f.name', 'source_line': 'i.line',
               'other_reference': "coalesce(i.other,i.carrier||'-'||i.doc||'-'||i.coupon)", 'reference_no': 'i.refno', 'jv_source': 'i.jv'}
-    return dict(label=f'{role} Pool lines', group='Registers', frm='feeds.ref_line i JOIN feeds.ref_upload f ON f.id=i.file',
-                where=f"f.role='{role}'", fields=fields, numeric={'fc', 'aed'}, ident="i.file||'/'||i.line", default='ticket', lines=role,
+    return dict(label=f'{role} Pool lines', group='Registers', frm='ref_line i JOIN feeds.ref_upload f ON f.id=i.file',
+                where=f"f.role='{role}'", fields=fields, numeric={'fc', 'aed'}, ident="i.file||'/'||i.line", default='ticket', lines='ref_line',
                 order='i.file, i.line')
 
 
@@ -80,21 +81,21 @@ SOURCES = {
     'opening_lines': _model('opening_lines', 'Pools', 'doc'),
     'lg': _ref('LG'),
     'raf': _ref('RAF'),
-    'reissue': _model('reissue', 'Registers', 'reissued', ident='i.reissued'),
-    'paid': dict(label='Paid Seat reference rows', group='Registers', frm='feeds.paid_row i JOIN feeds.paid_file f ON f.id=i.file',
+    'reissue': _model('reissue', 'Registers', 'reissued', ident='i.reissued', lines='ticket_link', order='i.reissued'),
+    'paid': dict(label='Paid Seat reference rows', group='Registers', frm='paid_row i JOIN feeds.paid_file f ON f.id=i.file',
                  where='1=1', fields={'ticket': 'i.ticket', 'fc': 'i.fc', 'period': 'f.period', 'source_file': 'f.name',
-                                      'source_line': 'i.line'}, numeric={'fc'}, ident="i.file||'/'||i.line", default='ticket'),
+                                      'source_line': 'i.line'}, numeric={'fc'}, ident="i.file||'/'||i.line", default='ticket', lines='paid_row',
+                 order='i.file, i.line'),
     'short_over': dict(label='Short / Over open lines', group='Registers',
                        frm='feeds.soc_account a JOIN feeds.soc_batch b ON b.id=a.latest JOIN feeds.soc_line i ON i.batch=b.id',
                        where='a.active=1', fields={'nominal': 'b.n', 'sub_nom': 'b.s', 'system_ref': 'i.ref', 'reco_code': 'i.code',
                                                    'doc': 'i.doc', 'aed': 'i.aed', 'extract_date': 'b.day', 'source_file': 'b.name',
                                                    'source_line': 'i.line'},
                        numeric={'aed'}, ident="i.batch||'/'||i.ref", default='doc'),
-    'ccd': dict(label='CCD indexed invoice lines', group='Inputs', frm='feeds.ccd i LEFT JOIN feeds.files f ON f.id=i.file_id',
+    'ccd': dict(label='CCD indexed invoice lines', group='Inputs', frm='ccd i LEFT JOIN feeds.files f ON f.id=i.file_id',
                 where=rb.MODELS['ccd'][2], fields={**rb.MODELS['ccd'][3], 'source_file': 'f.name', 'coverage': 'f.coverage'},
-                numeric={'amount', 'charge'}, ident="i.file_id||'/'||i.line", default='doc', lines='CCD',
-                order='i.file_id, i.line'),  # lines are loaded per upload, so the table order differs between PCs
-    'emd': _model('emd', 'Registers', 'emd', ident="i.file||'/'||i.line", lines='EMD', order='i.file, i.line'),
+                numeric={'amount', 'charge'}, ident="i.file_id||'/'||i.line", default='doc', lines='ccd', order='i.file_id, i.line'),
+    'emd': _model('emd', 'Registers', 'emd', ident="i.file||'/'||i.line", lines='emd_row', order='i.file, i.line'),
     'rates': _model('rates', 'Inputs', 'ccy', ident="i.ccy||'/'||i.period"),
     'input': _model('input', 'Inputs', 'name'),
     'offset_groups': _model('offset_groups', 'Reconciliation', 'doc'),
@@ -440,6 +441,38 @@ def describe(q):
     return out
 
 
+def _load(home, c, source, q, data):
+    """Put the register lines that can match into the temporary table the lookup reads: for each rule, those that agree with
+    the list in one of its equal pairs. The lookup itself then decides, with every condition."""
+    table, col = source['lines'], {h: i for i, h in enumerate(data['headers'])}
+    spec, found, args = linefiles.TABLES[table], [], []
+    if not datastore.exists(home, spec.dataset):
+        raise ValueError(f'{source["label"]} has no data in this workspace yet.')
+    for rule in q['rules']:
+        for x in rule:
+            if not KINDS[x['how']][1] or not x['input']:
+                continue
+            field, values = source['fields'][x['field']], sorted({r[col[x['input']]] for r in data['rows']} - {''})
+            if not x['how'].startswith('amount'):
+                found.append(f"{_key(x['how'], field, x['n'])} IN (SELECT {_key(x['how'], 'v', x['n'])} FROM (SELECT unnest(?) AS v))")
+            elif x['field'] in source['numeric']:
+                values = sorted({n if x['how'] == 'amount' else abs(n) for v in values if (n := _cents(v)) is not None})
+                key = f'CAST(CAST({field} AS DECIMAL(18,2))*100 AS BIGINT)'
+                found.append(f"{key if x['how'] == 'amount' else f'abs({key})'} IN (SELECT unnest(?::BIGINT[]))")
+            else:
+                continue
+            args.append(values)
+            break
+        else:  # an amount in a column of texts: every line is looked at
+            found, args = ['1=1'], []
+            break
+    with closing(datastore.connect(home, spec.dataset, readonly=True)) as at, linefiles.Lines(home, **{spec.dataset: at}) as files:
+        files.register(at, table)
+        # Text is compared the way SQLite does it below; here it only has to let through at least the same lines.
+        where = source['where'] if table != 'ccd' else '1=1'
+        files.pull(c, table, f"SELECT {', '.join('i.' + n for n in spec.names)} FROM {source['frm'].replace('feeds.', '')} WHERE ({where}) AND ({' OR '.join(found)})", args)
+
+
 def _connect(home):
     c = datastore.connect(home, 'pool', readonly=True)
     try:
@@ -469,18 +502,12 @@ def run(home, data, raw, dest=None, actor=''):
     seen = set()          # (row, line) already counted, when only the first match is kept
     looked = set()        # input rows with a value to look up
     total = 0
-    if source.get('lines') == 'CCD':
-        datastore.need_lines(home, 'ccd')
-    elif source.get('lines') == 'EMD':
-        import emd
-        emd.need(home)
-    elif source.get('lines'):
-        import ticket360
-        ticket360.need(home, source['lines'])
     with closing(_connect(home)) as c:
         stop = started + TIME_LIMIT
         c.set_progress_handler(lambda: int(time.monotonic() > stop), 100_000)
         try:
+            if source.get('lines'):
+                _load(home, c, source, q, data)
             c.execute('CREATE TEMP TABLE lk_in(rid INTEGER PRIMARY KEY, '
                       + ', '.join(f'c{i} TEXT' for i in range(len(headers))) + ')')
             c.executemany(f'INSERT INTO temp.lk_in VALUES (?{", ?" * len(headers)})', ((n, *r) for n, r in enumerate(rows, 1)))

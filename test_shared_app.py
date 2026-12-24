@@ -1,5 +1,4 @@
 """Two PCs on one shared workspace, through the desktop bridge: what one uploads and processes, the other sees."""
-import io
 import json
 import tempfile
 import threading
@@ -12,12 +11,10 @@ from unittest import mock
 import datastore
 import desktop
 import engine as e
-import generation as g
-import pool
+import linefiles
 import replica
 import shared_mode
 import workspace
-from test_compact import downgrade
 from test_replica import fingerprints
 
 
@@ -141,20 +138,17 @@ class TwoPCs(unittest.TestCase):
                       for r in ({}, {'Other Reference': '176-2858263651-1'})))
         self.assertEqual(self.load(self.a, 'LG', (lg, p)), ['2 lines added, 0 already registered, 0 without a ticket.'])
         # The lines are in the shared folder as small files, not in a change file or a full copy.
-        self.assertEqual(len(list((self.root / 'lines' / 'ccd').glob('*.gz'))), 1)
-        self.assertEqual(len(list((self.root / 'lines' / 'ref_line').glob('*.gz'))), 1)
+        self.assertEqual(len(list((self.root / 'lines' / 'ccd').glob('*.parquet'))), 1)
+        self.assertEqual(len(list((self.root / 'lines' / 'ref_line').glob('*.parquet'))), 1)
         self.b._sharing.sync()
-        with closing(e.db(self.b._data)) as c:  # (the LG table itself is made on PC B when a screen first needs it)
-            self.assertEqual(c.execute('SELECT count(*) FROM ccd').fetchone()[0], 0)
-            self.assertFalse(c.execute("SELECT 1 FROM sqlite_master WHERE name='ref_line'").fetchone())
+        self.assertEqual(linefiles.present(self.b._data), [])
         # PC B's screens load what they need when they need it.
         found = self.run_op(self.b, 'ref-search', {'role': 'LG', 'doc': '2858263651'})
         self.assertEqual(found['total'], 1)
         tie = self.run_op(self.b, 'ccd', {'invoice': '100/10-26', 'currency': 'AED', 'period': p, 'expected': '-62.50'})
         self.assertEqual(tie['status'], 'STANDALONE_FILE_TIE', tie)
-        with closing(e.db(self.b._data)) as c:
-            self.assertEqual(c.execute('SELECT count(*) FROM ccd').fetchone()[0], 50)
-        self.assertEqual(self.b._sharing.lines_info()['loaded'], 2)
+        self.assertEqual({t for t, *_ in linefiles.present(self.b._data)}, {'ccd', 'ref_line'})
+        self.assertEqual({k: self.b._sharing.lines_info()[k] for k in ('loaded', 'shared')}, dict(loaded=2, shared=3))  # not the signatures: only an upload needs them
         # A duplicate LG line uploaded on PC B is still found, against the lines PC A uploaded.
         again = Path(self.tmp.name) / 'LG_OCT26_again.TXT'
         again.write_text(lg.read_text() + '\n' + '|'.join((base | {'Other Reference': '176-2858263652-1'}).get(k, '') for k in head))
@@ -208,7 +202,7 @@ class TwoPCs(unittest.TestCase):
                 for i, (m, p) in enumerate((('SEP-26', '2026-09'), ('OCT-26', '2026-10')))]
         self.assertEqual(len(self.load(self.a, 'EMD', *emds)), 2)
         self.load(self.a, 'Exchange rates', (put('fx.csv', 'Currency,Month,Rate\nEUR,2026-09,4.3\n'), ''))
-        self.assertEqual(len(list((self.root / 'lines' / 'emd_row').glob('*.gz'))), 2)
+        self.assertEqual(len(list((self.root / 'lines' / 'emd_row').glob('*.parquet'))), 2)
         self.b._sharing.sync()
         self.assertEqual(self.run_op(self.b, 'rates-search', {'ccy': 'EUR'})['rows'][0][:3], ['2026-09', 'EUR', '4.3'])
         found = self.run_op(self.b, 'emd-search', {'doc': '176-2400000001'})
@@ -453,206 +447,6 @@ class LocalTidy(unittest.TestCase):
                 self.assertEqual((cur / 'pilot.sqlite').read_bytes(), b'keep')
                 self.assertEqual(list(cur.glob('.*.part')), [])
                 self.assertTrue(other.exists(), 'only working copies are removed')
-
-
-def _old_snapshot(root, dataset, local, n, ident, account, pc):
-    """A full copy the way the previous version saved it: one file, listed in <n>.json."""
-    import hashlib, shutil
-    folder = Path(root) / 'snap' / dataset
-    folder.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256(Path(local).read_bytes()).hexdigest()
-    shutil.copyfile(local, folder / f'{n:010d}-{digest[:16]}.sqlite')
-    (folder / f'{n:010d}.json').write_text(json.dumps(dict(format=1, app=replica.PREVIOUS_APPS[0], shared=ident, dataset=dataset, version=n,
-                                                           file=f'{n:010d}-{digest[:16]}.sqlite', sha256=digest)), encoding='utf-8')
-    return n
-
-
-class EarlierBuild(unittest.TestCase):
-    """A folder shared by an earlier build with the same files: used as it is, and closed to that build from then on."""
-    OLD = replica.SAME_FILES[-1]
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); self.addCleanup(datastore.share_with, None)
-        base = Path(self.tmp.name); self.root, self.app, local = base / 'share', base / 'appdata', base / 'local'; self.root.mkdir()
-        p = mock.patch.object(shared_mode, 'base', lambda: self.app); p.start(); self.addCleanup(p.stop)
-        desktop.Bridge(local)._close()  # this account is its administrator
-        with self.old_build():
-            self.ident = replica.share(local, self.root, replica_base=self.app, account=workspace.account())
-            self.running = replica.Sharing(self.root, base / 'pc-old', self.ident); replica.join(self.root, base / 'pc-old', self.ident)
-            self.running.run('scope', lambda: self.save(self.running.home, 'M692'))
-        datastore.share_with(None)
-
-    def old_build(self):
-        return mock.patch.multiple(replica, APP=self.OLD, SAME_FILES=())
-
-    def save(self, home, sub):
-        datastore.share_with(self.running)
-        with closing(pool.db(home)) as c, c:
-            c.execute("INSERT INTO scope VALUES(?,'2026-11',1,'0')", (sub,))
-
-    def subs(self, home):
-        with closing(pool.db(home)) as c:
-            return [r[0] for r in c.execute('SELECT sub FROM scope ORDER BY sub')]
-
-    def test_an_administrator_opens_it_once(self):
-        plan = shared_mode.detect(self.root)
-        self.assertEqual((plan['claim'], plan['need_join'], plan['id']), (True, False, self.ident))
-        shared_mode.open_shared(plan, account=workspace.account())
-        self.assertEqual(self.subs(plan['home']), ['M692'])  # with what the earlier build saved
-        self.assertIn('is now used with this version', plan['notice'])
-        info = replica.marker(self.root)
-        self.assertEqual((info['app'], info['id'], info['updated_by']), (replica.APP, self.ident, workspace.account()))
-        self.assertFalse([p for p in self.root.iterdir() if p.name.startswith('.previous-version-')])  # nothing was copied
-        again = shared_mode.detect(self.root); self.assertEqual((again['claim'], again['need_join']), (False, False))
-        # The earlier build does not start on it any more, and one that is still open stops at the first save of this version.
-        with closing(pool.db(plan['home'])) as c, c:
-            c.execute("INSERT INTO scope VALUES('M164','2026-11',1,'0')")
-        with self.old_build():
-            with self.assertRaisesRegex(replica.Unshared, 'set up by another version'):
-                shared_mode.detect(self.root)
-            with self.assertRaisesRegex(replica.Unshared, 'saved by another version of the app'):
-                self.running.sync()
-        # A new PC starts from the full copy the earlier build made.
-        other = Path(self.tmp.name) / 'pc-new'; replica.join(self.root, other, self.ident); s = replica.Sharing(self.root, other, self.ident); s.sync(); datastore.share_with(s)
-        self.assertEqual(self.subs(other), ['M164', 'M692'])
-
-    def test_refused_until_an_administrator_has_opened_it(self):
-        plan = shared_mode.detect(self.root)
-        with mock.patch.object(workspace, 'permissions', lambda home, who: dict(level='operator')):
-            with self.assertRaisesRegex(replica.Unshared, 'An administrator must start this version there once'):
-                shared_mode.open_shared(plan, account='someone')
-        self.assertEqual(replica.marker(self.root)['app'], self.OLD)
-        with self.old_build():
-            self.assertFalse(shared_mode.detect(self.root)['need_join'])  # the others go on working
-
-
-class PreviousVersion(unittest.TestCase):
-    """A shared folder saved by an earlier version is converted once, keeping every line and change."""
-    OLD = replica.PREVIOUS_APPS[0]  # whole files, input lines inside the databases and the change files
-    LAYOUT = dict(SEGMENTED={}, upload_snapshot=_old_snapshot, install_lines=lambda c: None, seal_lines=lambda *a: 0)
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.addCleanup(datastore.share_with, None)
-        base = Path(self.tmp.name)
-        self.root, self.app = base / 'share', base / 'appdata'
-        self.root.mkdir()
-        for target, name, value in ((shared_mode, 'base', lambda: self.app),):
-            p = mock.patch.object(target, name, value); p.start(); self.addCleanup(p.stop)
-        local = base / 'local'
-        desktop.Bridge(local)._close()  # a real workspace: this account is its administrator
-        downgrade(local)
-        with closing(e.db(local)) as c, c:
-            for f, n in ((1, 30), (2, 20)):
-                c.execute("INSERT INTO files(id, role, coverage, kind, name, sha, row_count) VALUES(?, 'CCD', ?, 'official', ?, ?, ?)",
-                          (f, f'2026-0{f}', f'ccd{f}.dlt', str(f) * 64, n))
-                c.executemany('INSERT INTO ccd VALUES(?,?,?,?,?,?,?,?)', [(f, i, f'{i}2627R', 'AED', '-1.00', '176', f'{i:010d}', 'b') for i in range(1, n + 1)])
-        (local / 'objects').mkdir(exist_ok=True)
-        (local / 'objects' / 'original').write_bytes(b'an uploaded original')
-        with mock.patch.multiple(replica, APP=self.OLD, **self.LAYOUT):
-            self.old = replica.share(local, self.root, replica_base=self.app, account=workspace.account())
-            home = replica.replica_home(self.app, self.old)
-            s = replica.Sharing(self.root, home, self.old)
-            datastore.share_with(s)
-
-            def later():  # work saved after sharing, only in a change file
-                with closing(e.db(home)) as c, c:
-                    c.execute("INSERT INTO files(id, role, coverage, kind, name, sha, row_count) VALUES(3, 'CCD', '2026-03', 'official', 'ccd3.dlt', ?, 5)", ('3' * 64,))
-                    c.executemany('INSERT INTO ccd VALUES(3,?,?,?,?,?,?,?)', [(i, f'{i}2627R', 'AED', '-2.00', '176', f'{i:010d}', 'b') for i in range(1, 6)])
-            s.run('upload', later)
-            datastore.share_with(None)
-        self.expected = [(f, i) for f, n in ((1, 30), (2, 20), (3, 5)) for i in range(1, n + 1)]
-
-    def lines(self, home):
-        with closing(e.db(home)) as c:
-            return [tuple(r) for r in c.execute('SELECT file_id, line FROM ccd ORDER BY file_id, line')]
-
-    def convert(self):
-        plan = shared_mode.detect(self.root)
-        self.assertTrue(plan['convert'])
-        sharing = shared_mode.open_shared(plan, account=workspace.account())
-        return plan, sharing
-
-    def check_converted(self, plan):
-        info = replica.marker(self.root)
-        self.assertEqual((info['app'], info['id']), (replica.APP, plan['id']))
-        aside = [p for p in self.root.iterdir() if p.name.startswith('.previous-version-')]
-        self.assertEqual(len(aside), 1)
-        self.assertTrue((aside[0] / replica.MARKER).is_file() and (aside[0] / 'log').is_dir())
-        with closing(e.db(plan['home'])) as c:
-            self.assertIn('identity', [r[1] for r in c.execute('PRAGMA table_info(ccd)')])
-        self.assertEqual((self.root / 'objects' / 'original').read_bytes(), b'an uploaded original')
-        self.assertEqual(self.lines(plan['home']), self.expected)  # this PC keeps every line it had
-        # Another PC joins the converted data and loads the lines when it needs them.
-        other = Path(self.tmp.name) / 'pc-b'
-        replica.join(self.root, other, plan['id'])
-        datastore.share_with(replica.Sharing(self.root, other, plan['id']))
-        self.assertEqual(self.lines(other), [])
-        datastore.need_lines(other, 'ccd')
-        self.assertEqual(self.lines(other), self.expected)
-        biggest = max(p.stat().st_size for p in self.root.rglob('*') if p.is_file() and '.previous-version-' not in str(p))
-        self.assertLessEqual(biggest, replica.PART)
-
-    def test_converted_on_the_pc_that_has_a_copy(self):
-        plan, sharing = self.convert()
-        self.assertIn('converted', plan['notice'])
-        self.check_converted(plan)
-        self.assertFalse(replica.replica_home(self.app, self.old).exists(), 'the old copy is removed')
-
-    def test_converted_on_a_pc_without_a_copy(self):
-        import shutil
-        shutil.rmtree(replica.replica_home(self.app, self.old))
-        plan, sharing = self.convert()
-        self.check_converted(plan)
-
-    def test_refused_while_another_pc_has_the_app_open(self):
-        with mock.patch.object(shared_mode, '_others_active', lambda root, account: [dict(account='bob', pc='PC-B')]):
-            with self.assertRaisesRegex(replica.Unshared, 'Close the app on the other PCs first \\(bob on PC-B\\)'):
-                self.convert()
-        self.assertEqual(replica.marker(self.root)['app'], self.OLD)  # nothing was changed
-
-    def test_refused_for_a_user_who_is_not_an_administrator(self):
-        with mock.patch.object(workspace, 'permissions', lambda home, who: dict(level='viewer')):
-            with self.assertRaisesRegex(replica.Unshared, 'by an administrator'):
-                self.convert()
-        self.assertEqual(replica.marker(self.root)['app'], self.OLD)
-
-    def test_a_failed_conversion_puts_the_old_files_back(self):
-        with mock.patch.object(replica, 'share', side_effect=OSError(53, 'The network path was not found')):
-            with self.assertRaises(OSError):
-                self.convert()
-        self.assertEqual(replica.marker(self.root)['app'], self.OLD)
-        self.assertTrue((self.root / 'log').is_dir() and (self.root / 'snap').is_dir())
-        self.assertFalse([p for p in self.root.iterdir() if p.name.startswith('.previous-version-')])
-
-    def test_running_sessions_are_seen_by_their_heartbeat(self):
-        folder = self.root / 'coord' / 'presence'
-        folder.mkdir(parents=True, exist_ok=True)
-        live, gone = folder / 'live.json', folder / 'gone.json'
-        gone.write_text(json.dumps(dict(account='cy', pc='PC-C', pid=1, counter=7)))
-        stop = threading.Event()
-
-        def beat():
-            n = 0
-            while not stop.is_set():
-                n += 1
-                live.write_text(json.dumps(dict(account='bob', pc='PC-B', pid=2, counter=n)))
-                time.sleep(0.05)
-        t = threading.Thread(target=beat)
-        t.start()
-        try:
-            time.sleep(0.2)
-            found = shared_mode._others_active(self.root, workspace.account(), wait=0.5)
-        finally:
-            stop.set(); t.join()
-        self.assertEqual([o['pc'] for o in found], ['PC-B'])
-
-
-class PreviousVersionWithSegments(PreviousVersion):
-    """The version before this one: files of at most 32 MB and line segments, with the older tables."""
-    OLD = replica.PREVIOUS_APPS[1]
-    LAYOUT = {}
 
 
 if __name__ == '__main__':

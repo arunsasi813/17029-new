@@ -2,8 +2,8 @@
 
 There is no fixed layout for EMD files, so the columns are recognised by their headings, and any that
 are not can be chosen on the screen. A choice is remembered for files with the same headings. Only
-five columns are kept: EMD number, linked ticket, currency, amount FC and AED. The file itself is
-archived, and a row repeated from an earlier upload is not added twice.
+five columns are kept: EMD number, linked ticket, currency, amount FC and AED (linefiles.py, table
+emd_row). The file itself is archived, and a row repeated from an earlier upload is not added twice.
 """
 import csv
 import json
@@ -16,6 +16,7 @@ from pathlib import Path
 
 import datastore
 import engine as e
+import linefiles
 import wildcard
 
 FIELDS = (('emd', 'EMD number'), ('ticket', 'Linked ticket'), ('ccy', 'Currency'), ('fc', 'Amount FC'), ('aed', 'Amount AED'))
@@ -36,11 +37,7 @@ NUMBER = re.compile(r'(?:([0-9]{3})\s*-?\s*)?([0-9]{10})(?:\s*-\s*[0-9]*)?')
 def schema(c):
     c.execute('CREATE TABLE IF NOT EXISTS emd_file(id INTEGER PRIMARY KEY,period TEXT NOT NULL,name TEXT NOT NULL,sha TEXT UNIQUE,actor TEXT,'
               'accepted INTEGER,duplicates INTEGER,at TEXT DEFAULT CURRENT_TIMESTAMP)')
-    c.execute('CREATE TABLE IF NOT EXISTS emd_row(file INTEGER NOT NULL REFERENCES emd_file(id),line INTEGER NOT NULL,sig BLOB NOT NULL,'
-              'emd TEXT NOT NULL,ticket TEXT NOT NULL,ccy TEXT,fc TEXT,aed TEXT,PRIMARY KEY(file,line)) WITHOUT ROWID')
-    c.execute('CREATE UNIQUE INDEX IF NOT EXISTS emd_sig ON emd_row(sig)')
-    c.execute('CREATE INDEX IF NOT EXISTS emd_number ON emd_row(emd)')
-    c.execute("CREATE INDEX IF NOT EXISTS emd_ticket ON emd_row(ticket) WHERE ticket<>''")
+    linefiles.schema(c)
     c.execute('CREATE TABLE IF NOT EXISTS emd_layout(heads TEXT PRIMARY KEY,columns TEXT NOT NULL,actor TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP)')
 
 
@@ -51,6 +48,8 @@ def _plain(text):
 def _cell(v):
     if v is None:
         return ''
+    if type(v) is str:
+        return v.replace('\xa0', ' ').strip()
     if isinstance(v, float) and v.is_integer() and abs(v) < 1e15:
         v = int(v)
     return str(v).replace('\xa0', ' ').strip()
@@ -167,39 +166,45 @@ def number(text):
     return (m[1] or '') + m[2] if m else ''
 
 
-def add_rows(c, ident, heads, rows, columns):
-    """Add the rows below heads to upload ident. Returns (added, already registered, rows without an EMD number)."""
+def add_rows(home, c, ident, heads, rows, columns):
+    """Store the rows below heads for upload ident, except those another upload has. Returns (added, already registered, rows without an EMD number)."""
     at, layout = {k: heads.index(v) for k, v in columns.items()}, _key(heads)
-    accepted = duplicates = skipped = 0
+    skipped = 0
 
     def amount(text, field, line):
         if not text or text == '-':
             return None
         try:
-            return str(e.money(text))
+            return e.money(text)
         except ValueError as exc:
             raise ValueError(f'Row {line}: {columns[field]} is not an amount ({text[:40]}).') from exc
-    for line, row in rows:
-        cell = lambda k: row[at[k]] if k in at and at[k] < len(row) else ''
-        if not cell('emd'):
-            skipped += 1  # a total or a note below the table
-            continue
-        emd = number(cell('emd'))
-        if not emd:
-            raise ValueError(f'Row {line}: {cell("emd")[:40]} is not a 10- or 13-digit EMD number. Nothing was imported from this file.')
-        ticket = number(cell('ticket')) if cell('ticket') else ''
-        if cell('ticket') and not ticket:
-            raise ValueError(f'Row {line}: {cell("ticket")[:40]} is not a 10- or 13-digit ticket number. Nothing was imported from this file.')
-        sig = sha256(json.dumps([layout, row], ensure_ascii=False).encode()).digest()[:16]
-        added = c.execute('INSERT INTO emd_row(file,line,sig,emd,ticket,ccy,fc,aed) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(sig) DO NOTHING',
-                          (ident, line, sig, emd, ticket, cell('ccy').upper()[:3], amount(cell('fc'), 'fc', line), amount(cell('aed'), 'aed', line))).rowcount
-        accepted += added
-        duplicates += 1 - added
-    return accepted, duplicates, skipped
+
+    def parsed():
+        nonlocal skipped
+        places, head = [at.get(k) for k, _ in FIELDS], f'[{e.quoted(layout)}, ['
+        for line, row in rows:
+            emd, ticket, ccy, fc, aed = ['' if i is None or i >= len(row) else row[i] for i in places]
+            if not emd:
+                skipped += 1  # a total or a note below the table
+                continue
+            this, of = number(emd), number(ticket) if ticket else ''
+            if not this:
+                raise ValueError(f'Row {line}: {emd[:40]} is not a 10- or 13-digit EMD number. Nothing was imported from this file.')
+            if ticket and not of:
+                raise ValueError(f'Row {line}: {ticket[:40]} is not a 10- or 13-digit ticket number. Nothing was imported from this file.')
+            same = head + ', '.join(map(e.quoted, row)) + ']]'  # json.dumps([layout, row]), several times faster
+            yield line, this, of, ccy.upper()[:3], amount(fc, 'fc', line), amount(aed, 'aed', line), linefiles.signature(sha256(same.encode()).digest())
+    with linefiles.Lines(home, inputs=c) as files:
+        found = files.write('emd_row', ident, parsed(), [x for x in uploads(c) if x != ident])
+    return found['rows'], found['repeated'], skipped
 
 
-def reread(c, ident, name, packed):
-    """Add the rows of an archived EMD file that its upload ident does not hold yet. Returns how many."""
+def uploads(c, period=''):
+    return [r[0] for r in c.execute("SELECT id FROM emd_file WHERE (?='' OR period=?) ORDER BY id", (period, period))]
+
+
+def reread(home, c, ident, name, packed):
+    """Store the rows of an archived EMD file for its upload ident once more. Returns how many it has."""
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / ('input' + Path(name).suffix.lower())
         with datastore.read_original(packed) as a, open(copy, 'wb') as b:
@@ -208,7 +213,7 @@ def reread(c, ident, name, packed):
         with closing(rows):
             kept = c.execute('SELECT columns FROM emd_layout WHERE heads=?', (_key(heads),)).fetchone()
             columns = {k: v for k, v in (json.loads(kept[0]) if kept else guess(heads)).items() if v in heads}
-            return add_rows(c, ident, heads, rows, columns)[0]
+            return add_rows(home, c, ident, heads, rows, columns)[0]
 
 
 def upload(home, path, period, actor, columns=None):
@@ -233,18 +238,16 @@ def upload(home, path, period, actor, columns=None):
         if len(set(columns.values())) != len(columns) or any(v not in heads for v in columns.values()) or set(columns) - {k for k, _ in FIELDS}:
             rows.close()
             raise ValueError('Choose a different column of this file for each field.')
-        with closing(e.db(home)) as c:
+        with closing(rows), closing(e.db(home)) as c, c:
             schema(c)
             c.commit()
-            files = [r[0] for r in c.execute('SELECT id FROM emd_file')]
-        datastore.need_lines(home, 'emd_row', files)  # repeated rows are found against every earlier upload
-        with closing(rows), closing(e.db(home)) as c, c:
+            linefiles.ready(home, c, 'emd_sig')  # repeated rows are found against every earlier upload
             c.execute('BEGIN IMMEDIATE')
             old = c.execute('SELECT period FROM emd_file WHERE sha=?', (sha,)).fetchone()
             if old:
                 raise ValueError(f'This file is already registered for {old[0]}.')
             ident = c.execute('INSERT INTO emd_file(period,name,sha,actor) VALUES(?,?,?,?)', (period, path.name, sha, actor)).lastrowid
-            accepted, duplicates, skipped = add_rows(c, ident, heads, rows, columns)
+            accepted, duplicates, skipped = add_rows(home, c, ident, heads, rows, columns)
             if not accepted + duplicates:
                 raise ValueError('No EMD rows were found below the headings.')
             c.execute('UPDATE emd_file SET accepted=?,duplicates=? WHERE id=?', (accepted, duplicates, ident))
@@ -254,20 +257,12 @@ def upload(home, path, period, actor, columns=None):
     return dict(inserted=accepted, duplicates=duplicates, skipped=skipped, month=period)
 
 
-def need(home):
-    if datastore.sharing(home):
-        with closing(e.db(home)) as c:
-            schema(c)
-            files = [r[0] for r in c.execute('SELECT id FROM emd_file')]
-        datastore.need_lines(home, 'emd_row', files)
-
-
 FROM = ' FROM emd_row r JOIN emd_file f ON f.id=r.file'
 SELECT = 'r.emd,r.ticket,f.period,r.ccy,r.fc,r.aed,f.name,r.line'
 
 
 def matched(c):
-    """EMD rows of a ticket family (c has the temporary table family_lookup of view360)."""
+    """EMD rows of a ticket family (c has the temporary tables family_lookup of view360 and emd_row)."""
     for r in c.execute(f'''SELECT coalesce(t.ticket,n.ticket),{SELECT}{FROM} LEFT JOIN family_lookup t ON t.raw=r.ticket AND r.ticket<>''
             LEFT JOIN family_lookup n ON n.raw=r.emd WHERE (r.file,r.line) IN (SELECT file,line FROM emd_row WHERE ticket<>'' AND ticket IN (SELECT raw FROM family_lookup)
             UNION SELECT file,line FROM emd_row WHERE emd IN (SELECT raw FROM family_lookup)) ORDER BY r.file,r.line'''):
@@ -301,14 +296,32 @@ def matching(doc='', period=''):
 ORDER = ' ORDER BY f.period DESC,r.file DESC,r.line'
 
 
+def opened(home, c, doc='', period=''):
+    """Where the SQL of matching() runs: linefiles.search() for a number, a part of one, or all rows of a month."""
+    doc = wildcard.clean(doc)
+    return linefiles.search(home, c, 'emd_row', ('emd', 'ticket'), doc if wildcard.used(doc) else number(doc), uploads(c, e.period_key(period) if period.strip() else ''))
+
+
 def search(home, doc='', period='', page=0, size=25):
     import offsets
     page, size = offsets.paging(page, size)
     tail, args = matching(doc, period)
-    need(home)
     with closing(e.db(home)) as c:
         schema(c)
-        total = c.execute('SELECT count(*)' + tail, args).fetchone()[0]
-        page = min(page, max(0, (total - 1) // size))
-        rows = [list(r) for r in c.execute(f'SELECT {SELECT}{tail}{ORDER} LIMIT ? OFFSET ?', (*args, size, page * size))]
+        if wildcard.clean(doc):
+            with opened(home, c, doc, period) as found:
+                total = found.execute('SELECT count(*)' + tail, args).fetchone()[0]
+                page = min(page, max(0, (total - 1) // size))
+                rows = [list(r) for r in found.execute(f'SELECT {SELECT}{tail}{ORDER} LIMIT ? OFFSET ?', (*args, size, page * size))]
+        else:  # only the uploads the page shows are read
+            month, count = e.period_key(period) if period.strip() else '', linefiles.counts(c, 'emd_row')
+            files = [(r[0], count.get(r[0], 0)) for r in c.execute("SELECT id FROM emd_file WHERE (?='' OR period=?) ORDER BY period DESC,id DESC", (month, month))]
+            total = sum(n for _, n in files)
+            page, rows = min(page, max(0, (total - 1) // size)), []
+            parts = linefiles.pages(files, page, size)
+            with linefiles.Lines(home, inputs=c) as lines:
+                if parts:
+                    lines.register(c, 'emd_row', [x for x, _, _ in parts])
+                for ident, start, take in parts:
+                    rows += [list(r) for r in lines.execute(f'SELECT {SELECT}{FROM} WHERE r.file=? AND r.line IN ({lines.page("emd_row", ident, start, take)}) ORDER BY r.line', (ident,))]
     return dict(headers=HEAD, rows=rows, total=total, page=page)

@@ -16,7 +16,7 @@ import related
 import uploads
 import view360
 import workspace
-from testkit import Home, MONTH
+from testkit import Home, MONTH, held_lines
 
 INV, KEY = '395099/26-27', '3950992627R'
 OTHER, OKEY = '395100/26-27', '3951002627R'
@@ -50,7 +50,7 @@ class Difference(Home):
         return self.dlt('CCD4009_SEP26_v2.dlt', [self.ccd_line('0000000001', '100'), self.ccd_line('0000000002', '120'), self.ccd_line('0000000003', '80')], extra=['Extract of the CCD system'])
 
     def lines(self, where='1=1'):
-        return self.inputs(f'SELECT file_id,line,invoice,doc,amount FROM ccd WHERE {where} ORDER BY file_id,line')
+        return held_lines(self.home, 'ccd', 'file_id,line,invoice,doc,amount', where, 'file_id,line')
 
     def inputs(self, sql, *args):
         with closing(e.db(self.home)) as c:

@@ -197,9 +197,7 @@ def generate(home,sub,tolerance,mode,basis='document'):
   if basis not in ('document','original','conjunction'):raise ValueError('Invalid reconciliation basis.')
   if basis=='original':
    c.execute('CREATE TEMP TABLE roots(doc TEXT PRIMARY KEY,root TEXT NOT NULL)')
-   for (d,) in c.execute('SELECT DISTINCT doc FROM scan'):
-    original=tickets.resolve(c,d)
-    if original:c.execute('INSERT INTO roots VALUES(?,?)',(d,original))
+   c.executemany('INSERT INTO roots VALUES(?,?)',((d,original) for (d,),original in tickets.originals(home,c,c.execute('SELECT DISTINCT doc FROM scan'),0) if original))
    items=c.execute('SELECT scan.*, roots.root AS match_key FROM scan JOIN roots USING(doc) ORDER BY match_key,id')
   elif basis=='conjunction':items=()
   else:items=c.execute('SELECT scan.*,doc AS match_key FROM scan ORDER BY match_key,id')
@@ -240,6 +238,12 @@ def proposal(c,key):
  return r,rows
 
 
+def load_links(home,c,where,args):
+ # What the reissue register says on the lines of the pending proposals that were matched by their original ticket.
+ docs=[r[0] for r in c.execute("SELECT DISTINCT i.doc FROM offset_proposal p JOIN proposal_ticket t ON t.id=p.id JOIN json_each(p.members) m JOIN item i ON i.id=json_extract(m.value,'$[0]') WHERE p.state='pending' AND "+where,args)]
+ if docs:tickets.load(home,c,docs)
+
+
 def pending_snapshot(c, sub):
  digest=sha256();keys=[];total=e.ZERO
  for row in c.execute("SELECT id,doc,members,residual,tolerance FROM offset_proposal WHERE state='pending' AND sub=? ORDER BY id",(sub,)):
@@ -268,6 +272,8 @@ def approve(home,key,mode,reason,allowed=None,all_sub=None,proof=None):
    if allowed is not None and scope not in allowed:raise ValueError('Subnominal is outside your assignments.')
    active(c,scope);keys,current,_=pending_snapshot(c,scope)
    if not keys or current!=proof:raise ValueError('Pending proposals changed. Select all again; nothing was moved.')
+   load_links(home,c,'p.sub=?',(scope,))
+  else:load_links(home,c,f"p.id IN ({','.join('?'*len(keys))})",keys)
   for proposal_key in keys:
    r,rows=proposal(c,proposal_key)
    if allowed is not None and r['sub'] not in allowed:raise ValueError('Proposal is outside your assigned subnominals.')
@@ -284,7 +290,7 @@ def approve(home,key,mode,reason,allowed=None,all_sub=None,proof=None):
 def detail(home,key,page,size):
  page,size=paging(page,size)
  with closing(connect(home)) as c,c:
-  c.execute('BEGIN');r,rows=proposal(c,key);start=page*size
+  c.execute('BEGIN');load_links(home,c,'p.id=?',(key,));r,rows=proposal(c,key);start=page*size
   return dict(key=key,sub=r['sub'],doc=r['doc'],difference=r['residual'],tolerance=r['tolerance'],rows=[[x[k] for k in ITEM_KEYS] for x in rows[start:start+size]],total=len(rows),page=page)
 
 
@@ -340,11 +346,9 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
  if kind not in ('pool','offsets'):raise ValueError('Invalid pool export.')
  money={'Exception Pool':(9,10),'Offset Items':(9,10),'Offset Groups':(5,6,7,8),'Offset No-Line Differences':(5,6,7,8),'Reconciliation Batches':(5,6,7,8),'Group Reversals':(5,),'Monthly No-Line Variances':(2,)}
  def with_original(c,rows,next_fields=False):
-  from functools import lru_cache
-  resolve=lru_cache(maxsize=8192)(lambda doc:tickets.resolve(c,doc) if doc else '')
-  for r in rows:
-   if next_fields:yield (*tuple(r)[:-3],resolve(r[3]) or '',*tuple(r)[-3:])
-   else:yield (*r,resolve(r[3]) or '')
+  for r,original in tickets.originals(home,c,rows):
+   if next_fields:yield (*tuple(r)[:-3],original,*tuple(r)[-3:])
+   else:yield (*r,original)
  def query(c,sql,clauses,found=None,first=()):
   params=[*first]
   for col,value in clauses:

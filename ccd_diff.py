@@ -23,6 +23,7 @@ import datastore
 import engine as e
 import generation as g
 import intake
+import linefiles
 import report_style
 
 KIND = 'difference'
@@ -78,9 +79,9 @@ def _stage(c, path):
 
 
 def _compare(c, ids):
-    """temp.rest: lines of only one side (side 1: the new file); temp.pair: the loaded lines that changed."""
+    """temp.rest: lines of only one side (side 1: the new file); temp.pair: the loaded lines that changed. The loaded lines are in temp.ccd."""
     keys = ','.join(KEYS)
-    loaded = f"SELECT 0 AS side,file_id AS file,line,{keys} FROM main.ccd WHERE file_id IN ({','.join('?' * len(ids))}) AND " + intake.CCD_CURRENT.format(db='main.', t='ccd')
+    loaded = f"SELECT 0 AS side,file_id AS file,line,{keys} FROM ccd WHERE file_id IN ({','.join('?' * len(ids))}) AND " + intake.CCD_CURRENT.format(db='main.', t='ccd')
     # Equal lines go in pairs, one from each side; a line without its partner is left.
     c.execute(f'''CREATE TEMP TABLE rest AS SELECT max(side) AS side,max(file) AS file,max(line) AS line,{keys} FROM (
         SELECT *,row_number() OVER (PARTITION BY side,{keys} ORDER BY file,line) AS n FROM (SELECT 1 AS side,0 AS file,line,{keys} FROM fresh UNION ALL {loaded}))
@@ -113,7 +114,8 @@ def _open(home, c, month, path, say):
         raise ValueError(f'This is the CCD file loaded for {other[1]} (file {other[0]}), not a newer file of {month}.')
     ids = [p['id'] for p in file['parts']]
     c.commit()
-    datastore.need_lines(home, 'ccd', ids)
+    with linefiles.Lines(home, inputs=c) as lines:
+        lines.fetch(c, 'ccd', uploads=ids)
     say('Reading the new file')
     total = _stage(c, path)
     c.commit()
@@ -135,7 +137,7 @@ def _pending(c):
     """New, changed and missing lines of the compared file, as (what, new values, identity, old values, old file, old line)."""
     none = ','.join(['NULL'] * 9)
     yield from c.execute(f"SELECT 'New',{_AFTER},n.identity,{none},NULL,NULL FROM rest n WHERE side=1 ORDER BY n.line")
-    yield from c.execute(f"SELECT 'Changed',{_AFTER},n.identity,{_BEFORE},p.old_file,p.old_line FROM pair p JOIN fresh n ON n.line=p.line JOIN main.ccd o ON o.file_id=p.old_file AND o.line=p.old_line ORDER BY n.line")
+    yield from c.execute(f"SELECT 'Changed',{_AFTER},n.identity,{_BEFORE},p.old_file,p.old_line FROM pair p JOIN fresh n ON n.line=p.line JOIN ccd o ON o.file_id=p.old_file AND o.line=p.old_line ORDER BY n.line")
     yield from c.execute(f"SELECT 'Not in the new file',{none},NULL,{_BEFORE},o.file,o.line FROM rest o WHERE side=0 ORDER BY o.file,o.line")
 
 
@@ -151,7 +153,7 @@ WORDS = ('invoice', 'document', 'carrier', 'Sale / Refund', 'currency', 'billed'
 
 def _shown(r):
     """One LINES row."""
-    what, new, identity, old, old_identity, file, line = r[0], r[1:10], r[10], r[11:19], r[19], r[20], r[21]
+    what, new, old, file, line = r[0], r[1:10], r[11:19], r[20], r[21]
     if what == 'New':
         return [what, *new, '', '']
     where = f'file {file}, line {line:,}'
@@ -205,14 +207,14 @@ def _totals(c, ids):
     """temp.sums: for each invoice the difference touches, the billed total now, with the difference, and without the missing lines too."""
     marks = ','.join('?' * len(ids))
     c.execute('CREATE TEMP TABLE touched AS SELECT invoice,currency FROM rest UNION SELECT n.invoice,n.currency FROM pair p JOIN fresh n ON n.line=p.line '
-              'UNION SELECT o.invoice,o.currency FROM pair p JOIN main.ccd o ON o.file_id=p.old_file AND o.line=p.old_line')
+              'UNION SELECT o.invoice,o.currency FROM pair p JOIN ccd o ON o.file_id=p.old_file AND o.line=p.old_line')
     c.execute(f'''CREATE TEMP TABLE sums AS SELECT t.invoice,t.currency,count(d.line) AS n,coalesce(sum({e.cents('d.amount')}),0) AS now,0 AS plus,0 AS gone
-        FROM touched t LEFT JOIN main.ccd d INDEXED BY ccd_invoice ON d.invoice=t.invoice AND d.currency=t.currency AND d.file_id IN ({marks}) AND {intake.CCD_CURRENT.format(db='main.', t='d')} GROUP BY t.invoice,t.currency''', ids)
+        FROM touched t LEFT JOIN ccd d INDEXED BY tmp_ccd_0 ON d.invoice=t.invoice AND d.currency=t.currency AND d.file_id IN ({marks}) AND {intake.CCD_CURRENT.format(db='main.', t='d')} GROUP BY t.invoice,t.currency''', ids)
     c.execute('CREATE UNIQUE INDEX temp.sums_key ON sums(invoice,currency)')
     cents = e.cents('amount')
     for sql in (f'SELECT invoice,currency,sum({cents}),0 FROM rest WHERE side=1 GROUP BY 1,2', f'SELECT invoice,currency,0,sum({cents}) FROM rest WHERE side=0 GROUP BY 1,2',
                 f'SELECT n.invoice,n.currency,sum({e.cents("n.amount")}),0 FROM pair p JOIN fresh n ON n.line=p.line GROUP BY 1,2',
-                f'SELECT o.invoice,o.currency,-sum({e.cents("o.amount")}),0 FROM pair p JOIN main.ccd o ON o.file_id=p.old_file AND o.line=p.old_line GROUP BY 1,2'):
+                f'SELECT o.invoice,o.currency,-sum({e.cents("o.amount")}),0 FROM pair p JOIN ccd o ON o.file_id=p.old_file AND o.line=p.old_line GROUP BY 1,2'):
         c.execute(f'INSERT INTO sums(invoice,currency,n,now,plus,gone) SELECT a,b,0,0,p,q FROM (SELECT 1 AS a,1 AS b,0 AS p,0 AS q WHERE 0 UNION ALL {sql}) WHERE 1 ON CONFLICT(invoice,currency) DO UPDATE SET plus=plus+excluded.plus,gone=gone+excluded.gone')
 
 
@@ -244,6 +246,7 @@ def _facts(home, c, plan, run):
     if blocked:
         files = g.ccd_files(c, interim=holding(c, plan['month'])['kind'] == 'interim')
         with g.CcdLines(home) as ccd:
+            ccd.expect(blocked)
             after = _would_match(home, c, ccd, plan['month'], files, blocked, False)
             if plan['gone']:
                 without = _would_match(home, c, ccd, plan['month'], files, blocked, True)
@@ -326,7 +329,8 @@ def load(home, month, path, actor, reason, gone=False, proof=None, say=lambda te
                     c.execute('DELETE FROM ccd_difference WHERE file=?', (ident,))
                 else:
                     ident = c.execute('INSERT INTO files(role,coverage,kind,name,sha,row_count) VALUES(?,?,?,?,?,?)', ('CCD', plan['month'], KIND, plan['name'], sha, count)).lastrowid
-                    c.execute(f'INSERT INTO ccd(file_id,line,{",".join(KEYS)}) SELECT ?,line,{",".join(KEYS)} FROM fresh WHERE line IN (SELECT line FROM rest WHERE side=1 UNION ALL SELECT line FROM pair) ORDER BY line', (ident,))
+                    with linefiles.Lines(home, inputs=c) as lines:
+                        lines.write('ccd', ident, (tuple(r) for r in c.execute(f'SELECT line,{",".join(KEYS)} FROM fresh WHERE line IN (SELECT line FROM rest WHERE side=1 UNION ALL SELECT line FROM pair) ORDER BY line')))
                     c.execute('INSERT INTO intake(file,months,mode,subs) VALUES(?,?,?,?)', (ident, json.dumps([plan['month']]), 'all', '[]'))
                     dates = e.CcdAudit(plan['month'])
                     for n, process, tag in c.execute('SELECT line,process,tag FROM fresh WHERE line IN (SELECT line FROM rest WHERE side=1 UNION ALL SELECT line FROM pair) ORDER BY line'):
@@ -380,7 +384,8 @@ def export(home, dest, ident=None, month='', path='', run='', say=lambda text: N
             if r is None:
                 raise ValueError('Choose a listed CCD difference.')
             c.commit()
-            datastore.need_lines(home, 'ccd', [int(ident), *{x[0] for x in c.execute('SELECT DISTINCT old_file FROM ccd_replaced WHERE file=?', (int(ident),))}])
+            with linefiles.Lines(home, inputs=c) as files:
+                files.fetch(c, 'ccd', uploads=[int(ident), *{x[0] for x in c.execute('SELECT DISTINCT old_file FROM ccd_replaced WHERE file=?', (int(ident),))}])
             facts = [('Month', r['coverage']), ('New file', r['full_name']), ('Compared with', f'file {r["base"]}'), ('New lines', r['added']), ('Changed lines', r['changed']), ('Taken out', r['gone']), ('Missing lines kept', r['kept']), ('Reason', r['reason']), ('Loaded as', f'file {ident}')]
             invoices, lines = None, _stored(c, int(ident))
         else:

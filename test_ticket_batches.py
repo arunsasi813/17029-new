@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from decimal import Decimal
 import pool, offsets, tickets, view360
+from testkit import held_lines
 
 class TicketBatches(unittest.TestCase):
  def setUp(self):
@@ -22,9 +23,9 @@ class TicketBatches(unittest.TestCase):
   self.assertEqual(self.upload('1760000000001,1760000000002\n1760000000002,1760000000003\n','2026-10')['duplicates'],1)
   with self.assertRaisesRegex(ValueError,'different original'):
    self.upload('1760000000001,1760000000004\n1760000000004,1760000000002\n')
-  self.assertEqual(self.sql('SELECT count(*) FROM ticket_link'),[(2,)])
+  self.assertEqual(held_lines(self.home,'ticket_link'),[('1760000000002','1760000000001',1),('1760000000003','1760000000002',2)])
   with self.assertRaisesRegex(ValueError,'circular'):self.upload('1760000000003,1760000000001\n')
-  with closing(offsets.connect(self.home)) as c:self.assertEqual(tickets.resolve(c,'0000000003'),'1760000000001')
+  with closing(offsets.connect(self.home)) as c:tickets.load(self.home,c,['0000000003']);self.assertEqual(tickets.resolve(c,'0000000003'),'1760000000001')
  def test_original_reconciliation_and_family_search(self):
   self.upload('1760000000001,1760000000002\n1760000000001,1760000000003\n')
   self.row('0000000001','100');self.row('176-0000000002','-99.99');self.row('1760000000003','2',sub='M692')

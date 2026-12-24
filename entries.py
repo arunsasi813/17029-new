@@ -33,7 +33,6 @@ import operations
 import people
 import pool
 import report_style
-import reports
 import tagging
 
 HEAD = ('Entry', 'Subnominal', 'Month', 'Generated', 'By', 'Documents', 'Lines', 'Debit AED', 'OF reference', 'State')

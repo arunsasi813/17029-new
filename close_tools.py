@@ -12,6 +12,7 @@ import intake
 import offsets as o
 import pool
 import datastore
+import linefiles
 import report_style
 import tickets
 
@@ -66,13 +67,11 @@ def row_query(period='',sub='',key='',state='all'):
  return (' AND '.join(where) or '1=1',args)
 
 
-def values(c,where,args,tail='',extra=()):
+def values(home,c,where,args,tail='',extra=(),keep=False):
  keys=','.join('item.'+k for k in o.ITEM_KEYS)
  sql=f'SELECT {keys},{COMMON},line_uid,comment,remarks,notes,(SELECT day FROM offset_group WHERE id=item.reco_group) ,{o.group_ref("item.reco_group")} FROM item WHERE {where} ORDER BY item.id {tail}'
- from functools import lru_cache
- resolve=lru_cache(maxsize=8192)(lambda doc:tickets.resolve(c,doc) if doc else '')
- for r in c.execute(sql,(*args,*extra)):
-  yield [*r[:-2],resolve(r[3]) or '',r[-2] or '',r[-1] or '']
+ for r,original in tickets.originals(home,c,c.execute(sql,(*args,*extra)),keep=keep):
+  yield [*r[:-2],original,r[-2] or '',r[-1] or '']
 
 
 def transactions(home,period,sub='',state='all',page=0,size=25,key=''):
@@ -80,7 +79,7 @@ def transactions(home,period,sub='',state='all',page=0,size=25,key=''):
  page,size=o.paging(page,size);where,args=row_query(period,sub,key,state)
  with closing(o.connect(home)) as c,c:
   c.execute('BEGIN');total=c.execute('SELECT count(*) FROM item WHERE '+where,args).fetchone()[0]
-  page=min(page,max(0,(total-1)//size));rows=list(values(c,where,args,'LIMIT ? OFFSET ?',(size,page*size)))
+  page=min(page,max(0,(total-1)//size));rows=list(values(home,c,where,args,'LIMIT ? OFFSET ?',(size,page*size)))
  return dict(headers=HEAD,total=total,page=page,rows=rows)
 
 
@@ -103,7 +102,7 @@ def workbook(home,dest,period='',sub='',state='all',key=''):
     add('Groups',o.GROUP_HEAD+('Group ID',),c.execute(sql+' ORDER BY g.rowid',args2))
    else:
     add('Period releases',('Subnominal','Period','Run','Net OF AED','Independent closing AED','Released at'),c.execute('SELECT * FROM release WHERE period=? AND (? = \'\' OR sub=?) ORDER BY sub',(period,sub,sub)))
-   add('Reconciled lines' if key else 'Pool transactions',HEAD,values(c,where,args))
+   add('Reconciled lines' if key else 'Pool transactions',HEAD,values(home,c,where,args))
  return Path(dest).name
 
 
@@ -168,9 +167,11 @@ def backup(home,dest):
     if datastore.sharing(home):
      # A backup of a shared workspace restores as a plain local workspace.
      import replica
-     # Input lines this PC has not loaded are added from the shared folder, so the backup is complete.
-     with closing(datastore.scratch(copy)) as c:datastore.sharing(home).fill(c);replica.detach(c);c.commit()
+     with closing(datastore.scratch(copy)) as c:replica.detach(c);c.commit()
     z.write(copy,name)
+   for table,name in sorted(linefiles.named(td)):
+    # On a shared workspace, those this PC does not hold are read from the shared folder.
+    s=datastore.sharing(home);z.write(s.line_file(table,name) if s else linefiles.folder(home,table)/name,f'{linefiles.FOLDER}/{table}/{name}',compress_type=ZIP_STORED)
    for name in (*datastore.AREAS,'display-preferences.json','exception-profiles.json'):
     # On a shared workspace the file areas are in the shared folder.
     top=datastore.area(home,name) if name in datastore.AREAS else home/name;base=top.parent

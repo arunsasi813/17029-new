@@ -9,6 +9,7 @@ from pathlib import Path
 
 import engine as e
 import intake
+import linefiles
 import pool
 import datastore
 import operations
@@ -58,7 +59,7 @@ def tag(home, sub, month, actor):
         datastore.attach(c, home, 'inputs', 'feed')
         guard(c)
         feeds = sources(c, sub, month)
-        datastore.need_lines(home, 'ccd', [ident for ident, _, _ in feeds['CCD']])
+        ccd = linefiles.Lines(home)
         c.execute('CREATE TEMP TABLE next_seen(doc TEXT PRIMARY KEY,flags INTEGER NOT NULL) WITHOUT ROWID')
         def tokens():
             for role, batch in feeds.items():
@@ -67,8 +68,9 @@ def tag(home, sub, month, actor):
                     if not path.is_file():
                         raise ValueError(f'Archived {role} file {ident} is missing.')
                     if role == 'CCD':
-                        for doc,carrier in c.execute('SELECT doc,carrier FROM ccd WHERE file_id=? AND '+intake.CCD_CURRENT.format(db='',t='ccd'), (ident,)):
-                            if doc:
+                        replaced = {r[0] for r in c.execute('SELECT old_line FROM ccd_replaced WHERE old_file=?', (ident,))}  # by a difference
+                        for line,doc,carrier in ccd.view('ccd', uploads=[ident]).execute('SELECT line,doc,carrier FROM ccd'):
+                            if doc and line not in replaced:
                                 yield doc, 1
                                 if re.fullmatch(r'[0-9]{10}',doc) and re.fullmatch(r'[0-9]{3}',carrier or ''):
                                     yield carrier+doc, 1
@@ -82,7 +84,8 @@ def tag(home, sub, month, actor):
                                 yield hit[2], 2
                                 yield hit[1]+hit[2], 2
                                 yield hit[1]+'-'+hit[2], 2
-        c.executemany('INSERT INTO next_seen VALUES (?,?) ON CONFLICT(doc) DO UPDATE SET flags=flags|excluded.flags', tokens())
+        with ccd:
+            c.executemany('INSERT INTO next_seen VALUES (?,?) ON CONFLICT(doc) DO UPDATE SET flags=flags|excluded.flags', tokens())
         c.commit()
         c.execute('BEGIN IMMEDIATE')
         guard(c)
@@ -102,9 +105,8 @@ def tag(home, sub, month, actor):
 
 def paid_schema(c):
     c.execute('CREATE TABLE IF NOT EXISTS paid_file(id INTEGER PRIMARY KEY,period TEXT,sha TEXT UNIQUE,name TEXT,actor TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP)')
-    c.execute('CREATE TABLE IF NOT EXISTS paid_row(file INTEGER REFERENCES paid_file(id),line INTEGER,ticket TEXT,fc TEXT,PRIMARY KEY(file,line)) WITHOUT ROWID')
-    c.execute('CREATE INDEX IF NOT EXISTS paid_ticket ON paid_row(ticket)')
     c.execute('CREATE INDEX IF NOT EXISTS paid_period ON paid_file(period,id)')
+    linefiles.schema(c)  # the rows are in files, table paid_row
 
 
 def paid_upload(home, path, month, actor):
@@ -118,9 +120,8 @@ def paid_upload(home, path, month, actor):
         shutil.copyfile(path,copy)
         with copy.open('rb') as f:
             digest = hashlib.file_digest(f, 'sha256').hexdigest() if hasattr(hashlib,'file_digest') else hashlib.sha256(f.read()).hexdigest()
-        with closing(e.db(home)) as c, c:
+        with closing(e.db(home)) as c, c, linefiles.Lines(home, inputs=c) as files:
             paid_schema(c)
-            c.execute('CREATE TEMP TABLE paid_stage(line INTEGER PRIMARY KEY,ticket TEXT,fc TEXT)')
             book = load_workbook(copy, read_only=True, data_only=False)
             try:
                 candidates = []
@@ -144,16 +145,16 @@ def paid_upload(home, path, month, actor):
                             raise ValueError(f'Row {n}: use a 10- or 13-digit ticket; store IDs with leading zeros as text.')
                         try: value=e.money(str(amount))
                         except ValueError as ex:raise ValueError(f'Row {n}: enter a signed Paid Seat (FC) value, not a formula.') from ex
-                        yield n,ticket.strip().replace('-',''),str(value)
-                count=c.executemany('INSERT INTO paid_stage VALUES (?,?,?)',parsed()).rowcount
+                        yield n,ticket.strip().replace('-',''),value
+                staged=files.stage(parsed())
             finally:book.close()
-            if not count:raise ValueError('The workbook contains no Paid Seat rows.')
+            if not staged:raise ValueError('The workbook contains no Paid Seat rows.')
             c.commit();c.execute('BEGIN IMMEDIATE')
             workspace.authorize(workspace.permissions(home,actor),'files-load',{})
             prior=c.execute('SELECT period FROM paid_file WHERE sha=?',(digest,)).fetchone()
             if prior:raise ValueError(f'This workbook is already registered for {prior[0]}.')
             ident=c.execute('INSERT INTO paid_file(period,sha,name,actor) VALUES (?,?,?,?)',(month,digest,path.name,actor)).lastrowid
-            c.execute('INSERT INTO paid_row SELECT ?,line,ticket,fc FROM paid_stage',(ident,))
+            count=files.write('paid_row',ident,staged)['rows']
             dest=datastore.area(home,'objects')/digest;dest.parent.mkdir(parents=True,exist_ok=True)
             if not dest.exists():datastore.keep(copy,dest)
     return dict(rows=count,month=month)
@@ -176,13 +177,32 @@ PAID_HEAD=('Month','Ticket','Paid Seat (FC)','Source file','Source line')
 PAID_SELECT,PAID_ORDER='SELECT f.period,r.ticket,r.fc,f.name,r.line',' ORDER BY f.period DESC,f.id DESC,r.line'
 
 
+def paid_uploads(c,month=''):
+    return [r[0] for r in c.execute("SELECT id FROM paid_file WHERE (?='' OR period=?) ORDER BY period DESC,id DESC",(month,month))]
+
+
+def paid_opened(home,c,ticket='',month=''):
+    """Where the SQL of paid_matching() runs: linefiles.search() for a ticket, a part of one, or all rows of a month."""
+    return linefiles.search(home,c,'paid_row',('ticket',),wildcard.clean(ticket),paid_uploads(c,e.period_key(month) if month.strip() else ''))
+
+
 def paid_search(home,ticket='',month='',page=0,size=25):
     joined,args=paid_matching(ticket,month)
     page,size=max(0,int(page)),int(size)
     if size not in (10,25,50,100):raise ValueError('Invalid page size.')
     with closing(e.db(home)) as c,c:
         paid_schema(c);c.execute('BEGIN')
-        total=c.execute('SELECT count(*)'+joined,args).fetchone()[0]
-        page=min(page,max(0,(total-1)//size))
-        data=c.execute(PAID_SELECT+joined+PAID_ORDER+' LIMIT ? OFFSET ?',(*args,size,page*size))
-        return dict(total=total,page=page,rows=[list(r) for r in data])
+        if wildcard.clean(ticket):
+            with paid_opened(home,c,ticket,month) as found:
+                total=found.execute('SELECT count(*)'+joined,args).fetchone()[0]
+                page=min(page,max(0,(total-1)//size))
+                rows=[list(r) for r in found.execute(PAID_SELECT+joined+PAID_ORDER+' LIMIT ? OFFSET ?',(*args,size,page*size))]
+        else:  # only the uploads the page shows are read
+            count=linefiles.counts(c,'paid_row');files=[(x,count.get(x,0)) for x in paid_uploads(c,e.period_key(month) if month.strip() else '')]
+            total=sum(n for _,n in files);page=min(page,max(0,(total-1)//size));rows=[]
+            parts=linefiles.pages(files,page,size)
+            with linefiles.Lines(home,inputs=c) as lines:
+                if parts:lines.register(c,'paid_row',[x for x,_,_ in parts])
+                for ident,start,take in parts:
+                    rows+=[list(r) for r in lines.execute(PAID_SELECT+f" FROM paid_row r JOIN paid_file f ON f.id=r.file WHERE r.file=? AND r.line IN ({lines.page('paid_row',ident,start,take)}) ORDER BY r.line",(ident,))]
+        return dict(total=total,page=page,rows=rows)

@@ -252,6 +252,7 @@ def from_ccd(home, sub, actor, allowed=None, say=lambda text: None):
         by_month = defaultdict(list)
         for f in files:
             by_month[f['coverage']].append(f)
+        ccd.expect(seen)
         for n, r in enumerate(waiting, 1):
             if n % 50 == 1:
                 say(f'Looking up invoice {n:,} of {len(waiting):,}')

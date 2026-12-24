@@ -8,6 +8,7 @@ from decimal import Decimal
 import engine as e
 import datastore
 import inputs as line_store
+import linefiles
 import rates
 import report_style
 import solutions
@@ -96,16 +97,23 @@ def required(c,role,p,sub=None):
 
 
 class CcdLines:
-    """The CCD lines generation matches, read from the ccd table on a connection of their own.
+    """The CCD lines generation matches, taken from the line files into a temporary table on a connection of their own.
 
-    An upload is used only when an invoice needs its month, so on a shared workspace a PC loads the
-    lines of the months it needs (datastore.need_lines) instead of every CCD file ever registered.
+    An upload is read only when an invoice needs its month, so on a shared workspace a PC loads the files of
+    the months it needs instead of every CCD file ever registered. expect() names the invoices that will be
+    looked up; then only their lines are taken. Without it, all lines of an upload are.
     """
     def __init__(self,home):
-        self.home=home; self._c=None; self._ready=set()
+        self.home=home; self._c=None; self._files=linefiles.Lines(home); self._ready=set(); self._wanted=None
 
     def close(self):
+        self._files.close()
         if self._c is not None: self._c.close(); self._c=None
+
+    def expect(self,invoices):
+        """The (invoice, currency) pairs the next calls of find() ask for."""
+        self._wanted=sorted({inv for inv,_ in invoices}); self._ready=set()
+        if self._c is not None: linefiles.clear(self._c,'ccd')
 
     def __enter__(self): return self
     def __exit__(self,*exc): self.close()
@@ -113,9 +121,13 @@ class CcdLines:
     def find(self,inv,ccy,f):
         """The lines of an invoice in a file of ccd_files(), or in one upload. A line that one of the parts replaced is left out."""
         parts=parts_of(f); ids=[p['id'] for p in parts]
+        if self._c is None:
+            self._c=datastore.connect(self.home,'inputs',readonly=True)
+            self._c.execute('PRAGMA query_only=OFF')  # for the temporary table; the file is opened read-only
         lack=[i for i in ids if i not in self._ready]
-        if lack: datastore.need_lines(self.home,'ccd',lack); self._ready.update(lack)
-        if self._c is None: self._c=datastore.connect(self.home,'inputs',readonly=True)
+        if lack:
+            self._files.fetch(self._c,'ccd',uploads=lack,**({} if self._wanted is None else dict(where='invoice IN (SELECT unnest(?))',args=(self._wanted,))))
+            self._ready.update(lack)
         sql='SELECT file_id,line,doc,amount AS billed,charge,tag,charge_ccy,identity FROM ccd WHERE invoice=? AND currency=? AND file_id'
         if len(ids)==1: found=self._c.execute(sql+'=? ORDER BY line',(inv,ccy,*ids)).fetchall()
         else:
@@ -335,6 +347,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                 if f['coverage'] in order: by_month[f['coverage']].append(f)
             together={p['id']:f for f in all_ccd for p in f['parts']}; interim=defaultdict(set)  # upload -> its month's file; interim file -> invoices found in it
             waiting=set() if 'interim' in treat else {f['coverage'] for f in inputs(c,'CCD',kind='interim')}
+            ccd.expect(targets)
             for (inv,ccy),expected in targets.items():
                 refs=parents[inv,ccy]; trace={}; ccd_booked+=(posted:=sum((r[4] for r in refs),e.ZERO)); action='Check the OF posting and uploaded CCD files, then rerun.'; code='CCD_ALLOCATION'
                 try:

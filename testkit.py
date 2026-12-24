@@ -9,12 +9,28 @@ from uuid import uuid4
 
 from openpyxl import Workbook
 
+import datastore
 import engine as e
 import generation as g
+import linefiles
 import offsets
 import pool
 
 MONTH = '2026-09'
+
+
+def put_lines(home, table, upload, rows):
+    """Store register lines of an upload as its screen does. rows: the table's columns without the upload."""
+    dataset = linefiles.TABLES[table].dataset
+    with closing(datastore.connect(home, dataset)) as c, c, linefiles.Lines(home, **{dataset: c}) as files:
+        linefiles.schema(c)
+        return files.write(table, upload, rows)
+
+
+def held_lines(home, table, columns='*', where='true', order='ALL', args=()):
+    """The register lines a workspace holds."""
+    with linefiles.Lines(home) as files:
+        return files.view(table).execute(f'SELECT {columns} FROM {table} WHERE {where} ORDER BY {order}', args).fetchall()
 
 
 class Home(unittest.TestCase):

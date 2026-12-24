@@ -11,8 +11,8 @@ Shared folder
   objects/  exception-runs/  receivables-input/  saved-reports/
                                              uploaded originals, generation runs, receivables files
   log/<dataset>/<shard>/<version>.chg.gz     change files 1, 2, 3, ... of each database
-  snap/<dataset>/<version>.json + parts/     full copies a PC starts from (checkpoints)
-  lines/<table>/<sha256>.gz                  the CCD, LG/RAF and EMD lines of each upload (segments)
+  snap/<dataset>/<version>.json + parts/     full copies a PC starts from (checkpoints), compressed
+  lines/<table>/<sha256>.parquet             register lines, the files of linefiles.py as they are
 
 No file the app writes there is larger than PART (32 MB): full copies and the rare large change
 file are cut into parts named by their SHA-256, each checked when it is read, so a dropped
@@ -31,21 +31,19 @@ How a save travels
   A save published but not yet committed locally (the PC stopped in between) is not lost: the
   PC applies its own change file at the next catch-up.
 
-Tables that are caches each PC builds from the originals (LOCAL_TABLES) are not shared.
+Register lines are in files that are written once (linefiles.py), so they do not travel in change
+files or full copies. The PC that saves an upload copies its files to lines/ first; the change file
+then only carries their names (table line_file). Another PC copies a file when a screen first needs
+it (load_files, called through datastore.need_files), and drops it again when it was not used for
+LINE_IDLE days, or beyond LINE_CACHE bytes (trim_files): it is copied again when needed.
 
-Input lines (SEGMENTED: the CCD, LG/RAF and EMD lines, by far the largest tables) do not
-travel in change files or full copies either. The PC that uploads a file publishes that upload's
-lines once, as compressed segment parts in lines/, and records them in the shared table
-line_segment in the same save. Every PC keeps those tables as a cache: a screen that needs
-lines calls datastore.need_lines(), which loads only the uploads it lacks, and uploads not used
-for LINE_IDLE days, or beyond LINE_CACHE bytes, are dropped again (they reload when needed).
-When an upload is removed or its lines change (replace_lines), the change file names it and every
-PC drops the lines it holds of that upload in the same step.
+Shared data of an earlier version is brought to this layout once, by shared_mode.convert().
 """
 import base64
 import getpass
 import gzip
 import hashlib
+import io
 import json
 import os
 import random
@@ -57,25 +55,25 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import closing
+import zlib
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
+from itertools import accumulate
 from pathlib import Path
 
 import datastore
+import linefiles
 import people
+import segments
 
 FORMAT = 1
-APP = 'p17029-data-5'  # data rules of this app version: copies made by another version do not mix
-# Earlier versions whose shared files this one uses as they are. 4: does not know lines a CCD difference replaces, or accounts
-# and entries. An administrator's first start marks the folder as this version's (claim), which keeps such a build out.
-SAME_FILES = ('p17029-data-4',)
-# Earlier formats shared_mode.convert() brings to this one. 2: whole files, lines inside the databases;
-# 3: this file layout, but the tables of before compact.py.
-PREVIOUS_APPS = ('p17029-data-2', 'p17029-data-3')
+APP = 'p17029-data-6'  # data rules of this app version: copies made by another version do not mix
+# Earlier versions, brought to this one by shared_mode.convert(). 2: whole files, lines inside the databases; 3: files in parts, but
+# the tables of before compact.py; 4 and 5: lines in the databases of each PC (segments.py). Those two used each other's files.
+PREVIOUS_APPS = ('p17029-data-2', 'p17029-data-3', 'p17029-data-4', 'p17029-data-5')
 MARKER = '17029-shared.json'
 AREAS = datastore.AREAS
 DATASETS = ('access', 'inputs', 'pool')
-LOCAL_TABLES = frozenset({'gen_ccd', 'gen_ccd_done'})  # caches rebuilt from the originals on each PC
 STATE, CHANGES, TRIGGER = '_replica_state', '_replica_change', '_rc_'
 SHARD = 1000
 CHECKPOINT_EVERY = 300   # versions between full copies, so a joining PC applies few change files
@@ -84,12 +82,9 @@ RETRY_FOR = 90.0         # seconds an operation keeps retrying after other PCs s
 WAIT_FOR_SAVE = 30.0     # seconds a save waits while another PC's long job holds the 'save' lock
 _ROW_BATCH = 2000
 PART = 32 * 1024 * 1024  # largest file the app writes to the shared folder
-SEGMENTED = {'ccd': 'file_id', 'ref_line': 'file', 'emd_row': 'file'}  # input line tables (inputs data) -> their upload column
-SEGMENTS, LOADED, PENDING, SEG_TRIGGER = 'line_segment', '_replica_lines', '_replica_pending', '_rs_'
-DROPPED = '_replica_dropped'  # temporary, one save: uploads whose lines were removed or changed
-LINE_CACHE = 1024 * 1024 * 1024  # bytes of loaded lines a PC keeps before dropping the least recently used
-LINE_IDLE = 30 * 86400           # seconds after which an upload's lines not used are dropped from a PC
-LINE_IN_USE = 86400              # lines used within this many seconds are never dropped (a screen may be reading them)
+LINE_CACHE = 1024 * 1024 * 1024  # bytes of line files a PC keeps before dropping the least recently used
+LINE_IDLE = 30 * 86400           # seconds after which a line file not used is dropped from a PC
+LINE_IN_USE = 86400              # files used within this many seconds are never dropped (a screen may be reading them)
 
 
 class Conflict(Exception):
@@ -151,26 +146,34 @@ def _tmp_name(folder, suffix):
     return Path(folder) / f'.{uuid.uuid4().hex}.{suffix}.part'
 
 
-def _copy(src, folder, suffix):
-    """Copy src into folder under a temporary name; returns (temporary path, sha256)."""
+def _copy(src, folder, suffix, packed=False):
+    """Copy src into folder under a temporary name, unpacked if it is packed; returns (temporary path, sha256 of what was written)."""
     Path(folder).mkdir(parents=True, exist_ok=True)
     tmp = _tmp_name(folder, suffix)
     h = hashlib.sha256()
     try:
-        with open(src, 'rb') as a, open(tmp, 'wb') as b:
+        with open(src, 'rb', buffering=1024 * 1024) as f, open(tmp, 'wb') as b:
+            a = gzip.GzipFile(fileobj=f) if packed else f
             for block in iter(lambda: a.read(4 * 1024 * 1024), b''):
                 h.update(block)
                 b.write(block)
             b.flush()
             os.fsync(b.fileno())
+    except (EOFError, zlib.error, gzip.BadGzipFile):
+        tmp.unlink(missing_ok=True)
+        return tmp, ''  # not what was saved: the checksum the caller compares says so
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
     return tmp, h.hexdigest()
 
 
-def _put_parts(src, folder):
-    """Copy the local file src into folder as parts of at most PART bytes, named by their SHA-256.
+def _part_name(part):
+    return part['sha256'] + ('.gz' if part.get('packed') else '.part')
+
+
+def _put_parts(src, folder, pack=False):
+    """Copy the local file src into folder as parts of at most PART bytes, named by the SHA-256 of their content (pack: compressed).
 
     A part that is there already is not copied again. Returns (parts, sha256 of the whole file, size).
     """
@@ -184,57 +187,70 @@ def _put_parts(src, folder):
                 break
             whole.update(block)
             size += len(block)
-            digest = hashlib.sha256(block).hexdigest()
-            parts.append(dict(sha256=digest, size=len(block)))
-            dst = folder / f'{digest}.part'
-            if _exists(dst):
-                try:  # reused: a fresh time keeps another PC's tidy-up (parts an hour unused) away from it
-                    _retry(lambda: os.utime(dst))
-                except OSError:
-                    pass
-            else:
-                tmp = _tmp_name(folder, 'part')
-                try:
-                    with open(tmp, 'wb') as out:
-                        out.write(block)
-                        out.flush()
-                        os.fsync(out.fileno())
-                    try:
-                        publish_file(tmp, dst)
-                    except FileExistsError:
-                        pass  # another PC wrote the same bytes
-                finally:
-                    tmp.unlink(missing_ok=True)
+            part = dict(sha256=hashlib.sha256(block).hexdigest(), size=len(block), **(dict(packed=True) if pack else {}))
+            parts.append(part)
+            put_file(folder / _part_name(part), lambda: gzip.compress(block, 4, mtime=0) if pack else block)
             if len(block) < PART:
                 break
     return parts, whole.hexdigest(), size
+
+
+def put_file(dst, content):
+    """Write a file named by its content to the shared folder, once. content: a path, or a function that gives the bytes."""
+    if _exists(dst):
+        try:  # reused: a fresh time keeps another PC's tidy-up (files not named, an hour unused) away from it
+            _retry(lambda: os.utime(dst))
+        except OSError:
+            pass
+        return
+    if callable(content):
+        _retry(lambda: dst.parent.mkdir(parents=True, exist_ok=True))
+        tmp = _tmp_name(dst.parent, 'part')
+        try:
+            with open(tmp, 'wb') as out:
+                out.write(content())
+                out.flush()
+                os.fsync(out.fileno())
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    else:
+        tmp, _ = _copy(content, dst.parent, 'file')
+    try:
+        publish_file(tmp, dst)
+    except FileExistsError:
+        pass  # another PC wrote the same bytes
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _get(src, folder, suffix, sha, packed=False):
+    """Copy a file named by its content from the shared folder into folder, checked. Returns its temporary path."""
+    last = None
+    for attempt in range(3):  # a connection that drops mid-copy costs this file only
+        try:
+            tmp, digest = _retry(lambda: _copy(src, folder, suffix, packed))
+        except FileNotFoundError:
+            raise Unshared(f'{src.name} is missing from the shared folder ({src.parent}).') from None
+        except OSError as exc:
+            last = exc
+            time.sleep(1 + attempt)
+            continue
+        if digest == sha:
+            return tmp
+        tmp.unlink(missing_ok=True)
+        last = Unshared(f'{src.name} in the shared folder is damaged (its checksum differs).')
+    raise last
 
 
 def _get_part(folder, part, stage):
     """The part as a verified local file in stage (kept there, so an interrupted download resumes)."""
     stage = Path(stage)
     local = stage / f'{part["sha256"]}.part'
-    if local.is_file() and local.stat().st_size == part['size']:
-        return local
-    stage.mkdir(parents=True, exist_ok=True)
-    src = Path(folder) / f'{part["sha256"]}.part'
-    last = None
-    for attempt in range(3):  # a connection that drops mid-copy costs this part only
-        try:
-            tmp, digest = _retry(lambda: _copy(src, stage, 'get'))
-        except FileNotFoundError:
-            raise Unshared(f'Part {src.name} of a full copy is missing from the shared folder.') from None
-        except OSError as exc:
-            last = exc
-            time.sleep(1 + attempt)
-            continue
-        if digest != part['sha256']:
-            tmp.unlink(missing_ok=True)
-            last = Unshared(f'Part {src.name} in the shared folder is damaged (its checksum differs).')
-            continue
-        os.replace(tmp, local)
-        return local
-    raise last
+    if not (local.is_file() and local.stat().st_size == part['size']):
+        stage.mkdir(parents=True, exist_ok=True)
+        os.replace(_get(Path(folder) / _part_name(part), stage, 'get', part['sha256'], part.get('packed')), local)
+    return local
 
 
 def _join_parts(folder, parts, dest, stage, say=None, label=''):
@@ -285,23 +301,11 @@ def probe(root):
             pass
 
 
-def usable(app):
-    """True for shared data of this version, or of an earlier one whose files it uses as they are (+drops: its saves that removed lines)."""
-    return str(app).removesuffix('+drops') in (APP, *SAME_FILES)
-
-
-def claim(root, account):
-    """Mark the shared folder as this version's: a PC with an earlier build is then refused with a message."""
-    info = marker(root)
-    if info['app'] == APP:
-        return
-    info.update(app=APP, updated=now(), updated_by=account)
-    side = _tmp_name(Path(root), 'json')
-    try:
-        side.write_text(json.dumps(info, indent=1), encoding='utf-8')
-        _retry(lambda: os.replace(side, Path(root) / MARKER))
-    finally:
-        side.unlink(missing_ok=True)
+def fits(app, wanted=None):
+    """Whether shared data of version app can be used: by this version, or (wanted) as a copy of that earlier one before it is converted."""
+    app = str(app).removesuffix('+drops')  # version 5 marked saves that removed lines
+    both = PREVIOUS_APPS[2:]
+    return app == APP if wanted is None else app == wanted or (app in both and wanted in both)
 
 
 def marker(root):
@@ -329,24 +333,14 @@ def _lit(text):
 
 
 def shared_table(name):
-    return not (name.startswith('sqlite_') or name.startswith('_replica') or name in LOCAL_TABLES or name in SEGMENTED)
-
-
-def _local_rows(c):
-    """Tables whose rows each PC keeps for itself (caches and loaded lines), present on c."""
-    names = {n for (n,) in c.execute("SELECT name FROM main.sqlite_master WHERE type='table'")}
-    return sorted(names & (set(LOCAL_TABLES) | set(SEGMENTED) | {LOADED, PENDING}))
+    return not (name.startswith('sqlite_') or name.startswith('_replica') or name in segments.TABLES)
 
 
 def strip(c, dataset):
-    """Remove the rows each PC keeps for itself from a full copy on c, and compact it.
-
-    The copy for the inputs data is set to give space back when lines are dropped later."""
-    for table in _local_rows(c):
-        c.execute(f'DELETE FROM main.{_q(table)}')
-    c.commit()
-    if dataset == 'inputs':
-        c.execute('PRAGMA auto_vacuum=INCREMENTAL')
+    """Give back the space a full copy on c does not use. Not for a little: parts another copy has are then not copied again."""
+    free, pages = (c.execute(f'PRAGMA {x}').fetchone()[0] for x in ('freelist_count', 'page_count'))
+    if free * 5 > pages:
+        c.commit()
         c.execute('VACUUM')
 
 
@@ -388,68 +382,8 @@ def _untracked(c):
     return [t for t in _tables(c) if TRIGGER + 'd_' + t.replace('"', '') not in have]
 
 
-def _lines_ready(c):
-    return c.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?", (LOADED,)).fetchone() is not None
-
-
-def replace_lines(c, table, file, gone=False):
-    """Within a save: the lines of upload file of table are removed (gone) or have changed on this PC.
-
-    On a local workspace only the lines go. On a shared one its published lines are taken off the
-    catalog as well: changed lines are published again by this save, and other PCs drop theirs."""
-    if gone:
-        c.execute(f'DELETE FROM main.{_q(table)} WHERE {_q(SEGMENTED[table])}=?', (file,))
-    if not _lines_ready(c):
-        return
-    c.execute(f'DELETE FROM main.{SEGMENTS} WHERE tbl=? AND file=?', (table, file))
-    c.execute(f'DELETE FROM main.{LOADED} WHERE tbl=? AND file=?', (table, file))
-    c.execute(f'DELETE FROM main.{PENDING} WHERE tbl=? AND file=?', (table, file))
-    if not gone:
-        c.execute(f'INSERT INTO main.{PENDING}(tbl, file) VALUES(?, ?)', (table, file))
-    c.execute(f'CREATE TEMP TABLE IF NOT EXISTS {DROPPED}(tbl TEXT NOT NULL, file INTEGER NOT NULL, PRIMARY KEY(tbl, file))')
-    c.execute(f'INSERT OR IGNORE INTO temp.{DROPPED}(tbl, file) VALUES(?, ?)', (table, file))
-
-
-def _dropped(c):
-    """The uploads this save removed or changed the lines of, as [table, file]."""
-    if not c.execute("SELECT 1 FROM temp.sqlite_master WHERE name=?", (DROPPED,)).fetchone():
-        return []
-    return [list(r) for r in c.execute(f'SELECT tbl, file FROM temp.{DROPPED} ORDER BY tbl, file')]
-
-
-def _segment_triggers(c, table):
-    """Note each upload whose lines are added on this PC, so the save publishes them (before_commit)."""
-    key = _q(SEGMENTED[table])
-    # A load from the shared folder marks its upload with used < 0 while it adds the lines.
-    c.execute(f'CREATE TRIGGER IF NOT EXISTS main.{_q(SEG_TRIGGER + table)} AFTER INSERT ON {_q(table)} '
-              f'WHEN NOT EXISTS(SELECT 1 FROM {LOADED} WHERE tbl={_lit(table)} AND file=NEW.{key} AND used<0) '
-              f'BEGIN INSERT OR IGNORE INTO {PENDING}(tbl, file) VALUES({_lit(table)}, NEW.{key}); END')
-
-
-def _unsegmented(c):
-    """Line tables of this inputs copy that do not note new uploads yet (created since the last save)."""
-    if not _lines_ready(c):
-        return []
-    have = {n for (n,) in c.execute("SELECT name FROM main.sqlite_master WHERE type='trigger'")}
-    names = {n for (n,) in c.execute("SELECT name FROM main.sqlite_master WHERE type='table'")}
-    return [t for t in SEGMENTED if t in names and SEG_TRIGGER + t not in have]
-
-
-def install_lines(c):
-    """The line catalog (shared) and this PC's record of loaded and new uploads (local)."""
-    c.execute(f'CREATE TABLE IF NOT EXISTS main.{SEGMENTS}(tbl TEXT NOT NULL, file INTEGER NOT NULL, part INTEGER NOT NULL, '
-              'name TEXT NOT NULL, rows INTEGER NOT NULL, bytes INTEGER NOT NULL, raw INTEGER NOT NULL, PRIMARY KEY(tbl, file, part))')
-    c.execute(f'CREATE TABLE IF NOT EXISTS main.{LOADED}(tbl TEXT NOT NULL, file INTEGER NOT NULL, used REAL NOT NULL, '
-              'raw INTEGER NOT NULL, PRIMARY KEY(tbl, file))')
-    c.execute(f'CREATE TABLE IF NOT EXISTS main.{PENDING}(tbl TEXT NOT NULL, file INTEGER NOT NULL, PRIMARY KEY(tbl, file))')
-    for table in _unsegmented(c):
-        _segment_triggers(c, table)
-
-
-def install(c, ident, version=0, dataset=None):
+def install(c, ident, version=0):
     """Make the database on connection c a replica of shared workspace ident at version."""
-    if dataset == 'inputs':
-        install_lines(c)
     c.execute(f'CREATE TABLE IF NOT EXISTS main.{STATE}(id INTEGER PRIMARY KEY CHECK(id=1), shared TEXT NOT NULL, version INTEGER NOT NULL, app TEXT NOT NULL)')
     c.execute(f'CREATE TABLE IF NOT EXISTS main.{CHANGES}(seq INTEGER PRIMARY KEY, tbl TEXT NOT NULL, k NOT NULL)')
     c.execute(f'INSERT OR REPLACE INTO main.{STATE}(id, shared, version, app) VALUES(1, ?, ?, ?)', (ident, version, APP))
@@ -461,9 +395,9 @@ def install(c, ident, version=0, dataset=None):
 def detach(c):
     """Remove the sharing triggers and tables from a copy, e.g. a backup restored as a local workspace."""
     for (name,) in c.execute("SELECT name FROM main.sqlite_master WHERE type='trigger'").fetchall():
-        if name.startswith(TRIGGER) or name.startswith(SEG_TRIGGER):
+        if name.startswith(TRIGGER):
             c.execute(f'DROP TRIGGER main.{_q(name)}')
-    for table in (STATE, CHANGES, LOADED, PENDING, SEGMENTS):
+    for table in (STATE, CHANGES):
         c.execute(f'DROP TABLE IF EXISTS main.{table}')
 
 
@@ -480,7 +414,7 @@ def _schema(c):
     order = {'table': 0, 'index': 1, 'view': 2, 'trigger': 3}
     out = []
     for kind, name, table, sql in c.execute('SELECT type, name, tbl_name, sql FROM main.sqlite_master WHERE sql IS NOT NULL'):
-        if not shared_table(table) or name.startswith(TRIGGER) or name.startswith(SEG_TRIGGER) or name.startswith('sqlite_'):
+        if not shared_table(table) or name.startswith(TRIGGER) or name.startswith('sqlite_'):
             continue
         out.append([kind, name, table, sql])
     out.sort(key=lambda r: (order.get(r[0], 9), r[1]))
@@ -544,102 +478,8 @@ def _ensure_schema(c, schema):
             c.execute(sql)
 
 
-# ---- input line segments -----------------------------------------------------------------
-def _segment_folder(root, table):
+def _lines(root, table):
     return Path(root) / 'lines' / table
-
-
-def write_segments(c, root, ident, table, file):
-    """Publish the lines of one upload (rows of table whose upload column is file) as parts in lines/.
-
-    Each part is a gzip file of JSON lines, at most PART bytes, named by its SHA-256 and written
-    once. Returns the line_segment rows: (part, name, rows, bytes, raw).
-    """
-    key = SEGMENTED[table]
-    meta = _meta(c, table)
-    order = ', '.join(_q(k) for k in meta['pk']) or 'rowid'
-    folder = _segment_folder(root, table)
-    _retry(lambda: folder.mkdir(parents=True, exist_ok=True))
-    cur = c.execute(f'SELECT * FROM main.{_q(table)} WHERE {_q(key)}=? ORDER BY {order}', (file,))
-    out, part, done = [], 0, False
-    with tempfile.TemporaryDirectory() as tmpdir:
-        while not done:
-            part += 1
-            local = Path(tmpdir) / f'{part}.gz'
-            rows = raw = 0
-            with open(local, 'wb') as plain, gzip.GzipFile(fileobj=plain, mode='wb', compresslevel=6) as z:
-                head = json.dumps(dict(format=FORMAT, app=APP, shared=ident, table=table, file=file, part=part, cols=meta['cols']),
-                                  ensure_ascii=False).encode('utf-8') + b'\n'
-                z.write(head)
-                raw += len(head)
-                while True:
-                    batch = cur.fetchmany(1000)
-                    if not batch:
-                        done = True
-                        break
-                    # One line per batch of rows: far fewer decoder calls when a PC loads them.
-                    data = json.dumps([[_encode(v) for v in r] for r in batch], ensure_ascii=False).encode('utf-8') + b'\n'
-                    z.write(data)
-                    raw += len(data)
-                    rows += len(batch)
-                    if plain.tell() >= PART - 2 * 1024 * 1024:  # what gzip still holds stays well within PART
-                        break
-                tail = json.dumps(['end', rows]).encode() + b'\n'
-                z.write(tail)
-                raw += len(tail)
-            digest = hashlib.sha256(local.read_bytes()).hexdigest()
-            dst = folder / f'{digest}.gz'
-            if not _exists(dst):
-                tmp, _ = _copy(local, folder, 'seg')
-                try:
-                    publish_file(tmp, dst)
-                except FileExistsError:
-                    pass
-                finally:
-                    tmp.unlink(missing_ok=True)
-            out.append((part, dst.name, rows, local.stat().st_size, raw))
-    return out
-
-
-def read_segment(path, ident, table, file):
-    """The columns and rows of one segment part (a local file), checked against what it should hold."""
-    try:
-        lines = gzip.decompress(Path(path).read_bytes()).decode('utf-8').splitlines()
-        head = json.loads(lines[0])
-        end = json.loads(lines[-1])
-    except (OSError, EOFError, ValueError, IndexError, UnicodeError) as exc:
-        raise Unshared(f'Line file {Path(path).name} cannot be read ({exc}).') from exc
-    if head.get('shared') != ident or head.get('table') != table or head.get('file') != file or end[0] != 'end':
-        raise Unshared(f'Line file {Path(path).name} does not hold the {table} lines of upload {file}.')
-
-    def rows():
-        for x in lines[1:-1]:
-            # Only a blob is written as an object, and inside a JSON string the same characters are escaped.
-            yield from json.loads(x) if '{"$b"' not in x else ([_decode(v) for v in r] for r in json.loads(x))
-    return head['cols'], rows()
-
-
-def seal_lines(c, root, ident):
-    """Publish the lines of every upload added on c since the last save, and list them in line_segment."""
-    if not _lines_ready(c):
-        return 0
-    for table in _unsegmented(c):  # a line table created in this save: its rows are all new
-        _segment_triggers(c, table)
-        key = _q(SEGMENTED[table])
-        c.executemany(f'INSERT OR IGNORE INTO main.{PENDING}(tbl, file) VALUES(?, ?)',
-                      [(table, k) for (k,) in c.execute(f'SELECT DISTINCT {key} FROM main.{_q(table)} WHERE {key} NOT IN '
-                                                         f'(SELECT file FROM main.{LOADED} WHERE tbl=?)', (table,))])
-    pending = c.execute(f'SELECT tbl, file FROM main.{PENDING} ORDER BY tbl, file').fetchall()
-    for table, file in pending:
-        if c.execute(f'SELECT 1 FROM main.{SEGMENTS} WHERE tbl=? AND file=?', (table, file)).fetchone():
-            raise Unshared(f'The {table} lines of upload {file} are already shared and cannot be added to. Nothing was saved.')
-        parts = write_segments(c, root, ident, table, file)
-        c.executemany(f'INSERT INTO main.{SEGMENTS}(tbl, file, part, name, rows, bytes, raw) VALUES(?, ?, ?, ?, ?, ?, ?)',
-                      [(table, file, *x) for x in parts])
-        c.execute(f'INSERT OR REPLACE INTO main.{LOADED}(tbl, file, used, raw) VALUES(?, ?, ?, ?)',
-                  (table, file, time.time(), sum(x[4] for x in parts)))
-    c.execute(f'DELETE FROM main.{PENDING}')
-    return len(pending)
 
 
 # ---- one PC's copy of a shared workspace ------------------------------------------------
@@ -662,6 +502,7 @@ class Sharing:
         self._thread = None
         self._next_checkpoint = 0.0
         self._lines_lock = threading.Lock()
+        self._loose = {}  # line files of the shared folder no upload names -> when this was first seen
 
     def covers(self, home):
         try:
@@ -695,12 +536,6 @@ class Sharing:
                     continue
                 if pending:
                     raise Unshared('A change through an attached database cannot be shared. Nothing was saved.')
-        if dataset == 'inputs':
-            try:
-                seal_lines(c, self.root, self.ident)
-            except OSError as exc:
-                raise Unshared(f'The shared folder {self.root} cannot be reached, so changes are paused. Nothing was saved. '
-                               f'You can still view everything. ({exc.strerror or exc})') from exc
         new_tables = _untracked(c)
         for table in new_tables:
             _install_triggers(c, table)
@@ -721,8 +556,6 @@ class Sharing:
                            f'You can still view everything. ({exc.strerror or exc})') from exc
         c.execute(f'UPDATE main.{STATE} SET version=? WHERE id=1', (st['version'] + 1,))
         c.execute(f'DELETE FROM main.{CHANGES}')
-        if _dropped(c):
-            c.execute(f'DELETE FROM temp.{DROPPED}')
         op['published'] += 1
         with self._lock:
             self._info['versions'][dataset] = st['version'] + 1
@@ -730,25 +563,39 @@ class Sharing:
     def _publish(self, c, dataset, st, new_tables, op):
         """Write the change file and give it the next version number, or raise Conflict."""
         self._before_publish(op)
+        self._publish_lines(c, new_tables)
         n = st['version'] + 1
         target = self.version_path(dataset, n)
-        _retry(lambda: target.parent.mkdir(parents=True, exist_ok=True))
-        tmp = _tmp_name(target.parent, 'chg')
-        try:
-            self._write_changes(c, tmp, dataset, st['version'], n, new_tables, op)
-            if tmp.stat().st_size > PART:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            local = Path(tmpdir) / 'changes.gz'
+            self._write_changes(c, local, dataset, st['version'], n, new_tables, op)
+            if local.stat().st_size > PART:
                 # Cut a large change file into parts; the version file then only lists them.
-                parts, digest, size = _put_parts(tmp, self.root / 'log' / dataset / 'parts')
+                parts, digest, size = _put_parts(local, self.root / 'log' / dataset / 'parts')
                 header = dict(format=FORMAT, app=APP, shared=self.ident, dataset=dataset, version=n, base=st['version'],
                               account=self.account, pc=self.pc, at=now(), parts=parts, sha256=digest, size=size)
-                with gzip.open(tmp, 'wt', encoding='utf-8') as f:
+                with gzip.open(local, 'wt', encoding='utf-8') as f:
                     f.write(json.dumps(header) + '\n')
-            try:
-                publish_file(tmp, target)
-            except FileExistsError:
-                raise Conflict(f'Another PC saved {dataset} changes at the same moment.') from None
+            tmp, _ = _copy(local, target.parent, 'chg')
+        try:
+            publish_file(tmp, target)
+        except FileExistsError:
+            raise Conflict(f'Another PC saved {dataset} changes at the same moment.') from None
         finally:
             tmp.unlink(missing_ok=True)
+
+    def _publish_lines(self, c, new_tables):
+        """Copy the line files this save lists to the shared folder, before the change file that names them."""
+        table = linefiles.CATALOG
+        if table in new_tables:
+            rows = c.execute(f'SELECT tbl, name FROM main.{table}').fetchall()
+        elif c.execute(f'SELECT 1 FROM main.{CHANGES} WHERE tbl=? LIMIT 1', (table,)).fetchone():
+            rows = c.execute(f"""SELECT f.tbl, f.name FROM (SELECT DISTINCT k FROM main.{CHANGES} WHERE tbl=?) x JOIN main.{table} f
+                ON f.tbl=json_extract(x.k,'$[0]') AND f.file=json_extract(x.k,'$[1]') AND f.part=json_extract(x.k,'$[2]')""", (table,)).fetchall()
+        else:
+            rows = ()
+        for kind, name in rows:
+            put_file(_lines(self.root, kind) / name, linefiles.folder(self.home, kind) / name)
 
     def _before_publish(self, op):
         """Respect the 'save' lock: wait while another PC holds it; take it for long jobs."""
@@ -783,64 +630,51 @@ class Sharing:
                 time.sleep(0.5)
 
     def _write_changes(self, c, tmp, dataset, base, n, new_tables, op):
-        drops = _dropped(c)
         header = dict(format=FORMAT, app=APP, shared=self.ident, dataset=dataset, version=n, base=base,
                       account=self.account, pc=self.pc, at=now(), activity=op['label'], schema=_schema(c),
-                      **(dict(dropped_lines=drops) if drops else {}))
+                      noted=c.execute(f'SELECT count(*) FROM main.{CHANGES}').fetchone()[0])
         count = 0
-        with gzip.open(tmp, 'wt', encoding='utf-8', compresslevel=5) as f:
+        with gzip.open(tmp, 'wt', encoding='utf-8', compresslevel=4) as f:
             f.write(json.dumps(header, ensure_ascii=False) + '\n')
             for table in new_tables:
-                count += self._write_table(c, f, table, None)
+                count += self._write_table(c, f, table, True)
             whole = set(new_tables)
-            changed = [t for (t,) in c.execute(f'SELECT tbl FROM main.{CHANGES} GROUP BY tbl ORDER BY min(seq)') if t not in whole]
-            for table in changed:
-                keys = [k for (k,) in c.execute(f'SELECT DISTINCT k FROM main.{CHANGES} WHERE tbl=?', (table,))]
-                count += self._write_table(c, f, table, keys)
+            for (table,) in c.execute(f'SELECT tbl FROM main.{CHANGES} GROUP BY tbl ORDER BY min(seq)').fetchall():
+                if table not in whole:
+                    count += self._write_table(c, f, table, False)
             f.write(json.dumps(['end', count]) + '\n')
         return count
 
     @staticmethod
-    def _write_table(c, f, table, keys):
+    def _write_table(c, f, table, whole):
+        """Write the rows of a table that this save changed (whole: all rows), and the keys of those it removed. Returns how many."""
         if not c.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
             return 0  # created and dropped within this save
         meta = _meta(c, table)
         rowid = not meta['alias'] and not meta['without']
-        cols = (['_rowid'] if rowid else []) + meta['cols']
-        select = 'rowid, *' if rowid else '*'
-        t = f'main.{_q(table)}'
-        f.write(json.dumps(['c', table, cols, meta['pk'] if meta['without'] else None], ensure_ascii=False) + '\n')
-
-        def put(row):
-            f.write(json.dumps(['u', [_encode(v) for v in row]], ensure_ascii=False) + '\n')
+        f.write(json.dumps(['c', table, (['_rowid'] if rowid else []) + meta['cols'], meta['pk'] if meta['without'] else None], ensure_ascii=False) + '\n')
+        cur = c.cursor()
+        cur.row_factory = None
+        select = 't.rowid, t.*' if rowid else 't.*'
+        if whole:
+            cur.execute(f'SELECT 0, 0, {select} FROM main.{_q(table)} t')
+        else:
+            on, key = ('t.rowid=x.k', 't.rowid') if not meta['without'] else (
+                ' AND '.join(f"t.{_q(k)} IS json_extract(x.k,'$[{i}]')" for i, k in enumerate(meta['pk'])), f't.{_q(meta["pk"][0])}')
+            cur.execute(f'SELECT x.k, {key} IS NULL, {select} FROM (SELECT DISTINCT k FROM main.{CHANGES} WHERE tbl=?) x '
+                        f'LEFT JOIN main.{_q(table)} t ON {on} ORDER BY x.k', (table,))
         count = 0
-        if keys is None:
-            for row in c.execute(f'SELECT {select} FROM {t}'):
-                put(row)
-                count += 1
-            return count
-        if meta['without']:
-            where = ' AND '.join(f'{_q(k)} IS ?' for k in meta['pk'])
-            for key in keys:
-                values = json.loads(key)
-                row = c.execute(f'SELECT * FROM {t} WHERE {where}', values).fetchone()
-                if row:
-                    put(row)
-                else:
-                    f.write(json.dumps(['d', values], ensure_ascii=False) + '\n')
-                count += 1
-            return count
-        for i in range(0, len(keys), 500):
-            part = keys[i:i + 500]
-            found = set()
-            for row in c.execute(f'SELECT rowid AS _k, {select} FROM {t} WHERE rowid IN ({",".join("?" * len(part))})', part):
-                found.add(row[0])
-                put(tuple(row)[1:])
-                count += 1
-            for key in part:
-                if key not in found:
-                    f.write(json.dumps(['d', key]) + '\n')
-                    count += 1
+        while batch := cur.fetchmany(500):
+            count += len(batch)
+            rows, gone = [r[2:] for r in batch if not r[1]], [r[0] for r in batch if r[1]]
+            if rows:
+                try:
+                    text = json.dumps(['r', rows], ensure_ascii=False)
+                except TypeError:  # a blob
+                    text = json.dumps(['b', [[_encode(v) for v in r] for r in rows]], ensure_ascii=False)
+                f.write(text + '\n')
+            if gone:  # row numbers as their distance to the one before, which takes almost no space
+                f.write(json.dumps(['x', [json.loads(k) for k in gone] if meta['without'] else [gone[0], *(b - a for a, b in zip(gone, gone[1:]))]], ensure_ascii=False) + '\n')
         return count
 
     # ---- catching up ------------------------------------------------------------------------
@@ -871,267 +705,169 @@ class Sharing:
             self._info['applied'] += applied
         return applied
 
+    @contextmanager
+    def _changes(self, dataset, n):
+        """The header of change file n and its records, one at a time: a large change is never in memory as a whole."""
+        path = self.version_path(dataset, n)
+
+        def bad(exc):
+            return Unshared(f'Change file {path} cannot be read ({exc}). Changes are paused; contact support.')
+
+        def records(f):
+            while True:
+                try:
+                    line = f.readline()
+                    rec = json.loads(line) if line else None
+                except (OSError, EOFError, ValueError, zlib.error) as exc:
+                    raise bad(exc) from exc
+                if rec is None:
+                    return
+                yield rec
+        with tempfile.TemporaryDirectory() as tmpdir:
+            f = None
+            try:
+                try:
+                    f = gzip.open(io.BytesIO(_retry(path.read_bytes)), 'rt', encoding='utf-8')
+                    header = json.loads(f.readline())
+                    if header.get('parts'):
+                        f.close()
+                        whole = Path(tmpdir) / 'changes.gz'
+                        if _join_parts(self.root / 'log' / dataset / 'parts', header['parts'], whole, Path(tmpdir) / 'parts') != header['sha256']:
+                            raise ValueError('its parts do not add up to the file that was saved')
+                        f = gzip.open(whole, 'rt', encoding='utf-8')
+                        header = json.loads(f.readline())
+                except (OSError, EOFError, ValueError, zlib.error) as exc:
+                    raise bad(exc) from exc
+                yield header, records(f)
+            finally:
+                if f is not None:
+                    f.close()
+
     def _apply(self, c, dataset, n):
         path = self.version_path(dataset, n)
-        try:
-            raw = _retry(path.read_bytes)
-            lines = gzip.decompress(raw).decode('utf-8').splitlines()
-            header = json.loads(lines[0])
-            if header.get('parts'):
-                folder = self.root / 'log' / dataset / 'parts'
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    whole = Path(tmpdir) / 'changes.gz'
-                    if _join_parts(folder, header['parts'], whole, Path(tmpdir) / 'parts') != header['sha256']:
-                        raise ValueError('its parts do not add up to the file that was saved')
-                    lines = gzip.decompress(whole.read_bytes()).decode('utf-8').splitlines()
-                header = json.loads(lines[0])
-        except (OSError, EOFError, ValueError, IndexError, UnicodeError) as exc:
-            raise Unshared(f'Change file {path} cannot be read ({exc}). Changes are paused; contact support.') from exc
-        if header.get('format') != FORMAT or header.get('shared') != self.ident or header.get('dataset') != dataset \
-                or header.get('version') != n or header.get('base') != n - 1:
-            raise Unshared(f'Change file {path} does not belong to this shared workspace.')
-        if not (header.get('app') == self.app if self.app else usable(header.get('app'))):
-            raise Unshared(f"Version {n} of the shared {dataset} data was saved by another version of the app "
-                           f"({header.get('account')} on {header.get('pc')}). Use the same version of the app on every PC.")
-        c.execute('BEGIN IMMEDIATE')
-        try:
-            triggers = c.execute("SELECT name, sql FROM main.sqlite_master WHERE type='trigger'").fetchall()
-            for name, _ in triggers:
-                c.execute(f'DROP TRIGGER main.{_q(name)}')
-            _ensure_schema(c, header['schema'])
-            ups, dels = [], []
-            upsert = delete = None
-
-            def flush():
-                if ups:
-                    c.executemany(upsert, ups)
-                    ups.clear()
-                if dels:
-                    c.executemany(delete, dels)
-                    dels.clear()
-            end = None
-            for line in lines[1:]:
-                rec = json.loads(line)
-                if rec[0] == 'c':
-                    flush()
-                    table, cols, pk = rec[1], rec[2], rec[3]
-                    names = ', '.join('rowid' if x == '_rowid' else _q(x) for x in cols)
-                    upsert = f'INSERT OR REPLACE INTO main.{_q(table)}({names}) VALUES({", ".join("?" * len(cols))})'
-                    delete = (f'DELETE FROM main.{_q(table)} WHERE ' + ' AND '.join(f'{_q(k)} IS ?' for k in pk)) if pk \
-                        else f'DELETE FROM main.{_q(table)} WHERE rowid=?'
-                elif rec[0] == 'u':
-                    ups.append([_decode(v) for v in rec[1]])
-                elif rec[0] == 'd':
-                    dels.append(rec[1] if isinstance(rec[1], list) else (rec[1],))
-                elif rec[0] == 'end':
-                    end = rec[1]
-                if len(ups) >= _ROW_BATCH or len(dels) >= _ROW_BATCH:
-                    flush()
-            flush()
-            if end is None:
-                raise Unshared(f'Change file {path} is incomplete.')
-            for table, file in header.get('dropped_lines', ()):
-                if table in SEGMENTED and c.execute(f'DELETE FROM main.{LOADED} WHERE tbl=? AND file=?', (table, file)).rowcount:
-                    c.execute(f'DELETE FROM main.{_q(table)} WHERE {_q(SEGMENTED[table])}=?', (file,))
-            for _, sql in triggers:
-                c.execute(sql)
-            have = {name for (name,) in c.execute("SELECT name FROM main.sqlite_master WHERE type='trigger'")}
-            for kind, name, table, sql in header['schema']:
-                if kind == 'trigger' and name not in have:
+        with self._changes(dataset, n) as (header, records):
+            if header.get('format') != FORMAT or header.get('shared') != self.ident or header.get('dataset') != dataset \
+                    or header.get('version') != n or header.get('base') != n - 1:
+                raise Unshared(f'Change file {path} does not belong to this shared workspace.')
+            if not fits(header.get('app'), self.app):
+                raise Unshared(f"Version {n} of the shared {dataset} data was saved by another version of the app "
+                               f"({header.get('account')} on {header.get('pc')}). Use the same version of the app on every PC.")
+            if header.get('noted', 0) > 50000:
+                c.execute('PRAGMA cache_size=-131072')  # up to 128 MB while adding many rows: index updates stay in memory
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                triggers = c.execute("SELECT name, sql FROM main.sqlite_master WHERE type='trigger'").fetchall()
+                for name, _ in triggers:
+                    c.execute(f'DROP TRIGGER main.{_q(name)}')
+                _ensure_schema(c, header['schema'])
+                self._apply_rows(c, records, path)
+                segments.dropped(c, header)
+                for _, sql in triggers:
                     c.execute(sql)
-            for table in _untracked(c):
-                _install_triggers(c, table)
-            for table in _unsegmented(c):
-                _segment_triggers(c, table)
-            c.execute(f'UPDATE main.{STATE} SET version=? WHERE id=1', (n,))
-            c.execute(f'DELETE FROM main.{CHANGES}')
-            c.commit()
-        except BaseException:
-            c.rollback()
-            raise
+                have = {name for (name,) in c.execute("SELECT name FROM main.sqlite_master WHERE type='trigger'")}
+                for kind, name, table, sql in header['schema']:
+                    if kind == 'trigger' and name not in have:
+                        c.execute(sql)
+                for table in _untracked(c):
+                    _install_triggers(c, table)
+                c.execute(f'UPDATE main.{STATE} SET version=? WHERE id=1', (n,))
+                c.execute(f'DELETE FROM main.{CHANGES}')
+                c.commit()
+            except BaseException:
+                c.rollback()
+                raise
         if (header.get('account'), header.get('pc')) != (self.account, self.pc):
             with self._lock:
                 self._info['last_from'] = f"{header.get('account')} on {header.get('pc')}, {header.get('at')}"
 
-    # ---- input lines on demand ----------------------------------------------------------------
-    def load_lines(self, table, files=None):
-        """Make sure this PC's copy holds the lines of the uploads files (None: all) of table.
+    @staticmethod
+    def _apply_rows(c, records, path):
+        upsert = delete = pk = end = None
+        count = 0
+        for kind, *rec in records:
+            if kind == 'c':
+                table, cols, pk = rec
+                names = ', '.join('rowid' if x == '_rowid' else _q(x) for x in cols)
+                upsert = f'INSERT OR REPLACE INTO main.{_q(table)}({names}) VALUES({", ".join("?" * len(cols))})'
+                delete = f'DELETE FROM main.{_q(table)} WHERE ' + (' AND '.join(f'{_q(k)} IS ?' for k in pk) if pk else 'rowid=?')
+            elif kind == 'r':
+                c.executemany(upsert, rec[0])
+                count += len(rec[0])
+            elif kind == 'b':
+                c.executemany(upsert, ([_decode(v) for v in r] for r in rec[0]))
+                count += len(rec[0])
+            elif kind == 'x':
+                c.executemany(delete, rec[0] if pk else zip(accumulate(rec[0])))
+                count += len(rec[0])
+            elif kind == 'end':
+                end = rec[0]
+            elif kind == 'u':  # one row at a time: an earlier version's
+                c.execute(upsert, [_decode(v) for v in rec[0]])
+                count += 1
+            elif kind == 'd':
+                c.execute(delete, rec[0] if isinstance(rec[0], list) else (rec[0],))
+                count += 1
+        if end != count:
+            raise Unshared(f'Change file {path} is incomplete.')
 
-        Only the uploads it lacks are downloaded (a few parts of at most PART bytes each). Each
-        upload is added in its own short transaction. Lines are never dropped here, so a screen
-        that is reading cannot lose them: trim_lines() does that when the app starts. Returns the
-        number of uploads loaded.
-        """
-        if table not in SEGMENTED:
-            raise ValueError(f'{table} is not an input line table.')
-        wanted = None if files is None else sorted({int(f) for f in files})
-        with self._lines_lock:
-            c = datastore.connect(self.home, 'inputs', publish=False)
+    # ---- line files on demand -----------------------------------------------------------------
+    def load_files(self, table, names):
+        """Copy the line files of names that this PC lacks from the shared folder. Returns how many.
+
+        Files are never dropped here, so a screen that is reading cannot lose them: trim_files() does that later."""
+        folder, missing = linefiles.folder(self.home, table), []
+        for name in names:
             try:
-                if not _lines_ready(c):
-                    return 0
-                loaded = self._load(c, table, wanted)
-            finally:
-                c.close()
-        return loaded
-
-    def _missing(self, c, table, wanted):
-        rows = c.execute(f'SELECT file, part, name, rows, raw FROM main.{SEGMENTS} WHERE tbl=? AND file NOT IN '
-                         f'(SELECT file FROM main.{LOADED} WHERE tbl=?) ORDER BY file, part', (table, table)).fetchall()
-        out = {}
-        for file, part, name, count, raw in rows:
-            if wanted is None or file in wanted:
-                out.setdefault(file, []).append((part, name, count, raw))
-        return out
-
-    def _load(self, c, table, wanted):
-        missing = self._missing(c, table, wanted)
-        if wanted:
-            c.executemany(f'UPDATE main.{LOADED} SET used=? WHERE tbl=? AND file=?', [(time.time(), table, f) for f in wanted])
-        elif wanted is None:
-            c.execute(f'UPDATE main.{LOADED} SET used=? WHERE tbl=?', (time.time(), table))
-        c.commit()
-        if not missing:
-            return 0
-        folder = _segment_folder(self.root, table)
-        stage = self.home / '.lines'
-        stage.mkdir(parents=True, exist_ok=True)
-        c.execute('PRAGMA cache_size=-262144')  # up to 256 MB while adding lines: index updates stay in memory
-        done, changed = 0, False
-        try:
-            for file, parts in missing.items():
-                local = []
-                for part, name, _, _ in parts:
-                    try:
-                        tmp, digest = _retry(lambda: _copy(folder / name, stage, 'seg'))
-                    except OSError as exc:
-                        raise Unshared(f'The {table} lines of upload {file} cannot be read from the shared folder {self.root} '
-                                       f'({exc.strerror or exc}). Try again when the folder can be reached.') from exc
-                    if digest != name.split('.')[0]:
-                        tmp.unlink(missing_ok=True)
-                        raise Unshared(f'Line file {name} in the shared folder is damaged (its checksum differs).')
-                    local.append(tmp)
-                c.execute('BEGIN IMMEDIATE')
-                try:
-                    if c.execute(f'SELECT 1 FROM main.{LOADED} WHERE tbl=? AND file=?', (table, file)).fetchone():
-                        c.rollback()  # another window of the app loaded it meanwhile
-                        continue
-                    now_named = [n for (n,) in c.execute(f'SELECT name FROM main.{SEGMENTS} WHERE tbl=? AND file=? ORDER BY part', (table, file))]
-                    if now_named != [x[1] for x in parts]:
-                        c.rollback()  # the upload was removed or its lines changed while they were copied
-                        changed = True
-                        continue
-                    raw = sum(x[3] for x in parts)
-                    # The note of new lines is not needed for a load; set it aside within this transaction.
-                    trigger = c.execute("SELECT sql FROM main.sqlite_master WHERE type='trigger' AND name=?",
-                                        (SEG_TRIGGER + table,)).fetchone()
-                    if trigger:
-                        c.execute(f'DROP TRIGGER main.{_q(SEG_TRIGGER + table)}')
-                    for path, (part, name, count, _) in zip(local, parts):
-                        cols, rows = read_segment(path, self.ident, table, file)
-                        names = ', '.join(_q(x) for x in cols)
-                        c.execute(f'INSERT INTO main.{LOADED}(tbl, file, used, raw) VALUES(?, ?, -1, 0) '
-                                  'ON CONFLICT(tbl, file) DO NOTHING', (table, file))
-                        before = c.total_changes
-                        insert = f'INSERT INTO main.{_q(table)}({names}) VALUES({", ".join("?" * len(cols))})'
-                        batch = []
-                        for row in rows:
-                            batch.append(row)
-                            if len(batch) >= _ROW_BATCH:
-                                c.executemany(insert, batch)
-                                batch.clear()
-                        if batch:
-                            c.executemany(insert, batch)
-                        if c.total_changes - before != count:
-                            raise Unshared(f'Line file {name} holds {c.total_changes - before} lines, not {count}.')
-                    c.execute(f'UPDATE main.{LOADED} SET raw=?, used=? WHERE tbl=? AND file=?', (raw, time.time(), table, file))
-                    if trigger:
-                        c.execute(trigger[0])
-                    c.commit()
-                    done += 1
-                except BaseException:
-                    c.rollback()
-                    raise
-                finally:
-                    for path in local:
-                        path.unlink(missing_ok=True)
-        finally:
-            try:
-                stage.rmdir()
+                if (folder / name).stat().st_mtime < time.time() - 3600:
+                    os.utime(folder / name)  # its time says when it was last used
+            except FileNotFoundError:
+                missing.append(name)
             except OSError:
-                pass
-        return done + (self._load(c, table, wanted) if changed else 0)
+                pass  # it is there
+        done = 0
+        with self._lines_lock if missing else nullcontext():
+            for name in missing:
+                if (folder / name).is_file():
+                    continue  # another screen copied it meanwhile
+                try:
+                    tmp = _get(_lines(self.root, table) / name, folder, 'get', name.split('.')[0])
+                except (OSError, Unshared) as exc:
+                    raise Unshared(f'Lines needed here cannot be read from the shared folder {self.root} ({getattr(exc, "strerror", None) or exc}). '
+                                   'Try again when the folder can be reached.') from exc
+                linefiles.place(tmp, folder / name)
+                done += 1
+        return done
 
-    def trim_lines(self):
-        """Drop loaded lines not used for LINE_IDLE days, then the least recently used beyond LINE_CACHE.
+    def trim_files(self):
+        """Drop line files not used for LINE_IDLE days from this PC, then the least recently used beyond LINE_CACHE.
 
-        Runs in the background. Lines used within LINE_IN_USE are kept, so a screen reading them
-        never loses them; they are deleted in small steps so saves are not held up, and load again
-        when needed. Returns the number of uploads dropped."""
-        with self._lines_lock, closing(datastore.connect(self.home, 'inputs', publish=False)) as c:
-            if not _lines_ready(c):
-                return 0
-            return self._evict(c)
-
-    def _evict(self, c):
-        rows = c.execute(f'SELECT tbl, file, used, raw FROM main.{LOADED} WHERE used >= 0 ORDER BY used').fetchall()
-        total = sum(r[3] for r in rows)
-        now_ = time.time()
-        dropped = 0
-        for table, file, used, raw in rows:
-            if table not in SEGMENTED or used > now_ - LINE_IN_USE or (used >= now_ - LINE_IDLE and total <= LINE_CACHE):
-                continue
-            meta = _meta(c, table)
-            key = ', '.join(_q(k) for k in meta['pk']) if meta['without'] else 'rowid'
-            where = f'{_q(SEGMENTED[table])}=?'
-            c.execute('BEGIN IMMEDIATE')
-            c.execute(f'DELETE FROM main.{LOADED} WHERE tbl=? AND file=?', (table, file))
-            while True:  # small steps, each its own transaction (the lines lock keeps loads out meanwhile)
-                gone = c.execute(f'DELETE FROM main.{_q(table)} WHERE ({key}) IN (SELECT {key} FROM main.{_q(table)} '
-                                 f'WHERE {where} LIMIT 20000)', (file,)).rowcount
-                c.commit()
-                if gone < 20000:
-                    break
-                c.execute('BEGIN IMMEDIATE')
-            total -= raw
-            dropped += 1
-        if dropped:
-            c.execute('PRAGMA incremental_vacuum').fetchall()  # each row returned is a page given back
+        Runs in the background. A file used within LINE_IN_USE is kept, so a screen reading it never loses it, and so is
+        one the shared folder does not have. Returns how many were dropped."""
+        with self._lines_lock:
+            dropped = linefiles.tidy(self.home)[0]
+            files, now_ = sorted(linefiles.present(self.home), key=lambda f: f[3]), time.time()
+            total = sum(f[2] for f in files)
+            for table, path, size, used in files:
+                if used > now_ - LINE_IN_USE or (used >= now_ - LINE_IDLE and total <= LINE_CACHE) or not _exists(_lines(self.root, table) / path.name):
+                    continue
+                try:
+                    path.unlink()
+                except OSError:  # in use after all
+                    continue
+                total -= size
+                dropped += 1
         return dropped
 
     def lines_info(self):
-        """What this PC holds of the input lines: uploads loaded and their size, out of how many shared."""
-        try:
-            with closing(datastore.connect(self.home, 'inputs', readonly=True)) as c:
-                if not _lines_ready(c):
-                    return dict(loaded=0, shared=0, mb=0, limit_mb=LINE_CACHE // 1048576)
-                loaded, raw = c.execute(f'SELECT count(*), coalesce(sum(raw), 0) FROM main.{LOADED}').fetchone()
-                shared = c.execute(f'SELECT count(*) FROM (SELECT DISTINCT tbl, file FROM main.{SEGMENTS})').fetchone()[0]
-        except (sqlite3.Error, ValueError):
-            return dict(loaded=0, shared=0, mb=0, limit_mb=LINE_CACHE // 1048576)
-        return dict(loaded=loaded, shared=shared, mb=round(raw / 1048576), limit_mb=LINE_CACHE // 1048576)
+        """What this PC holds of the register lines: files here and their size, out of how many shared."""
+        named = linefiles.named(self.home)
+        here = [f[2] for f in linefiles.present(self.home) if (f[0], f[1].name) in named]
+        return dict(loaded=len(here), shared=len(named), mb=round(sum(here) / 1048576), limit_mb=LINE_CACHE // 1048576)
 
-    def fill(self, c):
-        """Add every shared upload's lines to the copy on c (a backup), without loading them here."""
-        if not _lines_ready(c):
-            return 0
-        done = 0
-        with tempfile.TemporaryDirectory() as tmpdir:
-            for table in SEGMENTED:
-                for file, parts in self._missing(c, table, None).items():
-                    c.execute(f'INSERT OR REPLACE INTO main.{LOADED}(tbl, file, used, raw) VALUES(?, ?, -1, 0)', (table, file))
-                    for part, name, count, _ in parts:
-                        tmp, digest = _retry(lambda: _copy(_segment_folder(self.root, table) / name, tmpdir, 'seg'))
-                        if digest != name.split('.')[0]:
-                            raise Unshared(f'Line file {name} in the shared folder is damaged (its checksum differs).')
-                        cols, rows = read_segment(tmp, self.ident, table, file)
-                        c.executemany(f'INSERT INTO main.{_q(table)}({", ".join(_q(x) for x in cols)}) '
-                                      f'VALUES({", ".join("?" * len(cols))})', rows)
-                        tmp.unlink()
-                    c.execute(f'UPDATE main.{LOADED} SET used=? WHERE tbl=? AND file=?', (time.time(), table, file))
-                    done += 1
-        c.commit()
-        return done
+    def line_file(self, table, name):
+        """Where a line file can be read without loading it here, for a backup."""
+        path = linefiles.folder(self.home, table) / name
+        return path if path.is_file() else _lines(self.root, table) / name
 
     # ---- running operations --------------------------------------------------------------------
     def run(self, label, fn, *, long=False):
@@ -1197,7 +933,7 @@ class Sharing:
                     self._maybe_checkpoint()
                     if time.monotonic() >= self._next_trim:
                         self._next_trim = time.monotonic() + 3600
-                        self.trim_lines()
+                        self.trim_files()
                     pause = interval
                 except Exception as exc:  # the share is unreachable, a copy is busy, or a file is damaged
                     with self._lock:
@@ -1231,7 +967,7 @@ class Sharing:
     def _tidy(self):
         """Remove files that were never finished (an app stopped while saving) after an hour."""
         cutoff = time.time() - 3600
-        folders = [_segment_folder(self.root, t) for t in SEGMENTED]
+        folders = [_lines(self.root, t) for t in linefiles.TABLES]
         for dataset in DATASETS:
             with self._lock:
                 n = self._info['versions'].get(dataset, 0)
@@ -1248,6 +984,26 @@ class Sharing:
                             (folder / name).unlink()
                     except OSError:
                         pass
+        self._tidy_lines()
+
+    def _tidy_lines(self):
+        """Remove line files from the shared folder that no upload names any more: a day old, and seen so for an hour."""
+        named, now_, loose = linefiles.named(self.home), time.time(), {}
+        for table in linefiles.TABLES:
+            try:
+                names = os.listdir(_lines(self.root, table))
+            except OSError:
+                continue
+            for name in names:
+                if name.endswith('.parquet') and (table, name) not in named:
+                    first = loose[table, name] = self._loose.get((table, name), now_)
+                    try:
+                        path = _lines(self.root, table) / name
+                        if first < now_ - 3600 and path.stat().st_mtime < now_ - 86400:
+                            path.unlink()
+                    except OSError:
+                        pass
+        self._loose = loose
 
     def checkpoint(self, dataset):
         """Save this PC's copy of dataset to the shared folder, so joining PCs start from it."""
@@ -1283,7 +1039,7 @@ def upload_snapshot(root, dataset, local, n, ident, account, pc):
     folder = Path(root) / 'snap' / dataset
     if _exists(folder / f'{n:010d}.json'):
         return n
-    parts, digest, size = _put_parts(local, folder / 'parts')
+    parts, digest, size = _put_parts(local, folder / 'parts', pack=True)
     info = dict(format=FORMAT, app=APP, shared=ident, dataset=dataset, version=n, parts=parts, sha256=digest,
                 size=size, account=account, pc=pc, at=now())
     side = _tmp_name(folder, 'json')
@@ -1307,9 +1063,7 @@ def _prune(folder):
     for n in keep:
         try:
             info = json.loads((folder / f'{n:010d}.json').read_text(encoding='utf-8'))
-            wanted.update(f'{x["sha256"]}.part' for x in info.get('parts') or ())
-            if info.get('file'):
-                wanted.add(info['file'])
+            wanted.update(map(_part_name, info['parts']))
         except (OSError, ValueError, KeyError, TypeError):
             return
     cutoff = time.time() - 3600
@@ -1320,11 +1074,11 @@ def _prune(folder):
             continue
         for name in names:
             p = where / name
-            m = re.fullmatch(r'([0-9]{10})(?:-[0-9a-f]{16}\.sqlite|\.json)', name)
+            m = re.fullmatch(r'([0-9]{10})\.json', name)
             try:
-                if where == folder and m and int(m[1]) < keep[0] and name not in wanted:
+                if where == folder and m and int(m[1]) < keep[0]:
                     p.unlink()
-                elif where != folder and name.endswith('.part') and not name.startswith('.') and name not in wanted \
+                elif where != folder and not name.startswith('.') and name not in wanted \
                         and p.stat().st_mtime < cutoff:
                     p.unlink()  # a part no kept copy uses (an hour old, so not one being saved now)
                 elif name.startswith('.') and name.endswith('.part') and p.stat().st_mtime < cutoff:
@@ -1343,7 +1097,7 @@ def download(root, ident, home, dataset, *, app=None, progress=None):
         raise Unshared(f'The shared folder has no full copy of the {dataset} data.')
     n = versions[-1]
     info = json.loads(_retry(lambda: (folder / f'{n:010d}.json').read_text(encoding='utf-8')))
-    if info.get('shared') != ident or not (info.get('app') == app if app else usable(info.get('app'))):
+    if info.get('shared') != ident or not fits(info.get('app'), app):
         raise Unshared(f'The full copy of the {dataset} data in the shared folder was made by another version of the app. '
                        'Use the same version of the app on every PC.')
     home = Path(home)
@@ -1387,7 +1141,7 @@ def ready(home, ident, app=None):
                 st = state(c)
         except sqlite3.Error:
             return False
-        if not st or st['shared'] != ident or not (st['app'] == app if app else usable(st['app'])):
+        if not st or st['shared'] != ident or not fits(st['app'], app):
             return False
     return True
 
@@ -1409,7 +1163,7 @@ def share(home, root, *, replica_base=None, account=None, pc=None, progress=None
         raise Unshared(f'{root} does not exist or cannot be reached.')
     if marker(root) is not None:
         raise Unshared(f'{root} already holds a shared workspace.')
-    left = [p.name for p in root.iterdir() if p.name not in ('coord', 'log', 'snap', *AREAS) and not p.name.startswith('.')]
+    left = [p.name for p in root.iterdir() if p.name not in ('coord', 'log', 'snap', 'lines', *AREAS) and not p.name.startswith('.')]
     if left:
         raise Unshared(f'{root} holds other files ({", ".join(sorted(left)[:3])}). Choose an empty folder, or one used only for locks.')
     for name in ('log', 'snap'):
@@ -1427,24 +1181,16 @@ def share(home, root, *, replica_base=None, account=None, pc=None, progress=None
             with closing(datastore.scratch(local)) as c:
                 c.execute('PRAGMA journal_mode=DELETE')
                 with c:
-                    install(c, ident, 0, dataset)
-                if dataset == 'inputs':
-                    say('Saving the input lines to the shared folder, one upload at a time')
-                    with c:
-                        for table in SEGMENTED:
-                            if c.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
-                                c.executemany(f'INSERT OR IGNORE INTO main.{PENDING}(tbl, file) VALUES(?, ?)',
-                                              [(table, k) for (k,) in c.execute(f'SELECT DISTINCT {_q(SEGMENTED[table])} FROM main.{_q(table)}')])
-                        seal_lines(c, root, ident)
-                        c.execute(f'DELETE FROM main.{CHANGES}')
+                    install(c, ident)
+                strip(c, dataset)
                 if c.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
                     raise Unshared(f'The copy of the {dataset} data failed its check. Nothing was shared.')
+                files = [(t, x[2]) for t in linefiles.TABLES for x in linefiles.listed(c, t)]
+            for i, (table, name) in enumerate(files, 1):
+                say(f'Saving the register lines to the shared folder, file {i} of {len(files)}')
+                put_file(_lines(root, table) / name, linefiles.folder(home, table) / name)
             say(f'Saving the {dataset} data to the shared folder')
-            shared = Path(tmpdir) / f'shared-{local.name}'
-            with closing(datastore.scratch(local)) as origin, closing(datastore.scratch(shared)) as copy:
-                origin.backup(copy)
-                strip(copy, dataset)
-            upload_snapshot(root, dataset, shared, 0, ident, account, pc)
+            upload_snapshot(root, dataset, local, 0, ident, account, pc)
             if mine:
                 mine.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(local), str(datastore.path(mine, dataset)))  # the temp folder may be on another drive
@@ -1477,7 +1223,7 @@ def share(home, root, *, replica_base=None, account=None, pc=None, progress=None
 
 
 def join(root, home, ident, *, progress=None, app=None):
-    """Fill home with the latest full copies of shared workspace ident in root (input lines come later, when needed)."""
+    """Fill home with the latest full copies of shared workspace ident in root (line files come later, when needed)."""
     say = progress or (lambda text: None)
     for dataset in DATASETS:
         say(f'Downloading the {dataset} data')

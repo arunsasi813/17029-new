@@ -11,6 +11,7 @@ from unittest import mock
 import compact
 import datastore
 import engine as e
+import linefiles
 import offsets
 import pool
 import related
@@ -18,6 +19,7 @@ import short_over
 import ticket360
 import tickets
 import view360
+from testkit import held_lines
 
 IDENTITY = json.dumps(['176', '0000000001', 'P1', 'O1', 'VISA', '2026-09-01', 'M1'], separators=(',', ':'))
 
@@ -112,18 +114,19 @@ class Upgrade(unittest.TestCase):
         message = compact.migrate(self.home)
         self.assertIn('Storage was reduced once', message)
         self.assertFalse(compact.needed(self.home)); self.assertIsNone(compact.migrate(self.home))
+        rows = held_lines(self.home, 'ccd', 'file_id,line,amount,charge,charge_ccy,tag,identity', order='file_id,line')
         with closing(e.db(self.home)) as c:
-            rows = [tuple(r) for r in c.execute('SELECT file_id,line,amount,charge,charge_ccy,tag,identity FROM ccd ORDER BY file_id,line')]
             names = {r[0] for r in c.execute('SELECT name FROM sqlite_master')}
             self.assertEqual([tuple(r) for r in c.execute('SELECT batch,ref FROM soc_line ORDER BY batch,ref')], [(1, 'A'), (2, 'B'), (3, 'C'), (3, 'D')])
-        self.assertFalse(names & {'gen_ccd', 'gen_ccd_done'} or any(n.startswith(compact.TEMP) for n in names))
-        self.assertTrue({'ccd_invoice', 'ref_doc', 'ref_sig', 'soc_doc', 'paid_ticket'} <= names)
+        self.assertFalse(names & {'gen_ccd', 'gen_ccd_done', 'ccd', 'ref_line', 'paid_row'} or any(n.startswith(compact.TEMP) for n in names))
+        self.assertTrue({'soc_doc', linefiles.CATALOG} <= names)
         # File 1 from the generation index, file 2 read again from its original, file 3 (original missing) without identity.
         self.assertEqual(rows[0], (1, 2, '-10.01', '-36.73', 'AED', 'Sale', e.ccd_identity(IDENTITY)))
         self.assertEqual([r[2:6] for r in rows[1:4]], [('-10.01', '-36.73', 'AED', 'Sale'), ('10.01', '36.73', 'AED', 'Refund'), ('-10.01', None, None, 'Sale')])
         self.assertEqual(rows[4][3:], (None, None, None, None))
         report = next(self.home.glob('17029-storage-*.txt')).read_text(encoding='utf-8')
         self.assertIn('ccd3.dlt: its archived original is missing', report)
+        self.assertIn('Register lines in files', report)
         lg = ticket360.reference(self.home, 'LG')
         self.assertEqual([r[10:] for r in lg['rows']], [['176-2858263650-1', '0101', 'PAX'], ['176 - 2858263651', '0101', 'PAX'], ['Unallocated é', '0101', 'PAX']])
         self.assertEqual(view360.collect(self.home, '1762858263650')['original'], '1762858263649')
@@ -162,7 +165,7 @@ class Upgrade(unittest.TestCase):
             self.assertEqual(f.read(), '["M164","2026-09"]\n')
 
     def test_a_backup_is_kept_and_a_failure_changes_nothing(self):
-        with mock.patch.object(compact, '_paid_row', side_effect=RuntimeError('stopped')):
+        with mock.patch.object(linefiles, 'move_in', side_effect=RuntimeError('stopped')):
             with self.assertRaisesRegex(RuntimeError, 'stopped'):
                 compact.migrate(self.home)
         self.assertTrue(compact.needed(self.home))

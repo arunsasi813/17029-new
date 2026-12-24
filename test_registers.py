@@ -15,6 +15,7 @@ import registers
 import related
 import ticket360
 import tickets
+from testkit import held_lines, put_lines
 
 HEAD = sorted(e.SPECS['SLP'][1] | {'Level2 JV Remark'})
 BASE = {'Reference No': '0101', 'Fin. Year': '26-27', 'JV Source': 'PAX Level2', 'Account Code': '41008-135', 'Currency Code': 'USD',
@@ -41,7 +42,7 @@ class Registers(unittest.TestCase):
         files, lines = registers.TABLES[role]
         with closing(registers._open(home, role)) as c:
             names = {r['id']: r['name'] for r in c.execute(f'SELECT id,name FROM {files}')}
-            rows = sorted([names[r['file']], *[v for k, v in dict(r).items() if k != 'file']] for r in map(dict, c.execute(f'SELECT * FROM {lines}')))
+        rows = sorted([names[r[0]], *r[1:]] for r in held_lines(home, lines))
         listed = [(f['name'], f['period'], f['rows'], f['repeated']) for f in registers.files(home, role)['files']]
         return rows, listed
 
@@ -94,7 +95,8 @@ class Registers(unittest.TestCase):
 
     def test_paid_reissue_and_rates(self):
         with closing(registers._open(self.home, 'Paid Seat')) as c, c:
-            c.execute("INSERT INTO paid_file(period,sha,name,actor) VALUES('2026-09','x','p.xlsx','u')"); c.execute("INSERT INTO paid_row VALUES(1,2,'0000000123','5.00')")
+            c.execute("INSERT INTO paid_file(period,sha,name,actor) VALUES('2026-09','x','p.xlsx','u')")
+        put_lines(self.home, 'paid_row', 1, [(2, '0000000123', '5.00')])
         registers.set_month(self.home, 'Paid Seat', 1, '2026-10', 'x', 'u')
         self.assertEqual(related.paid_search(self.home, month='2026-10')['total'], 1)
         self.assertIn('with 1 rows', registers.remove(self.home, 'Paid Seat', 1, 'x', 'u')); self.assertEqual(related.paid_search(self.home)['total'], 0)

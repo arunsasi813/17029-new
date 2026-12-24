@@ -1,6 +1,6 @@
 """Constrained local semantic report builder. No user SQL or dynamic Python evaluation."""
 import ast
-from contextlib import closing
+from contextlib import closing, contextmanager
 from decimal import Decimal, DecimalException
 import json
 import re
@@ -13,6 +13,7 @@ import related
 import datastore
 import emd
 import intake
+import linefiles
 import rates
 import report_style
 import wildcard
@@ -39,13 +40,14 @@ MODELS={
  'scope':('Subnominals and current OF control','scope i','1=1',{k:'i.'+k for k in 'sub last active balance'.split()},'balance'),
  'release':('Monthly releases','release i','1=1',{k:'i.'+k for k in 'sub period run net closing at'.split()},'net closing'),
  'input':('Registered source files','feeds.files i LEFT JOIN feeds.intake t ON t.file=i.id','1=1',{**{k:'i.'+k for k in 'id role coverage kind name row_count uploaded'.split()},'scope_mode':'t.mode','subnominals':'t.subs','removed':'coalesce(t.removed,0)'},'row_count'),
- 'ccd':('CCD indexed invoice lines','feeds.ccd i',intake.CCD_CURRENT.format(db='feeds.',t='i'),{k:'i.'+k for k in 'file_id line invoice currency amount carrier doc charge charge_ccy tag'.split()},'amount charge'),
+ 'ccd':('CCD indexed invoice lines','ccd i',intake.CCD_CURRENT.format(db='feeds.',t='i'),{k:'i.'+k for k in 'file_id line invoice currency amount carrier doc charge charge_ccy tag'.split()},'amount charge'),
  'reissue':('Reissue register','ticket_link i JOIN ticket_file t ON t.id=i.file','1=1',{'reissued':'i.reissued','original':'i.original','period':'t.period','source':'t.name','uploaded':'t.at'},''),
- 'paid':('Paid Seat reference rows','feeds.paid_row i','1=1',{k:'i.'+k for k in 'file line ticket fc'.split()},'fc'),
- 'emd':('EMD register rows','feeds.emd_row i JOIN feeds.emd_file f ON f.id=i.file','1=1',{'emd':'i.emd','ticket':'i.ticket','period':'f.period','ccy':'i.ccy','fc':'i.fc','aed':'i.aed','source_file':'f.name','source_line':'i.line'},'fc aed'),
+ 'paid':('Paid Seat reference rows','paid_row i','1=1',{k:'i.'+k for k in 'file line ticket fc'.split()},'fc'),
+ 'emd':('EMD register rows','emd_row i JOIN feeds.emd_file f ON f.id=i.file','1=1',{'emd':'i.emd','ticket':'i.ticket','period':'f.period','ccy':'i.ccy','fc':'i.fc','aed':'i.aed','source_file':'f.name','source_line':'i.line'},'fc aed'),
  'rates':('Exchange rates to AED','feeds.fx_rate i','i.file=(SELECT max(file) FROM feeds.fx_rate x WHERE x.ccy=i.ccy AND x.period=i.period)',{'ccy':'i.ccy','period':'i.period','rate':'i.rate'},''),
  'paid_files':('Paid Seat file register','feeds.paid_file i','1=1',{k:'i.'+k for k in 'id period name at'.split()},''),
 }
+LINES={'ccd':'ccd','reissue':'ticket_link','paid':'paid_row','emd':'emd_row'}  # models whose lines are in files (linefiles.py)
 DOCUMENTS={'doc','inv','ofdoc','original_ticket','ticket','reissued','original','emd','code'}  # Equals takes % and * in these
 LABEL={'account':'Account','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
 TRANSFORMS={'value':'value','trim':'TRIM(value)','upper_trim':'UPPER(TRIM(value))','ticket':'REPLACE(TRIM(value), "-", "")','suffix10':'RIGHT(REPLACE(TRIM(value), "-", ""),10)','month':'LEFT(TRIM(value),7)'}
@@ -114,18 +116,38 @@ def assert_unique(c,target,right):
   raise ValueError('The target key has duplicates after transformation. A many-to-one join would duplicate amounts; choose another key or equation.')
 
 
-def load_lines(home,models):
- if 'ccd' in models:datastore.need_lines(home,'ccd')
- if 'emd' in models:emd.need(home)
+@contextmanager
+def runner(home,c,base,key='',r=None):
+ """What the SQL of a report runs on, with the join of relationship key as r defines it (link_parts) checked: DuckDB for a
+ base table in line files, else c, with the reissue links the base table can join put beside it."""
+ left,right,target=link_parts(key,r) if key else (None,None,None);other=REL[key][1] if key else ''
+ with linefiles.Lines(home,pool=c) as lines:
+  for model in {base,other}&set(LINES):
+   if model=='reissue':lines.register(c,'ticket_link')
+   else:
+    lines.view(LINES[model])
+    if model=='ccd':lines.give(c,'ccd_replaced','old_file#,old_line#')
+    if model=='emd':lines.give(c,'emd_file','id,period,name')
+  if base in LINES:
+   if other=='input':lines.give(c,'files','id,role,coverage,kind,name,row_count#,uploaded').give(c,'intake','file#,mode,subs,removed#')
+   if other=='paid_files':lines.give(c,'paid_file','id,period,name,at')
+   if key:assert_unique(lines,target,right)
+   yield lines
+   return
+  if key:assert_unique(lines if other in LINES else c,target,right)
+  if other in LINES:
+   wanted=[x[0] for x in c.execute(f"SELECT DISTINCT {left} FROM {MODELS[base][1]} WHERE {MODELS[base][2]}") if x[0]]
+   lines.pull(c,LINES[other],f"SELECT i.* FROM {target[1]} WHERE {right} IN (SELECT unnest(?::VARCHAR[]))",[wanted])
+  yield c
 
 
 def relation_preview(home,key,change=None):
- load_lines(home,REL.get(key,())[:2])
  with closing(connection(home)) as c,c:
-  c.execute('BEGIN');r=change or settings(c,key);left,right,target=link_parts(key,r);assert_unique(c,target,right)
+  c.execute('BEGIN');r=change or settings(c,key);left,right,target=link_parts(key,r)
   base=MODELS[REL[key][0]]
   q=f"SELECT count(*), count(d.k) FROM (SELECT {left} AS k FROM {base[1]} WHERE {base[2]}) s LEFT JOIN (SELECT {right} AS k FROM {target[1]} WHERE {target[2]}) d ON s.k=d.k AND s.k<>''"
-  count,matched=c.execute(q).fetchone();return dict(rows=count,matched=matched,unmatched=count-matched,left=left,right=right)
+  with runner(home,c,REL[key][0],key,r) as run:count,matched=run.execute(q).fetchone()
+  return dict(rows=count,matched=matched,unmatched=count-matched,left=left,right=right)
 
 
 def save_relationship(home,key,r,actor,reason,previous):
@@ -135,7 +157,7 @@ def save_relationship(home,key,r,actor,reason,previous):
   c.execute('BEGIN IMMEDIATE');workspace.authorize(workspace.permissions(home,actor),'relation-save',{})
   old=settings(c,key)
   if old!=previous:raise ValueError('Relationship changed. Reload the model and preview again.')
-  _,right,target=link_parts(key,r);assert_unique(c,target,right)
+  with runner(home,c,REL[key][0],key,r):pass  # checks the join
   new=json.dumps(r,sort_keys=True)
   c.execute('INSERT INTO report_relationship VALUES (?,?) ON CONFLICT(name) DO UPDATE SET payload=excluded.payload',(key,new))
   c.execute('INSERT INTO report_relationship_audit(name,actor,reason,old_payload,new_payload) VALUES (?,?,?,?,?)',(key,actor,reason.strip(),json.dumps(old,sort_keys=True),new))
@@ -179,13 +201,12 @@ def config(raw):
 
 def execute(home,raw,dest=None):
  q=config(raw);a=q['model'];base=MODELS[a];link=q.get('relationship','');headers=[]
- load_lines(home,(a,*(REL[link][:2] if link in REL else ())))
  with closing(connection(home)) as c,c:
   c.execute('BEGIN');stop=time.monotonic()+60;c.set_progress_handler(lambda:int(time.monotonic()>stop),20000)
   fields=base[3].copy();number=set(base[4].split());src=base[1];basis={}
   if link:
    if link not in REL or REL[link][0]!=a:raise ValueError('Choose a relationship for this base table.')
-   setup=settings(c,link);l,r,target=link_parts(link,setup);assert_unique(c,target,r)
+   setup=settings(c,link);l,r,target=link_parts(link,setup)
    ts=', '.join(f'{v} AS "{k}"' for k,v in target[3].items())
    src+=f" LEFT JOIN (SELECT {r} AS join_key, {ts} FROM {target[1]} WHERE {target[2]}) d ON {l}=d.join_key AND {l}<>''"
    fields.update({f'ref.{k}':f'd."{k}"' for k in target[3]});number.update('ref.'+k for k in target[4].split());basis=setup
@@ -228,27 +249,28 @@ def execute(home,raw,dest=None):
   if fc_sensitive and (not ccy or ccy not in {*rows,*filtered}):raise ValueError('Combine FC only within one currency. Group or filter by currency; Paid Seat has no supplied currency.')
   if a=='paid' and any(k=='fc' and op!='count' for k,op in measures):raise ValueError('Paid Seat has no supplied currency; use detail and Count, not an FC sum.')
   ks=sorted(selected);query='SELECT '+(', '.join(fields[k] for k in ks) or '1')+' FROM '+src+' WHERE '+' AND '.join('('+x+')' for x in where)
-  cur=c.execute(query,args);out=[];count=0
-  if not measures:
-   limit=250001 if dest else 201
-   out=[tuple(dict(zip(ks,row))[k] for k in rows) for row in cur.fetchmany(limit)]
-   if dest and len(out)==limit:raise ValueError('Export exceeds 250,000 detail rows; add filters.')
-  else:
-   acc={};count=0
-   if not rows:acc[()]=[Decimal(0)]*len(measures)
-   for rr in cur:
-    count+=1
-    if count>3_000_000 or time.monotonic()>stop:raise ValueError('Report limit reached; filter to a smaller accounting scope.')
-    rr=dict(zip(ks,rr));key=tuple(rr[k] for k in rows)
-    if key not in acc:
-     if len(acc)>=50000:raise ValueError('Too many groups; narrow the filters or group by fewer fields.')
-     acc[key]=[Decimal(0)]*len(measures)
-    values=acc[key]
-    for i,(k,op) in enumerate(measures):
-     v=1 if k=='_rows' else expression(rr) if k=='_formula' else rr[k]
-     if v is None or v=='':continue
-     values[i]+=1 if op=='count' else Decimal(str(v))
-   out=[(*k,*v) for k,v in sorted(acc.items(),key=lambda kv:tuple(str(x or '') for x in kv[0]))]
+  with runner(home,c,a,link,setup if link else None) as run:
+   cur=run.execute(query,args);out=[];count=0
+   if not measures:
+    limit=250001 if dest else 201
+    out=[tuple(dict(zip(ks,row))[k] for k in rows) for row in cur.fetchmany(limit)]
+    if dest and len(out)==limit:raise ValueError('Export exceeds 250,000 detail rows; add filters.')
+   else:
+    acc={};count=0
+    if not rows:acc[()]=[Decimal(0)]*len(measures)
+    for rr in cur:
+     count+=1
+     if count>3_000_000 or time.monotonic()>stop:raise ValueError('Report limit reached; filter to a smaller accounting scope.')
+     rr=dict(zip(ks,rr));key=tuple(rr[k] for k in rows)
+     if key not in acc:
+      if len(acc)>=50000:raise ValueError('Too many groups; narrow the filters or group by fewer fields.')
+      acc[key]=[Decimal(0)]*len(measures)
+     values=acc[key]
+     for i,(k,op) in enumerate(measures):
+      v=1 if k=='_rows' else expression(rr) if k=='_formula' else rr[k]
+      if v is None or v=='':continue
+      values[i]+=1 if op=='count' else Decimal(str(v))
+    out=[(*k,*v) for k,v in sorted(acc.items(),key=lambda kv:tuple(str(x or '') for x in kv[0]))]
   if dest:
    return export(dest,headers,out,dict(definition=q,relationship=basis))
   return dict(headers=headers,rows=[[format(x,'f') if isinstance(x,Decimal) else x for x in row] for row in out[:200]],truncated=len(out)>200,detail=not measures)

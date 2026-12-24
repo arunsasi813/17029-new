@@ -10,6 +10,7 @@ import offsets
 import related
 import view360
 import workspace
+from testkit import put_lines
 
 class Ticket360Test(unittest.TestCase):
     def setUp(self):
@@ -34,7 +35,7 @@ class Ticket360Test(unittest.TestCase):
         t.upload(self.home,'RAF',self.file('raf',[{'Account Code':'41061','Other Reference':'176-2858263651-','Amount in Default Currency':'-3.75'}]),'2026-09','tester')
         with closing(e.db(self.home)) as db,db:
             related.paid_schema(db);f=db.execute("INSERT INTO paid_file(period,sha,name,actor) VALUES('2026-09','hash','paid.xlsx','tester')").lastrowid
-            db.execute('INSERT INTO paid_row VALUES(?,?,?,?)',(f,2,a,'20'))
+        put_lines(self.home,'paid_row',f,[(2,a,'20')])
         with closing(offsets.connect(self.home)) as db,db:
             db.execute("INSERT INTO scope(sub,last,active,balance) VALUES('M164','2026-08',1,'5')")
             for i,doc in enumerate((a[3:],c),1):db.execute("INSERT INTO item(sub,period,doc,state,ccy,fc,aed,line_uid) VALUES ('M164','2026-09',?,?,?,?,?,?)",(doc,'open' if i==1 else 'offset','AED','5','5',f'L00000000{i}'))

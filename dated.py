@@ -104,7 +104,7 @@ def write_lines(rows, folder):
                 break
             path = folder / f'{len(out)}.parquet'
             db.execute(f"COPY (SELECT {names} FROM read_csv({_lit(text)}, header=false, delim=',', quote='\"', escape='\"', columns={columns}, auto_detect=false, strict_mode=true, "
-                       f"parallel=false, new_line='\\n', allow_quoted_nulls=false, max_line_size=10000000) ORDER BY sub, doc, uid) TO {_lit(path)} (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 50000)")
+                       f"parallel=false, new_line='\\n', allow_quoted_nulls=false, max_line_size=1000000) ORDER BY sub, doc, uid) TO {_lit(path)} (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 50000)")
             if db.execute(f'SELECT count(*) FROM read_parquet({_lit(path)})').fetchone()[0] != count:
                 raise RuntimeError('The saved lines could not be read back.')
             out.append((path, count))

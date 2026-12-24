@@ -3,8 +3,11 @@ from collections import Counter
 from datetime import date
 from contextlib import closing
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from functools import lru_cache
+from json.encoder import encode_basestring as quoted
 from pathlib import Path
 import datastore
+import linefiles
 
 SPECS={
  'OF': ('\t', {'Nominal','Sub Nominal','Financial Period','Financial Year','Accounted Value','Entered Value','Currency','Cost Center','Reconciliation Code','Feeder Ref No.','Source Module','Category','Batch Source'}),
@@ -24,6 +27,7 @@ def period_key(v):
  if re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])',v): return v
  raise ValueError('Use an accounting month such as 2026-09 or SEP-26.')
 
+@lru_cache(4096)
 def ccd_process_date(value):
  v=value.strip().upper()
  iso=re.fullmatch(r'(20[0-9]{2})-([0-9]{2})-([0-9]{2})',v)
@@ -41,10 +45,13 @@ def normalize_sub(value):
  if not re.fullmatch(r'M[0-9]{1,6}',sub): raise ValueError('Enter the OF subnominal, for example M692 or M164.')
  return sub
 
+_AMOUNT=re.compile(r'[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:[.][0-9]+)?').fullmatch
+_USUAL=re.compile(r'[+-]?[0-9]{1,15}[.][0-9]{2}').fullmatch  # how nearly every amount in the files is written
+
 def val(s):
  s=s.strip()
- s=re.sub(r'^([+-]?)(?=\.)',r'\g<1>0',s)
- if not re.fullmatch(r'[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:[.][0-9]+)?',s): raise ValueError('Invalid or missing amount')
+ if '.' in s[:2]: s=re.sub(r'^([+-]?)(?=\.)',r'\g<1>0',s)
+ if not _AMOUNT(s): raise ValueError('Invalid or missing amount')
  try: d=Decimal(s.replace(',',''))
  except InvalidOperation as exc: raise ValueError('Invalid amount') from exc
  if len(d.as_tuple().digits)>20 or d.as_tuple().exponent < -8: raise ValueError('Amount exceeds pilot precision')
@@ -58,6 +65,8 @@ def round2(d):
 def money(s):
  """An amount from an uploaded file: read like val(), then rounded to 2 decimals (half up).
  Exchange rates are not amounts: read them with val() so they keep every decimal."""
+ s=s.strip()
+ if _USUAL(s): return Decimal(s) or CENT-CENT  # nothing to round; a million lines have two million amounts
  return round2(val(s))
 
 def cents(column):
@@ -73,12 +82,25 @@ def typed_money(s,what='amount'):
  if d!=round2(d): raise ValueError(f'Enter the {what} with at most 2 decimals.')
  return round2(d)
 
+def texts(values):
+ """json.dumps(values, ensure_ascii=False, separators=(',',':')) of a list of texts, several times faster."""
+ return '['+','.join(map(quoted,values))+']'
+
+@lru_cache(64)
+def _keys(names):
+ return [(k,quoted(k)+':') for k in sorted(names)]
+
+def record(r):
+ """json.dumps(r, sort_keys=True, ensure_ascii=False, separators=(',',':')) of a line of rows(), several times faster."""
+ return '{'+','.join([head+quoted(r[k]) for k,head in _keys(tuple(r))])+'}'
+
 def rows(path,role):
- sep,required=SPECS[role]; header=None
+ sep,required=SPECS[role]; header=None; one=min(required)
  with datastore.open_text(path) as f:
   for n,raw in enumerate(f,1):
-   line=raw.strip('\r\n'); line=line.removeprefix('\ufeff').removeprefix('\\uFEFF')
-   if not line.strip(): continue
+   line=raw.strip('\r\n')
+   if line[:1] in '\ufeff\\': line=line.removeprefix('\ufeff').removeprefix('\\uFEFF')
+   if not line or line.isspace(): continue
    cols=[c.strip() for c in line.split(sep)]
    if header is None:
     if required.issubset(cols):
@@ -87,7 +109,7 @@ def rows(path,role):
     elif n>=30: raise ValueError(f'{role}: required header not found')
     continue
    if len(cols)!=len(header): raise ValueError(f'{role}: invalid column count at line {n}')
-   if required.issubset(cols): raise ValueError(f'{role}: repeated header at line {n}')
+   if one in cols and required.issubset(cols): raise ValueError(f'{role}: repeated header at line {n}')
    yield n,dict(zip(header,cols))
  if header is None: raise ValueError(f'{role}: required header not found')
 
@@ -96,29 +118,27 @@ def db(home):
 
 def _schema(c):
  c.executescript('CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, role TEXT NOT NULL, coverage TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, sha TEXT NOT NULL, row_count INTEGER NOT NULL, uploaded TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(role,coverage,kind,sha));')
- c.executescript(CCD_TABLE)
+ linefiles.schema(c)
  c.execute('CREATE TABLE IF NOT EXISTS ccd_file_audit(file_id INTEGER PRIMARY KEY REFERENCES files(id), process_audit TEXT NOT NULL)')
  import intake
  intake.prepare(c)
  return c
 
-# The CCD lines, once: signed amounts, the charge and the payment identity generation matches on.
-# identity is a 16-byte fingerprint of the columns in CCD_IDENTITY, NULL when the line lacks them.
-CCD_TABLE='''CREATE TABLE IF NOT EXISTS ccd(file_id INTEGER NOT NULL REFERENCES files(id), line INTEGER NOT NULL, invoice TEXT NOT NULL, currency TEXT NOT NULL, amount TEXT NOT NULL, carrier TEXT, doc TEXT, charge TEXT, charge_ccy TEXT, tag TEXT, identity BLOB, PRIMARY KEY(file_id,line)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS ccd_invoice ON ccd(invoice,currency,file_id);'''
+# The CCD lines are in files (linefiles.py, table ccd): signed amounts, the charge and the payment identity generation
+# matches on. identity is a fingerprint of the columns in CCD_IDENTITY, NULL when the line lacks them.
 CCD_IDENTITY=('Carrier Numeric Code','Document Number','Payment Reference Number','Order Number (Acquirer Name/Credit Card Company/Order No)','Payment Method','Transaction Date','Acquirer Account')
-CCD_INSERT='INSERT INTO ccd(file_id,line,invoice,currency,amount,carrier,doc,charge,charge_ccy,tag,identity) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
+CCD_CHARGE={*CCD_IDENTITY,'Charge Amount','Charge Currency'}
 
 def ccd_identity(text):
  """Fingerprint of a payment identity (the JSON list of its columns): equal only when every column is equal."""
- return hashlib.sha256(text.encode()).digest()[:16]
+ return linefiles.signature(hashlib.sha256(text.encode()).digest())
 
 def ccd_row(r):
  """The stored values of a CCD line after file and line number. Without a valid charge amount and
  the identity columns, charge and identity stay NULL; generation reports it when an invoice needs the line."""
  cls=r['Sale/Refund'].title(); signed=(lambda v:-money(v)) if cls=='Sale' else money; charge=ccy=identity=None
- if all(k in r for k in (*CCD_IDENTITY,'Charge Amount','Charge Currency')):
-  try: charge=str(signed(r['Charge Amount'])); ccy=r['Charge Currency']; identity=ccd_identity(json.dumps([r[k] for k in CCD_IDENTITY],ensure_ascii=False,separators=(',',':')))
+ if CCD_CHARGE<=r.keys():
+  try: charge=str(signed(r['Charge Amount'])); ccy=r['Charge Currency']; identity=ccd_identity(texts([r[k] for k in CCD_IDENTITY]))
   except ValueError: pass
  return (ccd_ref(r['Invoice/Credit Note']),r['Billing Currency'].upper(),str(signed(r['Billed Amount'])),r['Carrier Numeric Code'],r['Document Number'],charge,ccy,cls,identity)
 
@@ -126,7 +146,7 @@ def ccd_checked(r):
  """(Process Date, stored values) of a CCD line; raises when the line cannot be used."""
  proc=ccd_process_date(r['Process Date'])
  if r['Sale/Refund'].upper() not in {'','SALE','REFUND'}: raise ValueError('Unknown CCD Sale/Refund')
- if not all(r[k] for k in ('Billing Currency','Carrier Numeric Code','Document Number')): raise ValueError('Missing CCD identity or billing currency')
+ if not (r['Billing Currency'] and r['Carrier Numeric Code'] and r['Document Number']): raise ValueError('Missing CCD identity or billing currency')
  return proc,ccd_row(r)
 
 class CcdAudit:
@@ -189,21 +209,25 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
     prior=c.execute("SELECT coverage FROM files WHERE role='CCD' AND kind='official' AND sha=? ORDER BY id LIMIT 1",(sha,)).fetchone()
     if prior: raise ValueError(f'Identical official CCD bytes already registered for {prior[0]}; do not assign to two lookup months.')
    ident=c.execute('INSERT INTO files(role,coverage,kind,name,sha,row_count) VALUES(?,?,?,?,?,0)',(role,coverage,kind,name,sha)).lastrowid
-   count=0; buf=[]; of_in_coverage=False;observed=set();accounts=set()
+   count=0; of_in_coverage=False;observed=set();accounts=set()
    dates=CcdAudit(coverage); audit=None
-   for n,r in (excel_rows(temp,*AUX[role]) if role in AUX else rows(temp,role)):
-    count+=1
-    try:
-     if role=='CCD':
-      proc,values=ccd_checked(r); dates.add(n,proc,r['Sale/Refund']); buf.append((ident,n,*values))
-      if len(buf)==2500: c.executemany(CCD_INSERT,buf); buf=[]
-     elif role=='OF':
-      money(r['Entered Value']); money(r['Accounted Value']); observed.add(period_key(r['Financial Period'])); of_in_coverage|=(coverage in observed)
-     elif role=='SLP': accounts.add(r['Account Code']);money(r['Amount']); money(r['Amount in Default Currency'])
-    except (ValueError,IndexError) as exc: raise ValueError(f'{role} line {n}: {exc}') from exc
+   def checked():
+    nonlocal count,of_in_coverage
+    for n,r in (excel_rows(temp,*AUX[role]) if role in AUX else rows(temp,role)):
+     count+=1
+     try:
+      if role=='CCD':
+       proc,values=ccd_checked(r); dates.add(n,proc,r['Sale/Refund']); yield n,*values
+      elif role=='OF':
+       money(r['Entered Value']); money(r['Accounted Value']); observed.add(period_key(r['Financial Period'])); of_in_coverage|=(coverage in observed)
+      elif role=='SLP': accounts.add(r['Account Code']);money(r['Amount']); money(r['Amount in Default Currency'])
+     except (ValueError,IndexError) as exc: raise ValueError(f'{role} line {n}: {exc}') from exc
+   if role=='CCD':
+    with linefiles.Lines(home,inputs=c) as lines: lines.write('ccd',ident,checked())
+   else:
+    for _ in checked(): pass
    if not count and role not in AUX: raise ValueError(f'{role}: no data rows')
    if role=='OF' and not of_in_coverage: raise ValueError('OF has no rows for the declared period')
-   if buf: c.executemany(CCD_INSERT,buf)
    if spec:
     if role=='OF' and not set(spec[0])<=observed:raise ValueError('OF does not contain all declared accounting periods.')
     if role=='SLP' and accounts!={'17029-'+spec[2][0][1:]}:raise ValueError('SLP Account Code does not match the selected single subnominal.')
@@ -230,11 +254,11 @@ def ccd_lookup(home,invoice,currency,period,expected):
  y,m=map(int,period.split('-')); i=y*12+m-1
  month=lambda j:f'{j//12:04}-{j%12+1:02}'
  near=[month(i),month(i-1),month(i+1)]; results=[]
- datastore.need_lines(home,'ccd')
  import intake
  # The lines of official files and of the differences loaded on them, which count as the file they belong to.
  lines="FROM ccd d JOIN files f ON f.id=d.file_id LEFT JOIN ccd_difference x ON x.file=f.id JOIN files b ON b.id=coalesce(x.base,f.id) WHERE b.kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=f.id AND removed=1) AND "+intake.CCD_CURRENT.format(db='',t='d')+' AND d.invoice=? AND d.currency=?'
  with closing(db(home)) as c:
+  with linefiles.Lines(home,inputs=c) as ccd: ccd.fetch(c,'ccd',where='invoice=? AND currency=?',args=(invoice,currency))
   old=[r[0] for r in c.execute(f'SELECT DISTINCT f.coverage {lines} AND f.coverage<? ORDER BY f.coverage DESC',(invoice,currency,near[1]))]
   for p in near+old:
    available=c.execute("SELECT COUNT(*) FROM files WHERE role='CCD' AND kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=files.id AND removed=1) AND coverage=?",(p,)).fetchone()[0]

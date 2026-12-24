@@ -17,6 +17,7 @@ from pathlib import Path
 
 import datastore
 import replica
+import segments
 
 GLOBAL_SCOPES = ['config', 'ids', 'inputs', 'settings', 'short']
 
@@ -79,13 +80,13 @@ def detect(shared_dir):
         new = uuid.uuid4().hex
         return dict(root=root, id=new, old_id=info['id'], old_app=info['app'], home=replica.replica_home(base(), new), online=True, need_join=True,
                     convert=True, notice=f'The shared data in {root} was converted to the format of this version: files of at most '
-                    f'{replica.PART // 1048576} MB, only the columns the app uses, and uploads stored compressed. The previous '
+                    f'{replica.PART // 1048576} MB, only the columns the app uses, and register lines in compact files. The previous '
                     'files were kept in a folder named .previous-version-... there; delete it once everything works. '
                     'Every PC needs this version of the app now.')
-    if not replica.usable(info.get('app')):
+    if not replica.fits(info.get('app')):
         raise replica.Unshared(f'The shared workspace in {root} was set up by another version of the app. '
                                'Use the same version of the app on every PC.')
-    return dict(root=root, id=info['id'], home=home, online=True, need_join=not replica.ready(home, info['id']), claim=info['app'] != replica.APP, notice=notice)
+    return dict(root=root, id=info['id'], home=home, online=True, need_join=not replica.ready(home, info['id']), notice=notice)
 
 
 def _others_active(root, account, wait=None):
@@ -149,8 +150,7 @@ def convert(plan, account, progress=None):
             say('Downloading the shared data saved by the previous version')
             replica.join(root, copy, old, app=old_app, progress=say)
         say('Applying the last changes saved by the previous version')
-        before = replica.Sharing(root, copy, old, account=account, app=old_app)
-        before.sync()
+        replica.Sharing(root, copy, old, account=account, app=old_app).sync()
         level = workspace.permissions(copy, account)['level']
         if level != 'admin':
             raise replica.Unshared(f'The shared data in {root} was saved by the previous version of the app and must be converted '
@@ -163,14 +163,13 @@ def convert(plan, account, progress=None):
                 target = datastore.snapshot(copy, dataset, datastore.path(local, dataset))
                 with closing(datastore.scratch(target)) as c:
                     c.row_factory = sqlite3.Row
-                    if dataset == 'inputs' and old_app != replica.PREVIOUS_APPS[0]:
-                        say('Collecting the input lines from the shared folder')
-                        before.fill(c)
+                    c.execute('PRAGMA foreign_keys=OFF')
+                    segments.fill(c, root, old, say)
+                    segments.detach(c)
                     replica.detach(c)
                     c.commit()
-                    c.execute('PRAGMA foreign_keys=OFF')
                     c.execute('BEGIN IMMEDIATE')
-                    compact.upgrade(c, dataset, root / 'objects', say)
+                    compact.upgrade(c, local, dataset, root / 'objects', say)
                     c.commit()
                     c.execute('VACUUM')
         aside = root / f'.previous-version-{clock.strftime("%Y%m%d-%H%M%S")}'
@@ -208,17 +207,6 @@ def convert(plan, account, progress=None):
     return plan
 
 
-def _claim(plan, account):
-    """The first start of this version on a folder of an earlier one, by an administrator: earlier builds stop using it."""
-    import workspace
-    if workspace.permissions(plan['home'], account)['level'] != 'admin':
-        raise replica.Unshared(f'The shared data in {plan["root"]} was last used with an earlier version of the app. An administrator must start '
-                               'this version there once. Ask an administrator, then start the app again.')
-    replica.claim(plan['root'], account)
-    plan['notice'] = ' '.join(x for x in (plan['notice'], f'The shared data in {plan["root"]} is now used with this version of the app. '
-                                          'A PC with an earlier version is asked to update when it starts.') if x)
-
-
 def open_shared(plan, account=None, progress=None):
     """Download the private copy if needed, catch up, and route the app's saves through it."""
     if plan.get('convert'):
@@ -240,8 +228,6 @@ def open_shared(plan, account=None, progress=None):
                               f'data and changes are paused. The app reconnects by itself. ({exc})') if isinstance(exc, OSError) \
                 else f'{exc} You see this PC\'s copy of the shared data; changes are paused.'
         else:
-            if plan.get('claim'):
-                _claim(plan, sharing.account)
             remember(plan['root'], plan['id'])
             tidy(plan['id'])
     datastore.share_with(sharing)

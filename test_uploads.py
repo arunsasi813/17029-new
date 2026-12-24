@@ -11,7 +11,6 @@ from unittest import mock
 
 from openpyxl import Workbook, load_workbook
 
-import datastore
 import desktop
 import view360
 import engine as e
@@ -21,6 +20,7 @@ import storage
 import ticket360
 import uploads
 import workspace
+from testkit import held_lines
 
 
 class Months(unittest.TestCase):
@@ -127,8 +127,7 @@ class Files(Home):
         self.assertEqual([r[1] for s in view['sections'] if s['key'] == 'emd' for r in s['rows']], ['1768200000001', '1768200000009'])
         out = self.base / '360.xlsx'; view360.excel(view, out)
         with closing(load_workbook(out)) as w: self.assertEqual(w['EMD'].max_row, 3)
-        with closing(datastore.connect(self.home, 'inputs')) as c:
-            self.assertEqual({r[1] for r in c.execute('PRAGMA table_info(emd_row)')}, {'file', 'line', 'sig', 'emd', 'ticket', 'ccy', 'fc', 'aed'})
+        self.assertEqual(held_lines(self.home, 'emd_row', order='file,line')[0], (1, 3, '1768200000001', '1762400000001', 'USD', '10.01', '36.74'))
         data = lookup.read_text('EMD number\n1768200000010\n1768200000099\n', True, 'auto')
         result = lookup.run(self.home, data, json.dumps(dict(table='emd', rules=[[dict(field='emd', how='ticket', input='EMD number')]], columns=['emd', 'fc', 'period'])))
         self.assertEqual([r[-3:] for r in result['rows']], [['1768200000010', '8.00', '2026-10'], ['', '', '']], result)

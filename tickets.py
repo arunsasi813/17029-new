@@ -1,20 +1,40 @@
-"""Append-only original/reissued ticket register."""
+"""Append-only original/reissued ticket register.
+
+The links are in files (linefiles.py, table ticket_link). load() puts those of some documents into a
+temporary table of that name; root(), resolve() and what builds on them read it.
+"""
 import csv
 import re
 import getpass
 from pathlib import Path
 from contextlib import closing
 from datetime import datetime, timezone
+from itertools import islice
+import linefiles
 import pool
 
 
 def prepare(c):
  # Month, file name, user and time are kept once per upload, not on every link.
  c.execute('CREATE TABLE IF NOT EXISTS ticket_file(id INTEGER PRIMARY KEY, period TEXT NOT NULL, name TEXT NOT NULL, actor TEXT NOT NULL, at TEXT NOT NULL)')
- c.execute('CREATE TABLE IF NOT EXISTS ticket_link(reissued TEXT PRIMARY KEY, original TEXT NOT NULL, file INTEGER NOT NULL REFERENCES ticket_file(id)) WITHOUT ROWID')
- c.execute('CREATE INDEX IF NOT EXISTS ticket_reissued_suffix ON ticket_link(substr(reissued,4)) WHERE length(reissued)=13')
- c.execute('CREATE INDEX IF NOT EXISTS ticket_original_suffix ON ticket_link(substr(original,4)) WHERE length(original)=13')
- c.execute('CREATE INDEX IF NOT EXISTS ticket_parent ON ticket_link(original)')
+ linefiles.schema(c)
+
+
+def load(home,c,docs,whole=False):
+ """Put the links that resolve() follows for docs into temp.ticket_link of c; whole: their complete families."""
+ with linefiles.Lines(home,pool=c) as lines:lines.links(c,docs,whole)
+
+
+def originals(home,c,rows,at=3,block=20000,keep=False):
+ """(row, its original ticket or '') for rows of c with their document in column at. The links of a block of rows are loaded at a time.
+ keep: the links that are loaded already stay, because more than this reads them."""
+ rows=iter(rows)
+ with linefiles.Lines(home,pool=c) as lines:
+  while batch:=list(islice(rows,block)):
+   if not keep:linefiles.clear(c,'ticket_link')
+   docs={r[at] for r in batch if r[at]};lines.links(c,docs)
+   found={d:resolve(c,d) for d in docs}
+   for r in batch:yield r,found.get(r[at],'')
 
 
 def ticket(value):
@@ -22,11 +42,12 @@ def ticket(value):
  return s.replace('-', '') if re.fullmatch(r'[0-9]{10}|[0-9]{13}|[0-9]{3}-[0-9]{10}',s) else ''
 
 
-def root(c, value):
+def root(c, value, more={}):
+ """The first ticket of a chain. more: links {reissued: original} that are not in the table yet."""
  seen=set()
  while value not in seen:
   seen.add(value)
-  row=c.execute('SELECT original FROM ticket_link WHERE reissued=?',(value,)).fetchone()
+  row=(more[value],) if value in more else c.execute('SELECT original FROM ticket_link WHERE reissued=?',(value,)).fetchone()
   if row is None:return value
   value=row[0]
  raise ValueError('Circular reissue chain is not permitted.')
@@ -52,21 +73,6 @@ def resolve_any(c,doc):
  return resolve(c,short)
 
 
-def family_filter(c, doc):
- key=resolve(c,doc)
- if not key:return 'i.doc=?',(doc,),''
- c.execute('CREATE TEMP TABLE IF NOT EXISTS scan_ticket(doc TEXT PRIMARY KEY)')
- c.execute('DELETE FROM scan_ticket')
- family=[r[0] for r in c.execute('WITH RECURSIVE f(t) AS (VALUES(?) UNION SELECT l.reissued FROM ticket_link l JOIN f ON l.original=f.t) SELECT t FROM f',(key,))]
- variants={doc,*family}
- for t in family:
-  if len(t)==13:
-   variants.add(t[:3]+'-'+t[3:])
-   if resolve(c,t[3:])==key:variants.add(t[3:])
- c.executemany('INSERT INTO scan_ticket VALUES(?)',((x,) for x in variants))
- return 'i.doc IN (SELECT doc FROM scan_ticket)',(),key
-
-
 def pairs(path):
  if path.suffix.lower()=='.xlsx':
   from openpyxl import load_workbook
@@ -80,35 +86,57 @@ def pairs(path):
 
 def upload(home,path,period,actor=''):
  import engine
- path=Path(path);period=engine.period_key(period)
- added=skipped=0;ident=None;stamp=datetime.now(timezone.utc).isoformat()
- with closing(pool.db(home)) as c,c,closing(pairs(path)) as data:
-  prepare(c); c.execute('BEGIN IMMEDIATE')
+ path=Path(path);period=engine.period_key(period);stamp=datetime.now(timezone.utc).isoformat()
+ with closing(pool.db(home)) as c,c,linefiles.Lines(home,pool=c) as lines,closing(pairs(path)) as data:
+  prepare(c)
   headers=[str(x or '').strip().upper() for x in next(data,())]
   target=[k for k in ('DOCUMENT','REISSUED TICKET','REISSUED DOCUMENT') if k in headers]
   if len(target)!=1 or headers.count(target[0])!=1 or headers.count('ORIGINAL TICKET')!=1:raise ValueError('Use ORIGINAL TICKET and Document (legacy reissued header is also accepted, but not both).')
-  a,b=headers.index('ORIGINAL TICKET'),headers.index(target[0])
-  for line,row in enumerate(data,2):
-   if all(x is None or x=='' for x in row):continue
-   orig=ticket(row[a]) if a<len(row) else ''; re=ticket(row[b]) if b<len(row) else ''
-   if not orig or not re or orig==re:raise ValueError(f'Line {line}: enter two distinct valid ticket numbers as text.')
-   old=c.execute('SELECT original FROM ticket_link WHERE reissued=?',(re,)).fetchone()
-   if old:
-    if old[0]!=orig:raise ValueError(f'Line {line}: reissued ticket {re} already has a different original. No rows imported.')
-    skipped+=1;continue
-   if root(c,orig)==re:raise ValueError(f'Line {line}: circular ticket chain. No rows imported.')
-   if ident is None:ident=c.execute('INSERT INTO ticket_file(period,name,actor,at) VALUES(?,?,?,?)',(period,path.name,actor or getpass.getuser(),stamp)).lastrowid
-   c.execute('INSERT INTO ticket_link VALUES(?,?,?)',(re,orig,ident));added+=1
-  total=c.execute('SELECT count(*) FROM ticket_link').fetchone()[0]
+  a,b=headers.index('ORIGINAL TICKET'),headers.index(target[0]);wrong=''
+  def read():
+   nonlocal wrong
+   for line,row in enumerate(data,2):
+    if not any(row) and all(x is None or x=='' for x in row):continue
+    orig=ticket(row[a]) if a<len(row) else ''; re=ticket(row[b]) if b<len(row) else ''
+    if not orig or not re or orig==re:wrong=f'Line {line}: enter two distinct valid ticket numbers as text.';return  # told once the lines above it are checked
+    yield line,re,orig
+  listed=lines.stage(read())
+  linefiles.ready(home,c,'ticket_link');c.execute('BEGIN IMMEDIATE')
+  added,skipped=new_links(lines,listed) if listed else (0,0)
+  if wrong:raise ValueError(wrong)
+  if added:
+   ident=c.execute('INSERT INTO ticket_file(period,name,actor,at) VALUES(?,?,?,?)',(period,path.name,actor or getpass.getuser(),stamp)).lastrowid
+   lines.write('ticket_link',ident,'SELECT reissued,original FROM fresh')
+  total=sum(linefiles.counts(c,'ticket_link').values())
  return dict(added=added,duplicates=skipped,total=total)
+
+
+def new_links(lines,listed):
+ """Put the links of an upload that the register lacks into the DuckDB table fresh. Returns (how many, how many it has already).
+ Stops at the first line that gives a reissued ticket another original, or that closes a ring of tickets."""
+ db=lines.view('ticket_link').staged('listed','line#,reissued,original',listed).db
+ db.execute('CREATE TEMP TABLE known AS SELECT reissued,original FROM ticket_link WHERE reissued IN (SELECT reissued FROM listed)')
+ db.execute('CREATE TEMP TABLE fresh AS SELECT * FROM listed WHERE reissued NOT IN (SELECT reissued FROM known) QUALIFY row_number() OVER (PARTITION BY reissued ORDER BY line)=1')
+ wrong=[(line,f'reissued ticket {re} already has a different original') for line,re in db.execute(
+  'SELECT l.line,l.reissued FROM listed l JOIN (SELECT reissued,original FROM known UNION ALL SELECT reissued,original FROM fresh) k ON k.reissued=l.reissued WHERE k.original<>l.original ORDER BY l.line LIMIT 1').fetchall()]
+ # Follow each new link upwards, one ticket at a time. In a ring it comes back to itself; the last line of the ring closes it.
+ db.execute('CREATE TEMP TABLE walk AS SELECT reissued AS start,original AS up,line FROM fresh');db.execute('CREATE TEMP TABLE ring(start VARCHAR,line BIGINT)')
+ while db.execute("""CREATE OR REPLACE TEMP TABLE walk AS SELECT w.start,coalesce(f.original,k.original) AS up,greatest(w.line,coalesce(f.line,0)) AS line
+   FROM walk w LEFT JOIN fresh f ON f.reissued=w.up LEFT JOIN ticket_link k ON k.reissued=w.up WHERE coalesce(f.original,k.original) IS NOT NULL""").fetchone()[0]:
+  db.execute('INSERT INTO ring SELECT start,line FROM walk WHERE start=up')
+  db.execute('DELETE FROM walk WHERE up IN (SELECT start FROM ring)')
+ wrong+=[(line,'circular ticket chain') for (line,) in db.execute('SELECT line FROM ring ORDER BY line LIMIT 1').fetchall()]
+ if wrong:raise ValueError('Line {}: {}. No rows imported.'.format(*min(wrong)))
+ total,added=db.execute('SELECT (SELECT count(*) FROM listed),(SELECT count(*) FROM fresh)').fetchone()
+ return added,total-added
 
 
 REISSUE_HEAD=('Original Ticket','Reissued Ticket','Root Original Ticket','Coverage month','Source file','Uploaded by','Uploaded UTC')
 
 
-def matching(c,doc='',period=''):
+def matching(home,c,doc='',period=''):
  """(WITH clause, FROM and WHERE, arguments, original ticket) of the links for a ticket and a month, each optional.
- The original is None when doc is in no link."""
+ The original is None when doc is in no link. For a whole ticket its family is loaded into c."""
  import engine
  import wildcard
  doc=wildcard.clean(doc);period=engine.period_key(period) if period.strip() else ''
@@ -117,7 +145,7 @@ def matching(c,doc='',period=''):
   found,args=wildcard.either(wildcard.ticket('l.reissued',doc),wildcard.ticket('l.original',doc));where.append(found);doc=''
  elif doc:
   if not ticket(doc):raise ValueError('Enter a 10- or 13-digit ticket number, or part of one with %.')
-  key=resolve(c,doc)
+  load(home,c,[doc],whole=True);key=resolve(c,doc)
   if not key:return '','',[],None
   where.append('l.reissued IN (SELECT t FROM family)');args.append(key)
  if period:where.append('t.period=?');args.append(period)
@@ -125,8 +153,19 @@ def matching(c,doc='',period=''):
  return cte,' FROM ticket_link l JOIN ticket_file t ON t.id=l.file'+(' WHERE '+' AND '.join(where) if where else ''),args,key
 
 
-def links(c,cte,tail,args,limit=''):
- for r in c.execute(cte+'SELECT l.original,l.reissued,t.period,t.name,t.actor,t.at'+tail+' ORDER BY l.reissued '+limit,args):yield [r[0],r[1],root(c,r[1]),*r[2:]]
+def links(home,c,found,limit=None):
+ """The register's rows for what matching() found, each with the first ticket of its chain. limit: (rows, rows before them)."""
+ cte,tail,args,key=found
+ if key is None:return
+ sql=cte+'SELECT l.original,l.reissued,t.period,t.name,t.actor,t.at'+tail+' ORDER BY l.reissued '+('LIMIT ? OFFSET ?' if limit else '');args=(*args,*(limit or ()))
+ if cte:  # a family: its links are loaded
+  for r in c.execute(sql,args):yield [r[0],r[1],root(c,r[1]),*r[2:]]
+  return
+ with linefiles.Lines(home,pool=c) as lines:
+  rows=iter(lines.register(c,'ticket_link').execute(sql,args))
+  while batch:=list(islice(rows,20000)):
+   linefiles.clear(c,'ticket_link');lines.links(c,(r[1] for r in batch))
+   for r in batch:yield [r[0],r[1],root(c,r[1]),*r[2:]]
 
 
 def search(home,doc='',period='',page=0,size=25):
@@ -134,12 +173,15 @@ def search(home,doc='',period='',page=0,size=25):
  page,size=offsets.paging(page,size)
  with closing(pool.db(home)) as c,c:
   prepare(c);c.execute('BEGIN')
-  cte,tail,args,key=matching(c,doc,period)
+  found=cte,tail,args,key=matching(home,c,doc,period)
   if key is None:return dict(headers=REISSUE_HEAD,total=0,page=0,rows=[],original='')
-  total=c.execute(cte+'SELECT count(*)'+tail,args).fetchone()[0]
+  if cte:total=c.execute(cte+'SELECT count(*)'+tail,args).fetchone()[0]
+  elif 'l.' in tail.partition(' WHERE ')[2]:
+   with linefiles.Lines(home,pool=c) as lines:total=lines.register(c,'ticket_link').execute('SELECT count(*)'+tail,args).fetchone()[0]
+  else:
+   count=linefiles.counts(c,'ticket_link');total=sum(count.get(r[0],0) for r in c.execute("SELECT id FROM ticket_file t"+(' WHERE t.period=?' if args else ''),args))
   page=min(page,max(0,(total-1)//size))
-  rows=list(links(c,cte,tail,(*args,size,page*size),'LIMIT ? OFFSET ?'))
-  return dict(headers=REISSUE_HEAD,total=total,page=page,rows=rows,original=key)
+  return dict(headers=REISSUE_HEAD,total=total,page=page,rows=list(links(home,c,found,(size,page*size))),original=key)
 
 
 def recalculate(home,sub,period,allowed,actor):
@@ -153,8 +195,8 @@ def recalculate(home,sub,period,allowed,actor):
   checked=matched=changed=0
   query="sub=? AND state IN ('open','pending') AND doc<>''"+(' AND period=?' if period else '')
   args=(sub,period) if period else (sub,)
-  for doc,n in c.execute('SELECT doc,count(*) FROM item WHERE '+query+' GROUP BY doc',args):
-   original=resolve(c,doc);checked+=n;matched+=n if original else 0
+  for (doc,n),original in originals(home,c,c.execute('SELECT doc,count(*) FROM item WHERE '+query+' GROUP BY doc',args),0):
+   checked+=n;matched+=n if original else 0
    changed+=c.execute('UPDATE item SET original_ticket=? WHERE '+query+' AND doc=? AND original_ticket<>?',(original,*args,doc,original)).rowcount
   c.execute('INSERT INTO reissue_refresh VALUES(?,?,?,?,?,?,?)',(sub,period,actor,datetime.now(timezone.utc).isoformat(),checked,matched,changed))
   return dict(sub=sub,period=period,checked=checked,matched=matched,changed=changed)

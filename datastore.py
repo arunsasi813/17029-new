@@ -68,12 +68,12 @@ def sharing(home):
     return None
 
 
-def need_lines(home, table, files=None):
-    """Before reading input lines (table ccd or ref_line): on a shared workspace, load the uploads
-    files (None: all) this PC does not hold yet. A local workspace holds them all already."""
+def need_files(home, table, names):
+    """Before reading line files (linefiles.py): on a shared workspace, copy those this PC does not hold yet
+    from the shared folder. A local workspace holds them all already."""
     s = sharing(home)
     if s is not None:
-        s.load_lines(table, files)
+        s.load_files(table, names)
 
 
 def area(home, name):

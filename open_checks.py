@@ -37,8 +37,9 @@ def _open(c):
     return out
 
 
-def _families(c, docs):
+def _families(home, c, docs):
     """{document: its original ticket} for the documents the reissue register links."""
+    tickets.load(home, c, docs)
     c.execute('CREATE TEMP TABLE IF NOT EXISTS check_doc(doc TEXT,line TEXT,PRIMARY KEY(doc,line)) WITHOUT ROWID')
     c.execute('DELETE FROM check_doc')
     # A ticket with its airline code is also looked for without it: the register can hold either.
@@ -52,10 +53,10 @@ def _money(n):
     return e.from_cents(n)
 
 
-def inter(c, sub='', near=100):
+def inter(home, c, sub='', near=100):
     """[row, documents] for each ticket family open in more than one subnominal; those that net to zero come first."""
     lines = _open(c)
-    roots = _families(c, lines)
+    roots = _families(home, c, lines)
     groups = defaultdict(lambda: [set(), defaultdict(lambda: [0, 0])])
     for doc, by in lines.items():
         key = roots.get(doc) or (doc[-10:] if tickets.ticket(doc) else doc)
@@ -93,7 +94,7 @@ def _mixed(kinds):
     return '' if offsets.one_kind(rows) else MIXED[any(not offsets.category(r) for r in rows)]
 
 
-def conjunction(c, sub='', near=100):
+def conjunction(home, c, sub='', near=100):
     """[row, documents] for each pair of consecutive open tickets whose amounts have opposite signs."""
     lines = _open(c)
     by_number = defaultdict(list)
@@ -132,7 +133,7 @@ def run(home, kind, sub='', page=0, size=25):
     sub = e.normalize_sub(sub) if sub.strip() else ''
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN')
-        found = CHECKS[kind][2](c, sub)
+        found = CHECKS[kind][2](home, c, sub)
     page = min(page, max(0, (len(found) - 1) // size))
     return dict(headers=CHECKS[kind][1], rows=[x[0] for x in found[page * size:(page + 1) * size]], total=len(found), page=page, nets=sum(x[0][-1].startswith(NETS) for x in found),
                 ready=sum(x[0][-1] == NETS or x[0][-1].startswith('Within') and ',' not in x[0][-1] for x in found))
@@ -145,7 +146,7 @@ def export(home, sub, dest):
         c.execute('BEGIN')
         with report_style.Book(dest, 'Open Pool Checks', [('Subnominal', sub or 'All subnominals')]) as b:
             for kind, (title, head, find, money) in CHECKS.items():
-                found = find(c, sub)
+                found = find(home, c, sub)
                 b.sheet(title, head, (x[0] for x in found), money)
 
                 def lines(found=found, title=title):

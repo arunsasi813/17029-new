@@ -17,6 +17,7 @@ import related
 import ticket360
 import tickets
 import workspace
+from testkit import put_lines
 
 
 def digest(home):
@@ -78,7 +79,7 @@ class Matching(unittest.TestCase):
         with closing(e.db(self.home)) as db, db:
             related.paid_schema(db); emd.schema(db); rates.schema(db)
             f = db.execute("INSERT INTO paid_file(period,sha,name,actor) VALUES('2026-09','hash','paid.xlsx','tester')").lastrowid
-            db.execute('INSERT INTO paid_row VALUES(?,?,?,?)', (f, 2, self.a, '20'))
+        put_lines(self.home, 'paid_row', f, [(2, self.a, '20')])
         with closing(offsets.connect(self.home)) as db, db:
             db.execute("INSERT INTO scope(sub,last,active,balance) VALUES('M164','2026-08',1,'5'),('M692','2026-08',1,'0')")
             rows = [('M164', '0002858263649', 'open', 'USD', '5', '18.36', 'L1'), ('M164', self.c, 'offset', 'AED', '5', '5.00', 'L2'),
@@ -162,7 +163,7 @@ class Matching(unittest.TestCase):
         self.assertEqual([r[-1] for r in re_['rows']], [self.a, self.a])
         paid = self.run_lookup(f'T\n{self.a}\n', dict(table='paid', rules=[[dict(field='ticket', how='same', input='T')]],
                                                        columns=['fc', 'source_file', 'period']))
-        self.assertEqual(paid['rows'][0][-3:], ['20', 'paid.xlsx', '2026-09'])
+        self.assertEqual(paid['rows'][0][-3:], ['20.00', 'paid.xlsx', '2026-09'])
 
     def test_every_table_runs(self):
         import short_over

@@ -175,7 +175,7 @@
     return `Shared workspace in ${d.root}. This PC's copy was checked ${time(d.checked) || 'just now'} (versions: ${versions}).`
       + (d.last_from ? ` Last change from another PC: ${d.last_from}.` : '') + ' Screens show other PCs\' changes when you open or refresh them.'
       + (d.cache ? ` The full data is in the shared folder, in files of at most ${d.part_mb} MB; every save is written there first. This PC keeps a working copy (${d.cache_mb} MB in ${d.cache}) so screens stay fast; it is a cache that the shared folder rebuilds if it is deleted.` : '')
-      + (d.lines ? ` Input lines (CCD, LG, RAF): ${d.lines.loaded} of ${d.lines.shared} uploads loaded on this PC (${d.lines.mb} MB). A screen loads the uploads it needs the first time; uploads not used for ${d.idle_days} days, or beyond ${d.lines.limit_mb} MB, are dropped again.` : '');
+      + (d.lines ? ` Register lines (LG, RAF, EMD, Paid Seat, Reissue, CCD): ${d.lines.loaded} of ${d.lines.shared} files on this PC (${d.lines.mb} MB). A screen copies the files it needs the first time; files not used for ${d.idle_days} days, or beyond ${d.lines.limit_mb} MB, are dropped again.` : '');
   }
 
   function pageScopes() {

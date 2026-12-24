@@ -25,6 +25,7 @@ import engine as e
 import entries
 import generation as g
 import intake
+import linefiles
 import offsets
 import people
 import report_style
@@ -56,7 +57,7 @@ def _short(t):
     return t[-10:]
 
 
-def _identify(p, c, text):
+def _identify(p, c, files, text):
     """(what the text is, documents, invoices, (condition, arguments) of pool lines without a document) for the text typed."""
     t = ' '.join(str(text or '').split())
     if not t or len(t) > 150:
@@ -74,6 +75,7 @@ def _identify(p, c, text):
         docs = [r[0] for r in p.execute("SELECT DISTINCT doc FROM item WHERE reco_group=? AND doc<>''", (child[0],))] if child else []
         return 'Reconciliation group', [tickets.ticket(d) or d for d in docs], [], ('item.reco_group=?', [child[0] if child else '-'])
     inv = e.ccd_ref(t) if re.fullmatch(r'\d+/\d{2}-\d{2}', t) else up
+    files.fetch(c, 'ccd', where='invoice=?', args=(inv,))
     docs = [r[0] for r in p.execute("SELECT DISTINCT doc FROM item WHERE inv=? AND doc<>''", (inv,))]
     if docs or p.execute('SELECT 1 FROM item WHERE inv=? LIMIT 1', (inv,)).fetchone() or c.execute('SELECT 1 FROM ccd WHERE invoice=? LIMIT 1', (inv,)).fetchone():
         docs += [r[0] for r in c.execute("SELECT DISTINCT doc FROM ccd WHERE invoice=? AND doc<>'' AND " + intake.CCD_CURRENT.format(db='', t='ccd'), (inv,)) if r[0] not in docs]
@@ -182,28 +184,39 @@ def _has_data(p, c, t):
     return c.execute(f'SELECT 1 FROM paid_row WHERE ticket IN ({marks}) LIMIT 1', raws).fetchone() is not None
 
 
-def _neighbours(p, c, members):
-    """The numbers just before and after the tickets that have data of their own."""
-    known, out = {_short(t) for t in members if tickets.ticket(t)}, OrderedDict()
-    for t in list(members):
-        if not tickets.ticket(t):
-            continue
-        for step, label in ((1, NEXT), (-1, PREVIOUS)):
+def _beside(members):
+    """[(the number just before or after a ticket, what it is, the ticket)], those of the search itself left out."""
+    known, out = {_short(t) for t in members if tickets.ticket(t)}, []
+    for t in members:
+        for step, label in ((1, NEXT), (-1, PREVIOUS)) if tickets.ticket(t) else ():
             n = int(_short(t)) + step
-            if not 0 < n < 10 ** 10 or f'{n:010d}' in known:
-                continue
-            other = t[:-10] + f'{n:010d}'
-            if other not in out and _has_data(p, c, other):
-                out[other] = f'{label} of {t}' if len(members) > 1 else label
+            if 0 < n < 10 ** 10 and f'{n:010d}' not in known:
+                out.append((t[:-10] + f'{n:010d}', label, t))
     return out
+
+
+def _neighbours(p, c, members, beside):
+    """The numbers just before and after the tickets that have data of their own."""
+    out = OrderedDict()
+    for other, label, t in beside:
+        if other not in out and _has_data(p, c, other):
+            out[other] = f'{label} of {t}' if len(members) > 1 else label
+    return out
+
+
+def _load(p, c, files, numbers):
+    """The register lines of these documents, and what the reissue register says on them, for the queries below."""
+    files.links(p, numbers, whole=True)
+    for table, columns in (('ref_line', ('doc',)), ('emd_row', ('emd', 'ticket')), ('paid_row', ('ticket',))):
+        files.fetch(c, table, columns, numbers)
 
 
 # ---- the sections ---------------------------------------------------------------------------------------
 
-def _sections(p, c, invoices, also, variants, carriers):
+def _sections(home, p, c, invoices, also, variants, carriers):
     """(key, title, headings, rows, amount columns, (subnominal, AED) columns or None)."""
     def finance(where, args=()):
-        for r in ct.values(p, where, args):
+        for r in ct.values(home, p, where, args, keep=True):
             yield [variants.get(r[3], r[3] or r[7] or r[6]), *r[1:STATE], STATES.get(r[STATE], r[STATE]), *r[STATE + 1:]]
     mine = '(item.doc IN (SELECT raw FROM family_lookup)'
     extra = []
@@ -270,8 +283,6 @@ MATCH_HEAD = ('Document', 'Type', 'Found in', 'Open lines', 'Open AED')
 def find(home, text):
     """The documents that fit a search with * (wildcard.single), with where each is held and its open balance."""
     text = wildcard.clean(text)
-    ticket360.need(home)
-    emd.need(home)
     out = {}  # document as shown -> [type, places, open lines, open AED]
     coded = bool((wildcard.split(text) or ('',))[0])
 
@@ -283,10 +294,11 @@ def find(home, text):
             one[1].append(place)
         one[2] += lines
         one[3] += aed
-    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c:
+    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files:
         import related
         tickets.prepare(p); related.paid_schema(c); ticket360.schema(c); emd.schema(c); short_over.schema(c)
         p.execute('BEGIN'); c.execute('BEGIN')
+        files.view('ticket_link', 'emd_row', 'paid_row').register(c, 'ref_line')
         places = {'open': 'Exception Pool', 'pending': 'Exception Pool', 'offset': 'Offset Pool'}
         inv = [wildcard.match('inv', text)]
         if re.fullmatch(r'[0-9*]+/[0-9*]{2}-[0-9*]{2}', text):
@@ -296,16 +308,16 @@ def find(home, text):
                 now = state in ('open', 'pending')
                 add(value, kind, places.get(state, 'Earlier lines'), n if now else 0, e.from_cents(total if now else 0))
         sql, args = wildcard.either(*(wildcard.ticket(x, text) for x in ('l.reissued', 'l.original')))
-        for pair in p.execute(f'SELECT l.reissued,l.original FROM ticket_link l WHERE {sql}', args):
+        for pair in files.execute(f'SELECT l.reissued,l.original FROM ticket_link l WHERE {sql}', args):
             for value in pair:
                 if wildcard.fits(text, value):
                     add(value, 'Ticket', 'Reissue Pool')
         filt, args, _ = ticket360.matching(text)
-        for role, carrier, doc in c.execute('SELECT DISTINCT f.role,l.carrier,l.doc FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE 1=1' + filt, args):
+        for role, carrier, doc in files.execute('SELECT DISTINCT f.role,l.carrier,l.doc FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE 1=1' + filt, args):
             add(carrier + doc if carrier and coded else doc, 'Ticket', role + ' Pool')
         for table, col, kind, place in (('emd_row', 'emd', 'EMD', 'EMD register'), ('emd_row', 'ticket', 'Ticket', 'EMD register'), ('paid_row', 'ticket', 'Ticket', 'Paid Seat'), ('soc_line', 'doc', 'Document', 'Short / Over')):
             sql, args = wildcard.ticket(col, text)
-            for (value,) in c.execute(f"SELECT DISTINCT {col} FROM {table} WHERE {col}<>'' AND {sql}", args):
+            for (value,) in (c if table == 'soc_line' else files).execute(f"SELECT DISTINCT {col} FROM {table} WHERE {col}<>'' AND {sql}", args):
                 add(value, kind, place)
     rows = [[d, kind, ', '.join(sorted(at)), n, str(aed)] for d, (kind, at, n, aed) in sorted(out.items())]
     return dict(searched=text, headers=MATCH_HEAD, matches=rows[:MAX_MATCHES], total=len(rows))
@@ -313,15 +325,16 @@ def find(home, text):
 
 def collect(home, text):
     """Everything the databases hold about a document, its originals, reissues and conjunction tickets."""
-    ticket360.need(home)
-    emd.need(home)
-    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c:
+    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files:
         import related
         tickets.prepare(p); related.paid_schema(c); ticket360.schema(c); emd.schema(c); short_over.schema(c)
         p.execute('BEGIN'); c.execute('BEGIN')
-        kind, docs, invoices, also = _identify(p, c, text)
+        kind, docs, invoices, also = _identify(p, c, files, text)
+        files.links(p, docs[:MAX_TICKETS], whole=True)
         members, original, cut = _relate(p, kind, docs)
-        near = _neighbours(p, c, members)
+        beside = _beside(members)
+        _load(p, c, files, [*members, *(x for x, _, _ in beside)])
+        near = _neighbours(p, c, members, beside)
         everyone = OrderedDict(members, **near)
         typed = tickets.ticket(' '.join(str(text or '').split()))
         airline = typed[:3] if typed and len(typed) == 13 else ''
@@ -330,7 +343,7 @@ def collect(home, text):
         invoices = list(dict.fromkeys([*invoices]))
         sections, per = [], {t: {} for t in everyone}  # per: document -> section -> [lines, AED or None]
         lines, found = defaultdict(lambda: [0, e.ZERO]), set(invoices)  # lines: (open/offset, document, subnominal) -> [lines, AED]
-        for key, title, head, rows, money, amount in _sections(p, c, invoices, also, variants, set(everyone)):
+        for key, title, head, rows, money, amount in _sections(home, p, c, invoices, also, variants, set(everyone)):
             kept, own, others, total = [], 0, 0, e.ZERO
             for r in rows:
                 if len(kept) < MAX_ROWS:
@@ -533,11 +546,14 @@ def search_files(home, view, say=lambda text: None):
     called = lambda term: names.get(term, term)
     if terms:
         say('Reading the CCD lines')
-        datastore.need_lines(home, 'ccd')
         with closing(e.db(home)) as c:
             docs = [t for t in names]
+            with linefiles.Lines(home, inputs=c) as lines:
+                lines.fetch(c, 'ccd', ('doc',), docs)
+                if view['invoices']:
+                    lines.fetch(c, 'ccd', where='invoice IN (SELECT unnest(?))', args=(view['invoices'],))
             where = f"d.doc IN ({','.join('?' * len(docs))})" + (f" OR d.invoice IN ({','.join('?' * len(view['invoices']))})" if view['invoices'] else '')
-            named = f"CASE f.kind WHEN 'official' THEN f.name ELSE f.name||' ('||f.kind||')' END"
+            named = "CASE f.kind WHEN 'official' THEN f.name ELSE f.name||' ('||f.kind||')' END"
             for r in c.execute(f'SELECT d.doc,f.coverage,d.invoice,d.doc AS document,d.carrier,d.tag,d.currency,d.amount,d.charge_ccy,d.charge,{named},d.line FROM ccd d JOIN files f ON f.id=d.file_id WHERE ({where}) '
                                f"AND {intake.CCD_CURRENT.format(db='', t='d')} AND NOT EXISTS(SELECT 1 FROM intake i WHERE i.file=f.id AND i.removed=1) ORDER BY f.coverage,d.file_id,d.line", (*docs, *view['invoices'])):
                 add('CCD', [called(r[0]), *tuple(r)[1:]])

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import compact
 import datastore
+import linefiles
 import pool
 
 RUN = re.compile(r'[0-9a-f]{32}')
@@ -70,6 +71,7 @@ def status(home, days=KEEP_DAYS):
         ('Uploaded files (archive)', where, [datastore.area(home, 'objects'), datastore.area(home, 'receivables-input')]),
         ('Generated runs', where, [datastore.area(home, 'exception-runs')]),
         ('Reports saved as on a date', where, [datastore.area(home, 'saved-reports')]),
+        ('Register lines (LG, RAF, EMD, Paid Seat, Reissue, CCD)', 'data folder', [linefiles.folder(home)]),
         ('Input line files', 'data folder', [home / 'inputs']),
         ('Backups made before upgrades', 'data folder', [home / 'backups']),
     ):

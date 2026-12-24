@@ -22,7 +22,7 @@ import ticket360
 import tickets
 import view360
 import wildcard
-from testkit import Home, MONTH
+from testkit import Home, MONTH, put_lines
 
 
 class Rules(Home):
@@ -126,7 +126,7 @@ class Searches(Home):
         with closing(e.db(self.home)) as c, c:
             related.paid_schema(c)
             c.execute("INSERT INTO paid_file(period,sha,name,actor) VALUES('2026-09','x','p.xlsx','u')")
-            c.executemany('INSERT INTO paid_row VALUES(1,?,?,?)', [(2, '0000000123', '5.00'), (3, '1762858212345', '6.00')])
+        put_lines(self.home, 'paid_row', 1, [(2, '0000000123', '5.00'), (3, '1762858212345', '6.00')])
         self.assertEqual([related.paid_search(self.home, x)['total'] for x in ('', '%', '00000%', '28582%', '285821234*', '176-2858%')], [2, 2, 1, 1, 1, 1])
         registers.export(self.home, 'Paid Seat', {'doc': '28582%'}, self.home / 'p.xlsx')
         w = load_workbook(self.home / 'p.xlsx'); self.assertEqual(w.worksheets[1].max_row, 2); w.close()

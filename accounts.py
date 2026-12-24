@@ -12,7 +12,6 @@ Codes and texts can hold variables such as <CUR> or <MONTH>, see VARIABLES. The 
 remarks every workspace starts with are listed here and the tables hold only what an administrator
 saved, so all PCs of a shared workspace start equal.
 """
-import json
 import re
 from contextlib import closing
 from datetime import date
@@ -312,7 +311,7 @@ def save_remark(home, q, actor):
             c.execute("UPDATE entry SET remark=? WHERE state='waiting' AND remark=? COLLATE NOCASE", (text, old['text']))
         _note(c, 'Remark ' + text, 'Added' if not old else '; '.join(x for x in ('was: ' + old['text'] if old['text'] != text else '', '' if active else 'no longer offered',
                                                                                f'changed on {lines:,} open lines' if lines else '') if x) or 'Saved', actor)
-    return dict(key=key, lines=lines, text=f'Remark saved.' + (f' {lines:,} open lines now carry the new text.' if lines else ''))
+    return dict(key=key, lines=lines, text='Remark saved.' + (f' {lines:,} open lines now carry the new text.' if lines else ''))
 
 
 def _next_remark(rows):

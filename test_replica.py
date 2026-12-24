@@ -1,15 +1,20 @@
 """Shared workspace engine (replica.py): copies on several PCs stay identical through one shared folder."""
 import gzip
 import json
+import os
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 import datastore
+import linefiles
 import replica
+from testkit import held_lines
 
 
 def setup_local(home):
@@ -111,16 +116,11 @@ class Shared(unittest.TestCase):
         self.a.sync()
         self.assertEqual(fingerprints(self.a_home), fingerprints(self.b_home))
 
-    def test_cache_tables_stay_local(self):
+    def test_line_tables_of_earlier_versions_stay_local(self):
         with closing(datastore.connect(self.a_home, 'inputs')) as c, c:
             c.execute('INSERT INTO gen_ccd VALUES(2, 2)')
         self.assertFalse(self.a.version_path('inputs', 1).exists())
-        self.b.sync()
-        # Caches are rebuilt on each PC: the sharing PC keeps its own, full copies carry none.
-        with closing(datastore.connect(self.a_home, 'inputs', readonly=True)) as c:
-            self.assertEqual(c.execute('SELECT count(*) FROM gen_ccd').fetchone()[0], 2)
-        with closing(datastore.connect(self.b_home, 'inputs', readonly=True)) as c:
-            self.assertEqual(c.execute('SELECT count(*) FROM gen_ccd').fetchone()[0], 0)
+        self.assertEqual(self.b.sync(), 0)
 
     def test_conflict_rolls_back_and_run_retries(self):
         self.write(self.a_home, "INSERT INTO item(sub, aed) VALUES('M164', '2.00')")
@@ -332,31 +332,21 @@ if __name__ == '__main__':
 
 def setup_lines(home, uploads=((1, 3), (2, 2))):
     """CCD and LG lines the way the app stores them, for uploads (id, number of lines)."""
-    with closing(datastore.connect(home, 'inputs')) as c, c:
-        c.executescript('''
-        CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, name TEXT);
-        CREATE TABLE IF NOT EXISTS ccd(file_id INTEGER NOT NULL REFERENCES files(id), line INTEGER NOT NULL, invoice TEXT NOT NULL,
-          amount TEXT NOT NULL, PRIMARY KEY(file_id, line));
-        CREATE INDEX IF NOT EXISTS ccd_invoice ON ccd(invoice, file_id);
-        CREATE TABLE IF NOT EXISTS ref_upload(id INTEGER PRIMARY KEY, role TEXT);
-        CREATE TABLE IF NOT EXISTS ref_line(role TEXT, digest TEXT, file INTEGER REFERENCES ref_upload(id), line INTEGER, raw TEXT,
-          PRIMARY KEY(role, digest)) WITHOUT ROWID;
-        ''')
+    with closing(datastore.connect(home, 'inputs')) as c, c, linefiles.Lines(home, inputs=c) as files:
+        c.execute('CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, name TEXT)')
+        linefiles.schema(c)
         for ident, n in uploads:
             c.execute('INSERT INTO files(id, name) VALUES(?, ?)', (ident, f'ccd{ident}.dlt'))
-            c.executemany('INSERT INTO ccd VALUES(?, ?, ?, ?)', [(ident, i, f'INV{ident}-{i}', f'{i}.50') for i in range(1, n + 1)])
-            c.execute("INSERT INTO ref_upload VALUES(?, 'LG')", (ident,))
-            c.executemany("INSERT INTO ref_line VALUES('LG', ?, ?, ?, ?)",
-                          [(f'd{ident}-{i}', ident, i, json.dumps({'Other Reference': f'176-{i}', 'note': 'x' * 50})) for i in range(1, n + 1)])
+            files.write('ccd', ident, [(i, f'INV{ident}-{i}', 'USD', f'{i}.50', '176', f'{i:010d}', None, None, 'Sale', None) for i in range(1, n + 1)])
+            files.write('ref_line', ident, [(i, f'{i:010d}', '176', '1', '41061', 'USD', '1.00', '3.67', '', 'PAX', '', ident * 1000 + i) for i in range(1, n + 1)], against=[])
 
 
-def lines_of(home, sql='SELECT file_id, line, invoice, amount FROM ccd ORDER BY file_id, line'):
-    with closing(datastore.connect(home, 'inputs', readonly=True)) as c:
-        return [tuple(r) for r in c.execute(sql)]
+def lines_of(home, where='true'):
+    return held_lines(home, 'ccd', 'file_id, line, invoice, amount', where, 'file_id, line')
 
 
 class SharedLines(unittest.TestCase):
-    """Input lines are shared per upload and loaded on each PC only when needed."""
+    """Register lines are shared in one file per upload, which a PC copies only when it needs it."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -379,83 +369,127 @@ class SharedLines(unittest.TestCase):
         datastore.share_with(None)
         self.tmp.cleanup()
 
-    def test_lines_are_not_in_full_copies_and_load_on_demand(self):
-        self.assertEqual(len(lines_of(self.a_home)), 5)  # the sharing PC keeps what it had
-        self.assertEqual(lines_of(self.b_home), [])      # a joining PC downloads no lines at first
-        catalog = lines_of(self.b_home, 'SELECT tbl, file, part, rows FROM line_segment ORDER BY tbl, file')
-        self.assertEqual(catalog, [('ccd', 1, 1, 3), ('ccd', 2, 1, 2), ('ref_line', 1, 1, 3), ('ref_line', 2, 1, 2)])
-        self.assertEqual(len(list((self.root / 'lines' / 'ccd').glob('*.gz'))), 2)
-        datastore.need_lines(self.b_home, 'ccd', [2])
-        self.assertEqual(lines_of(self.b_home), [r for r in lines_of(self.a_home) if r[0] == 2])
-        datastore.need_lines(self.b_home, 'ccd')
-        datastore.need_lines(self.b_home, 'ref_line')
+    def shared(self, table):
+        return sorted(p.name for p in (self.root / 'lines' / table).glob('*'))
+
+    def here(self, home):
+        return sorted((t, p.name) for t, p, _, _ in linefiles.present(home))
+
+    def upload(self, s, ident, n):
+        s.run('upload', lambda: setup_lines(s.home, ((ident, n),)))
+
+    def test_lines_are_not_in_full_copies_and_come_when_needed(self):
+        self.assertEqual(self.here(self.b_home), [])  # a joining PC copies no lines at first
+        self.assertEqual({t: len(self.shared(t)) for t in linefiles.TABLES if self.shared(t)}, dict(ccd=2, ref_line=2, ref_sig=2))
+        self.assertEqual(self.b.lines_info(), dict(loaded=0, shared=6, mb=0, limit_mb=replica.LINE_CACHE // 1048576))
+        with linefiles.Lines(self.b_home) as files:  # only the files of the upload asked for
+            self.assertEqual(files.view('ccd', uploads=[2]).execute('SELECT count(*) FROM ccd').fetchone(), (2,))
+        self.assertEqual(len(self.here(self.b_home)), 1)
         self.assertEqual(lines_of(self.b_home), lines_of(self.a_home))
-        q = 'SELECT role, digest, file, line, raw FROM ref_line ORDER BY role, digest'
-        self.assertEqual(lines_of(self.b_home, q), lines_of(self.a_home, q))
+        self.assertEqual(held_lines(self.b_home, 'ref_line'), held_lines(self.a_home, 'ref_line'))
         self.assertEqual(self.b.lines_info()['loaded'], 4)
-        self.assertEqual(self.b.load_lines('ccd'), 0)  # nothing left to fetch
-        # Loading lines is not a change of the shared data.
+        self.assertEqual(self.b.load_files('ccd', self.shared('ccd')), 0)  # nothing left to copy
+        # Copying lines is not a change of the shared data.
         self.assertEqual(self.b.sync(), 0)
         self.assertFalse(self.b.version_path('inputs', 1).exists())
 
     def test_an_upload_publishes_its_lines_once(self):
-        def upload():
-            with closing(datastore.connect(self.a_home, 'inputs')) as c, c:
-                c.execute("INSERT INTO files(id, name) VALUES(3, 'ccd3.dlt')")
-                c.executemany('INSERT INTO ccd VALUES(3, ?, ?, ?)', [(i, f'INV3-{i}', '9.00') for i in range(1, 1001)])
-        self.a.run('upload', upload)
+        self.upload(self.a, 3, 1000)
         change = gzip.decompress(self.a.version_path('inputs', 1).read_bytes()).decode()
-        self.assertNotIn('INV3-1', change)  # the lines travel in lines/, not in the change file
-        self.assertIn('line_segment', change)
+        self.assertNotIn('INV3-1', change)  # the lines travel in lines/, the change file only names their file
+        self.assertIn('line_file', change)
+        self.assertEqual(len(self.shared('ccd')), 3)
         self.b.sync()
-        datastore.need_lines(self.b_home, 'ccd', [3])
-        self.assertEqual(lines_of(self.b_home), lines_of(self.a_home, 'SELECT file_id, line, invoice, amount FROM ccd WHERE file_id=3 ORDER BY line'))
-        # Lines of an upload already shared cannot be added to: they are fixed once published.
-        with self.assertRaisesRegex(ValueError, 'already shared'):
-            with closing(datastore.connect(self.b_home, 'inputs')) as c, c:
-                c.execute("INSERT INTO ccd VALUES(3, 5000, 'X', '1.00')")
+        self.assertEqual(self.here(self.b_home), [])
+        self.assertEqual(lines_of(self.b_home, 'file_id=3'), lines_of(self.a_home, 'file_id=3'))
+        self.assertEqual(len(lines_of(self.b_home, 'file_id=3')), 1000)
 
-    def test_large_uploads_are_cut_into_parts_and_old_lines_are_dropped(self):
-        old = replica.PART
-        replica.PART = 3 * 1024 * 1024
-        try:
-            def upload():
-                with closing(datastore.connect(self.a_home, 'inputs')) as c, c:
-                    c.execute("INSERT INTO ref_upload VALUES(9, 'LG')")
-                    c.executemany("INSERT INTO ref_line VALUES('LG', ?, 9, ?, ?)",
-                                  [(f'big-{i}', i, uuid_like(i) * 6) for i in range(1, 40001)])
-            self.a.run('upload', upload)
-        finally:
-            replica.PART = old
-        parts = lines_of(self.a_home, "SELECT part, bytes FROM line_segment WHERE tbl='ref_line' AND file=9 ORDER BY part")
-        self.assertGreater(len(parts), 1)
-        self.assertTrue(all(b <= 3 * 1024 * 1024 for _, b in parts), parts)
+    def test_a_save_that_fails_or_is_repeated_leaves_no_wrong_file(self):
+        first = self.b.version_path('inputs', 1)
+        self.upload(self.a, 3, 10)
+        before = first.read_bytes()
+        original, seen = self.b.sync, []
+        self.b.sync = lambda *a, **k: 0 if not seen else original(*a, **k)  # PC B does not notice that A was first
+
+        def late():
+            seen.append(1)
+            setup_lines(self.b_home, ((4, 20),))
+        self.b.run('upload', late)
+        self.b.sync = original
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(first.read_bytes(), before)
+        self.a.sync()
+        self.assertEqual(lines_of(self.a_home), lines_of(self.b_home))
+        self.assertEqual(len(lines_of(self.a_home)), 35)
+        self.assertEqual(len(self.shared('ccd')), 4)  # the repeated save made the same file again
+
+    def test_changes_pause_when_the_lines_cannot_be_shared(self):
+        with mock.patch.object(replica, 'put_file', side_effect=OSError(53, 'The network path was not found')):
+            with self.assertRaisesRegex(ValueError, 'cannot be reached, so changes are paused. Nothing was saved'):
+                self.upload(self.a, 3, 10)
+        self.assertEqual(len(lines_of(self.a_home)), 5)
+        self.upload(self.a, 3, 10)
         self.b.sync()
-        datastore.need_lines(self.b_home, 'ref_line', [9])
-        q = 'SELECT digest, line, raw FROM ref_line WHERE file=9 ORDER BY digest'
-        self.assertEqual(lines_of(self.b_home, q), lines_of(self.a_home, q))
-        # At the next start, lines over the cache limit are dropped, least recently used first.
-        datastore.need_lines(self.b_home, 'ccd', [1])
-        self.assertEqual(self.b.trim_lines(), 0, 'lines used in the last day are kept')
-        limit, in_use = replica.LINE_CACHE, replica.LINE_IN_USE
-        replica.LINE_CACHE = lines_of(self.b_home, 'SELECT sum(raw) FROM _replica_lines')[0][0] - 1
-        replica.LINE_IN_USE = -1
+        self.assertEqual(len(lines_of(self.b_home)), 15)
+
+    def test_unused_files_are_dropped_and_come_back(self):
+        self.upload(self.a, 9, 5000)
+        self.b.sync()
+        big, all_ = self.shared('ccd'), lines_of(self.b_home)
+        self.assertEqual(self.b.trim_files(), 0, 'files used in the last day are kept')
+        paths = {p.stat().st_size: p for _, p, _, _ in linefiles.present(self.b_home)}
+        big = paths[max(paths)]
+        now = time.time()
+        for p in paths.values():
+            os.utime(p, (now - 3 * 86400,) * 2)
+        os.utime(big, (now - 4 * 86400,) * 2)
+        limit = replica.LINE_CACHE
+        replica.LINE_CACHE = sum(paths) - 1
         try:
-            self.assertEqual(self.b.trim_lines(), 1)  # the big LG upload, used before the CCD one
+            self.assertEqual(self.b.trim_files(), 1)  # over the limit: the one not used for longest
         finally:
-            replica.LINE_CACHE, replica.LINE_IN_USE = limit, in_use
-        self.assertEqual({r[0] for r in lines_of(self.b_home)}, {1})
-        self.assertEqual(lines_of(self.b_home, 'SELECT count(*) FROM ref_line'), [(0,)])
-        # Lines not used for LINE_IDLE days are dropped too.
-        idle, in_use = replica.LINE_IDLE, replica.LINE_IN_USE
-        replica.LINE_IDLE = replica.LINE_IN_USE = -1
-        try:
-            self.assertEqual(self.b.trim_lines(), 1)
-        finally:
-            replica.LINE_IDLE, replica.LINE_IN_USE = idle, in_use
-        self.assertEqual(lines_of(self.b_home), [])
-        datastore.need_lines(self.b_home, 'ref_line', [9])  # dropped lines load again when needed
-        self.assertEqual(lines_of(self.b_home, q), lines_of(self.a_home, q))
+            replica.LINE_CACHE = limit
+        self.assertFalse(big.exists())
+        os.utime(paths[min(paths)], (now - replica.LINE_IDLE - 10,) * 2)
+        self.assertEqual(self.b.trim_files(), 1)  # not used for a month
+        self.assertEqual(lines_of(self.b_home), all_)  # copied again when needed
+        # A file the shared folder does not have is never dropped, and one no upload names goes after an hour.
+        name = big.name
+        (self.root / 'lines' / 'ccd' / name).unlink()
+        os.utime(big, (now - 2 * replica.LINE_IDLE,) * 2)
+        self.assertEqual(self.b.trim_files(), 0)
+        loose = big.with_name('0' * 64 + '.parquet'); loose.write_bytes(b'x'); os.utime(loose, (now - 7200,) * 2)
+        self.assertEqual(self.b.trim_files(), 1)
+        self.assertFalse(loose.exists())
+
+    def test_a_damaged_or_missing_shared_file_is_reported(self):
+        file = self.root / 'lines' / 'ccd' / self.shared('ccd')[0]
+        data = file.read_bytes()
+        file.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        with mock.patch.object(replica.time, 'sleep', lambda s: None):
+            with self.assertRaisesRegex(ValueError, 'Lines needed here cannot be read from the shared folder.*damaged'):
+                lines_of(self.b_home)
+            file.unlink()
+            with self.assertRaisesRegex(ValueError, 'is missing from the shared folder.*Try again'):
+                lines_of(self.b_home)
+        self.assertFalse([p for p in linefiles.folder(self.b_home, 'ccd').iterdir() if p.name.startswith('.')])
+        file.write_bytes(data)
+        self.assertEqual(lines_of(self.b_home), lines_of(self.a_home))
+
+    def test_lines_no_upload_names_leave_the_shared_folder_after_a_day(self):
+        name = held_name = self.shared('ccd')
+        with closing(datastore.connect(self.a_home, 'inputs')) as c, c:
+            held_name = c.execute("SELECT name FROM line_file WHERE tbl='ccd' AND file=1").fetchone()[0]
+            linefiles.drop(c, 'ccd', 1)
+        old = self.root / 'lines' / 'ccd' / held_name
+        self.a._tidy_lines()
+        self.assertTrue(old.exists())  # another PC may still read it
+        os.utime(old, (time.time() - 90000,) * 2)
+        self.a._tidy_lines()
+        self.assertTrue(old.exists())  # noticed for the first time a moment ago
+        self.a._loose = {k: v - 7200 for k, v in self.a._loose.items()}
+        self.a._tidy_lines()
+        self.assertEqual(self.shared('ccd'), [n for n in name if n != held_name])
 
     def test_backup_of_a_shared_copy_holds_every_line(self):
         import close_tools, zipfile
@@ -464,19 +498,17 @@ class SharedLines(unittest.TestCase):
         out = Path(self.tmp.name) / 'restored'
         with zipfile.ZipFile(dest) as z:
             z.extractall(out)
+        self.assertEqual(self.here(self.b_home), [], 'the backup did not copy the lines to this PC')
         self.assertEqual(lines_of(out), lines_of(self.a_home))
         with closing(sqlite3.connect(out / 'pilot.sqlite')) as c:
             self.assertIsNone(replica.state(c))
-            names = {r[0] for r in c.execute("SELECT name FROM sqlite_master")}
-        self.assertFalse(names & {'line_segment', '_replica_lines', '_replica_pending'})
-        self.assertEqual(lines_of(self.b_home), [], 'the backup did not load the lines into this PC')
 
-    def test_line_table_created_in_the_same_save(self):
+    def test_catalog_created_in_the_same_save(self):
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
             local, root = base / 'l', base / 's'
             local.mkdir(); root.mkdir()
-            setup_local(local)  # no line tables yet
+            setup_local(local)  # no register lines yet
             ident = replica.share(local, root, replica_base=base / 'a')
             home = replica.replica_home(base / 'a', ident)
             s = replica.Sharing(root, home, ident)
@@ -487,10 +519,6 @@ class SharedLines(unittest.TestCase):
             t = replica.Sharing(root, other, ident)
             datastore.share_with(t)
             t.sync()
-            with closing(datastore.connect(other, 'inputs')) as c, c:  # the app creates its tables on each PC
-                c.execute('CREATE TABLE IF NOT EXISTS ccd(file_id INTEGER NOT NULL, line INTEGER NOT NULL, invoice TEXT NOT NULL, '
-                          'amount TEXT NOT NULL, PRIMARY KEY(file_id, line))')
-            datastore.need_lines(other, 'ccd')
             self.assertEqual(lines_of(other), lines_of(home))
             self.assertEqual(len(lines_of(other)), 4)
 
@@ -526,7 +554,7 @@ class Parts(unittest.TestCase):
 
     def test_full_copies_and_change_files_are_cut_into_parts(self):
         self.assertLessEqual(self.biggest(), replica.PART)
-        self.assertGreater(len(list((self.root / 'snap' / 'pool' / 'parts').glob('*.part'))), 3)
+        self.assertGreater(len(list((self.root / 'snap' / 'pool' / 'parts').glob('*.gz'))), 3)
         def big():
             with closing(datastore.connect(self.a_home, 'pool')) as c, c:
                 c.executemany("INSERT INTO loose VALUES(?, ?)", [(f'm{i}', uuid_like(-i) * 4) for i in range(3000)])
@@ -541,10 +569,10 @@ class Parts(unittest.TestCase):
         self.assertEqual(fingerprints(b_home), fingerprints(self.a_home))
         # A new full copy reuses the parts that did not change.
         self.a.checkpoint('pool')
-        before = set((self.root / 'snap' / 'pool' / 'parts').glob('*.part'))
+        before = set((self.root / 'snap' / 'pool' / 'parts').glob('*.gz'))
         self.a.run('small change', lambda: self.write_pool("UPDATE loose SET value='x' WHERE name='n5'"))
         self.a.checkpoint('pool')
-        after = set((self.root / 'snap' / 'pool' / 'parts').glob('*.part'))
+        after = set((self.root / 'snap' / 'pool' / 'parts').glob('*.gz'))
         self.assertLessEqual(len(after - before), 3, 'only the parts holding changed pages are new')
         self.assertGreater(len(before), 20)
 
@@ -557,16 +585,15 @@ class Parts(unittest.TestCase):
         real = replica._copy
         calls = {'n': 0}
 
-        def flaky(src, folder, suffix):
+        def flaky(src, folder, suffix, packed=False):
             calls['n'] += 1
             if calls['n'] == 3:
                 raise ConnectionResetError(104, 'The network connection was lost')
-            return real(src, folder, suffix)
-        from unittest import mock
+            return real(src, folder, suffix, packed)
         with mock.patch.object(replica, '_copy', flaky), mock.patch.object(replica.time, 'sleep', lambda s: None):
             replica.join(self.root, b_home, self.ident)  # the dropped part is fetched again
         self.assertEqual(fingerprints(b_home), fingerprints(self.a_home))
-        part = sorted((self.root / 'snap' / 'pool' / 'parts').glob('*.part'))[0]
+        part = sorted((self.root / 'snap' / 'pool' / 'parts').glob('*.gz'))[0]
         part.write_bytes(b'damaged' + part.read_bytes()[7:])
         with self.assertRaisesRegex(replica.Unshared, 'damaged'):
             replica.download(self.root, self.ident, Path(self.tmp.name) / 'pc-c', 'pool')

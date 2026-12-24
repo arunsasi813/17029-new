@@ -1,0 +1,229 @@
+"""Data of every earlier version, made by those versions themselves (testdata/make.py), opens in this one and shows the same."""
+import json
+import os
+import shutil
+import tarfile
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest import mock
+
+import amounts
+import close_tools
+import compact
+import datastore
+import emd
+import linefiles
+import offsets
+import related
+import replica
+import segments
+import shared_mode
+import short_over
+import ticket360
+import tickets
+import view360
+import workspace
+from testkit import held_lines
+
+VERSIONS = {n: f'p17029-data-{n}' for n in (2, 3, 4, 5)}
+LATEST = max(VERSIONS)
+
+
+def alike(value):
+    """Without what versions 2 and 3 showed besides: every source column of a line, as JSON text."""
+    if isinstance(value, list):
+        return [alike(v) for v in value if not (isinstance(v, str) and v.startswith('{"'))]
+    return value
+
+
+def shown(home):
+    """What the screens show, in the form testdata/make.py keeps it."""
+    def pages(search, *args):
+        first = search(home, *args, page=0, size=100)
+        return first['rows'] + [r for page in range(1, -(-first['total'] // 100)) for r in search(home, *args, page=page, size=100)['rows']]
+    out = {role: pages(ticket360.reference, role) for role in ('LG', 'RAF')}
+    out['Reissue'] = pages(tickets.search)
+    out['Paid Seat'] = pages(related.paid_search)
+    out['EMD'] = pages(emd.search)
+    out['Short'] = [short_over.listing(home, dict(view=v))['rows'] for v in ('open', 'archive')]
+    out['CCD'] = [list(r) for r in held_lines(home, 'ccd', 'file_id,line,invoice,currency,amount,carrier,doc', order='file_id,line')]
+    with closing(offsets.connect(home)) as c:
+        out['Pool'] = [list(r) for r in c.execute('SELECT id,line_uid,sub,period,doc,state,aed FROM item ORDER BY id')]
+    out['Offsets'] = offsets.listing(home, 'offsets', '', 0, 50)['rows']
+    out['360'] = {d: {k: v for k, v in view360.collect(home, d).items() if k in ('original', 'members', 'position', 'sections')} for d in ('2858263802', '1762858263605', '1768200000004', '100001/26-27')}
+    return json.loads(json.dumps(out, default=str))
+
+
+class Earlier(unittest.TestCase):
+    maxDiff = 3000
+
+    def setUp(self):
+        self.addCleanup(datastore.share_with, None)
+
+    def unpack(self, n):
+        """The folders the earlier version left, in a new place: (folder, what its screens showed)."""
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        with tarfile.open(Path(__file__).with_name('testdata') / f'data-{n}.tar.xz') as t:
+            t.extractall(base, filter='data')
+        expected = json.loads((base / 'expected.json').read_text(encoding='utf-8'))
+        self.assertEqual(expected['app'], VERSIONS[n])
+        return base, expected
+
+    def compare(self, home, expected):
+        found = shown(home)
+        for part, rows in expected.items():
+            if part == 'Offsets':  # later versions say when a case was reopened
+                self.assertEqual([r[:11] for r in found[part]], [r[:11] for r in rows], part)
+            else:
+                self.assertEqual(found[part], alike(rows), part)
+        self.assertGreaterEqual(min(len(found[k]) for k in ('LG', 'RAF', 'Reissue', 'Paid Seat', 'CCD')), 10)
+
+
+class Local(Earlier):
+    def test_a_data_folder_opens_and_shows_the_same(self):
+        for n in VERSIONS:
+            with self.subTest(version=n):
+                base, expected = self.unpack(n)
+                home = base / 'local'
+                amounts.migrate(home)
+                self.assertTrue(compact.needed(home))
+                self.assertIn('Storage was reduced once', compact.migrate(home))
+                self.assertFalse(compact.needed(home))
+                self.compare(home, expected['local'])
+                for name in ('inputs', 'pool'):
+                    with closing(datastore.connect(home, name, readonly=True)) as c:
+                        self.assertEqual(linefiles.old_tables(c), [])
+                        self.assertEqual(c.execute('PRAGMA quick_check').fetchone()[0], 'ok')
+                self.assertEqual(linefiles.named(home), {(t, p.name) for t, p, _, _ in linefiles.present(home)})
+
+
+class Folder(Earlier):
+    """A shared folder of an earlier version is converted once, by an administrator, keeping every line and change."""
+
+    def start(self, n, copy=True):
+        """The folder as a PC of this version finds it. copy: this PC worked on it with the earlier version."""
+        self.base, self.expected = self.unpack(n)
+        self.root, self.app = self.base / 'share', self.base / 'pc'
+        if not copy:
+            shutil.rmtree(self.app)
+        p = mock.patch.object(shared_mode, 'base', lambda: self.app); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(workspace, 'account', lambda: 'TESTER'); p.start(); self.addCleanup(p.stop)
+        self.old = replica.marker(self.root)
+
+    def convert(self, account='TESTER'):
+        plan = shared_mode.detect(self.root)
+        self.assertTrue(plan['convert'])
+        shared_mode.open_shared(plan, account=account)
+        return plan
+
+    def check(self, plan):
+        info = replica.marker(self.root)
+        self.assertEqual((info['app'], info['id']), (replica.APP, plan['id']))
+        self.assertIn('converted', plan['notice'])
+        aside = [p for p in self.root.iterdir() if p.name.startswith('.previous-version-')]
+        self.assertEqual(len(aside), 1)
+        self.assertTrue((aside[0] / replica.MARKER).is_file() and (aside[0] / 'log').is_dir())
+        self.compare(plan['home'], self.expected['share'])
+        # Another PC joins the converted data; it copies the line files when a screen needs them.
+        other = self.base / 'another'
+        replica.join(self.root, other, plan['id'])
+        s = replica.Sharing(self.root, other, plan['id']); datastore.share_with(s); s.sync()
+        self.assertEqual(linefiles.present(other), [])
+        self.compare(other, self.expected['share'])
+        self.assertTrue(linefiles.present(other))
+        with closing(datastore.connect(other, 'inputs', readonly=True)) as c:
+            names = {r[0] for r in c.execute('SELECT name FROM sqlite_master')}
+        self.assertFalse(names & {*segments.TABLES, segments.SEGMENTS, segments.LOADED, segments.PENDING})
+        self.assertFalse([p for p in (self.root / 'lines').rglob('*') if p.is_file() and p.suffix != '.parquet'])
+
+    def test_converted_on_the_pc_that_has_a_copy(self):
+        for n in VERSIONS:
+            with self.subTest(version=n):
+                self.start(n)
+                plan = self.convert()
+                self.check(plan)
+                self.assertFalse(replica.replica_home(self.app, self.old['id']).exists(), 'the old copy is removed')
+
+    def test_converted_on_a_pc_without_a_copy(self):
+        for n in VERSIONS:
+            with self.subTest(version=n):
+                self.start(n, copy=False)
+                self.check(self.convert())
+
+    def test_refused_while_another_pc_has_the_app_open(self):
+        self.start(LATEST)
+        with mock.patch.object(shared_mode, '_others_active', lambda root, account: [dict(account='bob', pc='PC-B')]):
+            with self.assertRaisesRegex(replica.Unshared, 'Close the app on the other PCs first \\(bob on PC-B\\)'):
+                self.convert()
+        self.assertEqual(replica.marker(self.root), self.old)  # nothing was changed
+
+    def test_refused_for_a_user_who_is_not_an_administrator(self):
+        self.start(LATEST)
+        with mock.patch.object(workspace, 'permissions', lambda home, who: dict(level='viewer')):
+            with self.assertRaisesRegex(replica.Unshared, 'by an administrator'):
+                self.convert('someone')
+        self.assertEqual(replica.marker(self.root), self.old)
+
+    def test_a_failed_conversion_puts_the_old_files_back(self):
+        self.start(LATEST)
+        before = {p.relative_to(self.root): p.stat().st_size for p in self.root.rglob('*') if p.is_file()}
+        with mock.patch.object(replica, 'share', side_effect=OSError(53, 'The network path was not found')):
+            with self.assertRaises(OSError):
+                self.convert()
+        self.assertEqual(replica.marker(self.root), self.old)
+        after = {p.relative_to(self.root): p.stat().st_size for p in self.root.rglob('*') if p.is_file()}
+        self.assertEqual({k: v for k, v in after.items() if k in before}, before)
+        self.assertFalse([p for p in self.root.iterdir() if p.name.startswith('.previous-version-')])
+        self.check(self.convert())  # and it can be converted after all
+
+    def test_a_damaged_line_file_stops_the_conversion(self):
+        self.start(LATEST, copy=False)
+        file = next((self.root / 'lines' / 'ref_line').glob('*.gz'))
+        file.write_bytes(file.read_bytes()[:-20])
+        with self.assertRaisesRegex(ValueError, 'is damaged'):
+            self.convert()
+        self.assertEqual(replica.marker(self.root), self.old)
+
+    def test_a_backup_of_the_converted_data_opens_anywhere(self):
+        self.start(LATEST, copy=False)
+        plan = self.convert()
+        other = self.base / 'another'
+        replica.join(self.root, other, plan['id'])
+        s = replica.Sharing(self.root, other, plan['id']); datastore.share_with(s); s.sync()
+        close_tools.backup(other, self.base / 'backup.zip')
+        self.assertEqual(linefiles.present(other), [])  # read from the shared folder, not kept here
+        datastore.share_with(None)
+        shutil.unpack_archive(self.base / 'backup.zip', self.base / 'restored')
+        self.compare(self.base / 'restored', self.expected['share'])
+
+    def test_running_sessions_are_seen_by_their_heartbeat(self):
+        self.start(LATEST)
+        folder = self.root / 'coord' / 'presence'
+        folder.mkdir(parents=True, exist_ok=True)
+        live, gone = folder / 'live.json', folder / 'gone.json'
+        gone.write_text(json.dumps(dict(account='cy', pc='PC-C', pid=1, counter=7)))
+        stop = threading.Event()
+
+        def beat():
+            n = 0
+            while not stop.is_set():
+                n += 1
+                tmp = folder / 'live.tmp'
+                tmp.write_text(json.dumps(dict(account='bob', pc='PC-B', pid=2, counter=n)))
+                os.replace(tmp, live)
+                time.sleep(0.05)
+        t = threading.Thread(target=beat); t.start()
+        try:
+            time.sleep(0.2)
+            self.assertEqual([s['account'] for s in shared_mode._others_active(self.root, 'ann', wait=0.6)], ['bob'])
+        finally:
+            stop.set(); t.join()
+
+
+if __name__ == '__main__':
+    unittest.main()

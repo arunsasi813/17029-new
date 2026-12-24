@@ -2,12 +2,14 @@
 
 What changes, and why nothing a screen or report shows is lost:
 
-  ccd             one table instead of two (gen_ccd repeated every line); the payment identity is a
-                  16-byte fingerprint; the unused File Name column is gone
+  registers       LG, RAF, EMD, Paid Seat, Reissue and CCD lines move from database tables to files,
+                  each upload's lines once (linefiles.py): about 12 bytes a line instead of 160
+  of versions before the first storage upgrade, on the way there:
+  ccd             the second copy of each line (gen_ccd) and the unused File Name column are gone; the
+                  payment identity is a fingerprint
   ref_line        LG/RAF lines keep the columns the app uses; the copy of all source columns that
                   every line carried is gone (the original file is archived)
   soc_line        Short/Over lines likewise; replaced snapshots keep only the lines the archive shows
-  paid_row        stored once instead of table plus key index
   ticket_link     month, file, user and time once per upload instead of on every link
   opening_history the lines before an opening change as one compressed copy per change
   objects, runs   uploaded text files and generation run files are stored compressed
@@ -29,6 +31,7 @@ from pathlib import Path
 
 import datastore
 import engine as e
+import linefiles
 
 RUN_FILES = ('detail.jsonl', 'issues.jsonl', 'ccd-unmatched.jsonl', 'differences.jsonl')
 TEMP = '_upgrade_'
@@ -49,11 +52,10 @@ def _todo(c, name):
     if name == 'inputs':
         return [k for k, v in dict(
             ccd=('ccd' in have and 'identity' not in _cols(c, 'ccd')) or 'gen_ccd' in have or 'ccd_lines_done' in have,
-            ref_line=old('ref_line', 'raw'), soc_line=old('soc_line', 'raw'),
-            paid_row='paid_row' in have and 'WITHOUT ROWID' not in have['paid_row'].upper()).items() if v]
+            ref_line=old('ref_line', 'raw'), soc_line=old('soc_line', 'raw'), lines=bool(linefiles.old_tables(c))).items() if v]
     if name == 'pool':
         index = c.execute("SELECT 1 FROM main.sqlite_master WHERE type='index' AND name='ticket_item_doc'").fetchone()
-        return [k for k, v in dict(ticket_link=old('ticket_link', 'source'), ticket_item_doc=bool(index),
+        return [k for k, v in dict(ticket_link=old('ticket_link', 'source'), lines=bool(linefiles.old_tables(c)), ticket_item_doc=bool(index),
                                    opening_history='opening_history_item' in have and 'lines' not in _cols(c, 'opening_history_item')).items() if v]
     return []
 
@@ -81,62 +83,61 @@ def _aside(c, table):
     return TEMP + table
 
 
-def _ccd(c, objects, say, notes):
-    """ccd and gen_ccd become one table. Lines gen_ccd lacks are read again from the archived file."""
+def _ccd(c, home, objects, say, notes):
+    """The lines of ccd with what gen_ccd added to them, to files. Those gen_ccd lacks are read again from the archived file."""
     have = _tables(c)
-    old = _aside(c, 'ccd')
-    create, index = (s for s in e.CCD_TABLE.split(';') if s.strip())
-    c.execute(create)
-    c.create_function('ident16', 1, lambda t: None if t is None else e.ccd_identity(t), deterministic=True)
+    linefiles.schema(c)
     done = {r[0] for r in c.execute('SELECT file FROM gen_ccd_done')} if {'gen_ccd', 'gen_ccd_done'} <= set(have) else set()
+    full = 'identity' in _cols(c, 'ccd')  # the lines were changed by an earlier upgrade, only the other tables are left
     files = {r[0]: (r[1], r[2], r[3]) for r in c.execute("SELECT id, sha, name, kind FROM files WHERE role='CCD'")}
-    uploads = [r[0] for r in c.execute(f'SELECT DISTINCT file_id FROM {old} ORDER BY file_id')]
-    for i, file in enumerate(uploads, 1):
-        sha, name, kind = files.get(file, ('', f'file {file}', 'official'))
-        say(f'CCD lines, file {i} of {len(uploads)}')
-        count = c.execute(f'SELECT count(*) FROM {old} WHERE file_id=?', (file,)).fetchone()[0]
-        if file in done:
-            n = c.execute(f'''INSERT INTO ccd(file_id,line,invoice,currency,amount,carrier,doc,charge,charge_ccy,tag,identity)
-                SELECT o.file_id,o.line,o.invoice,o.currency,o.amount,o.carrier,o.doc,g.charge,g.charge_ccy,g.tag,ident16(g.identity)
-                FROM {old} o JOIN gen_ccd g ON g.file=o.file_id AND g.line=o.line WHERE o.file_id=? ORDER BY o.line''', (file,)).rowcount
-            if n == count:
-                continue
-            c.execute('DELETE FROM ccd WHERE file_id=?', (file,))
-        problem = ''
-        try:
-            if not sha or not (Path(objects) / sha).is_file():
-                raise ValueError('its archived original is missing')
-            n = c.executemany(e.CCD_INSERT, ((file, line, *e.ccd_row(r)) for line, r in e.rows(Path(objects) / sha, 'CCD'))).rowcount
-            if n != count:
-                problem = f'its archived original has {n:,} lines, the table {count:,}'
-            elif c.execute('SELECT 1 FROM ccd WHERE file_id=? AND identity IS NULL LIMIT 1', (file,)).fetchone():
-                notes.append(f'CCD file {name}: some lines have no payment identity or charge amount; generation says so when an invoice needs one.')
-        except (ValueError, KeyError, OSError, sqlite3.IntegrityError) as exc:
-            problem = str(exc)
-        if problem:
-            c.execute('DELETE FROM ccd WHERE file_id=?', (file,))
-            c.execute(f'''INSERT INTO ccd(file_id,line,invoice,currency,amount,carrier,doc)
-                SELECT file_id,line,invoice,currency,amount,carrier,doc FROM {old} WHERE file_id=? ORDER BY line''', (file,))
-            notes.append(f'CCD file {name}: {problem}. Its lines were kept without payment identity; upload the file again before generating from it.')
-    for table in (old, 'gen_ccd', 'gen_ccd_done', 'ccd_lines_done'):
+    uploads = [r[0] for r in c.execute('SELECT DISTINCT file_id FROM main.ccd ORDER BY file_id')]
+    mark = lambda t: None if t is None else e.ccd_identity(t)
+    if not full:
+        with linefiles.Lines(home, inputs=c) as lines:
+            for i, file in enumerate(uploads, 1):
+                sha, name, kind = files.get(file, ('', f'file {file}', 'official'))
+                say(f'CCD lines, file {i} of {len(uploads)}')
+                count = c.execute('SELECT count(*) FROM main.ccd WHERE file_id=?', (file,)).fetchone()[0]
+                if file in done:
+                    n = lines.write('ccd', file, ((*r[:-1], mark(r[-1])) for r in c.execute('''SELECT o.line,o.invoice,o.currency,o.amount,o.carrier,o.doc,g.charge,g.charge_ccy,g.tag,g.identity
+                        FROM main.ccd o JOIN gen_ccd g ON g.file=o.file_id AND g.line=o.line WHERE o.file_id=? ORDER BY o.line''', (file,))))['rows']
+                    if n == count:
+                        continue
+                    linefiles.drop(c, 'ccd', file)
+                problem = ''
+                try:
+                    if not sha or not (Path(objects) / sha).is_file():
+                        raise ValueError('its archived original is missing')
+                    found = lines.write('ccd', file, ((line, *e.ccd_row(r)) for line, r in e.rows(Path(objects) / sha, 'CCD')), tally='identity IS NULL')
+                    if found['rows'] != count:
+                        problem = f'its archived original has {found["rows"]:,} lines, the table {count:,}'
+                    elif found['tally']:
+                        notes.append(f'CCD file {name}: some lines have no payment identity or charge amount; generation says so when an invoice needs one.')
+                except (ValueError, KeyError, OSError) as exc:
+                    problem = str(exc)
+                if problem:
+                    linefiles.drop(c, 'ccd', file)
+                    lines.write('ccd', file, map(tuple, c.execute('SELECT line,invoice,currency,amount,carrier,doc,NULL,NULL,NULL,NULL FROM main.ccd WHERE file_id=? ORDER BY line', (file,))))
+                    notes.append(f'CCD file {name}: {problem}. Its lines were kept without payment identity; upload the file again before generating from it.')
+        c.execute('DROP TABLE main.ccd')
+    for table in ('gen_ccd', 'gen_ccd_done', 'ccd_lines_done'):
         c.execute(f'DROP TABLE IF EXISTS main.{table}')
-    c.execute(index)
 
 
-def _ref_line(c, say):
+def _ref_line(c, home, say):
     import ticket360 as t
-    say('LG and RAF lines')
-    old = _aside(c, 'ref_line')
-    c.create_function('sig16', 2, lambda role, digest: t.signature(role, bytes.fromhex(digest)), deterministic=True)
-    c.create_function('otherref', 4, t.other_of, deterministic=True)
-    for name in ('ref_doc', 'ref_file'):
-        c.execute(f'DROP INDEX IF EXISTS main.{name}')
-    t.schema(c)
+    linefiles.schema(c)
     field = lambda k: f"""json_extract(raw,'$."{k}"')"""
-    c.execute(f'''INSERT INTO ref_line(file,line,sig,doc,carrier,coupon,account,ccy,fc,aed,refno,jv,other)
-        SELECT file,line,sig16(role,digest),doc,carrier,coupon,account,ccy,fc,aed,{field('Reference No')},{field('JV Source')},
-        otherref({field('Other Reference')},carrier,doc,coupon) FROM {old} ORDER BY file,line''')
-    c.execute(f'DROP TABLE main.{old}')
+    c.create_function('otherref', 4, t.other_of, deterministic=True)
+    uploads = [r[0] for r in c.execute('SELECT DISTINCT file FROM main.ref_line ORDER BY file')]
+    with linefiles.Lines(home, inputs=c) as lines:
+        for i, file in enumerate(uploads, 1):
+            say(f'LG and RAF lines, file {i} of {len(uploads)}')
+            rows = c.execute(f"""SELECT line,doc,carrier,coupon,account,ccy,fc,aed,{field('Reference No')},{field('JV Source')},otherref({field('Other Reference')},carrier,doc,coupon),digest
+                FROM main.ref_line WHERE file=? ORDER BY line""", (file,))
+            linefiles.whole('LG and RAF lines', lines.write('ref_line', file, ((*r[:-1], linefiles.signature(bytes.fromhex(r[-1]))) for r in rows), against=()),
+                            c.execute('SELECT count(*) FROM main.ref_line WHERE file=?', (file,)).fetchone()[0])
+    c.execute('DROP TABLE main.ref_line')
 
 
 def _soc_line(c, say):
@@ -151,35 +152,18 @@ def _soc_line(c, say):
         c.execute(so.SUPERSEDED, (prior, batch))
 
 
-def _paid_row(c, say):
-    import related
-    say('Paid Seat rows')
-    old = _aside(c, 'paid_row')
-    c.execute('DROP INDEX IF EXISTS main.paid_ticket')
-    related.paid_schema(c)
-    c.execute(f'INSERT INTO paid_row(file,line,ticket,fc) SELECT file,line,ticket,fc FROM {old} ORDER BY file,line')
-    c.execute(f'DROP TABLE main.{old}')
-
-
-def _ticket_link(c, say):
+def _ticket_link(c, home, say):
     import tickets
     say('Reissue register')
-    old = _aside(c, 'ticket_link')
-    for name in ('ticket_reissued_suffix', 'ticket_original_suffix', 'ticket_parent'):
-        c.execute(f'DROP INDEX IF EXISTS main.{name}')
     c.execute('DROP INDEX IF EXISTS main.ticket_item_doc')
     tickets.prepare(c)
-    c.execute(f'INSERT INTO ticket_file(period,name,actor,at) SELECT period,source,actor,uploaded FROM {old} '
-              'GROUP BY period,source,actor,uploaded ORDER BY min(rowid)')
-    c.execute('CREATE TEMP TABLE upgrade_file AS SELECT id,period,name,actor,at FROM main.ticket_file')
-    c.execute('CREATE UNIQUE INDEX temp.upgrade_file_key ON upgrade_file(period,name,actor,at)')
-    c.execute(f'''INSERT INTO ticket_link(reissued,original,file) SELECT o.reissued,o.original,f.id FROM {old} o
-        JOIN temp.upgrade_file f ON f.period=o.period AND f.name=o.source AND f.actor=o.actor AND f.at=o.uploaded ORDER BY o.reissued''')
-    before, after = (c.execute(f'SELECT count(*) FROM main.{t}').fetchone()[0] for t in (old, 'ticket_link'))
-    if before != after:
-        raise RuntimeError(f'Reissue register: {after:,} of {before:,} links were carried over.')
-    c.execute('DROP TABLE temp.upgrade_file')
-    c.execute(f'DROP TABLE main.{old}')
+    c.execute('INSERT INTO ticket_file(period,name,actor,at) SELECT period,source,actor,uploaded FROM main.ticket_link GROUP BY period,source,actor,uploaded ORDER BY min(rowid)')
+    with linefiles.Lines(home, pool=c) as lines:
+        for file, *key in c.execute('SELECT id,period,name,actor,at FROM ticket_file ORDER BY id').fetchall():
+            where = 'main.ticket_link WHERE period=? AND source=? AND actor=? AND uploaded=?'
+            linefiles.whole('Reissue links', lines.write('ticket_link', file, map(tuple, c.execute(f'SELECT reissued,original FROM {where}', key))),
+                            c.execute(f'SELECT count(*) FROM {where}', key).fetchone()[0])
+    c.execute('DROP TABLE main.ticket_link')
 
 
 def _opening_history(c, say):
@@ -193,24 +177,23 @@ def _opening_history(c, say):
     c.execute(f'DROP TABLE main.{old}')
 
 
-def upgrade(c, name, objects, say=lambda text: None):
-    """Bring database name on connection c to the current format, inside the caller's transaction. Returns notes."""
+def upgrade(c, home, name, objects, say=lambda text: None):
+    """Bring database name of workspace home, on connection c, to the current format inside the caller's transaction. Returns notes."""
     notes = []
     todo = _todo(c, name)
     if 'ccd' in todo:
-        _ccd(c, objects, say, notes)
+        _ccd(c, home, objects, say, notes)
     if 'ref_line' in todo:
-        _ref_line(c, say)
+        _ref_line(c, home, say)
     if 'soc_line' in todo:
         _soc_line(c, say)
-    if 'paid_row' in todo:
-        _paid_row(c, say)
     if 'ticket_link' in todo:
-        _ticket_link(c, say)
+        _ticket_link(c, home, say)
     if 'ticket_item_doc' in todo:
         c.execute('DROP INDEX IF EXISTS main.ticket_item_doc')
     if 'opening_history' in todo:
         _opening_history(c, say)
+    linefiles.move_in(c, home, say)
     return notes
 
 
@@ -303,6 +286,8 @@ def migrate(home, say=lambda text: None, now=None):
     folder.mkdir(parents=True, exist_ok=True)
     sizes, notes = {}, []
     size = lambda name: datastore.path(home, name).stat().st_size
+    files = lambda: sum(f[2] for f in linefiles.present(home))
+    filed = files()
     for name in names:
         say(f'Saving a backup of the {name} data')
         _backup(home, name, folder)
@@ -313,7 +298,7 @@ def migrate(home, say=lambda text: None, now=None):
             c.execute('PRAGMA foreign_keys=OFF')
             c.execute('BEGIN IMMEDIATE')
             try:
-                notes += upgrade(c, name, objects, say)
+                notes += upgrade(c, home, name, objects, say)
                 c.commit()
             except BaseException:
                 c.rollback()
@@ -322,6 +307,7 @@ def migrate(home, say=lambda text: None, now=None):
             c.execute('VACUUM')
             c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchall()
         sizes[datastore.path(home, name).name] = (before, size(name))
+    sizes['Register lines in files'] = (filed, files())
     count, before, after = pack_files(objects, datastore.area(home, 'exception-runs'), say)
     if count:
         sizes[f'{count:,} uploaded and run files'] = (before, after)
@@ -330,15 +316,17 @@ def migrate(home, say=lambda text: None, now=None):
         shutil.rmtree(lines_folder, ignore_errors=True)
     report = home / f'17029-storage-{stamp}.txt'
     total = [sum(v[i] for v in sizes.values()) for i in (0, 1)]
-    lines = ['Project 17029: storage reduced to the columns the app uses, once', f'Data folder: {home}',
+    lines = ['Project 17029: storage reduced, once', f'Data folder: {home}',
              f'Backup of the databases before the change (compressed): {folder}', '',
              f'{"Stored":<34}{"Before":>14}{"After":>14}']
     lines += [f'{k:<34}{_mb(a):>14}{_mb(b):>14}' for k, (a, b) in sizes.items()]
     lines += [f'{"Total":<34}{_mb(total[0]):>14}{_mb(total[1]):>14}', '',
-              'Removed: the copy of every source column on LG, RAF and Short/Over lines, the second copy of the CCD lines,',
-              'the file details repeated on every reissue link, lines of replaced Short/Over snapshots that are in the next one,',
-              'and one unused index. Uploaded files are kept complete, compressed, in the objects folder.']
+              'LG, RAF, EMD, Paid Seat, Reissue and CCD lines are now in compact files in the lines folder, about 12 bytes a line,',
+              'and no longer in the databases, where a line with its indexes took about 160.',
+              'Removed from data of earlier versions: the copy of every source column on LG, RAF and Short/Over lines, the second',
+              'copy of the CCD lines, the file details repeated on every reissue link, lines of replaced Short/Over snapshots that',
+              'are in the next one, and one unused index. Uploaded files are kept complete, compressed, in the objects folder.']
     lines += ['', 'To review', *('  ' + n for n in notes)] if notes else []
     report.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    return (f'Storage was reduced once from {_mb(total[0])} to {_mb(total[1])}: the app now keeps only the columns it uses, and files are '
-            f'compressed. A backup was saved first in {folder}. See {report.name} in the data folder.' + (f' {len(notes)} CCD file(s) need a look.' if notes else ''))
+    return (f'Storage was reduced once from {_mb(total[0])} to {_mb(total[1])}: register lines are now in compact files. '
+            f'A backup was saved first in {folder}. See {report.name} in the data folder.' + (f' {len(notes)} CCD file(s) need a look.' if notes else ''))
