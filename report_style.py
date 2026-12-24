@@ -15,9 +15,11 @@ import os
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from zipfile import ZipFile
 
 import people
 
@@ -41,6 +43,8 @@ TOTAL = re.compile(r'(?i)^(accounted aed|accounted value \(aed\)|amount in defau
 RATES = re.compile(r'(?i)\brate\b(?! source)')
 # Text that cannot go into the sheet as it is: markup, control characters, outer spaces, very long text.
 ODD = re.compile(r'[&<>\x00-\x1f\ufffe\uffff]|_x|\A\s|\s\Z|.{32767}', re.S)
+USUAL = re.compile(r'-?(?!0\.00)(?:0|[1-9][0-9]{0,11})\.[0-9]{2}').fullmatch  # an amount as it is stored, other than zero
+KNOWN = 5000      # different texts of a sheet kept ready to write
 STATUS = re.compile(r'(?i)^(status|state|result)$')
 _current = DEFAULT
 
@@ -75,7 +79,9 @@ class Book:
     """A workbook written to dest when the with block ends without an error."""
 
     def __init__(self, dest, title, facts=(), cover=True, style=None):
-        import xlsxwriter
+        import xlsxwriter.workbook
+        # One step below the usual effort: a third less time for files 1% larger.
+        xlsxwriter.workbook.ZipFile = partial(ZipFile, compresslevel=5)
         self.dest, self.title, self.facts = Path(dest), title, list(facts)
         self.look = STYLES[check(style or _current)]
         self.coloured = bool(self.look['head'])
@@ -142,7 +148,17 @@ class Book:
             # Whole rows go straight to the sheet's row file, about three times faster than a call for
             # each cell. The library (pinned version) does everything else.
             ws._write_single_row(1)
-            put, looks = ws.row_data_fh.write, {}
+            put, looks, ready = ws.row_data_fh.write, {}, {}
+
+            def inline(v):
+                """A text as the sheet holds it. Those that come again and again are kept."""
+                out = ready.get(v)
+                if out is None:
+                    out = f'<t xml:space="preserve">{ws._escape_data(ws._escape_control_characters(v[:32767]))}</t>' if ODD.search(v) else f'<t>{v}</t>'
+                    if len(ready) < KNOWN and len(v) < 200:
+                        ready[v] = out
+                return out
+            paid = [j in money for j in range(len(columns))]
             while row is not None and n < capacity:
                 n += 1
                 closing = row[0] == 'Total'  # a total the sheet itself ends with: bold, and not added again
@@ -155,7 +171,17 @@ class Book:
                 for j, v in enumerate(row):
                     if v is None or v == '':
                         continue
-                    if j in money and not isinstance(v, Decimal):
+                    if v.__class__ is str and n > SAMPLE:  # nearly every cell: the same as below in fewer steps
+                        if not paid[j]:
+                            shown = f'<t>{v}</t>' if v.isalnum() and len(v) < 32767 else inline(v)
+                            out.append(f'<c r="{columns[j]}{line}"{plain} t="inlineStr"><is>{shown}</is></c>')
+                            continue
+                        if USUAL(v):
+                            if j == total and not closing:
+                                aed += Decimal(v)
+                            out.append(f'<c r="{columns[j]}{line}"{amounts[j]}><v>{v}</v></c>')
+                            continue
+                    if paid[j] and not isinstance(v, Decimal):
                         v = _number(v)
                     look, number = plain, False
                     if isinstance(v, Decimal):
@@ -176,11 +202,7 @@ class Book:
                     if number:
                         out.append(f'<c r="{columns[j]}{line}"{look}><v>{v}</v></c>')
                     else:
-                        keep = ''
-                        if ODD.search(v):
-                            v = ws._escape_data(ws._escape_control_characters(v[:32767]))
-                            keep = ' xml:space="preserve"'
-                        out.append(f'<c r="{columns[j]}{line}"{look} t="inlineStr"><is><t{keep}>{v}</t></is></c>')
+                        out.append(f'<c r="{columns[j]}{line}"{look} t="inlineStr"><is>{inline(v)}</is></c>')
                 out.append('</row>')
                 put(''.join(out))
                 count += not closing

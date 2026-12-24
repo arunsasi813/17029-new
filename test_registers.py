@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from openpyxl import load_workbook
 
@@ -125,10 +126,29 @@ class Registers(unittest.TestCase):
                 w = load_workbook(dest); rows = list(w.worksheets[1].iter_rows(min_row=2, values_only=True)); w.close()
                 self.assertEqual(len(rows), count)
         shown = tickets.search(self.home, '1762858263650')['rows']
+        self.assertEqual(json.loads(json.dumps(registers.files(self.home, 'EMD')))['files'][0]['rows'], 30)
         registers.export(self.home, 'Reissue', {'doc': '1762858263650'}, dest)
         w = load_workbook(dest); self.assertEqual([[str(v) for v in r] for r in w.worksheets[1].iter_rows(min_row=2, values_only=True)], shown); w.close()
         with self.assertRaisesRegex(ValueError, '10- or 13-digit'): registers.export(self.home, 'EMD', {'doc': '12'}, dest)
-        self.assertEqual(json.loads(json.dumps(registers.files(self.home, 'EMD')))['files'][0]['rows'], 30)
+
+    def test_export_in_turns_keeps_the_order(self):
+        """A long register is sorted some lines at a time."""
+        for n, month in enumerate(('2026-09', '2026-07', '2026-08', '2026-08')):
+            ticket360.upload(self.home, 'LG', self.slp(f'l{n}.txt', random.sample(range(2858260000 + 1000 * n, 2858260900 + 1000 * n), 9 + n)), month, 'u')
+            emd.upload(self.home, self.emds(f'e{n}.csv', random.sample(range(1000 * n + 1, 1000 * n + 900), 9 + n)), month, 'u')
+            with closing(registers._open(self.home, 'Paid Seat')) as c, c:
+                ident = c.execute('INSERT INTO paid_file(period,sha,name,actor) VALUES(?,?,?,?)', (month, str(n), f'p{n}.xlsx', 'u')).lastrowid
+            put_lines(self.home, 'paid_row', ident, [(i, f'{x:010d}', f'{x}.00') for i, x in enumerate(random.sample(range(9000), 9 + n), 2)])
+        dest = self.base / 'out.xlsx'
+        for role in ('LG', 'RAF', 'EMD', 'Paid Seat'):
+            for q in ({}, {'period': '2026-08'}):
+                made = []
+                for turn in (registers.TURN, 4):
+                    with mock.patch.object(registers, 'TURN', turn):
+                        registers.export(self.home, role, q, dest)
+                    w = load_workbook(dest); made.append(list(w.worksheets[1].iter_rows(values_only=True))); w.close()
+                with self.subTest(role=role, q=q):
+                    self.assertEqual(len(made[0]), 1 if role == 'RAF' else 43 - 19 * bool(q)); self.assertEqual(*made)
 
 
 if __name__ == '__main__':

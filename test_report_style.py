@@ -1,6 +1,8 @@
 """Every exported workbook: values exactly as stored, one look, and the Report page."""
+import re
 import tempfile
 import unittest
+import zipfile
 from decimal import Decimal as D
 from pathlib import Path
 from unittest import mock
@@ -43,6 +45,20 @@ class Styles(unittest.TestCase):
         self.assertTrue(all(ws.cell(i, 1).data_type in 's' for i in range(2, 14)))
         self.assertEqual([ws.cell(i, 2).value for i in range(14, 24)], [0, 0, -1234567890123.45, 1000, 7, 2.5, -3, 'True', 'inf', 0.0437])
         self.assertEqual(len(ws.cell(24, 1).value), 32767)
+
+    def test_rows_past_the_sample_are_written_the_same(self):
+        """Further down a sheet, rows take a shorter way: the same values must give the same cells."""
+        texts = ['00012', '', None, 'A-1', ' lead', '<b>&', 'z' * 32767, 'z' * 40000, 'a\nb', '_x0041_', 'x\x01y', 'Total', '1E5', 'é漢', '٣', '²', 'trail ', "'q"]
+        amounts = ['0.00', '-0.00', '0', '0.01', '-0.01', '-367.25', '10.5', '10', '1234567890123456.78', '12345678901.00', '123456789012.34', '1234567890123.45', '000.50', '01.50', '-07.25', '1e3',
+                   'n/a', 'NaN', 'Infinity', '', None, ' 5.00', '5.00 ', '٣.٢٥', '5.00\n', D('1.10'), D('0.00'), 7, 2.5, True, '-', '.50', '5.']
+        block = [(t, 'x', a, None, t, 'open', i) for i, t in enumerate(texts) for a in ('1.00', '')] + [('M164', a, a, a, a, 'open', a) for a in amounts]
+        self.assertLess(len(block), rs.SAMPLE)
+        with rs.Book(self.home / 'o.xlsx', 'T') as b:
+            b.sheet('S', HEAD, block + [('fill',)] * rs.SAMPLE + block, (2, 3), colors=lambda r: 'FFEEAA' if r[-1] == 7 else None)
+        with zipfile.ZipFile(self.home / 'o.xlsx') as z:
+            rows = re.findall(r'<row r="(\d+)">(.*?)</row>', z.read('xl/worksheets/sheet2.xml').decode(), re.S)
+        cells = [re.sub(rf'(<c r="[A-Z]+){n}"', r'\1"', row) for n, row in rows]
+        self.assertEqual((len(cells), cells[:len(block)]), (2 * len(block) + rs.SAMPLE, cells[-len(block):]))
 
     def test_every_style(self):
         for key, look in rs.STYLES.items():

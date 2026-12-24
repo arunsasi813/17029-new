@@ -51,8 +51,7 @@ def inter(home, c, sub=''):
     """Each ticket family that is open in more than one subnominal; those that net to zero come first."""
     _sums(c)
     docs = lambda: (d for (d,) in c.execute('SELECT DISTINCT doc FROM temp.check_sum'))
-    tickets.load(home, c, docs())
-    links = tickets.Known(c)
+    links = tickets.known(home, c, docs())
 
     def key(doc):
         t = tickets.ticket(doc)

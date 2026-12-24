@@ -170,6 +170,20 @@ def remove(home, role, ident, reason, actor, say=lambda text: None):
     return f'{row["name"]} was removed with {count:,} rows.{more} The archived original is kept.'
 
 
+TURN = 250_000  # lines sorted at a time
+
+
+def _turns(found, table, alias, ids, tail, args):
+    """tail and args of a query for some lines at a time, in the order of the uploads ids: sorting a million lines at once takes 300 MB."""
+    if not ids or not isinstance(found, linefiles.Lines):
+        yield tail, args
+        return
+    for ident in ids:
+        low, high = found.db.execute(f'SELECT min(line),max(line) FROM {found.source(table, [ident])}').fetchone()
+        for at in range(low, high + 1, TURN) if low is not None else ():
+            yield f"{tail}{' AND ' if ' WHERE ' in tail else ' WHERE '}{alias}.file=? AND {alias}.line BETWEEN ? AND ?", (*args, ident, at, at + TURN - 1)
+
+
 def export(home, role, q, dest):
     """Save the rows of a register, for the filter on its screen, as a workbook."""
     _tables(role)
@@ -192,22 +206,26 @@ def export(home, role, q, dest):
         head, money = ticket360.REF_HEAD, (6, 7)
 
         def rows(c):
-            with linefiles.search(home, c, 'ref_line', ('doc',), wildcard.clean(doc), ticket360.uploads(c, role, month)) as found:
-                yield from ticket360.reader(found, role, filt, args)
+            ids = ticket360.uploads(c, role, month)
+            with linefiles.search(home, c, 'ref_line', ('doc',), wildcard.clean(doc), ids) as found:
+                for tail, part in _turns(found, 'ref_line', 'l', not doc and ids, ticket360.READ + filt, (role, *args)):
+                    yield from found.execute(tail + ticket360.ORDER, part)
     elif role == 'EMD':
         tail, args = emd.matching(doc, month)
         head, money = emd.HEAD, (4, 5)
 
         def rows(c):
             with emd.opened(home, c, doc, month) as found:
-                yield from found.execute(f'SELECT {emd.SELECT}{tail}{emd.ORDER}', args)
+                for sql, part in _turns(found, 'emd_row', 'r', not doc and emd.newest(c, month), f'SELECT {emd.SELECT}{tail}', args):
+                    yield from found.execute(sql + emd.ORDER, part)
     elif role == 'Paid Seat':
         tail, args = related.paid_matching(doc, month)
         head, money = related.PAID_HEAD, (2,)
 
         def rows(c):
             with related.paid_opened(home, c, doc, month) as found:
-                yield from found.execute(related.PAID_SELECT + tail + related.PAID_ORDER, args)
+                for sql, part in _turns(found, 'paid_row', 'r', not doc and related.paid_uploads(c, month), related.PAID_SELECT + tail, args):
+                    yield from found.execute(sql + related.PAID_ORDER, part)
     elif role == 'Reissue':
         head, money = tickets.REISSUE_HEAD, ()
         rows = lambda c: tickets.links(home, c, tickets.matching(home, c, doc, month))

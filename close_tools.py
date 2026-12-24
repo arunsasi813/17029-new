@@ -77,10 +77,10 @@ def closed_query(period='',sub='',key='',state='all'):
  return (' AND '.join(sql for sql,_ in found) or 'true',[value for _,value in found]) if state in ('all','offset') else (None,[])
 
 
-def values(home,c,where,args,tail='',extra=(),keep=False):
+def values(home,c,where,args,tail='',extra=()):
  keys=','.join('item.'+k for k in o.ITEM_KEYS)
  sql=f'SELECT {keys},{COMMON},line_uid,comment,remarks,notes,(SELECT day FROM offset_group WHERE id=item.reco_group) ,{o.group_ref("item.reco_group")} FROM item WHERE {where} ORDER BY item.id {tail}'
- for r,original in tickets.originals(home,c,c.execute(sql,(*args,*extra)),keep=keep):
+ for r,original in tickets.originals(home,c,c.execute(sql,(*args,*extra))):
   yield [*r[:-2],original,r[-2] or '',r[-1] or '']
 
 

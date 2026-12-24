@@ -327,10 +327,11 @@ class Lines:
         """(condition, arguments) on the stored columns for documents, by their last ten digits, whatever their airline code."""
         whole, other = (numbers, set()) if isinstance(numbers, set) and all(isinstance(n, int) for n in numbers) else parted(numbers)
         found, args = [], []
+        some = ','.join(map(str, sorted(whole)))
         for name in columns:
-            if whole:  # few numbers are compared with what each part of a file holds, so most of it is not read
-                found.append(f"{name}_n IN ({','.join(map(str, sorted(whole)))})" if len(whole) <= 200 else f'{name}_n IN (SELECT unnest(?))')
-                args += [] if len(whole) <= 200 else [sorted(whole)]
+            if whole:  # few numbers are compared with what each part of a file holds, so most of it is not read; many go over faster as one text
+                found.append(f'{name}_n IN ({some})' if len(whole) <= 200 else f"{name}_n IN (SELECT CAST(unnest(string_split(?,',')) AS BIGINT))")
+                args += [] if len(whole) <= 200 else [some]
             if other:
                 found.append(f'{name}_x IN (SELECT unnest(?))')
                 args.append(sorted(other))
@@ -378,6 +379,22 @@ class Lines:
             ask = found - seen
             sides = sides if whole else sides[:1]
         return self
+
+    def chains(self, docs):
+        """{reissued: original} of the links links() brings for docs, without a table: for many documents."""
+        ask, seen, sides, out = parted(docs)[0], set(), ('reissued', 'original'), {}
+        source = self.source('ticket_link')
+        while ask and source:
+            seen |= ask
+            where, args = self.matching('ticket_link', sides, ask)
+            cur = self.db.execute(f"SELECT reissued,original FROM (SELECT {TABLES['ticket_link'].logical()} FROM {source} WHERE {where})", args)
+            ask = set()
+            while batch := cur.fetchmany(5000):
+                for reissued, original in batch:
+                    out.setdefault(reissued, original)
+                    ask.add(int(original[-10:]))
+            ask, sides = ask - seen, sides[:1]
+        return out
 
     # ---- writing --------------------------------------------------------------------------------------------
 
@@ -457,8 +474,8 @@ class Lines:
         target.mkdir(parents=True, exist_ok=True)
         key, parts = spec.key[-1], -(-count // spec.part)
         if parts > 1:  # which part each line is in; every part holds its own range of tickets
-            db.execute(f'CREATE OR REPLACE TEMP TABLE portion AS SELECT {key} AS k, (row_number() OVER (ORDER BY {spec.sorting()})-1)//{-(-count // parts)} AS part '
-                       f'FROM (SELECT {spec.stored()} FROM ({lines}))')
+            db.execute(f'CREATE OR REPLACE TEMP TABLE portion AS SELECT k, (row_number() OVER (ORDER BY {spec.sorting()})-1)//{-(-count // parts)} AS part '
+                       f'FROM (SELECT {key} AS k, {spec.stored()} FROM ({lines}))')
         back, listing = 0, []
         for part in range(parts):
             made = self.temp / f'{uuid.uuid4().hex}.parquet'

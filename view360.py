@@ -228,7 +228,7 @@ def _load(p, c, files, shut, numbers, invoices):
 def _sections(home, p, c, invoices, also, variants, carriers):
     """(key, title, headings, rows, amount columns, (subnominal, AED) columns or None)."""
     def finance(where, args=()):
-        for r in ct.values(home, p, where, args, keep=True):
+        for r in ct.values(home, p, where, args):
             yield [variants.get(r[3], r[3] or r[7] or r[6]), *r[1:STATE], STATES.get(r[STATE], r[STATE]), *r[STATE + 1:]]
     mine = '(item.doc IN (SELECT raw FROM family_lookup)'
     extra = []

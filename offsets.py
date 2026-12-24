@@ -272,9 +272,7 @@ def proposal(c,key,links=None):
 def load_links(home,c,where,args):
  # What the reissue register says on the lines of the pending proposals that were matched by their original ticket: for proposal().
  docs=[r[0] for r in c.execute("SELECT DISTINCT i.doc FROM offset_proposal p JOIN proposal_ticket t ON t.id=p.id JOIN json_each(p.members) m JOIN item i ON i.id=json_extract(m.value,'$[0]') WHERE p.state='pending' AND "+where,args)]
- if docs:
-  tickets.load(home,c,docs)
-  return tickets.Known(c)
+ return tickets.known(home,c,docs) if docs else None
 
 
 def pending_snapshot(c, sub):

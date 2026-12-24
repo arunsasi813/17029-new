@@ -104,10 +104,12 @@ def upload(home,role,path,period,actor):
     finally:
         if tmp:tmp.unlink(missing_ok=True)
 
+READ='SELECT l.doc,l.carrier,l.coupon,f.period,l.account,l.ccy,l.fc,l.aed,f.name,l.line,'+OTHER+',l.refno,l.jv FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE f.role=?'
+ORDER=' ORDER BY l.file,l.line'
+
 def reader(c,role,where='',args=(),tail=''):
     """Lines of a register. c: what linefiles.search() gives, or a connection whose temporary table ref_line holds the lines."""
-    sql='SELECT l.doc,l.carrier,l.coupon,f.period,l.account,l.ccy,l.fc,l.aed,f.name,l.line,'+OTHER+',l.refno,l.jv FROM ref_line l JOIN ref_upload f ON f.id=l.file WHERE f.role=? '+where+' ORDER BY l.file,l.line '+tail
-    for r in c.execute(sql,(role,*args)):yield list(r)
+    for r in c.execute(f'{READ} {where}{ORDER} {tail}',(role,*args)):yield list(r)
 
 def matching(doc='',period=''):
     """(conditions, arguments, month) of the LG or RAF lines for a ticket and a month, each optional."""

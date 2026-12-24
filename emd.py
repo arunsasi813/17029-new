@@ -296,6 +296,11 @@ def matching(doc='', period=''):
 ORDER = ' ORDER BY f.period DESC,r.file DESC,r.line'
 
 
+def newest(c, month=''):
+    """The uploads in the order their rows are shown."""
+    return [r[0] for r in c.execute("SELECT id FROM emd_file WHERE (?='' OR period=?) ORDER BY period DESC,id DESC", (month, month))]
+
+
 def opened(home, c, doc='', period=''):
     """Where the SQL of matching() runs: linefiles.search() for a number, a part of one, or all rows of a month."""
     doc = wildcard.clean(doc)
@@ -315,7 +320,7 @@ def search(home, doc='', period='', page=0, size=25):
                 rows = [list(r) for r in found.execute(f'SELECT {SELECT}{tail}{ORDER} LIMIT ? OFFSET ?', (*args, size, page * size))]
         else:  # only the uploads the page shows are read
             month, count = e.period_key(period) if period.strip() else '', linefiles.counts(c, 'emd_row')
-            files = [(r[0], count.get(r[0], 0)) for r in c.execute("SELECT id FROM emd_file WHERE (?='' OR period=?) ORDER BY period DESC,id DESC", (month, month))]
+            files = [(ident, count.get(ident, 0)) for ident in newest(c, month)]
             total = sum(n for _, n in files)
             page, rows = min(page, max(0, (total - 1) // size)), []
             parts = linefiles.pages(files, page, size)

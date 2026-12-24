@@ -57,9 +57,9 @@ def parse(path,n,s):
         with path.open('rb') as f:raw=f.read(128*1024*1024+1)
     except OSError as ex:raise ValueError('The selected CSV is no longer readable.') from ex
     if len(raw)>128*1024*1024:raise ValueError('CSV exceeds the 128 MiB desktop import limit.')
-    try:text=raw.decode('utf-8-sig')
-    except UnicodeDecodeError:text=raw.decode('cp1252')
-    r=csv.reader(io.StringIO(text,newline=''),strict=True)
+    try:raw.decode(code:='utf-8-sig')
+    except UnicodeDecodeError:raw.decode(code:='cp1252')
+    r=csv.reader(io.TextIOWrapper(io.BytesIO(raw),encoding=code,newline=''),strict=True)
     result={};other=0
     try:
         head=[x.strip() for x in next(r,[])]; low=[x.casefold() for x in head]
@@ -76,7 +76,8 @@ def parse(path,n,s):
             if not re.fullmatch(r'[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|[+-]?\.[0-9]+',amount) or len(amount)>32:
                 raise ValueError(f'CSV line {line}: invalid Base Amount.')
             aed=str(engine.round2(Decimal(amount.replace(',',''))))  # stored with 2 decimals, half up
-            result[ref]=(ref,code,tickets.ticket(code) or '',aed,line)
+            doc=tickets.ticket(code) or ''
+            result[ref]=(ref,code,code if doc==code else doc,aed,line)
     except csv.Error as ex:raise ValueError(f'Invalid CSV near line {r.line_num}: {ex}') from ex
     return sha256(raw).hexdigest(),result,other,raw
 

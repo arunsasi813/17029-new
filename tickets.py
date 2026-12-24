@@ -39,24 +39,27 @@ class Asked:
 
 
 class Known(Asked):
- """The same from memory, for many documents: a question to the table takes far longer."""
- def __init__(self,c):
-  self.up={r[0]:r[1] for r in c.execute('SELECT reissued,original FROM ticket_link')};self.ends=defaultdict(set)
+ """The same from links {reissued: original}, for many documents: a question to the table takes far longer."""
+ def __init__(self,links):
+  self.up=links;self.ends=defaultdict(set)
   for link in self.up.items():
    for t in link:self.ends[t[-10:]].add(t)
  def above(self,value):return self.up.get(value)
  def named(self,short):return self.ends.get(short,())
 
 
-def originals(home,c,rows,at=3,block=20000,keep=False):
- """(row, its original ticket or '') for rows of c with their document in column at. The links of a block of rows are loaded at a time.
- keep: the links that are loaded already stay, because more than this reads them."""
+def known(home,c,docs):
+ """What the register says on docs, for resolve()."""
+ with linefiles.Lines(home,pool=c) as lines:return Known(lines.chains(docs))
+
+
+def originals(home,c,rows,at=3,block=20000):
+ """(row, its original ticket or '') for rows of c with their document in column at. The links of a block of rows are looked up at a time."""
  rows=iter(rows)
  with linefiles.Lines(home,pool=c) as lines:
   while batch:=list(islice(rows,block)):
-   if not keep:linefiles.clear(c,'ticket_link')
-   docs={r[at] for r in batch if r[at]};lines.links(c,docs);known=Known(c)
-   found={d:resolve(known,d) for d in docs}
+   docs={r[at] for r in batch if r[at]};links=Known(lines.chains(docs))
+   found={d:resolve(links,d) for d in docs}
    for r in batch:yield r,found.get(r[at],'')
 
 
@@ -121,35 +124,39 @@ def upload(home,path,period,actor=''):
     if not any(row) and all(x is None or x=='' for x in row):continue
     orig=ticket(row[a]) if a<len(row) else ''; re=ticket(row[b]) if b<len(row) else ''
     if not orig or not re or orig==re:wrong=f'Line {line}: enter two distinct valid ticket numbers as text.';return  # told once the lines above it are checked
-    yield line,re,orig
+    yield line,'1'+re,'1'+orig
   listed=lines.stage(read())
   linefiles.ready(home,c,'ticket_link');c.execute('BEGIN IMMEDIATE')
   added,skipped=new_links(lines,listed) if listed else (0,0)
   if wrong:raise ValueError(wrong)
   if added:
    ident=c.execute('INSERT INTO ticket_file(period,name,actor,at) VALUES(?,?,?,?)',(period,path.name,actor or getpass.getuser(),stamp)).lastrowid
-   lines.write('ticket_link',ident,'SELECT reissued,original FROM fresh')
+   lines.write('ticket_link',ident,'SELECT substr(CAST(reissued AS VARCHAR),2) AS reissued,substr(CAST(original AS VARCHAR),2) AS original FROM fresh')
   total=sum(linefiles.counts(c,'ticket_link').values())
  return dict(added=added,duplicates=skipped,total=total)
 
 
 def new_links(lines,listed):
  """Put the links of an upload that the register lacks into the DuckDB table fresh. Returns (how many, how many it has already).
- Stops at the first line that gives a reissued ticket another original, or that closes a ring of tickets."""
- db=lines.view('ticket_link').staged('listed','line#,reissued,original',listed).db
- db.execute('CREATE TEMP TABLE known AS SELECT reissued,original FROM ticket_link WHERE reissued IN (SELECT reissued FROM listed)')
- db.execute('CREATE TEMP TABLE fresh AS SELECT * FROM listed WHERE reissued NOT IN (SELECT reissued FROM known) QUALIFY row_number() OVER (PARTITION BY reissued ORDER BY line)=1')
- wrong=[(line,f'reissued ticket {re} already has a different original') for line,re in db.execute(
+ Stops at the first line that gives a reissued ticket another original, or that closes a ring of tickets.
+ A ticket is the number its digits make with a 1 before them, which takes a quarter of the memory of a text."""
+ db=lines.staged('listed','line#,reissued#,original#',listed).db;source=lines.source('ticket_link')
+ number=lambda name:f'{name}_n+CASE length({name}_c) WHEN 0 THEN 10000000000 WHEN 3 THEN (1000+CAST({name}_c AS BIGINT))*10000000000 END'
+ held=f"SELECT {number('reissued')} AS reissued,{number('original')} AS original,0 AS line FROM {source}" if source else 'SELECT * FROM fresh WHERE false'
+ db.execute('CREATE TEMP TABLE known(reissued BIGINT,original BIGINT)')
+ if source:db.execute(f'INSERT INTO known SELECT reissued,original FROM ({held}) WHERE reissued IN (SELECT reissued FROM listed)')
+ db.execute('CREATE TEMP TABLE fresh AS SELECT reissued,original,line FROM listed WHERE reissued NOT IN (SELECT reissued FROM known) QUALIFY row_number() OVER (PARTITION BY reissued ORDER BY line)=1')
+ wrong=[(line,f'reissued ticket {str(re)[1:]} already has a different original') for line,re in db.execute(
   'SELECT l.line,l.reissued FROM listed l JOIN (SELECT reissued,original FROM known UNION ALL SELECT reissued,original FROM fresh) k ON k.reissued=l.reissued WHERE k.original<>l.original ORDER BY l.line LIMIT 1').fetchall()]
  # Follow each new link upwards, one ticket at a time. In a ring it comes back to itself; the last line of the ring closes it.
- db.execute('CREATE TEMP TABLE walk AS SELECT reissued AS start,original AS up,line FROM fresh');db.execute('CREATE TEMP TABLE ring(start VARCHAR,line BIGINT)')
- while db.execute("""CREATE OR REPLACE TEMP TABLE walk AS SELECT w.start,coalesce(f.original,k.original) AS up,greatest(w.line,coalesce(f.line,0)) AS line
-   FROM walk w LEFT JOIN fresh f ON f.reissued=w.up LEFT JOIN ticket_link k ON k.reissued=w.up WHERE coalesce(f.original,k.original) IS NOT NULL""").fetchone()[0]:
-  db.execute('INSERT INTO ring SELECT start,line FROM walk WHERE start=up')
+ db.execute('CREATE TEMP TABLE ring(start BIGINT,line BIGINT)');walk='(SELECT reissued AS start,original AS up,line FROM fresh)'
+ while db.execute(f'CREATE OR REPLACE TEMP TABLE walk AS SELECT w.start,k.original AS up,greatest(w.line,k.line) AS line FROM {walk} w JOIN (SELECT * FROM fresh UNION ALL {held}) k ON k.reissued=w.up').fetchone()[0]:
+  walk='walk';db.execute('INSERT INTO ring SELECT start,line FROM walk WHERE start=up')
   db.execute('DELETE FROM walk WHERE up IN (SELECT start FROM ring)')
  wrong+=[(line,'circular ticket chain') for (line,) in db.execute('SELECT line FROM ring ORDER BY line LIMIT 1').fetchall()]
  if wrong:raise ValueError('Line {}: {}. No rows imported.'.format(*min(wrong)))
  total,added=db.execute('SELECT (SELECT count(*) FROM listed),(SELECT count(*) FROM fresh)').fetchone()
+ for name in ('listed','known','walk','ring'):db.execute('DROP TABLE '+name)
  return added,total-added
 
 
@@ -186,8 +193,8 @@ def links(home,c,found,limit=None):
  with linefiles.Lines(home,pool=c) as lines:
   rows=iter(lines.register(c,'ticket_link').execute(sql,args))
   while batch:=list(islice(rows,20000)):
-   linefiles.clear(c,'ticket_link');lines.links(c,(r[1] for r in batch));known=Known(c)
-   for r in batch:yield [r[0],r[1],root(known,r[1]),*r[2:]]
+   links=Known(lines.chains(r[1] for r in batch))
+   for r in batch:yield [r[0],r[1],root(links,r[1]),*r[2:]]
 
 
 def search(home,doc='',period='',page=0,size=25):
