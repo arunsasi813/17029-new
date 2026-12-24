@@ -1,6 +1,73 @@
+# Speed, memory and storage for a large workspace
+
+**Update every PC of a shared workspace.** An administrator starts this version first. The data is converted once and the shared folder is marked for this version. A PC with an earlier version is then refused with a message.
+
+The architecture is the same: one app per PC, small databases for what people work on, Parquet files for lines that no longer change, and the shared folder. What changed is where the many lines are kept and how they are read.
+
+| Lines | Before | Now |
+|---|---|---|
+| LG, RAF, EMD, Paid Seat, Reissue, CCD | Database tables with indexes, about 160 bytes a line | Files in `lines\<table>`, sorted by ticket, about 12 bytes a line |
+| Closed lines of the Offset Pool, with their groups | Pool database, about 550 bytes a line | Files in `lines\closed`, about 20 bytes a line |
+| Open lines of the Exception Pool, Short / Over, settings, users | Database | Database, as before |
+
+- **Nothing is lost.** Each file is read back and compared before its lines leave the database. An amount that was stored as `-0.00` is now `0.00`; every other value is the same.
+- **A closed line can still be reopened.** Its lines go back into the database with the same Line IDs. Lines with an account, an entry, a split or an Exchange Impact always stay in the database.
+- **When lines move.** A reconciliation that offsets 20,000 lines or more writes them straight to files. Smaller ones wait in the database until 50,000 have gathered, and move together during the next reconciliation or entry. At its start the app gives back space the databases no longer need.
+- **On the shared folder** the same files serve every PC. A PC copies a file when a screen first needs it, so a new PC starts with the small databases only: about 40 MB for the test data below, where the earlier version downloaded 2.4 GB.
+
+## What was measured
+
+Test data: 3,000,000 lines each in LG, RAF, EMD, Reissue and the Offset Pool, 800,000 in Paid Seat, 400,000 open exceptions and 400,000 Short / Over lines. Then one month with 1,000,000 new lines in each of the four registers, 100,000 in Paid Seat and 1,000,000 new exception lines in 12 subnominals, of which 920,000 were offset. Both versions ran one after the other on the same computer (4 cores, 16 GB of memory, local disk) and gave the same pool lines, screens, lookups and Excel rows.
+
+| | Earlier version | This version |
+|---|---|---|
+| Data on a PC (databases and line files), before the month | 3.9 GB | 0.41 GB |
+| Data on a PC, after the month | 5.2 GB | 0.52 GB |
+| Shared folder, after the month | 3.1 GB | 0.47 GB |
+| Load 1,000,000 lines: LG, RAF, EMD, Reissue | 44, 48, 47, 25 s | 15, 15, 12, 5 s |
+| Generate 12 subnominals | 211 s | 14 s |
+| Release them, 1,000,000 lines | 77 s | 34 s |
+| Reconcile them, 920,000 lines offset | 147 s | 39 s |
+| All steps of the month | 10.5 minutes | 2.5 minutes |
+| Overview | 3.4 s | 1.0 s |
+| Offset Pool, first page | 7.9 s | 0.05 s |
+| EMD register, first page | 12 s | 0.1 s |
+| Details of a reconciliation | 25 s | 0.4 s |
+| Document 360 | 21 s | 1.8 s |
+| Inter-subnominal check | 20 s, 840 MB of memory | 6.4 s, 230 MB |
+| Conjunction check | 7.5 s, 530 MB | 4.0 s, 60 MB |
+| Comments for 60,000 lines from a list | over 5 minutes | 5 s |
+| Excel: open pool, 480,000 lines | 28 s | 19 s |
+| Excel: Offset Pool of a subnominal and month, 506,000 lines | 37 s | 21 s |
+| Excel: exception report | 20 s | 12 s |
+| Excel: a month of the LG register, 1,000,000 lines | 30 s | 21 s |
+
+- **After starting the PC** the difference is larger, because the earlier version first read gigabytes from the disk: the Overview took 30 s instead of 1, the EMD register 34 s instead of 0.1, Document 360 52 s instead of 3.
+- **Growth.** A month of this size adds about 180 MB to the shared folder: 72 MB for the uploaded files themselves (compressed), 65 MB line files, 27 MB changes and 17 MB generated runs. Before, it added about 320 MB, and each full copy of the data was 2.4 GB instead of 40 MB. The data on a PC grows by about 110 MB a month instead of 1.3 GB.
+- **What is slower.** The first page of LG or RAF, or one ticket in a register, takes 0.1 to 0.2 s where an index gave it at once, and the first page of the Reissue Pool 0.4 s instead of 0.2. A Bulk Lookup of 3,000 documents in the Offset Pool took 3.4 s instead of 2.4.
+- **Memory.** No measured step took more than about 300 MB, where the largest took 840 before; the one-time conversion takes up to 400. Most other steps take more than before while they run, because they read files: a page of a register 90 MB instead of 30, loading a register or reconciling 200 to 300 MB instead of 30. A few seconds after a step the app gives this memory back to Windows. At rest it holds 80 to 130 MB; the earlier version held 30 to 135. The window itself (WebView2) comes on top, as before.
+- **Your PC and network differ.** Times on the network drive also depend on its speed.
+
+## The first start with this version
+
+1. Close the app on every PC.
+2. An administrator starts this version, best on the PC that was used last: it already has a copy of the data. A window shows the progress. For the test data above it took 4.5 minutes on a PC with a copy, 5.5 on one without (plus the download), and 6.5 for a local data folder with its backup.
+3. The conversion checks the free space first. It needs a little more than the size of the databases for a while, for example 4.3 GB for 3.9 GB.
+4. Start the other PCs. They download the small databases, and line files when a screen needs them.
+
+Nothing is thrown away: a local folder keeps a compressed copy of its databases in `backups\before-compact-<time>` (1.5 GB for 3.9 GB), and on a shared folder the earlier files are moved to `.previous-version-<time>`. Delete these once everything works. An interrupted conversion leaves the data as it was and starts again at the next start.
+
+**Do not start an earlier EXE on a converted local folder.** It shows some registers as empty. No data is lost: this version shows everything again, with what was loaded in between.
+
+**What looks different.**
+- The Offset Pool export lists lines by reconciliation and group.
+- An opening amendment workbook downloaded with an earlier version must be downloaded again.
+- The internal ID of a group that is offset automatically is built from its reconciliation, for example `AUTO-00002LG001`, instead of a random code. It is the first column of the sheet Offset Groups, and a field in Bulk Lookup and custom reports. Earlier groups keep theirs. The common code and Group ID (`00002L/G001`) work as before.
+- Sums and counts in custom reports are no longer refused above 3,000,000 lines. An export of single lines is still limited to 250,000 rows, and a calculation to 3,000,000 lines.
+
 # Accounts, entries, CCD difference and saved reports
 
-**Update every PC of a shared workspace.** An administrator starts this version first and the shared folder is then marked for it. The data itself is not converted. A PC that still has the earlier version is refused with a message: it would count CCD lines that a difference has replaced, and it does not know accounts and entries.
+**Update every PC of a shared workspace.** A PC that still has an earlier version is refused with a message: it would count CCD lines that a difference has replaced, and it does not know accounts and entries.
 
 How a reviewed line leaves 17029:
 
@@ -232,17 +299,17 @@ Every workbook opens on a **Report** page: what it covers, when and by whom it w
 
 ## Storage
 
-The first start with this version upgrades the data folder once, after a backup, and keeps only the columns a screen, report or match uses:
+The first start upgrades the data folder once, after a backup. Only the columns a screen, report or match uses are kept:
 
-| Stored data | Change |
+| Stored data | How it is kept |
 |---|---|
-| CCD lines | One table instead of two copies of every line; File Name column removed |
-| LG, RAF | The copy of all source columns on every line removed |
-| Short / Over, Paid Seat, Reissue | Unused columns, duplicate indexes and per-line file details removed |
+| LG, RAF, EMD, Paid Seat, Reissue and CCD lines | Once, in compact files in `lines` (see the first section); without the copy of all source columns, File Name and per-line file details of earlier versions |
+| Closed lines of the Offset Pool | In compact files in `lines\closed` when there are many |
+| Exception Pool, Short / Over, and what users enter | In the databases, without unused columns and duplicate indexes |
 | Opening changes | One compressed copy of the earlier lines per change |
-| Uploaded originals, generated runs | Kept, compressed |
+| Uploaded originals, generated runs | Complete, compressed |
 
-On a test folder the size of the pilot, 833 MB became 237 MB in about 18 seconds. The original files stay archived, so a removed column can be read again from its file.
+The original files stay archived, so a removed column can be read again from its file. For a local folder, `17029-storage-<time>.txt` beside the databases says what the upgrade changed.
 
 **Settings > Storage** (administrators) shows what takes space, compresses files left over from earlier versions, removes drafts that were never released, and removes the copies the app made before a one-time upgrade once they are old enough. A released month always keeps its run.
 
@@ -286,7 +353,7 @@ Each rule needs at least one of the first five comparisons with a column of your
 
 **What changes.** No file the app writes to the shared folder is larger than 32 MB, and a PC no longer downloads every CCD and LG/RAF line when it joins.
 - **Full copies** (`snap`) are cut into parts of at most 32 MB, each named by its checksum. A download checks every part, fetches a part again when the connection drops (up to 3 times) and keeps the parts it already has if it is interrupted, so the next start continues where it stopped. A new full copy does not copy parts that did not change. A change file over 32 MB (a very large save) is cut into parts the same way.
-- **Register lines** (LG, RAF, EMD, Paid Seat, Reissue and CCD) are Parquet files in `lines\<table>`, on each PC and on the share: one or more files per upload, sorted by ticket, named by their checksum and never changed. The table `line_file` lists which files hold the lines of which upload. The files are written once by the PC that loaded the upload; they are not in change files or full copies.
+- **Register lines** (LG, RAF, EMD, Paid Seat, Reissue and CCD) are Parquet files in `lines\<table>`, on each PC and on the share: one or more files per upload, sorted by ticket, named by their checksum and never changed. The table `line_file` lists which files hold the lines of which upload. The files are written once by the PC that loaded the upload; they are not in change files or full copies. Closed lines of the Offset Pool are kept the same way in `lines\closed`, written by the PC that reconciled them.
 - **Each PC** keeps the Exception Pool and the other small tables. Line files are copied the first time a screen needs them, only those of the uploads it needs. Files not used for 30 days, or beyond 1 GB, are dropped again in the background (never ones used in the last day) and copied again when needed, so the local copy does not keep growing.
 - Joining is now quick: the first start downloads the pool and the other small tables, not the lines.
 - The generation index of CCD files (`gen_ccd`) is no longer copied between PCs: each PC builds it from the CCD original when it generates, as it did before sharing.
@@ -309,7 +376,7 @@ Each rule needs at least one of the first five comparisons with a column of your
 
 **Set it up.**
 1. On the PC whose data you want to keep, an administrator opens **Settings > Data folder**, chooses **Browse for folder**, picks the network folder (for example `\\DXBDCFS02V1\groups$\Review\17029data`) and saves. The app tests the folder, then copies this PC's data there as the shared workspace. If the folder already holds other files (for example database files copied there by hand), the shared data goes into a new subfolder `Project17029-shared` and the other files are not touched. This PC's own data folder is left unchanged. Reopen the app.
-2. On every other PC, choose the same network folder in **Settings > Data folder** and save, then reopen the app. The app finds the shared workspace (in the folder or its `Project17029-shared` subfolder). The first start downloads the pool and the other small tables once (about 130 MB for the current pilot data), with a waiting page; input lines follow when a screen needs them. Later starts only fetch new changes.
+2. On every other PC, choose the same network folder in **Settings > Data folder** and save, then reopen the app. The app finds the shared workspace (in the folder or its `Project17029-shared` subfolder). The first start downloads the small databases once (about 40 MB for the large test data in the first section), with a waiting page; line files follow when a screen needs them. Later starts only fetch new changes.
 3. In **Settings > Users**, add each person's Windows account to a group. The users list is shared too.
 
 The same can be done in two steps from **Users & locks**: set the shared folder there (Test folder, Save for this PC, reopen), then **Share this PC's data in the shared folder**. Both ways save the same setting. The databases are never opened on the network drive: a network folder chosen as the data folder always becomes the shared folder, and `--data-dir` still needs a local folder.
