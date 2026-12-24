@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -91,6 +92,14 @@ class Saved(Home):
         self.assertEqual((dated.listing(self.home)['rows'], list((self.home / dated.AREA).iterdir())), ([], []))
         with self.assertRaisesRegex(ValueError, 'was removed: Saved twice'):
             self.read(dict(id=one))
+
+    def test_files_of_an_earlier_version_are_put_in_order(self):
+        # Each file is in order, but the documents of one can lie between those of another.
+        line = lambda uid, sub, doc: tuple({'uid': uid, 'sub': sub, 'doc': doc, 'aed': Decimal('1.00')}.get(k, '') if k not in ('fc', 'gl', 'later_period') else None for k, _ in dated.COLUMNS)
+        paths = [dated.write_lines(iter(rows), Path(self.box.name, name))[0][0][0] for name, rows in (
+            ('a', [line('L3', 'M164', '10'), line('L1', 'M692', '1'), line('L2', 'M692', '3')]), ('b', [line('L5', 'M164', '09'), line('L4', 'M692', '1'), line('L6', 'M692', 'é')])) if not Path(self.box.name, name).mkdir()]
+        with datastore.duck() as db:
+            self.assertEqual([r[0] for r in dated._in_order(db, paths)], ['L5', 'L3', 'L1', 'L4', 'L2', 'L6'])
 
     def test_an_empty_pool_and_files_in_parts(self):
         self.save("DELETE FROM item"); self.keep(); self.assertEqual(self.read(dict(id='R00001', view='lines'))['total'], 0)

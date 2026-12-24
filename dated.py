@@ -18,7 +18,9 @@ import zlib
 from contextlib import closing
 from datetime import date
 from decimal import Decimal
+from heapq import merge
 from itertools import islice
+from operator import itemgetter
 from pathlib import Path
 from uuid import uuid4
 
@@ -89,12 +91,14 @@ def _words(value, what, most):
 
 
 def write_lines(rows, folder):
-    """Write rows in the order of COLUMNS to Parquet files in folder; returns [(path, lines)] and the AED total."""
+    """Write rows, with COLUMNS from left to right and by subnominal, document and Line ID, to Parquet files in folder; returns
+    [(path, lines)] and the AED total. They come in that order from the pool, as sorting here takes hundreds of MB."""
     rows, out, total = iter(rows), [], e.ZERO
     folder = Path(folder)
     columns = '{' + ', '.join(f'{_lit(k)}: {_lit(t)}' for k, t in COLUMNS) + '}'
     names = ', '.join(k for k, _ in COLUMNS)
     with closing(datastore.duck(folder / 'tmp')) as db:
+        db.execute('SET threads=1')
         while True:
             text, count = folder / 'lines.csv', 0
             with open(text, 'w', encoding='utf-8', newline='') as f:
@@ -105,7 +109,7 @@ def write_lines(rows, folder):
                 break
             path = folder / f'{len(out)}.parquet'
             db.execute(f"COPY (SELECT {names} FROM read_csv({_lit(text)}, header=false, delim=',', quote='\"', escape='\"', columns={columns}, auto_detect=false, strict_mode=true, "
-                       f"parallel=false, new_line='\\n', allow_quoted_nulls=false, max_line_size=1000000) ORDER BY sub, doc, uid) TO {_lit(path)} (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 50000)")
+                       f"parallel=false, new_line='\\n', allow_quoted_nulls=false, max_line_size=1000000)) TO {_lit(path)} (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 50000)")
             if db.execute(f'SELECT count(*) FROM read_parquet({_lit(path)})').fetchone()[0] != count:
                 raise RuntimeError('The saved lines could not be read back.')
             out.append((path, count))
@@ -123,7 +127,7 @@ def _reader(paths):
 
 
 def _pool_lines(c, sub, day, detailed, later):
-    return reports.open_lines(c, sub, day, detailed, later, ''.join(',' + k for k in MORE))
+    return reports.open_lines(c, sub, day, detailed, later, ''.join(',' + k for k in MORE), ' ORDER BY sub,doc,line_uid')
 
 
 def save(home, q, actor, say=lambda text: None):
@@ -237,7 +241,8 @@ def read(home, q, temp):
         source = _reader(_paths(home, r, temp))
         total, aed = db.execute(f'SELECT count(*),coalesce(sum(aed),0) FROM {source}{where}', args).fetchone()
         page = min(page, max(0, (total - 1) // size))
-        rows = db.execute(f"SELECT {', '.join(k for k, _ in COLUMNS)} FROM {source}{where} ORDER BY sub,doc,uid LIMIT {size} OFFSET {page * size}", args).fetchall()
+        ids = db.execute(f'SELECT uid FROM {source}{where} ORDER BY sub,doc,uid LIMIT {size} OFFSET {page * size}', args).fetchall()  # sorting whole lines takes hundreds of MB
+        rows = db.execute(f"SELECT {', '.join(k for k, _ in COLUMNS)} FROM {source} WHERE uid IN ({','.join(_lit(r[0]) for r in ids)}) ORDER BY sub,doc,uid").fetchall() if ids else []
     return dict(out, headers=LINE_HEAD, rows=_plain(rows), total=total, page=page, shown_aed=str(e.round2(aed)))
 
 
@@ -249,6 +254,12 @@ def _stream(db, sql, args=()):
             yield from batch
     finally:
         cur.close()
+
+
+def _in_order(db, paths):
+    """The lines of a copy by subnominal, document and Line ID: each file has them in this order, so they only need merging."""
+    names = ', '.join(k for k, _ in COLUMNS)
+    return merge(*(_stream(db, f'SELECT {names} FROM {_reader([p])}') for p in paths), key=itemgetter(1, 3, 0))
 
 
 def _basis(r):
@@ -264,7 +275,8 @@ def export(home, ident, dest, temp):
     number = lambda rows, at: [[Decimal(v) if i in at and v not in (None, '') else v for i, v in enumerate(row)] for row in rows]
     facts = [('As on', r['day']), ('Subnominal', r['sub'] or 'All subnominals'), ('Saved report', r['id'])]
     with report_style.Book(dest, r['title'], facts) as b, closing(datastore.duck()) as db:
-        lines = _stream(db, f"SELECT {', '.join(k for k, _ in COLUMNS)} FROM {_reader(_paths(home, r, temp))} ORDER BY sub,doc,uid")
+        db.execute('SET threads=1')
+        lines = _in_order(db, _paths(home, r, temp))
         reports.write_report(b, 'all', number(tables['summary'], (1, 3, 6, 7, 8, 9)), number(tables['ageing'], (3,)), number(tables['remarks'], (4,)), lines, r['detailed'], _basis(r), LINE_HEAD)
     return Path(dest).name
 

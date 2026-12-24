@@ -1,8 +1,11 @@
 """Bulk notes from a list, and the names of the users."""
+from contextlib import closing
+
 import accounts
 import lookup
 import notes
 import people
+import pool
 import reports
 from testkit import Home, MONTH
 
@@ -38,6 +41,23 @@ class Notes(Home):
         self.run_list(f'Line ID\tNotes\n{self.a}\tonly this\n'); self.assertEqual((self.texts(self.a)[2], self.texts(self.b)[2]), ('only this', ''))
         self.run_list('Invoice No\tRemark\n777r\tby invoice\n'); self.assertEqual(self.texts(self.c), ('old', 'By invoice', ''))  # as the list writes it
         self.run_list('Document\tSubnominal\tComment\n0000000001\tm692\tone side\n'); self.assertEqual((self.texts(self.a)[0], self.texts(self.b)[0]), ('asked bank', 'one side'))
+
+    def test_by_of_document(self):
+        x, y, z = self.item('0000000005', '1', ofdoc='R77'), self.item('0000000006', '2', 'M692', ofdoc='R77'), self.item('0000000006', '3', 'M692', ofdoc='R78')
+        r = self.run_list('OF DOC\tComment\nR77\tboth\nR78\tlast\nR79\tnone\n')
+        self.assertEqual((r['lines'], r['missing'], [self.texts(u)[0] for u in (x, y, z, self.a)]), (3, 1, ['both', 'both', 'last', '']))
+        r = self.run_list('OF DOC\tSubnominal\tComment\nR77\tM692\tone\n'); self.assertEqual((r['lines'], self.texts(x)[0], self.texts(y)[0]), (1, 'both', 'one'))
+        r = self.run_list('OF DOC\tTicket\tComment\nR77\t0000000005\tby ticket\nR78\t0000000005\tneither\n'); self.assertEqual((r['lines'], r['missing'], self.texts(x)[0]), (1, 1, 'by ticket'))
+
+    def test_a_long_list_does_not_read_every_open_line_for_each_row(self):
+        for text in ('Ticket\tComment\n0000000001\tx', 'OF DOC\tComment\nR77\tx', 'OF DOC\tSubnominal\tPeriod\tComment\nR77\tM164\t2026-09\tx', 'Invoice No\tComment\n777R\tx', f'Line ID\tComment\n{self.a}\tx'):
+            d, spot = self.data(text)
+            with closing(pool.db(self.home)) as c:
+                seen = []
+                c.set_trace_callback(seen.append); notes._plan(c, d, spot, 'replace', None); c.set_trace_callback(None)
+                look = next(s for s in seen if 'i.annotation_version FROM item i' in s)
+                plan = ' / '.join(r[3] for r in c.execute('EXPLAIN QUERY PLAN ' + look))
+            self.assertRegex(plan, r'item_doc_lookup \(doc=|item_uid|item_invoice|INTEGER PRIMARY KEY', text); self.assertNotRegex(plan, r'SCAN i\b|item_state|item_reco_scope', text)
 
     def test_pasted_without_headings(self):
         d, spot = self.data('0000000002\tfirst\tsecond\n0000000001\tx\ty')

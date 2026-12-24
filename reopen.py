@@ -34,18 +34,29 @@ def keys_of(text):
     return keys
 
 
-def _groups(x, key):
-    """The groups a key names: one group (000001/G002), or every group still offset of a reconciliation (000001). x: closed.Closed, whose files may hold them."""
-    c = x.c
-    m = re.fullmatch(r'([A-Z0-9-]{6,30})(?:/G([0-9]{3,9}))?', key)
+_key = re.compile(r'([A-Z0-9-]{6,30})(?:/G([0-9]{3,9}))?').fullmatch
+
+
+def _bring(x, keys):
+    """Have the groups that keys name from the files, if they are there, for _groups(): all at once. x: closed.Closed."""
+    held, wanted = {}, []
+    for code, n in (m.groups() for m in map(_key, keys) if m):
+        if code not in held:
+            held[code] = (x.c.execute('SELECT cases FROM closed_code WHERE code=?', (code,)).fetchone() or [0])[0]
+        if held[code] and (n or held[code] <= LIMIT):
+            wanted.append((code, int(n) if n else None))
+    x.groups(*wanted)
+
+
+def _groups(c, key):
+    """The groups a key names: one group (000001/G002), or every group still offset of a reconciliation (000001)."""
+    m = _key(key)
     if not m:
         raise ValueError(f'{key[:40]}: enter the reconciliation and group, for example 000001/G002.')
     code, n = m[1], m[2]
     files = c.execute('SELECT cases FROM closed_code WHERE code=?', (code,)).fetchone()
     if files and not n and files[0] > LIMIT:
         raise ValueError(f'Reopen at most {LIMIT} groups at a time.')
-    if files:
-        x.groups((code, int(n) if n else None))
     rows = c.execute('SELECT g.*,n.code,n.n FROM offset_group_number n JOIN offset_group g ON g.id=n.child WHERE n.code=?' + (' AND n.n=?' if n else '') + ' ORDER BY n.n', (code, int(n)) if n else (code,)).fetchall()
     if not rows and (not n or int(n) == 1):
         rows = c.execute('SELECT g.*,g.id AS code,1 AS n FROM offset_group g WHERE g.id=? AND NOT EXISTS (SELECT 1 FROM offset_batch_member WHERE child=?)', (code, code)).fetchall()
@@ -96,7 +107,9 @@ def _examine(c, g, allowed, chosen, found):
 
 def subs(home, keys):
     with closing(offsets.connect(home)) as c, closed.Closed(home, c) as files:
-        return sorted({g['sub'] for k in keys_of(keys) for g in _groups(files, k)})
+        keys = keys_of(keys)
+        _bring(files, keys)
+        return sorted({g['sub'] for k in keys for g in _groups(c, k)})
 
 
 def reopen(home, keys, actor, allowed=None, proof=None, reason=''):
@@ -105,7 +118,8 @@ def reopen(home, keys, actor, allowed=None, proof=None, reason=''):
     with closing(offsets.connect(home)) as c, closed.Closed(home, c) as files, c:
         c.execute('BEGIN IMMEDIATE' if proof is not None else 'BEGIN')
         chosen, found = set(), {}
-        cases = [_examine(c, g, allowed, chosen, found) for k in keys for g in _groups(files, k)]
+        _bring(files, keys)
+        cases = [_examine(c, g, allowed, chosen, found) for k in keys for g in _groups(c, k)]
         if len(cases) > LIMIT:
             raise ValueError(f'Reopen at most {LIMIT} groups at a time.')
         token = hashlib.sha256(json.dumps([x['token'] for x in cases], sort_keys=True).encode()).hexdigest()

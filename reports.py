@@ -135,11 +135,11 @@ def summary(home,sub,detailed=False,next_status=False):
 OPEN_HEAD=('Line ID','Subnominal','Period','Document','Invoice','OF GL Date','Age basis date','Date basis','Ageing bucket','Accounted AED','Comment','Remarks','Notes','Next month','Next month coverage','Next month source','Account','Entry')
 
 
-def open_lines(c,sub,today,detailed=False,next_status=False,more=''):
- """The open lines as OPEN_HEAD lists them. more: further columns of the item table, added at the end."""
+def open_lines(c,sub,today,detailed=False,next_status=False,more='',order=''):
+ """The open lines as OPEN_HEAD lists them. more: further columns of the item table, added at the end; order: an ORDER BY."""
  import tagging
  given=tagging.labels(c,sub);none=('','');only=' AND sub=?' if sub else ''
- for r in c.execute(f"SELECT line_uid,sub,period,doc,inv,gl_date,aed,comment,remarks,notes,next_source,next_period{more} FROM item WHERE state IN ('open','pending')"+only,(sub,) if sub else ()):
+ for r in c.execute(f"SELECT line_uid,sub,period,doc,inv,gl_date,aed,comment,remarks,notes,next_source,next_period{more} FROM item WHERE state IN ('open','pending')"+only+order,(sub,) if sub else ()):
   b,d,fb=bucket(r[5],r[2],today,detailed);yield (*tuple(r)[:6],d.isoformat() if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable','Next month' if next_status and r[10] else b,Decimal(r[6]),*tuple(r)[7:10],'Yes' if r[10] else '',r[11],r[10],*given.get(r[0],none),*tuple(r)[12:])
 
 

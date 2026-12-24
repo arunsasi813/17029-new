@@ -256,6 +256,12 @@ class Bridge:
             return self._start(notes.apply,self._data,data,checked['spot'],checked['mode'],checked['proof'],allowed)
         raise ValueError('Unknown operation.')
 
+    def _kept_lines(self):
+        """A folder on this PC for the lines of the CCD file compared last, until the app closes."""
+        with self._lock:
+            if not hasattr(self,'_ccd_lines'):self._ccd_lines=TemporaryDirectory(prefix='project17029-ccd-',ignore_cleanup_errors=True)
+            return self._ccd_lines.name
+
     def _ccd_diff(self,op,q):
         if op=='ccd-diff-list':return ccd_diff.listing(self._data,q.get('month',''))
         if op=='ccd-diff-pick':
@@ -264,7 +270,7 @@ class Bridge:
             if not path:return None
             def compare():
                 with self._lock:self._files.pop('ccd difference',None)
-                found=ccd_diff.check(self._data,month,path,run,self._say)
+                found=ccd_diff.check(self._data,month,path,run,self._say,self._kept_lines())
                 with self._lock:self._files['ccd difference']=dict(path=path,month=month,run=run,proof=found['proof'])
                 return found
             return self._start(compare)
@@ -274,11 +280,11 @@ class Bridge:
             dest=self._dialog(save=True,filename=f"17029_CCD_Difference_{'file_'+q['id'] if q.get('id') else kept['month']}.xlsx")
             if not dest:return None
             if q.get('id'):return self._start(ccd_diff.export,self._data,self._xlsx_path(dest),q['id'])
-            return self._start(ccd_diff.export,self._data,self._xlsx_path(dest),None,kept['month'],kept['path'],kept['run'],self._say)
+            return self._start(ccd_diff.export,self._data,self._xlsx_path(dest),None,kept['month'],kept['path'],kept['run'],self._say,self._kept_lines())
         if op=='ccd-diff-load':
             if not kept or kept['proof']!=q.get('proof'):raise ValueError('Compare the CCD file first.')
             def add():
-                done=ccd_diff.load(self._data,kept['month'],kept['path'],self._actor,q.get('reason',''),q.get('gone')=='1',kept['proof'],self._say)
+                done=ccd_diff.load(self._data,kept['month'],kept['path'],self._actor,q.get('reason',''),q.get('gone')=='1',kept['proof'],self._say,self._kept_lines())
                 with self._lock:self._files.pop('ccd difference',None)
                 return dict(done,text=ccd_diff.wording(done))
             return self._start(add)

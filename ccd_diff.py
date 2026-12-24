@@ -13,6 +13,7 @@ is a changed line. Loaded lines the newer file does not have stay, unless the us
 """
 import hashlib
 import json
+import os
 import re
 import tempfile
 from collections import defaultdict
@@ -61,25 +62,54 @@ def _digest(path):
 
 
 # ---- comparing ----------------------------------------------------------------------------------
-def _stage(c, path):
-    """temp.fresh: every line of the picked file, checked like an upload."""
-    c.execute(f'CREATE TEMP TABLE fresh(line INTEGER PRIMARY KEY,{",".join(KEYS)},process)')
+def _stage(lines, path, sha, keep=None):
+    """Give lines.db a view fresh with every line of the picked file, checked like an upload; returns how many. keep: a folder that
+    holds on to what was read, so that loading or exporting what was just compared does not read the file again."""
+    done = Path(keep or lines.temp, f'{sha}.parquet')
 
-    def lines():
+    def checked():
         for n, r in e.rows(path, 'CCD'):
             try:
                 process, values = e.ccd_checked(r)
             except (ValueError, IndexError) as exc:
                 raise ValueError(f'CCD line {n}: {exc}') from exc
             yield (n, *values, process)
-    total = c.executemany(f'INSERT INTO fresh VALUES({",".join("?" * (len(KEYS) + 2))})', lines()).rowcount
-    if total < 1:
-        raise ValueError('The file has no lines.')
-    return total
+    if not done.is_file():
+        text = lines.stage(checked())
+        if text is None:
+            raise ValueError('The file has no lines.')
+        part = done.with_name(f'{done.name}.{os.getpid()}.part')
+        kinds = [('line', 'BIGINT'), *((k, 'BIGINT' if k == 'identity' else 'VARCHAR') for k in KEYS), ('process', 'VARCHAR')]
+        lines.db.execute(f'COPY (SELECT * FROM {lines._text(text, kinds)}) TO {linefiles.lit(part)} (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 50000)')
+        text.unlink()
+        os.replace(part, done)
+        for other in Path(keep).glob('*.parquet') if keep else ():
+            if other != done:
+                other.unlink(missing_ok=True)
+    lines.db.execute(f'CREATE OR REPLACE VIEW fresh AS SELECT * FROM read_parquet({linefiles.lit(done)})')
+    return lines.db.execute('SELECT count(*) FROM fresh').fetchone()[0]
+
+
+def _differing(c, lines, ids):
+    """temp.fresh and temp.ccd: the lines of the new file and of the month without an equal line on the other side, and the lines equal
+    to those. Nearly every line is in both files as often: they are told by a digest and need no table. Returns how many the month has."""
+    keys = ','.join(KEYS)
+    lines.view('ccd', uploads=ids).give(c, 'ccd_replaced', 'old_file#,old_line#,file#')
+    current = intake.CCD_CURRENT.format(db='', t='ccd')
+    lines.db.execute(f"""CREATE OR REPLACE TABLE uneven AS WITH a AS (
+        SELECT side,file,line,md5_number(concat_ws('|',{','.join(f'coalesce(CAST({k} AS VARCHAR),chr(1))' for k in KEYS)})) AS code
+        FROM (SELECT 1 AS side,0 AS file,line,{keys} FROM fresh UNION ALL SELECT 0,file_id,line,{keys} FROM ccd WHERE {current}))
+        SELECT side,file,line FROM a SEMI JOIN (SELECT code FROM a GROUP BY code HAVING sum(side)*2<>count(*)) u USING(code)""")
+    c.execute(f'CREATE TEMP TABLE fresh(line INTEGER PRIMARY KEY,{keys},process)')
+    found = lines.db.execute(f'SELECT line,{keys},process FROM fresh WHERE line IN (SELECT line FROM uneven WHERE side=1) ORDER BY line')
+    while batch := found.fetchmany(5000):
+        c.executemany(f'INSERT INTO fresh VALUES({",".join("?" * (len(KEYS) + 2))})', batch)
+    lines.pull(c, 'ccd', 'SELECT * FROM ccd SEMI JOIN uneven u ON u.side=0 AND u.file=ccd.file_id AND u.line=ccd.line')
+    return lines.db.execute(f'SELECT count(*) FROM ccd WHERE {current}').fetchone()[0]
 
 
 def _compare(c, ids):
-    """temp.rest: lines of only one side (side 1: the new file); temp.pair: the loaded lines that changed. The loaded lines are in temp.ccd."""
+    """temp.rest: lines of only one side (side 1: the new file); temp.pair: the loaded lines that changed. What differs is in temp.fresh and temp.ccd."""
     keys = ','.join(KEYS)
     loaded = f"SELECT 0 AS side,file_id AS file,line,{keys} FROM ccd WHERE file_id IN ({','.join('?' * len(ids))}) AND " + intake.CCD_CURRENT.format(db='main.', t='ccd')
     # Equal lines go in pairs, one from each side; a line without its partner is left.
@@ -98,8 +128,8 @@ def _compare(c, ids):
     return dict(added=one('SELECT count(*) FROM rest WHERE side=1'), gone=one('SELECT count(*) FROM rest WHERE side=0'), changed=one('SELECT count(*) FROM pair'))
 
 
-def _open(home, c, month, path, say):
-    """Check what was picked, then compare it with the month: (the month's file, the plan)."""
+def _open(home, c, month, path, say, keep=None):
+    """Check what was picked, then compare it with the month: (the month's file, the plan). keep: as for _stage()."""
     month, path = e.period_key(month), Path(path)
     if path.suffix.lower() != '.dlt':
         raise ValueError('Select the original CCD4009 .dlt file.')
@@ -114,15 +144,16 @@ def _open(home, c, month, path, say):
         raise ValueError(f'This is the CCD file loaded for {other[1]} (file {other[0]}), not a newer file of {month}.')
     ids = [p['id'] for p in file['parts']]
     c.commit()
-    with linefiles.Lines(home, inputs=c) as lines:
-        lines.fetch(c, 'ccd', uploads=ids)
     say('Reading the new file')
-    total = _stage(c, path)
+    with linefiles.Lines(home, inputs=c) as lines:
+        lines.db.execute('SET threads=1')  # with four it takes twice the memory and saves half a second
+        total = _stage(lines, path, sha, keep)
+        say(f'Comparing {total:,} lines with the CCD of {month}')
+        held = _differing(c, lines, ids)
+        found = _compare(c, ids)
+        _touched(c)
+        lines.fetch(c, 'ccd', uploads=ids, **dict(zip(('where', 'args'), linefiles.TABLES['ccd'].among('invoice', [r[0] for r in c.execute('SELECT DISTINCT invoice FROM touched')]))))
     c.commit()
-    say(f'Comparing {total:,} lines with the CCD of {month}')
-    found = _compare(c, ids)
-    c.commit()
-    held = c.execute(f"SELECT count(*) FROM ccd WHERE file_id IN ({','.join('?' * len(ids))}) AND " + intake.CCD_CURRENT.format(db='', t='ccd'), ids).fetchone()[0]
     plan = dict(month=month, name=path.name, sha=sha, rows=total, ids=ids, held=held, same=total - found['added'] - found['changed'], **found)
     plan['proof'] = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     return file, plan
@@ -203,11 +234,15 @@ def _would_match(home, c, ccd, month, files, blocked, gone):
     return out
 
 
+def _touched(c):
+    """temp.touched: the invoices the difference is about."""
+    c.execute('CREATE TEMP TABLE touched AS SELECT invoice,currency FROM rest UNION SELECT n.invoice,n.currency FROM pair p JOIN fresh n ON n.line=p.line '
+              'UNION SELECT o.invoice,o.currency FROM pair p JOIN ccd o ON o.file_id=p.old_file AND o.line=p.old_line')
+
+
 def _totals(c, ids):
     """temp.sums: for each invoice the difference touches, the billed total now, with the difference, and without the missing lines too."""
     marks = ','.join('?' * len(ids))
-    c.execute('CREATE TEMP TABLE touched AS SELECT invoice,currency FROM rest UNION SELECT n.invoice,n.currency FROM pair p JOIN fresh n ON n.line=p.line '
-              'UNION SELECT o.invoice,o.currency FROM pair p JOIN ccd o ON o.file_id=p.old_file AND o.line=p.old_line')
     c.execute(f'''CREATE TEMP TABLE sums AS SELECT t.invoice,t.currency,count(d.line) AS n,coalesce(sum({e.cents('d.amount')}),0) AS now,0 AS plus,0 AS gone
         FROM touched t LEFT JOIN ccd d INDEXED BY tmp_ccd_0 ON d.invoice=t.invoice AND d.currency=t.currency AND d.file_id IN ({marks}) AND {intake.CCD_CURRENT.format(db='main.', t='d')} GROUP BY t.invoice,t.currency''', ids)
     c.execute('CREATE UNIQUE INDEX temp.sums_key ON sums(invoice,currency)')
@@ -253,11 +288,11 @@ def _facts(home, c, plan, run):
     return blocked, after, without
 
 
-def check(home, month, path, run='', say=lambda text: None):
-    """Compare a newer CCD file with what the month holds. Nothing is saved."""
+def check(home, month, path, run='', say=lambda text: None, keep=None):
+    """Compare a newer CCD file with what the month holds. Nothing is saved. keep: a folder for what was read, for load() and export()."""
     with closing(e.db(home)) as c:
         try:
-            file, plan = _open(home, c, month, path, say)
+            file, plan = _open(home, c, month, path, say, keep)
             say('Adding up the invoices')
             blocked, after, without = _facts(home, c, plan, run)
             shown = []
@@ -298,14 +333,14 @@ def _extract(c, path, dest, note):
         raise ValueError('The file changed while it was read. Choose it again.')
 
 
-def load(home, month, path, actor, reason, gone=False, proof=None, say=lambda text: None):
+def load(home, month, path, actor, reason, gone=False, proof=None, say=lambda text: None, keep=None):
     """Register the new and changed lines of a newer CCD file as a difference of the month.
 
     gone: also take out the loaded lines the newer file does not have. proof: of the check() the user saw."""
     reason = intake.reason_text(reason)
     path = Path(path)
     with closing(e.db(home)) as c:
-        file, plan = _open(home, c, month, path, say)
+        file, plan = _open(home, c, month, path, say, keep)
         if proof is not None and plan['proof'] != proof:
             raise ValueError('The file or the CCD of the month changed since it was compared. Compare it again.')
         result = dict({k: plan[k] for k in ('month', 'name', 'rows', 'same', 'added', 'changed', 'gone')}, id=None, kept=0 if gone else plan['gone'], taken=plan['gone'] if gone else 0)
@@ -376,7 +411,7 @@ def listing(home, month=''):
     return dict(headers=LOADED, rows=found, months=months, month=month, file=held)
 
 
-def export(home, dest, ident=None, month='', path='', run='', say=lambda text: None):
+def export(home, dest, ident=None, month='', path='', run='', say=lambda text: None, keep=None):
     """The lines of a loaded difference (ident), or of a compared file that is not loaded yet, as an Excel workbook."""
     with closing(e.db(home)) as c:
         if ident:
@@ -389,7 +424,7 @@ def export(home, dest, ident=None, month='', path='', run='', say=lambda text: N
             facts = [('Month', r['coverage']), ('New file', r['full_name']), ('Compared with', f'file {r["base"]}'), ('New lines', r['added']), ('Changed lines', r['changed']), ('Taken out', r['gone']), ('Missing lines kept', r['kept']), ('Reason', r['reason']), ('Loaded as', f'file {ident}')]
             invoices, lines = None, _stored(c, int(ident))
         else:
-            _, plan = _open(home, c, month, path, say)
+            _, plan = _open(home, c, month, path, say, keep)
             invoices = _invoice_rows(c, *_facts(home, c, plan, run))
             facts = [('Month', plan['month']), ('New file', plan['name']), ('Lines in the new file', plan['rows']), ('Loaded already', plan['same']), ('New lines', plan['added']), ('Changed lines', plan['changed']), ('Loaded lines not in the new file', plan['gone']), ('Saved', 'No: this is a comparison only')]
             lines = _pending(c)

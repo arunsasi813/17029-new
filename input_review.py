@@ -95,9 +95,12 @@ def _run(home, target, q):
         CREATE TABLE inv(inv,ccy,of_fc,ccd_fc,fc_delta,of_aed,ccd_aed,aed_delta,of_n,ccd_n,status);
         CREATE TABLE seen(role, digest, file, PRIMARY KEY(role,digest)) WITHOUT ROWID;
         CREATE TABLE meta(data);''')
+        coverage = {f['id']: ', '.join(intake.record(f)[0]) for f in sources}
+        several = {f['role'] for f in sources if sum(x['role']==f['role'] for x in sources)>1}
         def add(f,n,grp,doc='',rawinv='',inv='',ccy='',raw='',fc=None,aed=None,conv=None,note=''):
-            c.execute('INSERT INTO detail VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(f['role'],f['id'],f['name'],n,', '.join(intake.record(f)[0]),grp,doc,rawinv,inv,ccy,raw,None if fc is None else str(fc),None if aed is None else str(aed),None if conv is None else str(conv),note))
+            c.execute('INSERT INTO detail VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(f['role'],f['id'],f['name'],n,coverage[f['id']],grp,doc,rawinv,inv,ccy,raw,None if fc is None else str(fc),None if aed is None else str(aed),None if conv is None else str(conv),note))
         def repeated(f,r,omit=()):
+            if f['role'] not in several: return False  # about lines of another file
             digest = sha256(json.dumps(sorted((k,v) for k,v in r.items() if k not in omit),ensure_ascii=False).encode()).digest()
             prev = c.execute('SELECT file FROM seen WHERE role=? AND digest=?',(f['role'],digest)).fetchone()
             if prev is None:c.execute('INSERT INTO seen VALUES(?,?,?)',(f['role'],digest,f['id']))

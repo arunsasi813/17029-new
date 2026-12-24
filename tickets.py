@@ -53,6 +53,15 @@ def known(home,c,docs):
  with linefiles.Lines(home,pool=c) as lines:return Known(lines.chains(docs))
 
 
+def linked(home,c,docs,block=50000):
+ """(document, what the register says on it, for resolve()) for each of docs. The links of a block of them are looked up at a time, so that any number takes little memory."""
+ docs=iter(docs)
+ with linefiles.Lines(home,pool=c) as lines:
+  while batch:=list(islice(docs,block)):
+   links=Known(lines.chains(batch))
+   for doc in batch:yield doc,links
+
+
 def originals(home,c,rows,at=3,block=20000):
  """(row, its original ticket or '') for rows of c with their document in column at. The links of a block of rows are looked up at a time."""
  rows=iter(rows)

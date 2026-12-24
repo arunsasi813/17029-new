@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from decimal import Decimal
 from heapq import merge
+from operator import itemgetter
 from pathlib import Path
 from tempfile import TemporaryDirectory, NamedTemporaryFile
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
@@ -77,10 +78,12 @@ def closed_query(period='',sub='',key='',state='all'):
  return (' AND '.join(sql for sql,_ in found) or 'true',[value for _,value in found]) if state in ('all','offset') else (None,[])
 
 
-def values(home,c,where,args,tail='',extra=()):
+def values(home,c,where,args,tail='',extra=(),closed_too=None):
+ """The lines that where holds for, as HEAD lists them, by ID. closed_too: for a long list where is about main.item, and this gives the closed lines straight from their files."""
  keys=','.join('item.'+k for k in o.ITEM_KEYS)
- sql=f'SELECT {keys},{COMMON},line_uid,comment,remarks,notes,(SELECT day FROM offset_group WHERE id=item.reco_group) ,{o.group_ref("item.reco_group")} FROM item WHERE {where} ORDER BY item.id {tail}'
- for r,original in tickets.originals(home,c,c.execute(sql,(*args,*extra))):
+ rows=c.execute(f'SELECT {keys},{COMMON},line_uid,comment,remarks,notes,(SELECT day FROM offset_group WHERE id=item.reco_group) ,{o.group_ref("item.reco_group")} FROM {"main.item AS item" if closed_too else "item"} WHERE {where} ORDER BY item.id {tail}',(*args,*extra))
+ if closed_too:rows=merge(rows,closed_too(','.join("'offset'" if k=='state' else k for k in o.ITEM_KEYS)+",g_code,line_uid,comment,remarks,notes,g_day,printf('G%03d',g_n)"),key=itemgetter(0))
+ for r,original in tickets.originals(home,c,rows):
   yield [*r[:-2],original,r[-2] or '',r[-1] or '']
 
 
@@ -112,7 +115,7 @@ def workbook(home,dest,period='',sub='',state='all',key=''):
     add('Groups',o.GROUP_HEAD+('Group ID',),(tuple(r)[:-1] for r in merge(mine,theirs,key=lambda r:r[-1] or 0)))
    else:
     add('Period releases',('Subnominal','Period','Run','Net OF AED','Independent closing AED','Released at'),c.execute('SELECT * FROM release WHERE period=? AND (? = \'\' OR sub=?) ORDER BY sub',(period,sub,sub)))
-   add('Reconciled lines' if key else 'Pool transactions',HEAD,(r for low,high in x.spans(*search) for r in values(home,c,f'item.id BETWEEN {low} AND {high} AND ({where})',args)))
+   add('Reconciled lines' if key else 'Pool transactions',HEAD,values(home,c,where,args,closed_too=lambda columns:x.listed(columns,*search[2:])))
  return Path(dest).name
 
 

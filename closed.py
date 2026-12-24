@@ -197,7 +197,10 @@ class Closed:
 
     def groups(self, *wanted):
         """Bring whole groups: (reconciliation, number of the group, or None for all of them)."""
-        return self.find(' OR '.join('g_code=?' if n is None else 'g_code=? AND g_n=?' for _, n in wanted), [x for w in wanted for x in w if x is not None]) if wanted else 0
+        of = {}
+        for code, n in wanted:
+            of.setdefault(code, set()).add(n)
+        return self.find(' OR '.join('g_code=?' + ('' if None in n else f" AND g_n IN ({','.join(map(str, sorted(n)))})") for n in of.values()), list(of)) if of else 0
 
     # ---- the files alone
 
@@ -254,22 +257,17 @@ class Closed:
             self.find(f"id IN ({','.join(map(str, ids))})")
         return total, page, ids
 
-    def spans(self, main, margs, where, args, most=50_000):
-        """Yield (first, last) IDs that cover a list in order. Each time the closed lines between them are brought in place of those
-        before, so that a list of any length takes little memory."""
-        if not self.any or where is None:
-            yield 0, 1 << 62
-            return
+    def listed(self, columns, where, args, most=50_000):
+        """The closed lines of a list in the order of their IDs, straight from the files. They are read some at a time, so that a
+        list of any length takes little memory."""
+        steps = self._steps('0', (), where, args)
         low = count = 0
-        steps = self._steps(main, margs, where, args)
         for i, (step, n) in enumerate(steps, 1):
             count += n
             if i < len(steps) and count + steps[i][1] <= most:
                 continue
             high = (step + 1) * self.STEP - 1
-            self.clear()
-            self.find(f'id BETWEEN {low} AND {high} AND ({where})', args)
-            yield low, high
+            yield from self.ask(f'SELECT {columns} FROM {TABLE} WHERE id BETWEEN ? AND ? AND ({where}) ORDER BY id', (low, high, *args))
             low, count = high + 1, 0
 
 

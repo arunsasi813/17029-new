@@ -3,6 +3,7 @@ import io
 import json
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from openpyxl import load_workbook
 
@@ -129,6 +130,22 @@ class Difference(Home):
         twice = [self.old[0], self.old[0], self.old[1], self.old[2]]
         r = ccd_diff.check(self.home, MONTH, self.dlt('twice.dlt', twice))
         self.assertEqual((r['same'], r['added'], r['changed'], r['gone']), (3, 1, 0, 0))
+
+    def test_what_was_read_is_kept_for_the_next_step(self):
+        self.scene()
+        path, keep = self.newer(), self.home / 'kept'
+        keep.mkdir()
+        seen = ccd_diff.check(self.home, MONTH, path, keep=keep)
+        with mock.patch.object(e, 'ccd_checked', side_effect=AssertionError('read again')):
+            self.assertEqual(ccd_diff.check(self.home, MONTH, path, keep=keep), seen)
+            ccd_diff.export(self.home, self.home / 'x.xlsx', None, MONTH, path, keep=keep)
+        self.assertEqual(ccd_diff.check(self.home, MONTH, path), seen)
+        path.write_text(path.read_text().replace('|80|', '|81|'))  # another file under the same name
+        with self.assertRaisesRegex(ValueError, 'changed since it was compared'):
+            ccd_diff.load(self.home, MONTH, path, 'tester', 'x', proof=seen['proof'], keep=keep)
+        self.assertEqual(len(list(keep.iterdir())), 1)
+        again = ccd_diff.check(self.home, MONTH, path, keep=keep)
+        self.assertEqual(ccd_diff.load(self.home, MONTH, path, 'tester', 'x', proof=again['proof'], keep=keep)['added'], 1)
 
     def test_differences_stack_and_come_off_in_order(self):
         self.scene()

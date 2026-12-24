@@ -50,16 +50,15 @@ def _result(net):
 def inter(home, c, sub=''):
     """Each ticket family that is open in more than one subnominal; those that net to zero come first."""
     _sums(c)
-    docs = lambda: (d for (d,) in c.execute('SELECT DISTINCT doc FROM temp.check_sum'))
-    links = tickets.known(home, c, docs())
+    docs = (d for (d,) in c.execute('SELECT DISTINCT doc FROM temp.check_sum'))
 
-    def key(doc):
+    def key(doc, links):
         t = tickets.ticket(doc)
         return t and links.named(t[-10:]) and tickets.resolve_any(links, doc) or (doc[-10:] if t else doc)
     for name in ('check_key', 'check_sub'):
         c.execute(f'DROP TABLE IF EXISTS temp.{name}')
     c.execute('CREATE TEMP TABLE check_key(doc TEXT PRIMARY KEY,key TEXT NOT NULL) WITHOUT ROWID')  # of the documents that are not their own key
-    c.executemany('INSERT INTO temp.check_key VALUES(?,?)', ((d, k) for d in docs() if (k := key(d)) != d))
+    c.executemany('INSERT INTO temp.check_key VALUES(?,?)', ((d, k) for d, links in tickets.linked(home, c, docs) if (k := key(d, links)) != d))
     c.execute('CREATE INDEX temp.check_docs ON check_key(key)')
     c.execute('CREATE TEMP TABLE check_sub(key TEXT,sub TEXT,n INTEGER,v INTEGER,PRIMARY KEY(key,sub)) WITHOUT ROWID')
     c.execute('INSERT INTO temp.check_sub SELECT coalesce(k.key,s.doc),s.sub,sum(s.n),sum(s.v) FROM temp.check_sum s LEFT JOIN temp.check_key k ON k.doc=s.doc GROUP BY 1,2')

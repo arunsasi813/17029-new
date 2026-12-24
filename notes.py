@@ -108,6 +108,12 @@ def _where(row, spot):
     return ' AND '.join(parts), args, ' / '.join(given)
 
 
+def _by_ofdoc(c):
+    """The open lines by OF DOC, which the pool has no index for: a long list would read every open line for each of its rows."""
+    c.execute('CREATE TEMP TABLE note_ofdoc AS SELECT ofdoc,id FROM item WHERE state IN (\'open\',\'pending\') AND ofdoc<>\'\'')
+    c.execute('CREATE INDEX temp.note_ofdoc_at ON note_ofdoc(ofdoc)')
+
+
 def _new(old, text, mode):
     if text == CLEAR:
         return ''
@@ -134,6 +140,7 @@ def _plan(c, data, spot, mode, allowed):
     if len(data['rows']) > LIMIT:
         raise ValueError(f'Use at most {LIMIT:,} rows at a time.')
     count, listed = dict(rows=0, lines=0, same=0, missing=0, problems=0, empty=0), {}
+    by_ofdoc = False
     wanted, first, shown, bad, lines = {}, {}, [], [], {}
     for n, row in enumerate(data['rows'], 2 if data.get('named', True) else 1):
         given = {k: row[spot[k]].strip() for k in texts if row[spot[k]].strip()}
@@ -151,8 +158,13 @@ def _plan(c, data, spot, mode, allowed):
                 if text not in listed:
                     listed[text] = accounts.canonical(c, text)
                 given['remarks'] = listed[text]
+            if where.startswith('i.ofdoc=?'):
+                if not by_ofdoc:
+                    _by_ofdoc(c)
+                    by_ofdoc = True
+                where = where.replace('i.ofdoc=?', 'i.id IN (SELECT id FROM temp.note_ofdoc WHERE ofdoc=?)').replace(' i.', ' +i.')
             found = c.execute("SELECT i.id,i.line_uid,i.sub,i.period,i.doc,i.aed,i.comment,i.remarks,i.notes,i.annotation_version FROM item i JOIN scope s ON s.sub=i.sub "
-                              "WHERE s.active=1 AND i.state IN ('open','pending') AND " + where, args).fetchall()
+                              "WHERE s.active=1 AND +i.state IN ('open','pending') AND " + where + ' ORDER BY i.id', args).fetchall()  # +: by document, not every open line
             mine = [r for r in found if allowed is None or r['sub'] in allowed]
             if not mine:
                 count['missing'] += 1
