@@ -27,7 +27,8 @@ def db(home):
 # The indexes of item. SQLite keeps the ID of the line in each of them, so it is named only where another column follows it.
 INDEXES=dict(item_state='(state,sub,period,id,aed)',  # pages in the order of the IDs, and totals without reading the lines
  item_reco_scope='(sub,state,doc)',item_doc_lookup='(doc,sub,period)',item_invoice='(inv,state)',item_reco_group='(reco_group)',item_parent='(parent) WHERE parent IS NOT NULL',
- item_long='(substr(doc,-10)) WHERE length(doc)>=13')  # tickets with their airline code, by their number
+ item_long='(substr(doc,-10)) WHERE length(doc)>=13',  # tickets with their airline code, by their number
+ item_remark="(trim(remarks) COLLATE NOCASE,state,sub,period,aed) WHERE trim(remarks)<>''")  # lines with a remark, see accounts.carries()
 
 def _index(c):
  # Those of an earlier version are made anew, once: about 3 seconds for a million open lines.

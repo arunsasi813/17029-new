@@ -93,8 +93,13 @@ def bucket(gl,period,today,detailed=False):
 
 
 def remarks_month(c,sub):
- f=' AND sub=?' if sub else '';args=(sub,) if sub else ();aed=e.cents('aed')
- return [[k,p,t or '(Blank)',n,e.from_cents(net)] for k,p,t,n,net in c.execute(f"SELECT sub,period,trim(remarks) t,count(*),sum({aed}) FROM item WHERE state IN ('open','pending')"+f+' GROUP BY sub,period,t ORDER BY sub,period,t',args)]
+ f=' AND sub=?' if sub else '';args=(sub,) if sub else ();net=f"count(*),sum({e.cents('aed')}) FROM item";where="WHERE state IN ('open','pending')"+f
+ # The lines that have a remark by the index of them, and all lines of a month from an index alone. The rest have none.
+ out={tuple(r[:3]):r[3:] for r in c.execute(f"SELECT sub,period,trim(remarks) t,{net} INDEXED BY item_remark {where} AND trim(remarks)<>'' GROUP BY sub,period,t",args)};named=defaultdict(lambda:[0,0])
+ for (k,p,_),(n,v) in out.items():named[k,p][0]+=n;named[k,p][1]+=v
+ for k,p,n,v in c.execute(f'SELECT sub,period,{net} {where} GROUP BY sub,period',args):
+  if n>named[k,p][0]:out[k,p,'']=[n-named[k,p][0],v-named[k,p][1]]
+ return [[k,p,t or '(Blank)',n,e.from_cents(v)] for (k,p,t),(n,v) in sorted(out.items())]
 
 REMARKS_HEAD=('Subnominal','Accounting period','Remarks','Open lines','AED')
 

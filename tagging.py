@@ -97,8 +97,8 @@ def condition(remark='', account='', line='item.'):
     """
     remark, account, sql, args = ' '.join(str(remark or '').split()), str(account or '').strip().upper(), '', []
     if remark:
-        sql = f" AND trim({line}remarks)=? COLLATE NOCASE"
-        args.append('' if remark == BLANK else remark)
+        sql = f" AND trim({line}remarks)=''" if remark == BLANK else ' AND ' + accounts.carries(line)
+        args += [] if remark == BLANK else [remark]
     if account:
         one = {'ANY': '', 'NONE': '', 'ENTRY': " AND x.entry<>''"}.get(account)
         if one is None:

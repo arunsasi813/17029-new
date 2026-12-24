@@ -9,12 +9,15 @@ import zlib
 from contextlib import closing
 from unittest import mock
 
+import accounts
 import linefiles
 import lookup
 import offsets
 import pool
 import report_builder
 import report_style as rs
+import reports
+import tagging
 import ticket360
 import tickets
 import wildcard
@@ -299,6 +302,28 @@ class Indexes(Home):
         with closing(pool.db(self.home)) as c:
             self.assertEqual(dict(c.execute("SELECT name,sql FROM sqlite_master WHERE type='index' AND tbl_name='item' AND sql IS NOT NULL").fetchall()), now)
             self.assertLessEqual(set(pool.INDEXES), set(now))
+
+    def test_lines_by_remark(self):
+        """The lines with a remark come from their own index, the others are what is left of the month."""
+        r = random.Random(6)
+        self.scope('M164', 'M692')
+        with closing(pool.db(self.home)) as c, c:
+            for i in range(400):
+                pool.insert(c, r.choice(('M164', 'M692')), r.choice(('2026-08', MONTH)), 'SLP', f'{i:010d}', '', '', 'AED', 1, r.choice((5, -3.21, .01)), 'x', i, r.choice(('open', 'open', 'pending', 'offset')), tag='Sale')
+            for uid, in c.execute('SELECT line_uid FROM item').fetchall():
+                c.execute('UPDATE item SET remarks=? WHERE line_uid=?', (r.choice(('', '', '  ', 'Under review', 'under review', ' Under review ', 'Ready', 'ready ')), uid))
+            for sub in ('', 'M692'):
+                want = [[*x[:2], x[2] or '(Blank)', x[3], x[4]] for x in c.execute("SELECT sub,period,trim(remarks) t,count(*),sum(CAST(round(aed*100) AS INTEGER)) FROM item WHERE state IN ('open','pending') AND ? IN ('',sub) GROUP BY sub,period,t ORDER BY sub,period,t", (sub,))]
+                self.assertEqual([[*x[:4], int(x[4] * 100)] for x in reports.remarks_month(c, sub)], want)
+            plain = "state IN ('open','pending') AND trim(remarks)=? COLLATE NOCASE"
+            for remark in ('Under review', 'READY', 'nothing'):
+                more, args = tagging.condition(remark, line='')
+                self.assertEqual(c.execute(f"SELECT group_concat(id) FROM (SELECT id FROM item WHERE state IN ('open','pending'){more} ORDER BY id)", args).fetchone()[0], c.execute(f'SELECT group_concat(id) FROM (SELECT id FROM item WHERE {plain} ORDER BY id)', (remark,)).fetchone()[0])
+                self.assertIn('INDEX item_remark', ' '.join(x[3] for x in c.execute(f"EXPLAIN QUERY PLAN SELECT id FROM item WHERE +state IN ('open','pending'){more}", args)))
+            self.assertEqual({t for t, _ in accounts.unlisted(c)}, {x[2] for x in reports.remarks_month(c, '')} - {'(Blank)'} - {x['text'] for x in accounts.remarks(c)})
+        blank = pool.list_rows(self.home, pending=False, remark='(Blank)')['total']
+        with closing(pool.db(self.home)) as c:
+            self.assertEqual(blank, sum(x[3] for x in reports.remarks_month(c, '') if x[2] == '(Blank)'))
 
     def test_a_page_and_a_document_read_no_more_than_they_show(self):
         self.scope('M164', 'M692')

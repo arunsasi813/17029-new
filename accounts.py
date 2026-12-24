@@ -161,10 +161,15 @@ def canonical(c, text):
     raise ValueError(f'"{text[:80]}" is not in the Remarks list. Choose a listed remark, or ask an administrator to add it under Accounts & remarks.')
 
 
+def carries(line=''):
+    """SQL: the line has this remark (an argument other than ''). The first part lets SQLite use the index of the lines that have one."""
+    return f"trim({line}remarks)<>'' AND trim({line}remarks)=? COLLATE NOCASE"
+
+
 def unlisted(c):
     """Remarks open lines carry that are not in the list, with the number of lines, most used first."""
     known = {r['text'].casefold() for r in remarks(c)}
-    rows = c.execute("SELECT trim(remarks) t,count(*) n FROM item WHERE state IN ('open','pending') AND trim(remarks)<>'' GROUP BY t ORDER BY n DESC,t").fetchall()
+    rows = c.execute("SELECT trim(remarks) t,count(*) n FROM item INDEXED BY item_remark WHERE state IN ('open','pending') AND trim(remarks)<>'' GROUP BY t ORDER BY n DESC,t").fetchall()
     return [[t, n] for t, n in rows if t.casefold() not in known]
 
 
@@ -307,7 +312,7 @@ def save_remark(home, q, actor):
         c.execute('INSERT INTO remark(key,text,active,place) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET text=excluded.text,active=excluded.active,place=excluded.place', (key, text, active, place))
         lines = 0
         if old and old['text'] != text and str(q.get('rename')) == '1':
-            lines = c.execute("UPDATE item SET remarks=?,annotation_version=annotation_version+1 WHERE state IN ('open','pending') AND trim(remarks)=? COLLATE NOCASE", (text, old['text'])).rowcount
+            lines = c.execute("UPDATE item SET remarks=?,annotation_version=annotation_version+1 WHERE state IN ('open','pending') AND " + carries(), (text, old['text'])).rowcount
             c.execute("UPDATE entry SET remark=? WHERE state='waiting' AND remark=? COLLATE NOCASE", (text, old['text']))
         _note(c, 'Remark ' + text, 'Added' if not old else '; '.join(x for x in ('was: ' + old['text'] if old['text'] != text else '', '' if active else 'no longer offered',
                                                                                f'changed on {lines:,} open lines' if lines else '') if x) or 'Saved', actor)
