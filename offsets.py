@@ -17,6 +17,7 @@ import re
 import closed
 import engine as e
 import datastore
+import linefiles
 import pool
 import report_style
 import tickets
@@ -35,12 +36,10 @@ def prepare(c):
  CREATE INDEX IF NOT EXISTS offset_group_scope ON offset_group(sub,day,id);
  CREATE TABLE IF NOT EXISTS offset_proposal(id TEXT PRIMARY KEY,sub TEXT NOT NULL, doc TEXT NOT NULL, residual TEXT NOT NULL,tolerance TEXT NOT NULL,members TEXT NOT NULL,state TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS offset_proposal_scope ON offset_proposal(sub,state,id);
- CREATE INDEX IF NOT EXISTS item_reco_scope ON item(sub,state,doc,id);
  CREATE TABLE IF NOT EXISTS offset_batch_member(child TEXT PRIMARY KEY,code TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS offset_batch(id TEXT PRIMARY KEY,sub TEXT,doc TEXT,day TEXT,mode TEXT,residual TEXT,impact TEXT,unrepresented TEXT,tolerance TEXT,reason TEXT,actor TEXT);
  CREATE INDEX IF NOT EXISTS offset_batch_code ON offset_batch_member(code);
- CREATE TABLE IF NOT EXISTS proposal_ticket(id TEXT PRIMARY KEY);
- CREATE INDEX IF NOT EXISTS item_reco_group ON item(reco_group);''')
+ CREATE TABLE IF NOT EXISTS proposal_ticket(id TEXT PRIMARY KEY);''')
  numbered="SELECT 1 FROM sqlite_master WHERE type='table' AND name='offset_group_number'"
  if not c.execute(numbered).fetchone():
   with c:  # the groups of an earlier version get their number once, in the order they were saved
@@ -194,7 +193,8 @@ def scan(c,home,sub,basis):
  key,roots='f.doc',''
  if basis=='original':
   c.execute('CREATE TEMP TABLE roots(doc TEXT PRIMARY KEY,root TEXT NOT NULL) WITHOUT ROWID')
-  c.executemany('INSERT INTO temp.roots VALUES(?,?)',((d,original) for (d,),original in tickets.originals(home,c,c.execute('SELECT DISTINCT doc FROM temp.found'),0) if original))
+  c.executemany('INSERT INTO temp.roots VALUES(?,?)',((d,original) for (d,),original in tickets.originals(home,c,c.execute('SELECT DISTINCT doc FROM temp.found'),0,
+   lambda lines:tickets.Originals(lines,(r[0] for r in c.execute('SELECT doc FROM temp.found')))) if original))
   key,roots='r.root',' JOIN temp.roots r ON r.doc=f.doc'
  c.execute('CREATE TEMP TABLE scan(id INTEGER PRIMARY KEY,key TEXT NOT NULL,kind TEXT NOT NULL,v INTEGER NOT NULL)')
  c.execute(f'INSERT INTO temp.scan SELECT f.id,{key},k.kind,f.v FROM temp.found f JOIN temp.kinds k ON k.tag IS f.tag AND k.branch IS f.branch{roots} ORDER BY f.id')
@@ -341,21 +341,35 @@ def find_document(x,text):
   (SELECT i.reco_group AS child,coalesce(nullif(i.doc,''),i.inv) AS doc FROM item i WHERE i.state='offset' AND {items} UNION SELECT g.id,g.doc FROM offset_group g WHERE {groups}) x
   LEFT JOIN offset_batch_member m ON m.child=x.child LEFT JOIN offset_group_number n ON n.child=x.child""",(*a,*b))
  if x.any and wildcard.used(text):
-  items,a=wildcard.pool(text);groups,b=wildcard.document('g_doc',text)
-  c.executemany('INSERT INTO temp.doc_found VALUES(?,?,?,?)',x.ask(f"""SELECT * FROM (SELECT g_code,reco_group,coalesce(nullif(doc,''),inv) AS doc,g_n FROM closed WHERE {items}
-   UNION SELECT g_code,reco_group,g_doc,g_n FROM closed WHERE {groups}) QUALIFY row_number() OVER (PARTITION BY g_code ORDER BY g_n,doc)<=4""",(*a,*b)))
+  items,a=wildcard.pool(text);groups,b=wildcard.document('g_doc',text);x.make(wanted=[('doc',text),('g_doc',text),*wildcard.others(text)])
+  c.executemany('INSERT INTO temp.doc_found VALUES(?,?,?,?)',x.ask(f"""SELECT * FROM (SELECT g_code,reco_group,coalesce(nullif(doc,''),inv) AS doc,g_n FROM closed WHERE near AND {items}
+   UNION SELECT g_code,reco_group,g_doc,g_n FROM closed WHERE near AND {groups}) QUALIFY row_number() OVER (PARTITION BY g_code ORDER BY g_n,doc)<=4""",(*a,*b)))
 
 
-def listing(home,kind,sub,page,size,doc=''):
- page,size=paging(page,size);doc=wildcard.clean(doc);sub=e.normalize_sub(sub) if sub.strip() else ''
+def find_month(x,period):
+ # temp.month_group: the groups with a line of this accounting month, those of the database, also reopened ones; month_group in x.lines.db: those in the files. temp.month_code: their reconciliations.
+ c=x.c
+ c.execute('''CREATE TEMP TABLE month_group AS SELECT m.child AS child,coalesce(b.code,m.child) AS code FROM (SELECT reco_group AS child FROM main.item WHERE state='offset' AND period=:period
+  UNION SELECT child FROM group_reversal_item WHERE json_extract(payload,'$.period')=:period) m LEFT JOIN main.offset_batch_member b ON b.child=m.child''',dict(period=period))
+ c.execute('CREATE TEMP TABLE month_code(code TEXT PRIMARY KEY) WITHOUT ROWID')
+ c.execute('INSERT OR IGNORE INTO temp.month_code SELECT code FROM temp.month_group')
+ if x.any:
+  x.make();x.lines.db.execute('CREATE TABLE month_group AS SELECT DISTINCT g_code AS code,g_n AS n FROM closed WHERE period=?',[period])
+  c.executemany('INSERT OR IGNORE INTO temp.month_code VALUES(?)',x.ask('SELECT DISTINCT code FROM month_group'))
+
+
+def listing(home,kind,sub,page,size,doc='',period=''):
+ page,size=paging(page,size);doc=wildcard.clean(doc);sub=e.normalize_sub(sub) if sub.strip() else '';period=e.period_key(period) if period.strip() else ''
  sql={'proposals':"SELECT id,sub,doc,residual,tolerance FROM offset_proposal WHERE state='pending'",'offsets':'SELECT * FROM (SELECT * FROM offset_batch UNION ALL SELECT * FROM main.offset_group g WHERE NOT EXISTS (SELECT 1 FROM main.offset_batch_member m WHERE m.child=g.id)) WHERE 1=1'}[kind]
  if sub:sql+=' AND sub=?'
  args=(sub,) if sub else ()
  doc=doc if kind=='offsets' and doc.strip('%') else ''
  if doc:sql+=' AND id IN (SELECT code FROM temp.doc_found)'
+ if period:sql+=' AND id IN (SELECT code FROM temp.month_code)'
  with closing(connect(home)) as c,closed.Closed(home,c) as x,c:
   c.execute('BEGIN')
   if doc:find_document(x,doc)
+  if period:find_month(x,period)
   total=c.execute('SELECT count(*) FROM ('+sql+')',args).fetchone()[0];page=min(page,max(0,(total-1)//size))
   rows=[list(r) for r in c.execute(sql+' ORDER BY '+('day DESC,id' if kind=='offsets' else 'doc,id')+' LIMIT ? OFFSET ?',(*args,size,page*size))]
   if kind=='offsets':  # say what was reopened: a whole reconciliation, some of its groups, or nothing
@@ -384,15 +398,14 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
  sub=e.normalize_sub(sub) if sub.strip() else '';period=e.period_key(period) if period.strip() else ''
  if kind not in ('pool','offsets'):raise ValueError('Invalid pool export.')
  money={'Exception Pool':(9,10),'Offset Items':(9,10),'Offset Groups':(5,6,7,8),'Offset No-Line Differences':(5,6,7,8),'Reconciliation Batches':(5,6,7,8),'Group Reversals':(5,),'Monthly No-Line Variances':(2,)}
- def with_original(c,rows,next_fields=False):
-  for r,original in tickets.originals(home,c,rows):
+ def with_original(c,rows,every,next_fields=False):
+  for r,original in tickets.originals(home,c,rows,every=every):
    if next_fields:yield (*tuple(r)[:-3],original,*tuple(r)[-3:])
    else:yield (*r,original)
- def query(c,sql,clauses,found=None,first=()):
+ def query(c,sql,clauses,first=()):
   params=[*first]
   for col,value in clauses:
    if value:sql+=' AND '+col+'=?';params.append(value)
-  if found:sql+=' AND '+found[0];params+=found[1]
   return c.execute(sql,params)
  with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else []),*([('Remarks',remark)] if more and remark.strip() else [])]) as b:
   sheet=lambda name,headers,rows:b.sheet(name,headers,rows,money[name])
@@ -400,27 +413,35 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
    c.execute('BEGIN')
    if kind=='pool':
     keys=','.join(ITEM_KEYS);given=tagging.labels(c,sub);none=('','')
-    sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry'),((*r,*given.get(r[16],none)) for r in with_original(c,query(c,f"SELECT {keys},reco_group,line_uid,comment,remarks,notes,CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END,next_period,next_source FROM item WHERE state IN ('open','pending'){more}",(('sub',sub),('period',period)),first=extra),True)))
+    lines=lambda what:query(c,f"SELECT {what} FROM item WHERE state IN ('open','pending'){more}",(('sub',sub),('period',period)),first=extra)
+    sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry'),((*r,*given.get(r[16],none)) for r in with_original(c,lines(f"{keys},reco_group,line_uid,comment,remarks,notes,CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END,next_period,next_source"),lambda _:x.originals(r[0] for r in lines('doc')),True)))
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))
    else:
-    if doc:find_document(x,doc)
-    here=' IN (SELECT code FROM temp.doc_found)'
-    def both(sql,at,within,columns,where=''):
+    # Whole groups: of the reconciliations that hold the document, and with a line of the month.
+    here=[]
+    if doc:find_document(x,doc);here.append('IN (SELECT code FROM temp.doc_found)')
+    if period:find_month(x,period);here.append('IN (SELECT code FROM temp.month_code)')
+    some=lambda code:''.join(f' AND {code} {found}' for found in here)
+    ours=lambda child:f' AND {child} IN (SELECT child FROM temp.month_group)' if period else ''
+    theirs=' AND (g_code,g_n) IN (SELECT code,n FROM month_group)' if period else '';only=some('code')[5:]
+    def both(sql,at,code,child,columns,where='true'):
      # What the database and the files hold, by subnominal, reconciliation, group and ID. at: where the reconciliation is; the last column, the number of the group, is only for the order.
-     mine=c.execute(f"{sql}{' AND '+within+here if doc else ''} AND ? IN ('',sub) ORDER BY sub,code,n,id",(sub,))
-     theirs=x.rows(columns+',g_n',sub,'code'+here if doc else '',where)
-     return (tuple(r)[:-1] for r in merge(mine,theirs,key=lambda r:(r[1],r[at],r[-1] or 0,r[0])))
+     mine=c.execute(f"{sql}{some(code)}{ours(child)} AND ? IN ('',sub) ORDER BY sub,code,n,id",(sub,))
+     return (tuple(r)[:-1] for r in merge(mine,x.rows(columns+',g_n',sub,only,where+theirs),key=lambda r:(r[1],r[at],r[-1] or 0,r[0])))
     held=lambda child:(f'LEFT JOIN main.offset_batch_member m ON m.child={child} LEFT JOIN main.offset_group_number n ON n.child={child}',f'coalesce(m.code,{child})')
-    sheet('Reconciliation Batches',GROUP_HEAD,query(c,'SELECT * FROM offset_batch WHERE 1=1',(('sub',sub),),doc and ('id'+here,[])))
+    sheet('Reconciliation Batches',GROUP_HEAD,c.execute(f"SELECT * FROM offset_batch WHERE ? IN ('',sub){some('id')}",(sub,)))
     if c.execute('SELECT 1 FROM group_reversal LIMIT 1').fetchone():
-     sheet('Group Reversals',('Group ID','Subnominal','Reversed on','Actor','Reason','Reversal AED','Impact Line ID','Reopened lines'),query(c,'SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal r WHERE 1=1',(('sub',sub),),doc and ('coalesce((SELECT code FROM main.offset_batch_member WHERE child=r.child),r.child)'+here,[])))
+     sheet('Group Reversals',('Group ID','Subnominal','Reversed on','Actor','Reason','Reversal AED','Impact Line ID','Reopened lines'),c.execute(
+      f"SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal r WHERE ? IN ('',sub){some('coalesce((SELECT code FROM main.offset_batch_member WHERE child=r.child),r.child)')}{ours('r.child')}",(sub,)))
     joined,code=held('g.id')
-    sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),both(f"SELECT {','.join('g.'+k for k in closed.GROUP)},{code} AS code,{group_ref('g.id')},n.n AS n FROM main.offset_group g {joined} WHERE 1=1",11,code,
+    sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),both(f"SELECT {','.join('g.'+k for k in closed.GROUP)},{code} AS code,{group_ref('g.id')},n.n AS n FROM main.offset_group g {joined} WHERE 1=1",11,code,'g.id',
      ','.join(closed.GROUP.values())+",g_code,printf('G%03d',g_n)",'g_first=1'))
-    joined,code=held('i.reco_group');more='line_uid,comment,remarks,notes'
+    joined,code=held('i.reco_group');more='line_uid,comment,remarks,notes';lines=f"FROM main.item i {joined} WHERE i.state='offset'"
+    codes=[r[0] for r in x.codes(sub,only)];listed,codes=linefiles.many(codes)
+    every=lambda _:x.originals((r[0] for r in c.execute(f"SELECT i.doc {lines}{some(code)}{ours('i.reco_group')} AND ? IN ('',i.sub)",(sub,))),f'g_code IN (SELECT {listed})'+theirs if codes else None,[codes])
     sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Group ID','Original Document'),with_original(c,both(
-     f"SELECT {','.join('i.'+k for k in (*ITEM_KEYS,))},{code} AS code,{more},{group_ref('i.reco_group')},n.n AS n FROM main.item i {joined} WHERE i.state='offset'",len(ITEM_KEYS),code,
-     ','.join("'offset'" if k=='state' else k for k in ITEM_KEYS)+f",g_code,{more},printf('G%03d',g_n)")))
+     f"SELECT {','.join('i.'+k for k in ITEM_KEYS)},{code} AS code,{more},{group_ref('i.reco_group')},n.n AS n {lines}",len(ITEM_KEYS),code,'i.reco_group',
+     ','.join("'offset'" if k=='state' else k for k in ITEM_KEYS)+f",g_code,{more},printf('G%03d',g_n)"),every))
  return Path(dest).name

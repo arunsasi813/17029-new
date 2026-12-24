@@ -274,10 +274,11 @@ def _quarter_of_memory():
 def duck(temp=None):
     """A private DuckDB engine for reading and writing Parquet. Never downloads extensions.
 
-    Memory is capped at a quarter of the PC's RAM; larger sorts spill to temp.
+    Memory is capped at a quarter of the PC's RAM; larger sorts spill to temp. What it reads from files it does not keep:
+    the system caches files anyway, and a second copy took hundreds of megabytes.
     """
     import duckdb
-    config = {'autoinstall_known_extensions': False, 'autoload_known_extensions': False,
+    config = {'autoinstall_known_extensions': False, 'autoload_known_extensions': False, 'enable_external_file_cache': False,
               'threads': max(1, min(4, os.cpu_count() or 1)), 'memory_limit': f'{_quarter_of_memory()}MB'}
     if temp:
         Path(temp).mkdir(parents=True, exist_ok=True)

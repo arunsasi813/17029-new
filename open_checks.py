@@ -6,10 +6,12 @@ with the next number: when both are open and one offsets the other, they share o
 Reconciliation offers such pairs of one subnominal as proposals (offsets.generate, basis
 'conjunction'); lines of different subnominals cannot be offset here, they need a transfer in OF.
 """
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
 import engine as e
+import linefiles
 import offsets
 import report_style
 import tickets
@@ -19,7 +21,8 @@ PAIRS = ('Ticket', 'Next ticket', 'Subnominal', 'Lines', 'Ticket AED', 'Next tic
 LINES = ('Check', 'Ticket', 'Subnominal', 'Line ID', 'Accounting period', 'Document', 'Sale / Refund', 'Branch', 'Invoice', 'Accounted AED', 'State', 'Comment', 'Remarks')
 NETS = 'Nets to zero'
 NEAR = 100  # fils
-OPEN = "item.state IN ('open','pending') AND trim(item.doc)<>'' AND item.branch<>'Exchange Impact'"
+STATE = "item.state IN ('open','pending')"
+OPEN = STATE + " AND trim(item.doc)<>'' AND item.branch<>'Exchange Impact'"
 MIXED = {True: ', type of a line not known', False: ', a Sale with a Refund'}  # Reconciliation proposes neither
 
 
@@ -27,14 +30,36 @@ def _money(n):
     return e.from_cents(n)
 
 
-def _sums(c):
-    """temp.check_sum: the open and pending lines of each document and subnominal: how many, their AED in fils, and which types are among them."""
-    for name in ('check_sum', 'check_kind'):
-        c.execute(f'DROP TABLE IF EXISTS temp.{name}')
-    c.execute('CREATE TEMP TABLE check_kind(tag TEXT,branch TEXT,kind TEXT)')
-    c.executemany('INSERT INTO temp.check_kind VALUES(?,?,?)', [(r['tag'], r['branch'], offsets.category(r)) for r in c.execute(f'SELECT DISTINCT tag,branch FROM item WHERE {OPEN}')])
-    c.execute(f"""CREATE TEMP TABLE check_sum AS SELECT item.doc AS doc,item.sub AS sub,count(*) AS n,sum({e.cents('aed')}) AS v,max(k.kind='') AS unknown,max(k.kind='Sale') AS sale,max(k.kind='Refund') AS refund
-        FROM item JOIN temp.check_kind k ON k.tag IS item.tag AND k.branch IS item.branch WHERE {OPEN} GROUP BY item.doc,item.sub""")
+def _open(c, lines):
+    """Give lines.db the tickets with open lines: open(k,sub), k the number its digits make with a 1 before them. A few lines too many, those
+    of an Exchange Impact, are told apart where the lines are read. Returns {k: [documents]} of tickets that are not written the usual way,
+    and [(document, subnominal)] of what is not a ticket."""
+    db = lines.db
+    db.execute('CREATE TABLE open(k BIGINT,sub VARCHAR)')
+    odd, other, rest = {}, [], 0
+    for (sub,) in c.execute('SELECT DISTINCT sub FROM item').fetchall():
+        texts, filled, text = c.execute(f"SELECT count(doc),count(nullif(doc,'')),group_concat(doc,char(10)) FROM item WHERE sub=? AND {STATE}", (sub,)).fetchone()  # from an index alone
+        found = lines.listed('d', [text])
+        if found:
+            rest += filled - db.execute(f"INSERT INTO open SELECT CAST('1'||replace(d,'-','') AS BIGINT),? FROM {found} WHERE regexp_full_match(d,'([0-9]{{3}}-?)?[0-9]{{10}}')", [sub]).fetchone()[0]
+            rest += text.count('\n') + 1 - texts  # a line break inside a document
+    if rest:  # documents of another kind
+        usual = "(length(doc) IN (10,13) AND doc NOT GLOB '*[^0-9]*' OR length(doc)=14 AND doc GLOB '[0-9][0-9][0-9]-*' AND substr(doc,5) NOT GLOB '*[^0-9]*')"
+        for doc, sub in c.execute(f"SELECT DISTINCT doc,sub FROM item WHERE {STATE} AND doc<>'' AND NOT {usual}"):
+            if t := tickets.ticket(doc):
+                odd.setdefault(int('1' + t), []).append((doc, sub))
+            else:
+                other.append((doc, sub))
+        if odd:
+            (k, ks), (s, subs) = linefiles.many((k for k, found in odd.items() for _ in found), 'BIGINT'), linefiles.many(sub for found in odd.values() for _, sub in found)
+            db.execute(f'INSERT INTO open SELECT {k},{s}', [ks, subs])
+    return {k: sorted({doc for doc, _ in found}) for k, found in odd.items()}, other
+
+
+def _written(k, odd):
+    """Every way the ticket k can be written in the pool."""
+    t = str(k)[1:]
+    return [t] + ([t[:3] + '-' + t[3:]] if len(t) == 13 else []) + odd.get(k, [])
 
 
 def _keep(c, sql, args):
@@ -49,19 +74,22 @@ def _result(net):
 
 def inter(home, c, sub=''):
     """Each ticket family that is open in more than one subnominal; those that net to zero come first."""
-    _sums(c)
-    docs = (d for (d,) in c.execute('SELECT DISTINCT doc FROM temp.check_sum'))
-
-    def key(doc, links):
-        t = tickets.ticket(doc)
-        return t and links.named(t[-10:]) and tickets.resolve_any(links, doc) or (doc[-10:] if t else doc)
     for name in ('check_key', 'check_sub'):
         c.execute(f'DROP TABLE IF EXISTS temp.{name}')
-    c.execute('CREATE TEMP TABLE check_key(doc TEXT PRIMARY KEY,key TEXT NOT NULL) WITHOUT ROWID')  # of the documents that are not their own key
-    c.executemany('INSERT INTO temp.check_key VALUES(?,?)', ((d, k) for d, links in tickets.linked(home, c, docs) if (k := key(d, links)) != d))
-    c.execute('CREATE INDEX temp.check_docs ON check_key(key)')
+    c.execute('CREATE TEMP TABLE check_key(doc TEXT PRIMARY KEY,key TEXT NOT NULL) WITHOUT ROWID')  # the documents of such a family, by what they have in common
+    with linefiles.Lines(home, pool=c) as lines:
+        odd, other = _open(c, lines)
+        lines.db.execute('CREATE TEMP TABLE asked AS SELECT DISTINCT k FROM open')
+        tickets.climb(lines, either=True)
+        # The first ticket of its chain, or its ten digits.
+        lines.db.execute(f'CREATE TEMP TABLE keyed AS SELECT DISTINCT open.k,coalesce(top.t,{tickets.TEN}+open.k%{tickets.TEN}) AS key,open.sub FROM open LEFT JOIN top ON top.k=open.k')
+        found = lines.db.execute('SELECT DISTINCT k,key FROM keyed WHERE key IN (SELECT key FROM keyed GROUP BY key HAVING count(DISTINCT sub)>1) ORDER BY k')
+        while batch := found.fetchmany(20000):
+            c.executemany('INSERT INTO temp.check_key VALUES(?,?)', ((doc, str(key)[1:]) for k, key in batch for doc in _written(k, odd)))
+    many = Counter(doc for doc, _ in set(other))
+    c.executemany('INSERT INTO temp.check_key VALUES(?,?)', ((doc, doc) for doc, n in many.items() if n > 1))
     c.execute('CREATE TEMP TABLE check_sub(key TEXT,sub TEXT,n INTEGER,v INTEGER,PRIMARY KEY(key,sub)) WITHOUT ROWID')
-    c.execute('INSERT INTO temp.check_sub SELECT coalesce(k.key,s.doc),s.sub,sum(s.n),sum(s.v) FROM temp.check_sum s LEFT JOIN temp.check_key k ON k.doc=s.doc GROUP BY 1,2')
+    c.execute(f"INSERT INTO temp.check_sub SELECT k.key,item.sub,count(*),sum({e.cents('item.aed')}) FROM temp.check_key k CROSS JOIN item ON item.doc=k.doc WHERE +{OPEN} GROUP BY 1,2")
     _keep(c, "SELECT key,sum(n) AS n,sum(v) AS net,'' AS note FROM temp.check_sub GROUP BY key HAVING count(*)>1 AND (:sub='' OR max(sub=:sub)) ORDER BY abs(sum(v)),key", dict(sub=sub))
 
 
@@ -71,8 +99,7 @@ def _inter_row(c, r):
 
 
 def _inter_docs(c, r):
-    # A document that is the key of others can have another key itself: the ticket of the register for the one, the ten digits for the other.
-    return [d for (d,) in c.execute('SELECT doc FROM temp.check_key WHERE key=:key UNION SELECT doc FROM (SELECT :key AS doc) WHERE NOT EXISTS(SELECT 1 FROM temp.check_key WHERE doc=:key) ORDER BY 1', dict(key=r['key']))]
+    return [d for (d,) in c.execute('SELECT doc FROM temp.check_key WHERE key=? ORDER BY 1', (r['key'],))]
 
 
 def number(doc):
@@ -89,14 +116,26 @@ def follows(a, b):
 
 def conjunction(home, c, sub=''):
     """Each pair of consecutive open tickets whose amounts have opposite signs, of one subnominal when both have lines in one."""
-    _sums(c)
-    c.execute('DROP TABLE IF EXISTS temp.check_ticket')
-    c.execute('CREATE TEMP TABLE check_ticket(number INTEGER,code TEXT,doc TEXT)')
-    c.executemany('INSERT INTO temp.check_ticket VALUES(?,?,?)', ((int(t[-10:]), t[:-10], d) for (d,) in c.execute('SELECT DISTINCT doc FROM temp.check_sum') if (t := tickets.ticket(d))))
-    c.execute('CREATE INDEX temp.check_number ON check_ticket(number)')
+    for name in ('check_ticket', 'check_sum', 'check_kind'):
+        c.execute(f'DROP TABLE IF EXISTS temp.{name}')
+    c.execute('CREATE TEMP TABLE check_ticket(k INTEGER,doc TEXT PRIMARY KEY)')  # the open tickets with an open one beside them
+    with linefiles.Lines(home, pool=c) as lines:
+        odd, _ = _open(c, lines)
+        lines.db.execute(f'CREATE TEMP TABLE single AS SELECT DISTINCT k,k%{tickets.TEN} AS n,k//{tickets.TEN} AS code FROM open')
+        found = lines.db.execute('SELECT DISTINCT unnest([a.k,b.k]) FROM single a JOIN single b ON b.n=a.n+1 AND (a.code=b.code OR a.code=1 OR b.code=1) ORDER BY 1')
+        while batch := found.fetchmany(20000):
+            c.executemany('INSERT INTO temp.check_ticket VALUES(?,?)', ((k, doc) for (k,) in batch for doc in _written(k, odd)))
+    # Their open and pending lines by document and subnominal: how many, their AED in fils, and which types are among them.
+    theirs = 'temp.check_ticket t CROSS JOIN item ON item.doc=t.doc'
+    c.execute('CREATE TEMP TABLE check_kind(tag TEXT,branch TEXT,kind TEXT)')
+    c.executemany('INSERT INTO temp.check_kind VALUES(?,?,?)', [(r['tag'], r['branch'], offsets.category(r)) for r in c.execute(f'SELECT DISTINCT tag,branch FROM {theirs} WHERE +{OPEN}')])
+    c.execute(f"""CREATE TEMP TABLE check_sum AS SELECT item.doc AS doc,item.sub AS sub,count(*) AS n,sum({e.cents('aed')}) AS v,max(k.kind='') AS unknown,max(k.kind='Sale') AS sale,max(k.kind='Refund') AS refund
+        FROM {theirs} JOIN temp.check_kind k ON k.tag IS item.tag AND k.branch IS item.branch WHERE +{OPEN} GROUP BY item.doc,item.sub""")
+    c.execute(f'CREATE INDEX temp.check_number ON check_ticket(k%{tickets.TEN})')
     c.execute('CREATE INDEX temp.check_lines ON check_sum(doc,sub)')
+    code = lambda t: f'{t}.k/{tickets.TEN}'  # 1 without an airline code
     _keep(c, f"""WITH pair AS MATERIALIZED (SELECT a.doc AS a,b.doc AS b,EXISTS(SELECT 1 FROM temp.check_sum x JOIN temp.check_sum y ON y.doc=b.doc AND y.sub=x.sub WHERE x.doc=a.doc) AS same
-        FROM temp.check_ticket a CROSS JOIN temp.check_ticket b ON b.number=a.number+1 AND (a.code=b.code OR a.code='' OR b.code=''))
+        FROM temp.check_ticket a CROSS JOIN temp.check_ticket b ON b.k%{tickets.TEN}=a.k%{tickets.TEN}+1 AND ({code('a')}={code('b')} OR {code('a')}=1 OR {code('b')}=1))
         SELECT p.a,p.b,x.sub AS sa,y.sub AS sb,x.n+y.n AS n,x.v AS va,y.v AS vb,x.v+y.v AS net,
           CASE WHEN x.sub<>y.sub THEN ', different subnominals' WHEN x.unknown OR y.unknown THEN {MIXED[True]!r} WHEN (x.sale OR y.sale) AND (x.refund OR y.refund) THEN {MIXED[False]!r} ELSE '' END AS note
         FROM pair p CROSS JOIN temp.check_sum x ON x.doc=p.a CROSS JOIN temp.check_sum y ON y.doc=p.b AND (y.sub=x.sub OR NOT p.same)

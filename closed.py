@@ -130,7 +130,8 @@ class Closed:
         if self._left is None:
             out = self.c.execute('SELECT code,n FROM closed_out').fetchall()
             if out:
-                self.lines.db.execute('CREATE TABLE taken_out AS SELECT unnest(?::VARCHAR[]) AS code, unnest(?::INTEGER[]) AS n', [[r[0] for r in out], [r[1] for r in out]])
+                (code, codes), (n, numbers) = linefiles.many(r[0] for r in out), linefiles.many((r[1] for r in out), 'INTEGER')
+                self.lines.db.execute(f'CREATE TABLE taken_out AS SELECT {code} AS code, {n} AS n', [codes, numbers])
             self._left = 'NOT EXISTS(SELECT 1 FROM taken_out t WHERE t.code=g_code AND t.n=g_n)' if out else 'true'
         return self._left
 
@@ -162,21 +163,22 @@ class Closed:
                 self.c.execute(f"INSERT OR IGNORE INTO temp.closed_group SELECT {','.join(GROUP.values())},g_code,g_n FROM temp.{TABLE}")
         return count
 
-    def find(self, where='', args=(), docs=None):
-        """Bring closed lines with their groups. docs: those of these documents, by their last ten digits; where: a condition on
-        the columns as the files store them, as SPEC.among() gives it. Returns how many lines."""
+    def find(self, *ways, docs=None):
+        """Bring closed lines with their groups. docs: those of these documents, by their last ten digits; ways: those that meet one
+        of these conditions [(condition, arguments)] on the columns as the files store them, as SPEC.among() gives it. Returns how many lines."""
         if not self.any:
             return 0
         self.show()
-        return self._with_groups(self.lines.fetch(self.c, TABLE, ('doc',), docs, where=f"({where or 'true'}) AND {self.left}", args=args))
+        return self._with_groups(self.lines.fetch(self.c, TABLE, ('doc',), docs, where=[(f"({where}) AND {self.left}", args) for where, args in ways or [('true', [])]]))
 
     def bring(self, where, args=()):
-        """find() with a condition on closed i as ask() has it."""
+        """find() with a condition on closed i as ask() has it, with the numbers of linefiles.Lines.view()."""
         if not self.any:
             return 0
-        self.show()
-        self.ask('SELECT 1')  # makes closed
-        return self._with_groups(self.lines.pull(self.c, TABLE, f"SELECT {','.join('i.' + n for n in SPEC.names)} FROM {TABLE} i WHERE {where}", args))
+        self.make(numbers=True)
+        # Their IDs first, so that all the columns are only put together for these lines.
+        self.lines.db.execute(f'CREATE OR REPLACE TABLE brought AS SELECT i.id FROM {TABLE} i WHERE {where}', args)
+        return self.find(('id IN (SELECT id FROM brought)', []))
 
     def sort(self, columns):
         """An index on what was brought, for a list that is not in the order of the IDs."""
@@ -186,21 +188,22 @@ class Closed:
     def document(self, text):
         """Bring the lines of a document, invoice or OF DOC typed without wildcards, and those of groups for this document. A few
         others may come along: SQL that asks for wildcard.pool() leaves them out."""
-        found = [self.lines.matching(TABLE, ('doc',), [text, text.upper()]), wildcard.document('g_doc', text)]
+        found = [*self.lines.ways(('doc',), [text, text.upper()]), wildcard.document('g_doc', text)]
         if not wildcard.whole(text):
             found += [SPEC.among('inv', wildcard.invoices(text)), SPEC.among('ofdoc', [text])]
-        return self.find(*wildcard.either(*found))
+        return self.find(*found)
 
     def ids(self, uids):
         """Bring the lines of these Line IDs."""
-        return self.find(*SPEC.among('line_uid', uids)) if uids else 0
+        return self.find(SPEC.among('line_uid', uids)) if uids else 0
 
     def groups(self, *wanted):
         """Bring whole groups: (reconciliation, number of the group, or None for all of them)."""
         of = {}
         for code, n in wanted:
-            of.setdefault(code, set()).add(n)
-        return self.find(' OR '.join('g_code=?' + ('' if None in n else f" AND g_n IN ({','.join(map(str, sorted(n)))})") for n in of.values()), list(of)) if of else 0
+            of.setdefault(linefiles.lit(code), set()).add(n)
+        found = ' OR '.join(f'g_code={code}' + ('' if None in n else f" AND g_n IN ({','.join(map(str, sorted(n)))})") for code, n in of.items())
+        return self.find((f"g_code IN ({','.join(of)}) AND ({found})", [])) if of else 0
 
     # ---- the files alone
 
@@ -208,16 +211,32 @@ class Closed:
         """Run SQL for SQLite on the files: closed has the columns of item, those of its group as g_doc, g_day and so on, and 1 as
         g_first on one line of each group."""
         if not self._asked:
-            source = self.lines.source(TABLE) if self.any else ''
-            self.lines.db.execute(f"CREATE VIEW {TABLE} AS SELECT * FROM (SELECT {SPEC.logical() if source else SPEC.empty()}{' FROM ' + source if source else ' WHERE false'}) WHERE {self.left if source else 'true'}")
-            self._asked = True
+            self.make()
         return self.lines.execute(sql, args)
+
+    def make(self, **more):
+        """Make closed for ask(), with the columns linefiles.Lines.view() adds when asked: wanted, numbers."""
+        self.lines.view(TABLE, uploads=None if self.any else (), where=self.left if self.any else 'true', **more)
+        self._asked = True
+        return self
+
+    def originals(self, docs=(), where=None, args=()):
+        """tickets.Originals for these documents, and for those of the closed lines that meet a condition as ask() has it (None: no line does)."""
+        import tickets
+        found = f'SELECT doc FROM {TABLE} WHERE {where}' if self.any and where is not None else ''
+        if found and not self._asked:
+            self.make()
+        return tickets.Originals(self.lines, docs, found, args)
+
+    def codes(self, sub='', only=''):
+        """[(reconciliation, lines)] in files, of one subnominal or all. only: a condition on closed_code."""
+        return self.c.execute(f"SELECT code,lines FROM closed_code WHERE ? IN ('',sub){only and ' AND ' + only} ORDER BY sub,code", (sub,)).fetchall() if self.any else []
 
     def rows(self, columns, sub='', only='', where='', most=200_000):
         """The lines of the files, or of one subnominal, by reconciliation, group and ID. only: a condition on closed_code, where: one on
         closed. They are read a few reconciliations at a time, so any number of them takes little memory."""
         codes, count = [], 0
-        for code, n in [*self.c.execute(f"SELECT code,lines FROM closed_code WHERE ? IN ('',sub){only and ' AND ' + only} ORDER BY sub,code", (sub,)).fetchall(), (None, most)] if self.any else ():
+        for code, n in [*self.codes(sub, only), (None, most)] if self.any else ():
             if codes and count + n > most:
                 yield from self.ask(f"SELECT {columns} FROM {TABLE} WHERE g_code IN ({','.join(map(linefiles.lit, codes))}){where and ' AND ' + where} ORDER BY sub,g_code,g_n,id")
                 codes, count = [], 0
@@ -254,7 +273,7 @@ class Closed:
             if len(ids) == size:
                 break
         if ids and self.any and where is not None:
-            self.find(f"id IN ({','.join(map(str, ids))})")
+            self.find((f"id IN ({','.join(map(str, ids))})", []))
         return total, page, ids
 
     def listed(self, columns, where, args, most=50_000):

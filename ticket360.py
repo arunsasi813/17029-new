@@ -117,8 +117,8 @@ def matching(doc='',period=''):
     doc=wildcard.clean(doc)
     if wildcard.used(doc):
         code,number=wildcard.split(doc) or ('',doc)
-        if code:found=[wildcard.match('l.doc',number),wildcard.match('l.carrier',code)];filt=' AND '+' AND '.join(x for x,_ in found);args=[a for _,part in found for a in part]
-        else:both,args=wildcard.either(wildcard.match('l.doc',number),("l.carrier<>'' AND l.carrier||l.doc LIKE ? ESCAPE '\\'",[wildcard.like(number)]));filt=' AND '+both
+        if code:found=[wildcard.match('l.doc',number),wildcard.match('l.carrier',code)];filt=' AND l.near AND '+' AND '.join(x for x,_ in found);args=[a for _,part in found for a in part]
+        else:both,args=wildcard.either(wildcard.match('l.doc',number),("l.carrier<>'' AND l.carrier||l.doc LIKE ? ESCAPE '\\'",[wildcard.like(number)]));filt=' AND l.near AND '+both
     elif doc:
         t=tickets.ticket(doc)
         if not t:raise ValueError('Enter a 10-digit or carrier-prefixed ticket, or part of one with %.')

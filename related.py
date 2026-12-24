@@ -168,7 +168,7 @@ def paid_matching(ticket='',month=''):
     if ticket and not many and not re.fullmatch(r'(?:[0-9]{10}|[0-9]{13})',ticket):raise ValueError('Enter the full ticket number, including leading zeros, or part of it with %.')
     filters=[];args=[]
     if month:filters.append('f.period=?');args.append(month)
-    if many:found,extra=wildcard.ticket('r.ticket',ticket);filters.append(found);args+=extra
+    if many:found,extra=wildcard.ticket('r.ticket',ticket);filters+=['r.near',found];args+=extra
     elif ticket:filters.append('r.ticket=?');args.append(ticket)
     return ' FROM paid_row r JOIN paid_file f ON f.id=r.file'+(' WHERE '+' AND '.join(filters) if filters else ''),args
 

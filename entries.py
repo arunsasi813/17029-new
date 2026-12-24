@@ -750,7 +750,8 @@ def todo(home, allowed=None):
             if allowed is None or en['sub'] in allowed:
                 count[_state(c, en, last.get(en['sub']))[0]].append(en['id'])
         ready = accounts.remark(c, 'READY')
-        rows = c.execute("SELECT i.sub,count(*),count(a.line_uid) FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE s.active=1 AND i.state IN ('open','pending') AND trim(i.remarks)=? COLLATE NOCASE AND coalesce(a.entry,'')='' GROUP BY i.sub ORDER BY i.sub", (ready,)).fetchall()
+        # One pass over the lines (CROSS JOIN, +): with the index on their state each is looked up, which takes three times as long.
+        rows = c.execute("SELECT i.sub,count(*),count(a.line_uid) FROM item i CROSS JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE s.active=1 AND +i.state IN ('open','pending') AND trim(i.remarks)=? COLLATE NOCASE AND coalesce(a.entry,'')='' GROUP BY i.sub ORDER BY i.sub", (ready,)).fetchall()
         rows = [list(r) for r in rows if allowed is None or r[0] in allowed]
     new = incoming(home, dict(show='new', size=10), allowed)
     return dict(reference=count['reference'], found=count['found'], differs=count['differs'], late=count['late'], waiting=count['waiting'], new=new['total'], new_rows=new['rows'][:5], ready=rows)

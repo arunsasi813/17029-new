@@ -121,8 +121,24 @@ def link_parts(key,r):
  return left,right,MODELS[b]
 
 
-def assert_unique(c,target,right):
- if c.execute(f"SELECT 1 FROM {target[1]} WHERE ({target[2]}) AND {right} IS NOT NULL AND {right}<>'' GROUP BY {right} HAVING count(*)>1 LIMIT 1").fetchone():
+PART=4_000_000  # lines of a register that are joined or compared at a time: all of a long one would take a gigabyte
+
+
+def digits(base,field,how):
+ """SQL for the digits a ticket ends in, for a ticket column of the line files and a transformation that leaves all its digits; '' for others.
+ Lines whose transformed texts are the same have the same."""
+ table=LINES.get(base,closed.TABLE if base in CLOSED else '');sql=(MODELS[base][3] if base in LINES else CLOSED[base][1])[field] if table else ''
+ return sql+'_d' if how in ('value','trim','upper_trim','ticket') and any(sql=='i.'+n and kind==linefiles.T for n,kind,_ in (linefiles.TABLES[table].columns if table else ())) else ''
+
+
+def assert_unique(c,target,right,number=''):
+ """number: the digits() of right in the line files. They are compared first, some lines at a time, and then only what could be repeated as text."""
+ some=''
+ if number:
+  c.db.execute('CREATE OR REPLACE TABLE twice(n BIGINT)');parts=1+c.db.execute(f'SELECT count(*) FROM {target[1]}').fetchone()[0]//PART
+  for part in range(parts):c.db.execute(f'INSERT INTO twice SELECT {number} FROM {target[1]} WHERE {number}%{parts}={part} GROUP BY 1 HAVING count(*)>1')
+  some=f' AND {number} IN (SELECT n FROM twice)'
+ if c.execute(f"SELECT 1 FROM {target[1]} WHERE ({target[2]}){some} AND {right} IS NOT NULL AND {right}<>'' GROUP BY {right} HAVING count(*)>1 LIMIT 1").fetchone():
   raise ValueError('The target key has duplicates after transformation. A many-to-one join would duplicate amounts; choose another key or equation.')
 
 
@@ -136,14 +152,16 @@ def closed_side(c,base):
 
 
 @contextmanager
-def runner(home,c,base,key='',r=None):
+def runner(home,c,base,key='',r=None,whole=False):
  """What the SQL of a report runs on, with the join of relationship key as r defines it (link_parts) checked: a list of
- (what executes it, source, condition, fields). Either DuckDB, for a base table in line files, or c, with the reissue links the
- base table can join put beside it, and DuckDB for the closed lines in files where there can be some."""
- left,right,target=link_parts(key,r) if key else (None,None,None);other=REL[key][1] if key else '';model=MODELS[base][1:4]
+ (what executes it, source, condition, fields, condition on the joined table). Either DuckDB, for a base table in line files, or c,
+ with the reissue links the base table can join put beside it, and DuckDB for the closed lines in files where there can be some:
+ those in several parts when they join a long register, unless whole."""
+ left,right,target=link_parts(key,r) if key else (None,None,None);other=REL[key][1] if key else '';model=(*MODELS[base][1:4],'')
+ theirs=digits(other,r['right'],r['right_transform']) if key else ''
  with linefiles.Lines(home,pool=c) as lines,closed.Closed(home,c) as files:
   for x in {base,other}&set(LINES):
-   if x=='reissue':lines.register(c,'ticket_link')
+   if x=='reissue':lines.register(c,'ticket_link',numbers=True)
    else:
     lines.view(LINES[x])
     if x=='ccd':lines.give(c,'ccd_replaced','old_file#,old_line#')
@@ -154,16 +172,20 @@ def runner(home,c,base,key='',r=None):
    if key:assert_unique(lines,target,right)
    yield [(lines,*model)]
    return
-  if key:assert_unique(lines if other in LINES else c,target,right)
+  if key:assert_unique(lines if other in LINES else c,target,right,theirs)
   if other in LINES:
-   wanted=[x[0] for x in c.execute(f"SELECT DISTINCT {left} FROM {MODELS[base][1]} WHERE {MODELS[base][2]}") if x[0]]
-   lines.pull(c,LINES[other],f"SELECT i.* FROM {target[1]} WHERE {right} IN (SELECT unnest(?::VARCHAR[]))",[wanted])
+   wanted=c.execute(f"SELECT group_concat(k,char(31)) FROM (SELECT {left} AS k FROM {MODELS[base][1]} WHERE {MODELS[base][2]}) WHERE k<>''").fetchone()[0]
+   lines.db.execute('CREATE TABLE wanted AS SELECT DISTINCT unnest(string_split(?,chr(31))) AS k',[wanted or ''])
+   quick=f"{theirs} IN (SELECT coalesce(try_cast(right(regexp_replace(k,'[^0-9]','','g'),10) AS BIGINT),0) FROM wanted) AND " if theirs else ''
+   lines.pull(c,LINES[other],f"SELECT {', '.join('i.'+n for n in linefiles.TABLES[LINES[other]].names)} FROM {target[1]} WHERE {quick}{right} IN (SELECT k FROM wanted)")
   out=[(c,*model)]
   if base in CLOSED and files.any:
-   files.ask('SELECT 1')  # makes the view
-   if other=='reissue':files.lines.register(c,'ticket_link')
+   files.make(numbers=True)
+   if other=='reissue':files.lines.register(c,'ticket_link',numbers=True)
    elif other=='scope':files.lines.give(c,'scope','sub,last,active#,balance')
-   out.append((files.lines,*closed_side(c,base)))
+   source,where,fields=closed_side(c,base);mine=digits(base,r['left'],r['left_transform']) if theirs and not whole else ''
+   parts=1+files.lines.db.execute(f'SELECT count(*) FROM {target[1]}').fetchone()[0]//PART if mine else 1
+   out+=[(files.lines,source,f'({where}) AND {mine}%{parts}={part}',fields,f' AND {theirs}%{parts}={part}') for part in range(parts)] if parts>1 else [(files.lines,source,where,fields,'')]
   yield out
 
 
@@ -171,8 +193,8 @@ def relation_preview(home,key,change=None):
  with closing(connection(home)) as c,c:
   c.execute('BEGIN');r=change or settings(c,key);left,right,target=link_parts(key,r);count=matched=0
   with runner(home,c,REL[key][0],key,r) as sides:
-   for run,source,where,fields in sides:
-    q=f"SELECT count(*), count(d.k) FROM (SELECT {transform(fields[r['left']],r['left_transform'])} AS k FROM {source} WHERE {where}) s LEFT JOIN (SELECT {right} AS k FROM {target[1]} WHERE {target[2]}) d ON nullif(s.k,'')=d.k"
+   for run,source,where,fields,theirs in sides:
+    q=f"SELECT count(*), count(d.k) FROM (SELECT {transform(fields[r['left']],r['left_transform'])} AS k FROM {source} WHERE {where}) s LEFT JOIN (SELECT {right} AS k FROM {target[1]} WHERE ({target[2]}){theirs}) d ON nullif(s.k,'')=d.k"
     found=run.execute(q).fetchone();count+=found[0];matched+=found[1]
   return dict(rows=count,matched=matched,unmatched=count-matched,left=left,right=right)
 
@@ -235,7 +257,7 @@ def execute(home,raw,dest=None):
    if link not in REL or REL[link][0]!=a:raise ValueError('Choose a relationship for this base table.')
    setup=settings(c,link);_,r,target=link_parts(link,setup)
    ts=', '.join(f'{v} AS "{k}"' for k,v in target[3].items())
-   joined=f" LEFT JOIN (SELECT {r} AS join_key, {ts} FROM {target[1]} WHERE {target[2]}) d ON "
+   joined=f" LEFT JOIN (SELECT {r} AS join_key, {ts} FROM {target[1]} WHERE ({target[2]})%s) d ON "
    related_fields={f'ref.{k}':f'd."{k}"' for k in target[3]};number.update('ref.'+k for k in target[4].split())
   rows=q['rows'];measures=[];selected=set();known={*base[3],*related_fields}
   def field(k):
@@ -274,17 +296,17 @@ def execute(home,raw,dest=None):
   if a=='ccd' and any((k=='amount' or (k=='_formula' and re.search(r'\bamount\b',formula))) and op!='count' for k,op in measures):fc_sensitive=True
   if fc_sensitive and (not ccy or ccy not in {*rows,*filtered}):raise ValueError('Combine FC only within one currency. Group or filter by currency; Paid Seat has no supplied currency.')
   if a=='paid' and any(k=='fc' and op!='count' for k,op in measures):raise ValueError('Paid Seat has no supplied currency; use detail and Count, not an FC sum.')
-  with runner(home,c,a,link,setup) as sides:
+  with runner(home,c,a,link,setup,not measures) as sides:
    def ask(columns,tail=''):
     """The rows of every side. columns: their SQL, given the fields and whether SQLite runs it."""
-    for run,source,condition,own in sides:
+    for run,source,condition,own,theirs in sides:
      fields={**own,**related_fields};where=[condition];args=[]
      for k,op,needle in tests:
       text=f'CAST({fields[k]} AS TEXT)'
       if op=='like':more,extra=wildcard.match(text,needle);where.append(more);args+=extra
       elif op=='blank':where.append(f"coalesce({text},'')=''")
       else:where.append({'equals':f'{text}=?','contains':f'instr(lower({text}),lower(?))>0','from':f'{text}>=?','to':f'{text}<=?'}[op]);args.append(needle)
-     if link:left=transform(own[setup['left']],setup['left_transform']);source+=f"{joined}nullif({left},'')=d.join_key"
+     if link:left=transform(own[setup['left']],setup['left_transform']);source+=joined.replace('%s',theirs)+f"nullif({left},'')=d.join_key"
      yield from run.execute('SELECT '+', '.join(columns(fields,run is c) or ('1',))+' FROM '+source+' WHERE '+' AND '.join('('+x+')' for x in where)+tail,args)
    try:
     if not measures:

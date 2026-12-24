@@ -8,18 +8,24 @@ total. Data sheets keep the column names in row 1 with nothing above them, so fi
 other tools work as before. The chosen style is a preference of this PC (Settings > Appearance).
 
 Rows are streamed: memory stays flat however long a sheet is, and shading is one rule per sheet
-instead of a format on every cell, so it adds nothing to the size of the file.
+instead of a format on every cell, so it adds nothing to the size of the file. They are compressed
+in threads as they come (_Rows): the text of a long sheet, ten times the size of the workbook, is
+never on the disk, and nothing is left to compress when the last row is written.
 """
 import getpass
 import os
 import re
+import shutil
+import zlib
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from functools import partial
+from functools import partial, reduce
 from math import isfinite
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-from zipfile import ZipFile
+from tempfile import NamedTemporaryFile, TemporaryFile
+from zipfile import ZIP64_LIMIT, ZIP_DEFLATED, LargeZipFile, ZipFile, ZipInfo
 
 import people
 
@@ -75,13 +81,110 @@ def _named(rows, columns):
         yield row
 
 
+EFFORT = 5        # of the compression: one step below the usual, a third less time for files 1% larger
+PIECE = 1 << 20   # characters of rows compressed at a time
+
+
+def _squeeze(data, before):
+    """A piece of a deflate stream. before: what stood in front of it, which it can refer to."""
+    c = zlib.compressobj(EFFORT, zlib.DEFLATED, -15, zdict=before) if before else zlib.compressobj(EFFORT, zlib.DEFLATED, -15)
+    return c.compress(data) + c.flush(zlib.Z_SYNC_FLUSH)
+
+
+def _joined(first, second, size):
+    """The CRC-32 of two parts from the CRC of each. size: bytes of the second."""
+    times = lambda m, v: reduce(lambda a, i: a ^ m[i] if v >> i & 1 else a, range(32), 0)
+    step = [0xEDB88320] + [1 << i for i in range(31)]  # what one more zero bit makes of a CRC
+    bits = size * 8
+    while bits:
+        if bits & 1:
+            first = times(step, first)
+        step, bits = [times(step, x) for x in step], bits >> 1
+    return first ^ second
+
+
+class _Rows:
+    """The rows of one sheet, compressed in threads while they are written. The sheet of the library holds their mark instead."""
+    marked = {}
+
+    def __init__(self, threads):
+        self.threads, self.file = threads, TemporaryFile()
+        self.held, self.length, self.work, self.before = [], 0, deque(), b''
+        self.size = self.packed = self.crc = 0
+        self.mark = f'<!--rows {id(self)}-->'
+        self.marked[self.mark.encode()] = self
+
+    def write(self, text):
+        self.held.append(text)
+        self.length += len(text)
+        if self.length >= PIECE:
+            self._pass_on()
+
+    def _pass_on(self):
+        data = ''.join(self.held).encode('utf-8')
+        self.held.clear()
+        self.length = 0
+        self.work.append((data, self.threads.submit(_squeeze, data, self.before)))
+        self.before = data[-32768:]
+        if len(self.work) > 6:
+            self._take()
+
+    def _take(self):
+        data, piece = self.work.popleft()
+        piece = piece.result()
+        self.file.write(piece)
+        self.size, self.packed, self.crc = self.size + len(data), self.packed + len(piece), zlib.crc32(data, self.crc)
+
+    def finish(self):
+        if self.held:
+            self._pass_on()
+        while self.work:
+            self._take()
+
+    def close(self):
+        self.marked.pop(self.mark.encode(), None)
+        self.file.close()
+
+
+class _Zip(ZipFile):
+    """The container of a workbook. In a sheet, the compressed rows go where their mark is."""
+
+    def write(self, filename, arcname=None, *args, **kwargs):
+        if not str(arcname).startswith('xl/worksheets/sheet'):
+            return super().write(filename, arcname, *args, **kwargs)
+        data = Path(filename).read_bytes()
+        at = data.find(b'<!--rows ')
+        if at < 0:
+            return super().write(filename, arcname, *args, **kwargs)
+        mark = data[at:data.index(b'-->', at) + 3]
+        rows, head, tail = _Rows.marked[mark], data[:at], data[at + len(mark):]
+        start, last = _squeeze(head, b''), zlib.compressobj(EFFORT, zlib.DEFLATED, -15)
+        end = last.compress(tail) + last.flush()
+        info = ZipInfo.from_file(filename, arcname)
+        info.compress_type, info.CRC = ZIP_DEFLATED, zlib.crc32(tail, _joined(zlib.crc32(head), rows.crc, rows.size))
+        info.file_size, info.compress_size = len(head) + rows.size + len(tail), len(start) + rows.packed + len(end)
+        self.fp.seek(self.start_dir)
+        info.header_offset = self.fp.tell()
+        if max(info.file_size, info.header_offset + info.compress_size) > ZIP64_LIMIT:
+            raise LargeZipFile('The workbook is too large for Excel.')
+        self._writecheck(info)
+        self._didModify = True
+        self.fp.write(info.FileHeader(False))
+        self.fp.write(start)
+        rows.file.seek(0)
+        shutil.copyfileobj(rows.file, self.fp, PIECE)
+        self.fp.write(end)
+        self.filelist.append(info)
+        self.NameToInfo[info.filename] = info
+        self.start_dir = self.fp.tell()
+
+
 class Book:
     """A workbook written to dest when the with block ends without an error."""
 
     def __init__(self, dest, title, facts=(), cover=True, style=None):
         import xlsxwriter.workbook
-        # One step below the usual effort: a third less time for files 1% larger.
-        xlsxwriter.workbook.ZipFile = partial(ZipFile, compresslevel=5)
+        xlsxwriter.workbook.ZipFile = partial(_Zip, compresslevel=EFFORT)
         self.dest, self.title, self.facts = Path(dest), title, list(facts)
         self.look = STYLES[check(style or _current)]
         self.coloured = bool(self.look['head'])
@@ -91,7 +194,7 @@ class Book:
         self.book.set_properties({'title': title, 'comments': 'Saved by Project 17029'})
         self.book.set_calc_mode('auto')
         self.formats = {}
-        self.sheets = []
+        self.sheets, self.rows, self.threads = [], [], ThreadPoolExecutor(min(3, os.cpu_count() or 1), 'compress')
         self.cover = self.book.add_worksheet(REPORT) if cover and self.coloured else None
 
     def __enter__(self):
@@ -114,6 +217,9 @@ class Book:
                         Path(sheet.row_data_filename).unlink(missing_ok=True)
                 self.book.fileclosed = 1
         finally:
+            self.threads.shutdown(cancel_futures=True)
+            for rows in self.rows:
+                rows.close()
             self.temp.unlink(missing_ok=True)
 
     def format(self, **props):
@@ -145,10 +251,12 @@ class Book:
             figures = {j for j, v in enumerate(first or ()) if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)}
             self._head(ws, headers, money | figures)
             sized, n, row = [0] * len(headers), 0, first
-            # Whole rows go straight to the sheet's row file, about three times faster than a call for
-            # each cell. The library (pinned version) does everything else.
+            # Whole rows are put together here, about three times faster than a call of the library (pinned
+            # version) for each cell; it does everything else.
             ws._write_single_row(1)
-            put, looks, ready = ws.row_data_fh.write, {}, {}
+            packed = _Rows(self.threads)
+            self.rows.append(packed)
+            put, looks, ready = packed.write, {}, {}
 
             def inline(v):
                 """A text as the sheet holds it. Those that come again and again are kept."""
@@ -208,6 +316,8 @@ class Book:
                 count += not closing
                 row = next(rows, None)
             first = row
+            packed.finish()
+            ws.row_data_fh.write(packed.mark)
             if n:
                 ws.previous_row, ws.dim_rowmax, ws.dim_colmax = n + 1, n, max(ws.dim_colmax, len(columns) - 1)
             self._finish(ws, headers, n, sized, widths, freeze, text, bool(colors))

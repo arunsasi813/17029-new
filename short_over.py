@@ -124,7 +124,7 @@ ARCHIVE=' FROM soc_archive x JOIN soc_batch b ON b.id=x.old JOIN soc_line l ON l
 
 
 def matched(c):
-    return c.execute('SELECT k.ticket,'+FIELDS+' FROM family_lookup k JOIN soc_line l ON l.doc=k.raw JOIN soc_batch b ON b.id=l.batch JOIN soc_account a ON a.n=b.n AND a.s=b.s AND a.latest=b.id WHERE a.active=1 ORDER BY k.ticket,b.n,b.s,l.ref')
+    return c.execute('SELECT k.ticket,'+FIELDS+' FROM family_lookup k CROSS JOIN soc_line l ON l.doc=k.raw JOIN soc_batch b ON b.id=l.batch JOIN soc_account a ON a.n=b.n AND a.s=b.s AND a.latest=b.id WHERE a.active=1 ORDER BY k.ticket,b.n,b.s,l.ref')
 
 
 def listing(home,q,dest=None):

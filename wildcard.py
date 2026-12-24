@@ -116,13 +116,19 @@ def document(col, text):
     return sql, args
 
 
+def others(text):
+    """[(column, text with wildcards)]: where a search of the pool looks beside the document."""
+    found = [('inv', text), ('ofdoc', text)]
+    if re.fullmatch(r'[0-9%*]+/[0-9*]{2}-[0-9*]{2}', text):  # 10002*/26-27 is stored as 10002*2627R
+        found.append(('inv', re.sub('[/-]', '', text) + 'R'))
+    return found
+
+
 def pool(text, at=''):
     """Lines of the pool whose document, invoice or OF DOC is the text. at: the alias of the item table, with its dot."""
     found = [document(at + 'doc', text)]
     if used(text):
-        found += [match(at + 'inv', text), match(at + 'ofdoc', text)]
-        if re.fullmatch(r'[0-9%*]+/[0-9*]{2}-[0-9*]{2}', text):  # 10002*/26-27 is stored as 10002*2627R
-            found.append(match(at + 'inv', re.sub('[/-]', '', text) + 'R'))
+        found += [match(at + col, pattern) for col, pattern in others(text)]
     elif not whole(text):
         inv = invoices(text)
         found += [(f"{at}inv IN ({','.join('?' * len(inv))})", inv), (f'{at}ofdoc=?', [text])]

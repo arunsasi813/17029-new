@@ -275,7 +275,7 @@ def matching(doc='', period=''):
     doc = wildcard.clean(doc)
     if wildcard.used(doc):
         found, args = wildcard.either(wildcard.ticket('r.emd', doc), wildcard.ticket('r.ticket', doc))
-        where.append(found)
+        where += ['r.near', found]
     elif doc:
         key = number(doc)
         if not key:

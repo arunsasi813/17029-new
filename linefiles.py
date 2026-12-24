@@ -48,6 +48,7 @@ REGULAR = "regexp_full_match({0}, '([0-9]{{3}}-?)?[0-9]{{10}}')"
 PLAIN = "regexp_full_match({0}, '0|[1-9][0-9]{{0,17}}')"
 SERIAL = "regexp_full_match({0}, 'L[0-9A-Z]{{9}}')"  # as the pool numbers its lines
 DIGITS = "'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'"
+SPLIT = '\x1f'  # between the values of a list in one text
 
 
 class Table:
@@ -86,7 +87,7 @@ class Table:
     def shown(self, name):
         kind, base = next((k, b) for n, k, b in self.columns if n == name)
         if kind == T:
-            return f"CASE WHEN {name}_n IS NULL THEN {name}_x ELSE {name}_c||lpad(CAST({name}_n AS VARCHAR),10,'0') END"
+            return f"CASE WHEN {name}_n>=1000000000 THEN {name}_c||{name}_n WHEN {name}_n IS NULL THEN {name}_x ELSE {name}_c||lpad(CAST({name}_n AS VARCHAR),10,'0') END"
         if kind == N:
             return f'coalesce(CAST({name}_n AS VARCHAR),{name}_x)'
         if kind == U:
@@ -99,22 +100,56 @@ class Table:
 
     def among(self, name, texts):
         """(condition, arguments) on the stored columns: the column holds one of these texts."""
-        kind = next(k for n, k, _ in self.columns if n == name)
+        kind, base = next((k, b) for n, k, b in self.columns if n == name)
         texts = sorted({str(t) for t in texts})
-        if kind == T:  # by the number first, which is quick, then exactly
-            whole, other = parted(texts)
-            return (f'(({name}_n IN (SELECT unnest(?::BIGINT[])) OR {name}_x IN (SELECT unnest(?::VARCHAR[]))) AND {self.shown(name)} IN (SELECT unnest(?::VARCHAR[])))',
-                    [sorted(whole), sorted(other), texts])
-        if kind not in (N, U):
-            return f'{self.shown(name)} IN (SELECT unnest(?::VARCHAR[]))', [texts]
-        numbers = [t for t in texts if re.fullmatch('0|[1-9][0-9]{0,17}' if kind == N else 'L[0-9A-Z]{9}', t)]
-        whole = f'{name}_n' if kind == N else f'{name}_d+{next(b for n, _, b in self.columns if n == name)}'
-        return (f'({whole} IN (SELECT unnest(?::BIGINT[])) OR {name}_x IN (SELECT unnest(?::VARCHAR[])))',
-                [[int(t) if kind == N else int(t[1:], 36) for t in numbers], [t for t in texts if t not in set(numbers)]])
+        shown = lambda: (lambda sql, arg: (f'{self.shown(name)} IN (SELECT {sql})', arg))(*many(texts))
+        if kind not in (T, N, U):
+            found, arg = shown()
+            return found, [arg]
+        if kind == T:
+            whole, other = map(sorted, parted(texts))
+        else:
+            numbers = {t for t in texts if re.fullmatch('0|[1-9][0-9]{0,17}' if kind == N else 'L[0-9A-Z]{9}', t)}
+            whole, other = [int(t) if kind == N else int(t[1:], 36) for t in sorted(numbers)], [t for t in texts if t not in numbers]
+        found, args = [], []
+        for column, how, values in ((f'{name}_d+{base}' if kind == U else f'{name}_n', 'BIGINT', whole), (f'{name}_x', V, other)):
+            if values:
+                sql, arg = many(values, how)
+                found.append(f'{column} IN (SELECT {sql})')
+                args.append(arg)
+        if kind == T and whole:  # by the number first, which is quick, then exactly
+            exact, arg = shown()
+            return f"(({' OR '.join(found)}) AND {exact})", [*args, arg]
+        return '(' + ' OR '.join(found) + ')' if found else 'false', args
+
+    def near(self, wanted):
+        """A condition on the stored columns that every line meets in which wildcard.ticket() or match() finds what is wanted: [(column,
+        text with wildcards)], any of them. For a ticket it only looks at the number, which takes a tenth of the time of a look at the
+        text. A query names it first, as the column near of view(), and then the exact condition, which decides among the lines left:
+        DuckDB tests such conditions in the order they are written."""
+        found = []
+        for name, text in wanted:
+            kind, base = next((k, b) for n, k, b in self.columns if n == name)
+            if kind == T:
+                found.append(f"{name}_n IS NULL OR {_near(f'{name}_n', f'{name}_c', 'carrier' if 'carrier' in self.names else '', text)}")
+            elif kind == V and base in {'{' + n + '}' for n in self.names}:  # as another column, unless it is there
+                found.append(f'{name} IS NOT NULL OR {self.near([(base[1:-1], text)])}')
+            else:
+                sql, args = wildcard.match(self.shown(name), text)
+                parts = Lines.dialect(sql, args).split('?')
+                found.append(''.join(x for pair in zip(parts, [*map(lit, args), '']) for x in pair))
+        return '(' + ' OR '.join(found) + ')'
 
     def logical(self):
         """SELECT list that gives the lines back as they came, amounts as text."""
         return ', '.join(f'{self.shown(n)} AS {n}' if self.shown(n) != n else n for n in self.names)
+
+    def numbers(self):
+        """{column: (kind, SQL of the number it is stored as, NULL for a line where it is not)}: the last ten digits of a ticket, a whole
+        number, a Line ID as SERIAL has them, an amount in fils."""
+        out = {n: (kind, {T: f'{n}_n', N: f'{n}_n', U: f'{n}_d+{base}', M: f"CAST({f'CAST({n}+coalesce({base},0) AS {M})' if base else n}*100 AS BIGINT)"}[kind]) for n, kind, base in self.columns if kind in (T, N, U, M)}
+        same = {n: base[1:-1] for n, kind, base in self.columns if kind == V and base and base[1:-1] in out}  # as another column, unless it is there
+        return {**out, **{n: (out[other][0], f'CASE WHEN {n} IS NULL THEN {out[other][1]} END') for n, other in same.items()}}
 
     def sorting(self):
         kinds = {n: k for n, k, _ in self.columns}
@@ -160,6 +195,65 @@ WORDS = dict(ref_line='LG and RAF lines', emd_row='EMD rows', paid_row='Paid Sea
 
 def lit(text):
     return "'" + str(text).replace("'", "''") + "'"
+
+
+def _placed(n, text):
+    """SQL: the ten digits of n end in text, where * is any digit."""
+    found, text = [], text[-10:]
+    for run in re.finditer('[0-9]+', text):
+        size, low = len(run[0]), 10 ** (len(text) - run.end())
+        if size + len(text) - run.end() == 10:
+            found.append(f'{n} BETWEEN {int(run[0]) * low} AND {(int(run[0]) + 1) * low - 1}')
+        else:
+            found.append(f'({n}//{low})%{10 ** size}={int(run[0])}' if low > 1 else f'{n}%{10 ** size}={int(run[0])}')
+    return ' AND '.join(found) or 'true'
+
+
+def _near(n, code, carrier, text):
+    """Table.near() for one ticket column. n: its last ten digits, code: the airline code it is written with, or '', carrier: a column
+    with the airline code, or ''."""
+    if re.fullmatch('[0-9*]{3}-[0-9%*]+', text):
+        text = text[4:]
+    elif '-' in text:  # stands only after an airline code
+        return '(' + ' OR '.join(f"contains({c},'-')" for c in (code, carrier) if c) + ')'
+    if re.search('[^0-9%*]', text):
+        return 'true' if carrier else 'false'
+    if '%' not in text:
+        return f'({_placed(n, text)})' if len(text) >= 10 else 'false'
+    front = lambda text: _placed(n, text.ljust(10, '*')) if len(text) <= 10 else 'false'  # the ten digits start with it
+    like = lambda c, text: f"{c} LIKE {lit(text.replace('*', '_'))}"
+    head, *middle, tail = text.split('%')
+    run = max((r for part in middle for r in re.findall('[0-9]+', part)), key=len, default='')
+    found = [_placed(n, tail)]
+    if head.strip('*'):
+        ways, own = [front(head)], [f"{like(code, head[:3] + '%')} AND {front(head[3:])}"]
+        if head[3:4] == '*':  # in place of the hyphen
+            own.append(f"{like(code, head[:3] + '-')} AND {front(head[4:])}")
+        ways.append(f"{code}<>'' AND ({' OR '.join(own)})")
+        if carrier:
+            ways += [f'{like(carrier, head[:i])} AND {front(head[i:])}' for i in range(1, min(3, len(head)) + 1)] + [f"{like(carrier, head + '%')}", f'length({carrier})>3']
+        found.append('(' + ' OR '.join(ways) + ')')
+    if len(run) > 1:
+        size = len(run)
+        ways = [_placed(n, run + '*' * after) for after in range(11 - size)]
+        across = lambda c, most: [f"{like(c, '%' + run[:i])} AND {front(run[i:])}" for i in range(1, min(most, size - 1) + 1)] + [f'contains({c},{lit(run)})']
+        ways.append(f"{code}<>'' AND ({' OR '.join(across(f'left({code},3)', 3))})")
+        if carrier:
+            ways.append(f"{carrier}<>'' AND ({' OR '.join(across(carrier, size))})")
+        found.append('(' + ' OR '.join(ways) + ')')
+    if carrier and len(found) > 1:
+        found = [found[0], f"({' AND '.join(found[1:])} OR {code}<>'' AND {carrier}<>'')"]
+    return '(' + ' AND '.join(found) + ')'
+
+
+def many(values, kind=V):
+    """(SQL, argument) that gives these values in a query, for ... IN (SELECT {SQL}). They go over as one text: DuckDB takes a tenth of
+    a millisecond for each item of a list, a hundred times as long."""
+    values = list(values)
+    if not values or any(v is None for v in values) or kind == V and any(SPLIT in v for v in values):
+        return f'unnest(?::{kind}[])', values
+    text = 'unnest(string_split(?,chr(31)))'
+    return text if kind == V else f'CAST({text} AS {kind})', SPLIT.join(map(str, values))
 
 
 def folder(home, table=''):
@@ -288,11 +382,18 @@ class Lines:
         rows = self.files(table, uploads)
         return 'read_parquet([' + ','.join(lit(folder(self.home, table) / r[2]) for r in rows) + '])' if rows else ''
 
-    def view(self, *tables, uploads=None):
-        """Give execute() these tables under their names, with every upload or only some."""
+    def view(self, *tables, uploads=None, wanted=(), numbers=False, where='true'):
+        """Give execute() these tables under their names, with every upload or only some, and only the lines that meet a condition.
+        wanted: they also get the column near, what Table.near() says on it. numbers: and those of Table.numbers(), with _n after the name;
+        for a ticket column also, with _d, the last ten digits anywhere in the text, 0 when it has none."""
         for table in tables:
             spec, source = TABLES[table], self.source(table, uploads)
-            self.db.execute(f"CREATE OR REPLACE VIEW {table} AS SELECT {spec.logical() if source else spec.empty()}{' FROM ' + source if source else ' WHERE false'}")
+            more = [f'{spec.near(wanted) if source else True} AS near'] if wanted else []
+            if numbers:
+                given = {f'{n}_n': sql for n, (_, sql) in spec.numbers().items()}
+                given.update({f'{n}_d': f"coalesce({n}_n,try_cast(right(regexp_replace({n}_x,'[^0-9]','','g'),10) AS BIGINT),0)" for n, kind, _ in spec.columns if kind == T})
+                more += [f"{sql if source else 'CAST(NULL AS BIGINT)'} AS {name}" for name, sql in given.items()]
+            self.db.execute(f"CREATE OR REPLACE VIEW {table} AS SELECT * FROM (SELECT {', '.join([spec.logical() if source else spec.empty(), *more])}{' FROM ' + source if source else ' WHERE false'}) WHERE {where}")
         return self
 
     def give(self, c, name, columns, where=''):
@@ -301,19 +402,25 @@ class Lines:
         self.db.execute(f"CREATE OR REPLACE TABLE {name}({', '.join(f'{x} {k}' for x, k in kinds)})")
         rows = c.execute(f"SELECT {', '.join(x for x, _ in kinds)} FROM {name}{' WHERE ' + where if where else ''}")
         while batch := rows.fetchmany(50000):
-            self.db.execute(f"INSERT INTO {name} SELECT {', '.join(f'unnest(?::{k}[])' for _, k in kinds)}", [list(x) for x in zip(*batch)])
+            columns = [many(values, k) for values, (_, k) in zip(zip(*batch), kinds)]
+            self.db.execute(f"INSERT INTO {name} SELECT {', '.join(sql for sql, _ in columns)}", [values for _, values in columns])
         return self
 
-    def register(self, c, table, uploads=None):
-        """A register for execute(): its lines, and the table of its uploads as the database on c has it."""
-        return self.view(table, uploads=uploads).give(c, *TABLES[table].files)
+    def register(self, c, table, uploads=None, **more):
+        """A register for execute(): its lines as in view(), and the table of its uploads as the database on c has it."""
+        return self.view(table, uploads=uploads, **more).give(c, *TABLES[table].files)
 
-    def execute(self, sql, args=()):
-        """Run SQL written for SQLite, where LIKE does not tell upper from lower case and the inputs database is attached as feeds."""
-        cur = self.db.cursor()
+    @staticmethod
+    def dialect(sql, args=()):
+        """SQL written for SQLite, where LIKE does not tell upper from lower case and the inputs database is attached as feeds."""
         if " LIKE '" in sql or any(isinstance(a, str) and a.upper() != a.lower() for a in args):  # LIKE is quicker, and the same without letters
             sql = sql.replace(' LIKE ', ' ILIKE ')
-        cur.execute(sql.replace('feeds.', ''), list(args))
+        return sql.replace('feeds.', '')
+
+    def execute(self, sql, args=()):
+        """Run SQL written for SQLite."""
+        cur = self.db.cursor()
+        cur.execute(self.dialect(sql, args), list(args))
         return Rows(cur)
 
     def page(self, table, upload, start, take):
@@ -323,34 +430,33 @@ class Lines:
 
     # ---- lines in a temporary table of a SQLite connection ------------------------------------------------
 
-    def matching(self, table, columns, numbers):
-        """(condition, arguments) on the stored columns for documents, by their last ten digits, whatever their airline code."""
+    def ways(self, columns, numbers):
+        """[(condition, arguments)] on the stored columns for documents, by their last ten digits, whatever their airline code. A line
+        with one of them meets one of the conditions. Ask them one at a time: DuckDB then reads only the parts of the files a number
+        can be in, and only the lines it finds with all their columns."""
         whole, other = (numbers, set()) if isinstance(numbers, set) and all(isinstance(n, int) for n in numbers) else parted(numbers)
-        found, args = [], []
-        some = ','.join(map(str, sorted(whole)))
+        found = []
         for name in columns:
-            if whole:  # few numbers are compared with what each part of a file holds, so most of it is not read; many go over faster as one text
-                found.append(f'{name}_n IN ({some})' if len(whole) <= 200 else f"{name}_n IN (SELECT CAST(unnest(string_split(?,',')) AS BIGINT))")
-                args += [] if len(whole) <= 200 else [some]
-            if other:
-                found.append(f'{name}_x IN (SELECT unnest(?))')
-                args.append(sorted(other))
-        return '(' + ' OR '.join(found) + ')' if found else 'false', args
+            if whole and len(whole) <= 200:  # so few are compared with what each part of a file holds
+                found.append((f"{name}_n IN ({','.join(map(str, sorted(whole)))})", []))
+            for column, kind, values in ((f'{name}_n', 'BIGINT', whole if len(whole) > 200 else ()), (f'{name}_x', V, other)):
+                if values:
+                    sql, arg = many(sorted(values), kind)
+                    found.append((f'{column} IN (SELECT {sql})', [arg]))
+        return found
 
     def fetch(self, c, table, columns=(), numbers=None, where='', args=(), uploads=None, seen=None):
         """Add lines to temp.<table> of c: of some documents (numbers, in columns), some uploads, or a condition on the stored
-        columns. seen is called with each line. Returns how many were added."""
-        conditions, bound = [], []
+        columns, or several [(condition, arguments)] of which a line has to meet one. seen is called with each line, for some lines
+        more than once. Returns how many were added."""
+        ways = where if isinstance(where, list) else [(where, list(args))]
         if numbers is not None:
-            found, more = self.matching(table, columns, numbers)
-            conditions.append(found); bound += more
-        if where:
-            conditions.append(where); bound += list(args)
-        source = '' if conditions[:1] == ['false'] else self.source(table, uploads)
+            ways = [(' AND '.join(filter(None, (found, other))), [*more, *bound]) for found, more in self.ways(columns, numbers) for other, bound in ways]
+        source = self.source(table, uploads) if ways else ''
         if not source:
             prepare(c, table)
             return 0
-        return self.pull(c, table, f"SELECT {TABLES[table].logical()} FROM {source}{' WHERE ' + ' AND '.join(conditions) if conditions else ''}", bound, seen)
+        return sum(self.pull(c, table, f"SELECT {TABLES[table].logical()} FROM {source}{' WHERE ' + found if found else ''}", more, seen) for found, more in ways)
 
     def pull(self, c, table, sql, args=(), seen=None):
         """Add the lines a DuckDB query gives, with every column of the table in its order, to temp.<table> of c."""
@@ -371,7 +477,7 @@ class Lines:
         """Put into temp.ticket_link of c what a search for docs in the reissue register follows: every link that names one of
         them, by its last ten digits, and the originals above. whole: the complete families, so also the reissues below."""
         prepare(c, 'ticket_link')
-        ask, seen, sides = parted(docs)[0], set(), ('reissued', 'original')
+        ask, seen, sides = parted(str(d or '').strip() for d in docs)[0], set(), ('reissued', 'original')
         while ask:
             seen |= ask
             found = set()
@@ -382,17 +488,17 @@ class Lines:
 
     def chains(self, docs):
         """{reissued: original} of the links links() brings for docs, without a table: for many documents."""
-        ask, seen, sides, out = parted(docs)[0], set(), ('reissued', 'original'), {}
+        ask, seen, sides, out = parted(str(d or '').strip() for d in docs)[0], set(), ('reissued', 'original'), {}
         source = self.source('ticket_link')
         while ask and source:
             seen |= ask
-            where, args = self.matching('ticket_link', sides, ask)
-            cur = self.db.execute(f"SELECT reissued,original FROM (SELECT {TABLES['ticket_link'].logical()} FROM {source} WHERE {where})", args)
-            ask = set()
-            while batch := cur.fetchmany(5000):
-                for reissued, original in batch:
-                    out.setdefault(reissued, original)
-                    ask.add(int(original[-10:]))
+            ways, ask = self.ways(sides, ask), set()
+            for where, args in ways:
+                cur = self.db.execute(f"SELECT reissued,original FROM (SELECT {TABLES['ticket_link'].logical()} FROM {source} WHERE {where})", args)
+                while batch := cur.fetchmany(5000):
+                    for reissued, original in batch:
+                        out.setdefault(reissued, original)
+                        ask.add(int(original[-10:]))
             ask, sides = ask - seen, sides[:1]
         return out
 
@@ -404,6 +510,15 @@ class Lines:
         with open(text, 'w', encoding='utf-8', newline='') as f:
             csv.writer(f, quoting=csv.QUOTE_NOTNULL, lineterminator='\n').writerows(rows)
         return text if text.stat().st_size else None
+
+    def listed(self, name, texts):
+        """Texts, or longer ones with many of them on a line each, as a DuckDB relation with one column: from a work file, which is
+        quicker than a parameter. Line breaks and NUL inside one are not kept. '' when there are none."""
+        text = self.temp / f'{uuid.uuid4().hex}.txt'
+        with open(text, 'w', encoding='utf-8', newline='') as f:
+            f.writelines(x.replace('\0', ' ').replace('\r', ' ') + '\n' for x in texts if x)
+        return (f"read_csv({lit(text)}, header=false, delim='', quote='', escape='', columns={{{lit(name)}: 'VARCHAR'}}, auto_detect=false, new_line='\\n', max_line_size=1000000)"
+                if text.stat().st_size else '')
 
     def staged(self, name, columns, text):
         """Give execute() what stage() wrote as a table. columns: 'line,doc'; whole numbers end in #."""
@@ -507,7 +622,8 @@ def place(made, target):
 @contextmanager
 def search(home, c, table, columns, doc='', uploads=None):
     """Something whose execute() runs SQL on a register: c itself for a whole ticket number, whose few lines
-    are fetched, and DuckDB for a part of a number or everything. uploads: only these, when they are known."""
+    are fetched, and DuckDB for a part of a number, where the register has the column near of view(), or
+    everything. uploads: only these, when they are known."""
     with Lines(home, **{TABLES[table].dataset: c}) as lines:
         if doc and not wildcard.used(doc):
             prepare(c, table)
@@ -515,7 +631,7 @@ def search(home, c, table, columns, doc='', uploads=None):
             lines.fetch(c, table, columns, [doc], uploads=uploads)
             yield c
         else:
-            yield lines.register(c, table, uploads)
+            yield lines.register(c, table, uploads, wanted=[(name, doc) for name in columns] if doc else ())
 
 
 def ready(home, c, table, uploads=None):

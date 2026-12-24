@@ -574,7 +574,7 @@ class Bridge:
         if op=='reco-all-approve':return self._start(offsets.approve,self._data,None,q['mode'],q['reason'],allowed,q['sub'],q['proof'])
         if op=='reco-detail':return offsets.detail(self._data,q['key'],q.get('page',0),q.get('size',25))
         if op in ('reco-proposals','reco-offsets'):
-            return offsets.listing(self._data,op[5:],q.get('sub',''),q.get('page',0),q.get('size',25),q.get('doc','') if op=='reco-offsets' else '')
+            return offsets.listing(self._data,op[5:],q.get('sub',''),q.get('page',0),q.get('size',25),*((q.get('doc',''),q.get('period','')) if op=='reco-offsets' else ()))
         if op in ('export-pool','export-offsets'):
             kind=op[7:]
             dest=self._dialog(save=True,filename='17029_Exception_Pool.xlsx' if kind=='pool' else '17029_Offset_Pool.xlsx')

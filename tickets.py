@@ -6,6 +6,8 @@ temporary table of that name; root(), resolve() and what builds on them read it.
 import csv
 import re
 import getpass
+from array import array
+from bisect import bisect_left
 from pathlib import Path
 from collections import defaultdict
 from contextlib import closing
@@ -53,20 +55,81 @@ def known(home,c,docs):
  with linefiles.Lines(home,pool=c) as lines:return Known(lines.chains(docs))
 
 
-def linked(home,c,docs,block=50000):
- """(document, what the register says on it, for resolve()) for each of docs. The links of a block of them are looked up at a time, so that any number takes little memory."""
- docs=iter(docs)
- with linefiles.Lines(home,pool=c) as lines:
-  while batch:=list(islice(docs,block)):
-   links=Known(lines.chains(batch))
-   for doc in batch:yield doc,links
+CIRCLE='Circular reissue chain is not permitted.'
+TEN=10**10  # the ten digits of a ticket without its airline code
+_number=lambda name:f'{name}_n+CASE length({name}_c) WHEN 0 THEN {TEN} WHEN 3 THEN (1000+CAST({name}_c AS BIGINT))*{TEN} END'
+_SPACE=''.join(ch for ch in map(chr,range(0x3001)) if ch.isspace())  # what str.strip() takes off
 
 
-def originals(home,c,rows,at=3,block=20000):
- """(row, its original ticket or '') for rows of c with their document in column at. The links of a block of rows are looked up at a time."""
- rows=iter(rows)
+def climb(lines,either=False,exact=False):
+ """For the tickets in the table asked(k) of lines.db: the table top(k,t), what resolve() says on each, without those it says nothing on.
+
+ A ticket is the number its digits make with a 1 before them. The register is read once for each step up the chains, however many tickets there are.
+ either: as in resolve(). exact: they are reissued tickets as the register has them, of which root() is wanted."""
+ db=lines.db;source=lines.source('ticket_link');db.execute('CREATE OR REPLACE TEMP TABLE top(k BIGINT,t BIGINT)')
+ if not source:return
+ above=f"SELECT {_number('reissued')} AS reissued,{_number('original')} AS original FROM {source} WHERE reissued_n IN (SELECT n FROM {{}})"
+ db.execute(f'CREATE OR REPLACE TEMP TABLE seen AS SELECT DISTINCT k%{TEN} AS n FROM asked')
+ db.execute('CREATE OR REPLACE TEMP TABLE link AS '+above.format('seen'))
+ if exact:db.execute('CREATE OR REPLACE TEMP TABLE walk AS SELECT DISTINCT k,k AS up,CAST(0 AS BIGINT) AS mark FROM asked')
+ else:  # the tickets of the register that end in the ten digits: as resolve() chooses among them
+  db.execute(f"""CREATE OR REPLACE TEMP TABLE walk AS WITH name AS (SELECT reissued AS t FROM link UNION SELECT {_number('original')} FROM {source} WHERE original_n IN (SELECT n FROM seen)),
+   one AS (SELECT t%{TEN} AS n,count(*) AS many,min(t) AS t FROM name GROUP BY 1)
+   SELECT k,up,CAST(0 AS BIGINT) AS mark FROM (SELECT a.k,CASE WHEN a.k>={1000*TEN} AND name.t IS NOT NULL THEN a.k WHEN one.many=1 AND (a.k<{1000*TEN}{f' OR one.t<{1000*TEN}' if either else ''}) THEN one.t END AS up
+    FROM (SELECT DISTINCT k FROM asked) a JOIN one ON one.n=a.k%{TEN} LEFT JOIN name ON name.t=a.k) WHERE up IS NOT NULL""")
+ step=0
+ while True:
+  db.execute('INSERT INTO top SELECT k,up FROM walk WHERE up NOT IN (SELECT reissued FROM link)')
+  if not db.execute('CREATE OR REPLACE TEMP TABLE walk AS SELECT w.k,l.original AS up,w.mark FROM walk w JOIN link l ON l.reissued=w.up').fetchone()[0]:break
+  if db.execute('SELECT 1 FROM walk WHERE up=mark LIMIT 1').fetchone():raise ValueError(CIRCLE)
+  step+=1
+  if not step&(step-1):db.execute('UPDATE walk SET mark=up')  # in a ring a later step comes back to one of these
+  if db.execute(f'CREATE OR REPLACE TEMP TABLE more AS SELECT DISTINCT up%{TEN} AS n FROM walk WHERE up%{TEN} NOT IN (SELECT n FROM seen)').fetchone()[0]:
+   db.execute('INSERT INTO link '+above.format('more'));db.execute('INSERT INTO seen SELECT n FROM more')
+ for name in ('seen','link','walk','more'):db.execute(f'DROP TABLE IF EXISTS {name}')
+
+
+class Originals:
+ """What resolve() says on any number of documents. One that has an original takes 16 bytes here.
+
+ lines: open line files of the pool. docs: the documents, or texts with many of them on a line each. found, args: SQL as for lines.execute() that gives more.
+ either, exact: as for climb()."""
+ def __init__(self,lines,docs=(),found='',args=(),either=False,exact=False):
+  self.tickets,self.roots=array('q'),array('q')
+  if not lines.source('ticket_link'):return
+  db=lines.db;db.execute('CREATE OR REPLACE TEMP TABLE asked(k BIGINT)');text=lines.listed('d',docs)
+  for sql,more in ([(f'SELECT d FROM {text}',())] if text else [])+([(lines.dialect(found,args),args)] if found else []):
+   db.execute("""INSERT INTO asked SELECT DISTINCT CAST('1'||replace(d,'-','') AS BIGINT) FROM
+    (SELECT CASE WHEN length(d)<15 AND right(d,1) BETWEEN '0' AND '9' AND left(d,1) BETWEEN '0' AND '9' THEN d ELSE trim(d,?) END AS d FROM ({}) x(d))
+    WHERE regexp_full_match(d,'([0-9]{{3}}-?)?[0-9]{{10}}')""".format(sql),[_SPACE,*more])
+  climb(lines,either,exact)
+  cur=db.execute('SELECT k,t FROM top ORDER BY k')
+  while batch:=cur.fetchmany(50000):
+   for held,values in zip((self.tickets,self.roots),zip(*batch)):held.extend(values)
+  for name in ('asked','top'):db.execute('DROP TABLE '+name)
+
+ def items(self):
+  """(ticket as a number, its original) for the documents that have one."""
+  return ((k,str(root)[1:]) for k,root in zip(self.tickets,self.roots))
+
+ def __call__(self,doc):
+  """The original ticket of one of the documents, or ''."""
+  t=ticket(doc)
+  if not t:return ''
+  k=int('1'+t);i=bisect_left(self.tickets,k)
+  return str(self.roots[i])[1:] if i<len(self.tickets) and self.tickets[i]==k else ''
+
+
+def originals(home,c,rows,at=3,every=None,block=2000):
+ """(row, its original ticket or '') for rows of c with their document in column at. every: a function that gives, with line files open for it, the
+ Originals of the documents of all the rows. It is asked when there are more than a block of them; otherwise a block of them is looked up at a time."""
+ rows=iter(rows);of=None
  with linefiles.Lines(home,pool=c) as lines:
   while batch:=list(islice(rows,block)):
+   if of is None and every and len(batch)==block:of=every(lines)
+   if of is not None:
+    for r in batch:yield r,of(r[at])
+    continue
    docs={r[at] for r in batch if r[at]};links=Known(lines.chains(docs))
    found={d:resolve(links,d) for d in docs}
    for r in batch:yield r,found.get(r[at],'')
@@ -87,7 +150,7 @@ def root(c, value, more={}):
   above=more.get(value) or links.above(value)
   if above is None:return value
   value=above
- raise ValueError('Circular reissue chain is not permitted.')
+ raise ValueError(CIRCLE)
 
 
 def resolve(c,doc,either=False):
@@ -150,8 +213,7 @@ def new_links(lines,listed):
  Stops at the first line that gives a reissued ticket another original, or that closes a ring of tickets.
  A ticket is the number its digits make with a 1 before them, which takes a quarter of the memory of a text."""
  db=lines.staged('listed','line#,reissued#,original#',listed).db;source=lines.source('ticket_link')
- number=lambda name:f'{name}_n+CASE length({name}_c) WHEN 0 THEN 10000000000 WHEN 3 THEN (1000+CAST({name}_c AS BIGINT))*10000000000 END'
- held=f"SELECT {number('reissued')} AS reissued,{number('original')} AS original,0 AS line FROM {source}" if source else 'SELECT * FROM fresh WHERE false'
+ held=f"SELECT {_number('reissued')} AS reissued,{_number('original')} AS original,0 AS line FROM {source}" if source else 'SELECT * FROM fresh WHERE false'
  db.execute('CREATE TEMP TABLE known(reissued BIGINT,original BIGINT)')
  if source:db.execute(f'INSERT INTO known SELECT reissued,original FROM ({held}) WHERE reissued IN (SELECT reissued FROM listed)')
  db.execute('CREATE TEMP TABLE fresh AS SELECT reissued,original,line FROM listed WHERE reissued NOT IN (SELECT reissued FROM known) QUALIFY row_number() OVER (PARTITION BY reissued ORDER BY line)=1')
@@ -173,37 +235,38 @@ REISSUE_HEAD=('Original Ticket','Reissued Ticket','Root Original Ticket','Covera
 
 
 def matching(home,c,doc='',period=''):
- """(WITH clause, FROM and WHERE, arguments, original ticket) of the links for a ticket and a month, each optional.
- The original is None when doc is in no link. For a whole ticket its family is loaded into c."""
+ """(WITH clause, FROM and WHERE, arguments, original ticket, what Lines.view() gets as wanted) of the links for a ticket and a month,
+ each optional. The original is None when doc is in no link. For a whole ticket its family is loaded into c."""
  import engine
  import wildcard
  doc=wildcard.clean(doc);period=engine.period_key(period) if period.strip() else ''
- where=[];args=[];key=''
+ where=[];args=[];key='';wanted=[]
  if wildcard.used(doc):  # the links written like this; their families are not added
-  found,args=wildcard.either(wildcard.ticket('l.reissued',doc),wildcard.ticket('l.original',doc));where.append(found);doc=''
+  wanted=[(col,doc) for col in ('reissued','original')];found,args=wildcard.either(*(wildcard.ticket('l.'+col,doc) for col,_ in wanted));where+=['l.near',found];doc=''
  elif doc:
   if not ticket(doc):raise ValueError('Enter a 10- or 13-digit ticket number, or part of one with %.')
   load(home,c,[doc],whole=True);key=resolve(c,doc)
-  if not key:return '','',[],None
+  if not key:return '','',[],None,[]
   where.append('l.reissued IN (SELECT t FROM family)');args.append(key)
  if period:where.append('t.period=?');args.append(period)
  cte='WITH RECURSIVE family(t) AS (VALUES(?) UNION SELECT l.reissued FROM ticket_link l JOIN family f ON l.original=f.t) ' if doc else ''
- return cte,' FROM ticket_link l JOIN ticket_file t ON t.id=l.file'+(' WHERE '+' AND '.join(where) if where else ''),args,key
+ return cte,' FROM ticket_link l JOIN ticket_file t ON t.id=l.file'+(' WHERE '+' AND '.join(where) if where else ''),args,key,wanted
 
 
 def links(home,c,found,limit=None):
  """The register's rows for what matching() found, each with the first ticket of its chain. limit: (rows, rows before them)."""
- cte,tail,args,key=found
+ cte,tail,args,key,wanted=found
  if key is None:return
  sql=cte+'SELECT l.original,l.reissued,t.period,t.name,t.actor,t.at'+tail+' ORDER BY l.reissued '+('LIMIT ? OFFSET ?' if limit else '');args=(*args,*(limit or ()))
  if cte:  # a family: its links are loaded
   for r in c.execute(sql,args):yield [r[0],r[1],root(c,r[1]),*r[2:]]
   return
  with linefiles.Lines(home,pool=c) as lines:
-  rows=iter(lines.register(c,'ticket_link').execute(sql,args))
-  while batch:=list(islice(rows,20000)):
-   links=Known(lines.chains(r[1] for r in batch))
-   for r in batch:yield [r[0],r[1],root(links,r[1]),*r[2:]]
+  rows=lines.register(c,'ticket_link',wanted=wanted).execute(sql,args)
+  if limit:
+   rows=rows.fetchall();links=Known(lines.chains(r[1] for r in rows));top=lambda t:root(links,t)
+  else:top=Originals(lines,found='SELECT l.reissued'+tail,args=args,exact=True)
+  for r in rows:yield [r[0],r[1],top(r[1]),*r[2:]]
 
 
 def search(home,doc='',period='',page=0,size=25):
@@ -211,11 +274,11 @@ def search(home,doc='',period='',page=0,size=25):
  page,size=offsets.paging(page,size)
  with closing(pool.db(home)) as c,c:
   prepare(c);c.execute('BEGIN')
-  found=cte,tail,args,key=matching(home,c,doc,period)
+  found=cte,tail,args,key,wanted=matching(home,c,doc,period)
   if key is None:return dict(headers=REISSUE_HEAD,total=0,page=0,rows=[],original='')
   if cte:total=c.execute(cte+'SELECT count(*)'+tail,args).fetchone()[0]
-  elif 'l.' in tail.partition(' WHERE ')[2]:
-   with linefiles.Lines(home,pool=c) as lines:total=lines.register(c,'ticket_link').execute('SELECT count(*)'+tail,args).fetchone()[0]
+  elif wanted:
+   with linefiles.Lines(home,pool=c) as lines:total=lines.register(c,'ticket_link',wanted=wanted).execute('SELECT count(*)'+tail,args).fetchone()[0]
   else:
    count=linefiles.counts(c,'ticket_link');total=sum(count.get(r[0],0) for r in c.execute("SELECT id FROM ticket_file t"+(' WHERE t.period=?' if args else ''),args))
   page=min(page,max(0,(total-1)//size))
@@ -233,7 +296,8 @@ def recalculate(home,sub,period,allowed,actor):
   checked=matched=changed=0
   query="sub=? AND state IN ('open','pending') AND doc<>''"+(' AND period=?' if period else '')
   args=(sub,period) if period else (sub,)
-  for (doc,n),original in originals(home,c,c.execute('SELECT doc,count(*) FROM item WHERE '+query+' GROUP BY doc',args),0):
+  every=lambda lines:Originals(lines,(r[0] for r in c.execute('SELECT DISTINCT doc FROM item WHERE '+query,args)))
+  for (doc,n),original in originals(home,c,c.execute('SELECT doc,count(*) FROM item WHERE '+query+' GROUP BY doc',args),0,every):
    checked+=n;matched+=n if original else 0
    changed+=c.execute('UPDATE item SET original_ticket=? WHERE '+query+' AND doc=? AND original_ticket<>?',(original,*args,doc,original)).rowcount
   c.execute('INSERT INTO reissue_refresh VALUES(?,?,?,?,?,?,?)',(sub,period,actor,datetime.now(timezone.utc).isoformat(),checked,matched,changed))

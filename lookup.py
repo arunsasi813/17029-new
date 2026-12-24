@@ -447,29 +447,57 @@ def describe(q):
     return out
 
 
-def _fitting(fields, numeric, q, data):
-    """(condition, arguments) for DuckDB that lets through every line a rule can match: those that agree with the list in each of
-    its equal pairs. The lookup itself then decides, with every condition. Text is compared there the way SQLite does it; here
-    at least the same lines have to pass."""
-    col, found, args = {h: i for i, h in enumerate(data['headers'])}, [], []
+def _stored(kind, how, n, values):
+    """(the numbers, what the stored number is taken modulo to compare it with them, 0 for as it is): every line a file stores as a
+    number (linefiles.Table.numbers) whose key is that of one of the values has one of them."""
+    out, base = set(), 36 if kind == linefiles.U else 10
+    for v in values:
+        key = v if how == 'exact' else v.strip(' ').upper()
+        if how in ('ticket', 'last'):
+            key = re.sub('[ /-]', '', key)
+            key = key.lstrip('0') if how == 'ticket' else key[-n:] if len(key) >= n else ''
+        if kind == linefiles.U:
+            whole = re.fullmatch('[0-9A-Z]+' if how == 'last' and n < 10 else 'L[0-9A-Z]{9}', key)
+        elif kind == linefiles.T:
+            whole = re.fullmatch('[0-9]{1,13}' if how in ('ticket', 'last') else '([0-9]{3}-?)?[0-9]{10}', key)
+        else:
+            whole = re.fullmatch('[0-9]{1,18}', key)
+        if whole:
+            out.add(int(key[-9:] if kind == linefiles.U else key[-10:] if kind == linefiles.T else key, base))
+    return sorted(out), base ** n if how == 'last' and n < {linefiles.U: 10, linefiles.T: 10}.get(kind, 18) else 0
+
+
+def _fitting(fields, q, data, table):
+    """(condition, arguments) for DuckDB that lets through every line of the table a rule can match: those that agree with the list in
+    each of its equal pairs. Where the files store a number, it is compared, which is much quicker than the text. The lookup itself
+    then decides, with every condition. Text is compared there the way SQLite does it; here at least the same lines have to pass."""
+    col, found, args, numbers = {h: i for i, h in enumerate(data['headers'])}, [], [], linefiles.TABLES[table].numbers()
     for rule in q['rules']:
         pairs = []
         for x in rule:
             if not KINDS[x['how']][1] or not x['input']:
                 continue
             field, values = fields[x['field']], sorted({r[col[x['input']]] for r in data['rows']} - {''})
-            if not x['how'].startswith('amount'):
-                pairs.append(f"{_key(x['how'], field, x['n'])} IN (SELECT k FROM (SELECT {_key(x['how'], 'v', x['n'])} AS k FROM (SELECT unnest(?::VARCHAR[]) AS v)) WHERE k<>'')")
-            elif x['field'] in numeric:
-                values = sorted({n if x['how'] == 'amount' else abs(n) for v in values if (n := _cents(v)) is not None})
-                key = f"CAST(CAST(nullif({field},'') AS DECIMAL(18,2))*100 AS BIGINT)"
-                pairs.append(f"{key if x['how'] == 'amount' else f'abs({key})'} IN (SELECT unnest(?::BIGINT[]))")
-            else:  # an amount in a column of texts
+            kind = numbers.get(field[2:], ('',))[0]
+            if x['how'].startswith('amount'):
+                if kind != linefiles.M:  # an amount in a column of texts
+                    continue
+                sql, arg = linefiles.many(sorted({n if x['how'] == 'amount' else abs(n) for v in values if (n := _cents(v)) is not None}), 'BIGINT')
+                pairs.append((1, f"{field + '_n' if x['how'] == 'amount' else f'abs({field}_n)'} IN (SELECT {sql})", [arg]))
                 continue
-            args.append(values)
+            sql, texts = linefiles.many(values)
+            key, listed = _key(x['how'], field, x['n']), f"(SELECT k FROM (SELECT {_key(x['how'], 'v', x['n'])} AS k FROM (SELECT {sql} AS v)) WHERE k<>'')"
+            if kind in ('', linefiles.M):
+                pairs.append((2, f'{key} IN {listed}', [texts]))
+                continue
+            wanted, part = _stored(kind, x['how'], x['n'], values)
+            sql, wanted = linefiles.many(wanted, 'BIGINT')
+            pairs.append((0, f"({field}_n{part and f'%{part}' or ''} IN (SELECT {sql}) OR CASE WHEN {field}_n IS NULL THEN {key} END IN {listed})", [wanted, texts]))
         if not pairs:  # every line is looked at
             return '1=1', []
-        found.append('(' + ' AND '.join(pairs) + ')')
+        pairs.sort(key=lambda x: x[0])
+        found.append('(' + ' AND '.join(sql for _, sql, _ in pairs) + ')')
+        args += [a for _, _, some in pairs for a in some]
     return ' OR '.join(found), args
 
 
@@ -478,9 +506,9 @@ def _load(home, c, source, q, data):
     table, spec = source['lines'], linefiles.TABLES[source['lines']]
     if not datastore.exists(home, spec.dataset):
         raise ValueError(f'{source["label"]} has no data in this workspace yet.')
-    found, args = _fitting(source['fields'], source['numeric'], q, data)
+    found, args = _fitting(source['fields'], q, data, table)
     with closing(datastore.connect(home, spec.dataset, readonly=True)) as at, linefiles.Lines(home, **{spec.dataset: at}) as files:
-        files.register(at, table)
+        files.register(at, table, numbers=True)
         where = source['where'] if table != 'ccd' else '1=1'
         files.pull(c, table, f"SELECT {', '.join('i.' + n for n in spec.names)} FROM {source['frm'].replace('feeds.', '')} WHERE ({where}) AND ({found})", args)
 
@@ -523,7 +551,7 @@ def run(home, data, raw, dest=None, actor=''):
             elif q['table'] in CLOSED and files.any:
                 kind, frm = CLOSED[q['table']]
                 _, where, own = rb.closed_side(c, kind)
-                fits, args = _fitting(own, source['numeric'], q, data)
+                fits, args = _fitting(own, q, data, closed.TABLE)
                 files.bring(f'({where}) AND ({fits})', args)
                 files.sort('sub,period,id')
                 source = dict(source, frm=frm)

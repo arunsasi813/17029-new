@@ -126,7 +126,8 @@ class CcdLines:
             self._c.execute('PRAGMA query_only=OFF')  # for the temporary table; the file is opened read-only
         lack=[i for i in ids if i not in self._ready]
         if lack:
-            self._files.fetch(self._c,'ccd',uploads=lack,**({} if self._wanted is None else dict(where='invoice IN (SELECT unnest(?))',args=(self._wanted,))))
+            found,args=('',()) if self._wanted is None else linefiles.TABLES['ccd'].among('invoice',self._wanted)
+            self._files.fetch(self._c,'ccd',uploads=lack,where=found,args=args)
             self._ready.update(lack)
         # By invoice: left to itself, SQLite may read all lines of the file for each one.
         sql='SELECT file_id,line,doc,amount AS billed,charge,tag,charge_ccy,identity FROM ccd INDEXED BY tmp_ccd_0 WHERE invoice=? AND currency=? AND file_id'

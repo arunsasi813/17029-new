@@ -24,13 +24,27 @@ HISTORY_LINES='CREATE TABLE IF NOT EXISTS opening_history_item(event INTEGER PRI
 def db(home):
  return datastore.prepared(home,'pool',_schema)
 
+# The indexes of item. SQLite keeps the ID of the line in each of them, so it is named only where another column follows it.
+INDEXES=dict(item_state='(state,sub,period,id,aed)',  # pages in the order of the IDs, and totals without reading the lines
+ item_reco_scope='(sub,state,doc)',item_doc_lookup='(doc,sub,period)',item_invoice='(inv,state)',item_reco_group='(reco_group)',item_parent='(parent) WHERE parent IS NOT NULL',
+ item_long='(substr(doc,-10)) WHERE length(doc)>=13')  # tickets with their airline code, by their number
+
+def _index(c):
+ # Those of an earlier version are made anew, once: about 3 seconds for a million open lines.
+ def lack():
+  have=dict(c.execute("SELECT name,sql FROM main.sqlite_master WHERE type='index' AND tbl_name='item'").fetchall())
+  return [(k,k in have,f'CREATE INDEX {k} ON item{v}') for k,v in INDEXES.items() if have.get(k)!=f'CREATE INDEX {k} ON item{v}']
+ if lack():
+  with c:
+   if not c.in_transaction:c.execute('BEGIN IMMEDIATE')
+   for name,old,sql in lack():
+    if old:c.execute(f'DROP INDEX main.{name}')
+    c.execute(sql)
+
 def _schema(c):
  c.executescript('''CREATE TABLE IF NOT EXISTS scope(sub TEXT PRIMARY KEY,last TEXT NOT NULL,active INTEGER NOT NULL,balance TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS release(sub TEXT,period TEXT,run TEXT,net TEXT,closing TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(sub,period));
  CREATE TABLE IF NOT EXISTS item(id INTEGER PRIMARY KEY,sub TEXT REFERENCES scope(sub),period TEXT,branch TEXT,doc TEXT,ofdoc TEXT,inv TEXT,ccy TEXT,fc TEXT,aed TEXT,filename TEXT,line TEXT,state TEXT,reason TEXT,parent INTEGER REFERENCES item(id),split TEXT);
- CREATE INDEX IF NOT EXISTS item_state ON item(state,sub,period,id);
- CREATE INDEX IF NOT EXISTS item_invoice ON item(inv,state);
- CREATE INDEX IF NOT EXISTS item_parent ON item(parent) WHERE parent IS NOT NULL;
  CREATE TABLE IF NOT EXISTS allocation(id TEXT PRIMARY KEY,parent INTEGER UNIQUE REFERENCES item(id),sha TEXT,filename TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);
  CREATE TABLE IF NOT EXISTS input_used(sha TEXT,line INTEGER,split TEXT REFERENCES allocation(id),PRIMARY KEY(sha,line));''')
  if 'gl_date' not in {r[1] for r in c.execute('PRAGMA table_info(item)')}:
@@ -49,7 +63,6 @@ def _schema(c):
     c.execute('ALTER TABLE item ADD COLUMN annotation_version INTEGER NOT NULL DEFAULT 0')
     c.execute("UPDATE item SET line_uid='L-'||hex(randomblob(16))")
     c.execute("CREATE UNIQUE INDEX item_uid ON item(line_uid)")
-    c.execute('CREATE INDEX item_doc_lookup ON item(doc,sub,period,id)')
     c.execute('CREATE TABLE annotation_audit(id INTEGER PRIMARY KEY,line_uid TEXT,actor TEXT,source TEXT,before_json TEXT,after_json TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP)')
  # Install once, within the same database and transaction as the pool.
  if not c.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='item_serial_uid_v2'").fetchone():
@@ -89,6 +102,7 @@ def _schema(c):
  prepare_offsets(c)
  prepare_tickets(c)
  closed.prepare(c)
+ _index(c)
  return c
 
 def next_month(p):
@@ -323,19 +337,23 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
  if p: sql+=' AND period=?';args.append(p)
  doc=wildcard.clean(doc)
  if doc: more,extra=wildcard.pool(doc);sql+=' AND '+more;args+=extra
+ searched=bool(doc or remark.strip() or account.strip());listed=sub or p
  if remark.strip() or account.strip():
   import tagging
   more,extra=tagging.condition(remark,account);sql+=more;args+=extra
+ # A + before the state keeps SQLite from its index: a document is found by its own, and a page of all lines in the order of their IDs.
+ count,rows=('+' if doc or searched and not listed and not pending else ''),('+' if doc or not listed and not pending else '')
+ summed=f"coalesce(sum({e.cents('aed')}),0)" if searched else 'NULL'
  with closing(db(home)) as c:
-  total=c.execute('SELECT COUNT(*) FROM item WHERE '+sql,args).fetchone()[0];page=min(page,max(0,(total-1)//size))
-  rr=c.execute('SELECT * FROM item WHERE '+sql+' ORDER BY id LIMIT ? OFFSET ?',(*args,size,page*size)).fetchall()
+  total,net=c.execute(f"SELECT count(*),{summed} FROM item WHERE {count}{sql}",args).fetchone();page=min(page,max(0,(total-1)//size))
+  rr=c.execute(f'SELECT * FROM item WHERE {rows}{sql} ORDER BY id LIMIT ? OFFSET ?',(*args,size,page*size)).fetchall()
   keys=('id','sub','period','inv','ofdoc','ccy','fc','aed','reason','filename','line','gl_date') if pending else ('id','sub','period','branch','doc','inv','ofdoc','ccy','fc','aed','state','tag','line_uid','comment','remarks','notes','gl_date')
   rows=[[r[k] for k in keys]+([r['original_ticket']] if include_original and not pending else [])+(['Yes' if r['next_source'] else '',r['next_period'],r['next_source']] if include_next and not pending else []) for r in rr]
   out=dict(rows=rows,total=total,page=page)
   if not pending:  # what each line is taken to, its entry, and a transfer from another subnominal
    import entries
    said=entries.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]);out['tags']=[said[r['line_uid']] for r in rr]
-  if doc or remark.strip() or account.strip(): out['aed']=str(e.from_cents(c.execute(f"SELECT coalesce(sum({e.cents('aed')}),0) FROM item WHERE "+sql,args).fetchone()[0]))
+  if searched: out['aed']=str(e.from_cents(net))
   elif not pending:  # differences of the whole subnominal, not of the documents searched
    q="SELECT residual FROM variance_release WHERE mode='no-line'"; bind=[]
    if sub: q+=' AND sub=?';bind.append(sub)

@@ -218,7 +218,7 @@ def _neighbours(p, c, members, beside):
 def _load(p, c, files, shut, numbers, invoices):
     """The register and closed lines of these documents, and what the reissue register says on them, for the queries below."""
     files.links(p, numbers, whole=True)
-    shut.find(*wildcard.either(files.matching(closed.TABLE, ('doc',), numbers), closed.SPEC.among('inv', invoices)))
+    shut.find(*files.ways(('doc',), numbers), closed.SPEC.among('inv', invoices))
     for table, columns in (('ref_line', ('doc',)), ('emd_row', ('emd', 'ticket')), ('paid_row', ('ticket',))):
         files.fetch(c, table, columns, numbers)
 
@@ -239,9 +239,9 @@ def _sections(home, p, c, invoices, also, variants, carriers):
         mine += f' OR {also[0]}'
         extra += also[1]
     mine += ')'
-    money = (9, 10)
-    yield 'open', 'Open lines (Exception Pool)', FINANCE, finance("item.state IN ('open','pending') AND " + mine, extra), money, (1, 10)
-    yield 'offset', 'Offset lines (Offset Pool)', FINANCE, finance("item.state='offset' AND " + mine, extra), money, (1, 10)
+    money = (9, 10)  # +item.state: found by the document, not by the state
+    yield 'open', 'Open lines (Exception Pool)', FINANCE, finance("+item.state IN ('open','pending') AND " + mine, extra), money, (1, 10)
+    yield 'offset', 'Offset lines (Offset Pool)', FINANCE, finance("+item.state='offset' AND " + mine, extra), money, (1, 10)
     yield 'replaced', 'Lines replaced by a split or breakup', FINANCE, finance(f"item.state NOT IN ('open','pending','offset') AND ({mine} OR item.id IN (SELECT parent FROM item WHERE parent IS NOT NULL AND {mine}))", extra * 2), money, (1, 10)
     yield 'accounts', 'Accounts and entries', ACCOUNT_HEAD, _accounts(p, mine, extra, variants), (3,), None
     docs = f"(t.doc IN (SELECT raw FROM family_lookup){' OR t.doc IN (' + ','.join('?' * len(invoices)) + ')' if invoices else ''})"
@@ -274,7 +274,8 @@ def _sections(home, p, c, invoices, also, variants, carriers):
 def _accounts(p, mine, args, variants):
     """The account and the entry of every line of the document that has one."""
     known = entries.accounts.by_key(p)
-    for r in p.execute("SELECT item.doc,item.inv,item.ofdoc,item.line_uid,item.sub,item.aed,item.state,a.account,a.to_sub,a.entry,a.actor,a.at,n.month,n.ref FROM item JOIN item_account a ON a.line_uid=item.line_uid "
+    # item.id is there for SQLite, which then sorts what it finds instead of reading every line of the pool
+    for r in p.execute("SELECT item.doc,item.inv,item.ofdoc,item.line_uid,item.sub,item.aed,item.state,a.account,a.to_sub,a.entry,a.actor,a.at,n.month,n.ref,item.id FROM item JOIN item_account a ON a.line_uid=item.line_uid "
                        f"LEFT JOIN entry n ON n.id=a.entry WHERE {mine} ORDER BY item.sub,item.id", args):
         state = 'No entry yet' if not r['entry'] else 'Cleared' if r['state'] == 'offset' else 'Waiting for OF' if r['ref'] else 'OF reference missing'
         yield [variants.get(r['doc'], r['doc'] or r['inv'] or r['ofdoc']), r['line_uid'], r['sub'], r['aed'], tagging.named(known, r['account'], r['to_sub']), r['entry'], r['month'] or '', r['ref'] or '', state, r['actor'], r['at'][:10]]
@@ -310,19 +311,22 @@ def find(home, text):
         import related
         tickets.prepare(p); related.paid_schema(c); ticket360.schema(c); emd.schema(c); short_over.schema(c)
         p.execute('BEGIN'); c.execute('BEGIN')
-        files.view('ticket_link', 'emd_row', 'paid_row').register(c, 'ref_line')
+        for table, columns in (('ticket_link', ('reissued', 'original')), ('emd_row', ('emd', 'ticket')), ('paid_row', ('ticket',))):
+            files.view(table, wanted=[(col, text) for col in columns])
+        files.register(c, 'ref_line', wanted=[('doc', text)])
         places = {'open': 'Exception Pool', 'pending': 'Exception Pool', 'offset': 'Offset Pool'}
-        inv = [wildcard.match('inv', text)]
-        if re.fullmatch(r'[0-9*]+/[0-9*]{2}-[0-9*]{2}', text):
-            inv.append(wildcard.match('inv', re.sub('[/-]', '', text) + 'R'))
-        for col, kind, (sql, args) in (('doc', 'Document', wildcard.ticket('doc', text)), ('inv', 'Invoice', wildcard.either(*inv)), ('ofdoc', 'OF DOC', wildcard.match('ofdoc', text))):
+        others = wildcard.others(text)
+        if shut.any:
+            shut.make(wanted=[('doc', text), *others])
+        both = lambda name: wildcard.either(*(wildcard.match(col, pattern) for col, pattern in others if col == name))
+        for col, kind, (sql, args) in (('doc', 'Document', wildcard.ticket('doc', text)), ('inv', 'Invoice', both('inv')), ('ofdoc', 'OF DOC', both('ofdoc'))):
             for value, state, n, total in p.execute(f"SELECT {col},state,count(*),sum({e.cents('aed')}) FROM item WHERE {sql} AND state<>'opening-retired' GROUP BY {col},state", args):
                 now = state in ('open', 'pending')
                 add(value, kind, places.get(state, 'Earlier lines'), n if now else 0, e.from_cents(total if now else 0))
-            for (value,) in shut.ask(f'SELECT DISTINCT {col} FROM closed WHERE {sql}', args) if shut.any else ():
+            for (value,) in shut.ask(f'SELECT DISTINCT {col} FROM closed WHERE near AND {sql}', args) if shut.any else ():
                 add(value, kind, places['offset'])
         sql, args = wildcard.either(*(wildcard.ticket(x, text) for x in ('l.reissued', 'l.original')))
-        for pair in files.execute(f'SELECT l.reissued,l.original FROM ticket_link l WHERE {sql}', args):
+        for pair in files.execute(f'SELECT l.reissued,l.original FROM ticket_link l WHERE l.near AND {sql}', args):
             for value in pair:
                 if wildcard.fits(text, value):
                     add(value, 'Ticket', 'Reissue Pool')
@@ -331,7 +335,8 @@ def find(home, text):
             add(carrier + doc if carrier and coded else doc, 'Ticket', role + ' Pool')
         for table, col, kind, place in (('emd_row', 'emd', 'EMD', 'EMD register'), ('emd_row', 'ticket', 'Ticket', 'EMD register'), ('paid_row', 'ticket', 'Ticket', 'Paid Seat'), ('soc_line', 'doc', 'Document', 'Short / Over')):
             sql, args = wildcard.ticket(col, text)
-            for (value,) in (c if table == 'soc_line' else files).execute(f"SELECT DISTINCT {col} FROM {table} WHERE {col}<>'' AND {sql}", args):
+            at, near = (c, '') if table == 'soc_line' else (files, 'near AND ')
+            for (value,) in at.execute(f"SELECT DISTINCT {col} FROM {table} WHERE {near}{col}<>'' AND {sql}", args):
                 add(value, kind, place)
     rows = [[d, kind, ', '.join(sorted(at)), n, str(aed)] for d, (kind, at, n, aed) in sorted(out.items())]
     return dict(searched=text, headers=MATCH_HEAD, matches=rows[:MAX_MATCHES], total=len(rows))
@@ -565,7 +570,7 @@ def search_files(home, view, say=lambda text: None):
             with linefiles.Lines(home, inputs=c) as lines:
                 lines.fetch(c, 'ccd', ('doc',), docs)
                 if view['invoices']:
-                    lines.fetch(c, 'ccd', where='invoice IN (SELECT unnest(?))', args=(view['invoices'],))
+                    lines.fetch(c, 'ccd', where=[linefiles.TABLES['ccd'].among('invoice', view['invoices'])])
             where = f"d.doc IN ({','.join('?' * len(docs))})" + (f" OR d.invoice IN ({','.join('?' * len(view['invoices']))})" if view['invoices'] else '')
             named = "CASE f.kind WHEN 'official' THEN f.name ELSE f.name||' ('||f.kind||')' END"
             for r in c.execute(f'SELECT d.doc,f.coverage,d.invoice,d.doc AS document,d.carrier,d.tag,d.currency,d.amount,d.charge_ccy,d.charge,{named},d.line FROM ccd d JOIN files f ON f.id=d.file_id WHERE ({where}) '
