@@ -89,8 +89,10 @@ def by_sub(c, sub=''):
     """{subnominal: (lines, cases)} in files."""
     if not held(c):
         return {}
-    lines = c.execute("SELECT sub,sum(lines) FROM closed_sum WHERE ? IN ('',sub) GROUP BY sub", (sub,)).fetchall()
-    cases = {r[0]: r[1] for r in c.execute("SELECT sub,sum(cases) FROM closed_code WHERE ? IN ('',sub) GROUP BY sub", (sub,))}
+    import sides
+    more = '' if sub else sides.only(c)
+    lines = c.execute(f"SELECT sub,sum(lines) FROM closed_sum WHERE ? IN ('',sub){more} GROUP BY sub", (sub,)).fetchall()
+    cases = {r[0]: r[1] for r in c.execute(f"SELECT sub,sum(cases) FROM closed_code WHERE ? IN ('',sub){more} GROUP BY sub", (sub,))}
     return {r[0]: (r[1], cases.get(r[0], 0)) for r in lines}
 
 
@@ -245,7 +247,8 @@ class Closed:
 
     def codes(self, sub='', only=''):
         """[(reconciliation, lines)] in files, of one subnominal or all. only: a condition on closed_code."""
-        here = '' if self.lines.archives else ' AND code NOT IN (SELECT code FROM closed_shelf)'
+        import sides
+        here = ('' if self.lines.archives else ' AND code NOT IN (SELECT code FROM closed_shelf)') + ('' if sub or not self.any else sides.only(self.c))
         return self.c.execute(f"SELECT code,lines FROM closed_code WHERE ? IN ('',sub){here}{only and ' AND ' + only} ORDER BY sub,code", (sub,)).fetchall() if self.any else []
 
     def batches(self, codes, most=200_000):

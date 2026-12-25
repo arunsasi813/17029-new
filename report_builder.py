@@ -20,6 +20,7 @@ import intake
 import linefiles
 import rates
 import report_style
+import sides as tabs
 import wildcard
 
 OPEN_FILTER="i.state IN ('open','pending')"
@@ -307,6 +308,7 @@ def execute(home,raw,dest=None):
       if op=='like':more,extra=wildcard.match(text,needle);where.append(more);args+=extra
       elif op=='blank':where.append(f"coalesce({text},'')=''")
       else:where.append({'equals':f'{text}=?','contains':f'instr(lower({text}),lower(?))>0','from':f'{text}>=?','to':f'{text}<=?'}[op]);args.append(needle)
+     if 'sub' in own and (more:=tabs.only(c,own['sub'])):where.append(more[5:])  # those of the other tab
      if link:left=transform(own[setup['left']],setup['left_transform']);source+=joined.replace('%s',theirs)+f"nullif({left},'')=d.join_key"
      yield from run.execute('SELECT '+', '.join(columns(fields,run is c) or ('1',))+' FROM '+source+' WHERE '+' AND '.join('('+x+')' for x in where)+tail,args)
    try:

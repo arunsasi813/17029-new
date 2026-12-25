@@ -21,6 +21,7 @@ import engine as e
 import generation as g
 import offsets
 import pool
+import sides
 
 LIMIT = 2000
 REST = 'Rest of the invoice, awaiting breakup'
@@ -247,7 +248,7 @@ def history(home, sub='', limit=50, of=''):
     """The latest splits. Those of one list (bulk_split.py) are one row, and lists names the list of a row; of: the lines of a list."""
     key = "CASE WHEN substr(h.id,19,1)='-' THEN substr(h.id,1,18) ELSE h.id END"
     with closing(offsets.connect(home)) as c:
-        where, args = (' WHERE h.sub=?', [e.normalize_sub(sub)]) if sub.strip() else ('', [])
+        where, args = (' WHERE h.sub=?', [e.normalize_sub(sub)]) if sub.strip() else (sides.only(c, 'h.sub').replace(' AND', ' WHERE', 1), [])
         if of:
             where, args, key, limit = where + (' AND' if where else ' WHERE') + ' h.id>? AND h.id<?', [*args, of + '-', of + '.'], 'h.id', 1000
         rows, lists = [], []

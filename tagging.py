@@ -28,6 +28,7 @@ import originals
 import pool
 import report_style
 import reports
+import sides
 import split
 import wildcard
 from opening_workbook import opening_amount
@@ -149,6 +150,7 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
     where, args = _where(sub, period, doc, remark, only, account)
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN')
+        where += '' if sub.strip() else sides.only(c, 'i.sub')
         offered = accounts.offered(c)
         names = {a['key']: a['name'] for a in offered}
         single = [a for a in offered if a['kind'] == 'account']

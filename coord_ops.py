@@ -37,7 +37,7 @@ GLOBAL = {
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
-    'gap-limit-save': ('config', 'Largest monthly difference'),
+    'side-save': ('config', 'Debit and credit subnominals'), 'gap-limit-save': ('config', 'Largest monthly difference'),
     **dict.fromkeys(('input-review-save', 'input-review-change'), ('config', 'Comparisons of the file review')),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and final remarks')),
     **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),
@@ -55,8 +55,9 @@ def _subs(values):
 
 def _pending_subs(home):
     import pool
+    import sides
     with closing(pool.db(home)) as c:
-        return [r[0] for r in c.execute("SELECT DISTINCT sub FROM item WHERE state='pending'")]
+        return [r[0] for r in c.execute("SELECT DISTINCT sub FROM item WHERE state='pending'" + sides.only(c))]
 
 
 def _proposal_subs(home, key):

@@ -13,6 +13,7 @@ import operations
 import rates
 import related
 import short_over
+import sides
 import ticket360
 import tickets
 
@@ -34,7 +35,7 @@ def _pool(p):
     """(by month, by subnominal) of the open and pending lines: count and AED."""
     aed = e.cents('aed')
     months, subs = {}, {}
-    for sub, period, state, n, net in p.execute(f"SELECT sub,period,state,count(*),sum({aed}) FROM item WHERE state IN ('open','pending') GROUP BY sub,period,state"):
+    for sub, period, state, n, net in p.execute(f"SELECT sub,period,state,count(*),sum({aed}) FROM item WHERE state IN ('open','pending'){sides.only(p)} GROUP BY sub,period,state"):
         m = months.setdefault(period, [0, 0])
         s = subs.setdefault(sub, dict(open=0, pending=0, net=0, oldest=period))
         s[state] += n
@@ -61,7 +62,7 @@ def _close(p, months):
     wait = dict(p.execute("SELECT sub,count(*) FROM manual_impact WHERE state='waiting' GROUP BY sub"))
     gap = of_gap.figures(p, held={k: v['net'] for k, v in months.items()})
     out = []
-    for sub, last, active in p.execute('SELECT sub,last,active FROM scope ORDER BY active DESC,sub'):
+    for sub, last, active in p.execute('SELECT sub,last,active FROM scope WHERE 1=1' + sides.only(p) + ' ORDER BY active DESC,sub'):
         s = months.get(sub) or dict(open=0, pending=0, net=0, oldest='')
         out.append(dict(sub=sub, last=last, active=bool(active), open=s['open'], pending=s['pending'], net=str(e.from_cents(s['net'])),
                         oldest=s['oldest'], proposals=due.get(sub, 0), waiting=wait.get(sub, 0), gap=str(e.round2(gap[sub]['closing'] - gap[sub]['open']))))
@@ -75,9 +76,9 @@ def read(home, allowed=None):
         tickets.prepare(p)
         months, subs_open = _pool(p)
         close = _close(p, subs_open)
-        waiting = p.execute("SELECT count(*) FROM manual_impact WHERE state='waiting'").fetchone()[0]
-        proposals = p.execute("SELECT count(*) FROM offset_proposal WHERE state='pending'").fetchone()[0]
-        released, subs = p.execute('SELECT max(period),count(DISTINCT sub) FROM release').fetchone()
+        waiting = p.execute("SELECT count(*) FROM manual_impact WHERE state='waiting'" + sides.only(p)).fetchone()[0]
+        proposals = p.execute("SELECT count(*) FROM offset_proposal WHERE state='pending'" + sides.only(p)).fetchone()[0]
+        released, subs = p.execute('SELECT max(period),count(DISTINCT sub) FROM release WHERE 1=1' + sides.only(p)).fetchone()
         kept = lambda lines: f"id NOT IN (SELECT file FROM main.line_archive WHERE tbl='{lines}')"  # files in use
         reissue = p.execute(f"SELECT count(*),max(period) FROM ticket_file WHERE {kept('ticket_link')}").fetchone()
     with closing(e.db(home)) as c:

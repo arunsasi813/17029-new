@@ -243,11 +243,11 @@ OPS = {
     'relation-preview': ['reports.relations'], 'relation-save': ['reports.relations'],
     # setup
     'opening-dashboard': ['setup.opening'], 'opening-status': ['setup.opening'], 'accounts-read': ['setup.accounts'],
-    **dict.fromkeys(('opening-amend-template', 'opening-amend-preview', 'opening-amend', 'opening-delete', 'opening-current', 'opening-template', 'opening-preview', 'pool-opening', 'subnominal-save'), ['setup.opening']),
+    **dict.fromkeys(('opening-amend-template', 'opening-amend-preview', 'opening-amend', 'opening-delete', 'opening-current', 'opening-template', 'opening-preview', 'pool-opening', 'subnominal-save', 'side-save'), ['setup.opening']),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ['setup.accounts']),
 }
 # The app itself, lists that several screens need, a person's own settings, and what only administrators have.
-ALWAYS = set('settings-status appearance save-appearance preferences save-preferences job names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
+ALWAYS = set('side-list settings-status appearance save-appearance preferences save-preferences job names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
              'coord-status coord-leave coord-request coord-reply coord-force coord-data-share coord-data-copy coord-shared-test coord-shared-save coord-shared-clear '
              'settings-users settings-group-save settings-group-remove settings-user-save settings-user-remove settings-staff-add settings-folder-pick settings-folder-save settings-folder-open settings-history '
              'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean originals-clear restore-pick restore-apply'.split())

@@ -16,6 +16,7 @@ import engine as e
 import intake
 import originals
 import registers
+import sides
 from ccd_diff import KIND as DIFFERENCE
 
 SOURCES = ('OF', 'SLP', 'CCD', 'Exchange IT')
@@ -101,7 +102,7 @@ def _starts(home):
         if len(p.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('scope','release')").fetchall()) < 2:
             return {}  # as a read must not make them
         released = dict(p.execute('SELECT sub,min(period) FROM release GROUP BY sub'))
-        return {r['sub']: min(released.get(r['sub']) or '9999', _next(r['last'])) for r in p.execute('SELECT sub,last FROM scope WHERE active=1')}
+        return {r['sub']: min(released.get(r['sub']) or '9999', _next(r['last'])) for r in p.execute('SELECT sub,last FROM scope WHERE active=1' + sides.only(p))}
 
 
 def grid(home, every, today=None):

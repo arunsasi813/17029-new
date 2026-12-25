@@ -40,6 +40,7 @@ import report_style
 import short_over
 import ticket360
 import tickets
+import sides
 
 # key: (name, currency of its amounts, its part in features.py)
 REGISTERS = {'lg': ('LG', 'AED', 'lg.view'), 'raf': ('RAF', 'AED', 'raf.view'), 'short': ('Short / Over', 'AED', 'short.view'), 'paid': ('Paid Seat', 'FC', 'paid.view'), 'emd': ('EMD', 'FC', 'emd.view')}
@@ -517,14 +518,15 @@ def standing(home, sub='', hide=()):
     what came after: later, open lines; changed, registers; without, documents that were not asked for; none, subnominals nothing is kept for."""
     sub = e.normalize_sub(sub) if str(sub or '').strip() else ''
     with closing(pool.db(home)) as p, closing(e.db(home)) as c:
-        rows = p.execute("SELECT s.sub,s.without,s.last,s.uses,r.at,r.actor,f.at AS since FROM value_set s JOIN value_run r ON r.id=s.run JOIN value_run f ON f.id=s.first WHERE ? IN ('',s.sub) ORDER BY r.id", (sub,)).fetchall()
+        more = '' if sub else sides.only(p, 's.sub')
+        rows = p.execute(f"SELECT s.sub,s.without,s.last,s.uses,r.at,r.actor,f.at AS since FROM value_set s JOIN value_run r ON r.id=s.run JOIN value_run f ON f.id=s.first WHERE ? IN ('',s.sub){more} ORDER BY r.id", (sub,)).fetchall()
         have = {r['sub'] for r in rows}
-        none = [r[0] for r in p.execute("SELECT sub FROM scope WHERE active=1 AND ? IN ('',sub) ORDER BY sub", (sub,)) if r[0] not in have]
+        none = [r[0] for r in p.execute(f"SELECT sub FROM scope WHERE active=1 AND ? IN ('',sub){'' if sub else sides.only(p)} ORDER BY sub", (sub,)) if r[0] not in have]
         if not rows:
             return dict(at='', none=none)
         now, names = _tokens(c, p), {**{k: r[0] for k, r in REGISTERS.items()}, 'reissue': 'Reissue'}
         changed = [name for k, name in names.items() if k not in hide and any(json.loads(r['uses']).get(k, '') != now[k] for r in rows)]
-        later = p.execute(f"SELECT count(*) FROM item i JOIN value_set s ON s.sub=i.sub WHERE i.id>? AND i.id>s.last AND ? IN ('',i.sub) AND +{OPEN}", (min(r['last'] for r in rows), sub)).fetchone()[0]
+        later = p.execute(f"SELECT count(*) FROM item i JOIN value_set s ON s.sub=i.sub WHERE i.id>? AND i.id>s.last AND ? IN ('',i.sub){more} AND +{OPEN}", (min(r['last'] for r in rows), sub)).fetchone()[0]
         return dict(at=rows[-1]['at'], since=min(r['since'] for r in rows), actor=rows[-1]['actor'], later=later, changed=changed, without=sum(r['without'] for r in rows), none=none)
 
 
@@ -578,14 +580,14 @@ def summary(home, q, hide=()):
     keys = [k for k in REGISTERS if k not in {*hide, *(empty(home) - _kept(home))}]
     out = dict(standing(home, sub, hide), documents=0, lines=0, aed='0.00', any=0, held=[], pairs=None if 'conjunction' in hide else 0, chains='reissue' not in hide, note='')
     with closing(pool.db(home)) as p, linefiles.Lines(home, pool=p) as files:
-        source = _source(files, p, {sub} if sub else None)
+        source = _source(files, p, {sub} if sub else sides.mine(p))
         if source:
             some = [x if 'reissue' not in hide else 'NULL' for k in keys for x in (k + '_r',)]
             count, lines, aed, found, pairs, *held = files.db.execute(f"SELECT count(*),coalesce(sum(lines),0),coalesce(sum(aed),0),count(*) FILTER ({_some(keys)}),count(next)"
                                                                        f"{''.join(f',count({k}),count({r}),count(*) FILTER ({_has(k)})' for k, r in zip(keys, some))} FROM {source} WHERE {where}", args).fetchone()
             out.update(documents=count, lines=int(lines), aed=str(aed), any=found, pairs=None if 'conjunction' in hide else pairs,
                        held=[dict(key=k, name=REGISTERS[k][0], doc=held[3 * i], related=held[3 * i + 1], either=held[3 * i + 2]) for i, k in enumerate(keys)])
-            out['note'] = p.execute("SELECT r.note FROM value_run r JOIN value_set s ON s.run=r.id WHERE ? IN ('',s.sub) ORDER BY r.id DESC", (sub,)).fetchone()[0]
+            out['note'] = p.execute(f"SELECT r.note FROM value_run r JOIN value_set s ON s.run=r.id WHERE ? IN ('',s.sub){'' if sub else sides.only(p, 's.sub')} ORDER BY r.id DESC", (sub,)).fetchone()[0]
     return out
 
 
@@ -598,7 +600,7 @@ def rows(home, q, hide=()):
     total = lines = 0
     aed, found = Decimal(0), []
     with closing(pool.db(home)) as p, linefiles.Lines(home, pool=p) as files:
-        if source := _source(files, p, {sub} if sub else None):
+        if source := _source(files, p, {sub} if sub else sides.mine(p)):
             _runs(files, p)
             total, lines, aed = files.db.execute(f'SELECT count(*),coalesce(sum(lines),0),coalesce(sum(aed),0) FROM {source} WHERE {where}', args).fetchone()
             at = min(at, max(0, (total - 1) // size))
@@ -625,7 +627,7 @@ def export(home, q, dest, hide=()):
     names = [*fixed, *((k, name) for _, some in groups for k, name, _ in some)]
     money = [i for i, (k, _) in enumerate(names) if k not in ('sub', 'doc', 'lines', 'money', 'kin', 'next', 'at')]
     with closing(pool.db(home)) as p, linefiles.Lines(home, pool=p) as files:
-        source = _source(files, p, {sub} if sub else None)
+        source = _source(files, p, {sub} if sub else sides.mine(p))
         if not source:
             raise ValueError('Compute the registers first.')
         _runs(files, p)

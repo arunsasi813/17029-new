@@ -23,6 +23,7 @@ import offsets
 import originals
 import pool
 import report_style
+import sides
 import split
 import tagging
 
@@ -63,6 +64,7 @@ def template(home, dest, q):
         where += ' AND 0'
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN')
+        where += '' if str(q.get('sub') or '').strip() else sides.only(c, 'i.sub')
         count = c.execute('SELECT count(*)' + tagging.FROM + where, args).fetchone()[0]
         if not count and not empty:
             raise ValueError('No open line that can be split fits this choice.')

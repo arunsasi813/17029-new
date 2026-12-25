@@ -8,6 +8,7 @@ import closed
 import engine as e
 import offsets
 import pool
+import sides
 import opening_workbook as ow
 import originals
 import workspace
@@ -52,7 +53,7 @@ def info(c,sub,tokens=False):
 def dashboard(home):
  with closing(pool.db(home)) as c,c:
   c.execute('BEGIN');result=[]
-  for (sub,) in c.execute('SELECT sub FROM scope ORDER BY sub'):
+  for (sub,) in c.execute('SELECT sub FROM scope WHERE 1=1'+sides.only(c)+' ORDER BY sub').fetchall():
    try:r,_=info(c,sub);result.append(r)
    except ValueError as ex:result.append(dict(sub=sub,error=str(ex)))
   return result

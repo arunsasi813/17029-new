@@ -25,8 +25,10 @@ def enabled(c,sub):
  return r is None or bool(r[0])
 
 def registry(home):
+ import sides
  with closing(pool.db(home)) as c:
-  return [list(r) for r in c.execute('SELECT s.sub,coalesce(r.active,s.active),s.last FROM scope s LEFT JOIN subnominal_status r USING(sub) UNION ALL SELECT sub,active,NULL FROM subnominal_status r WHERE NOT EXISTS(SELECT 1 FROM scope s WHERE s.sub=r.sub) ORDER BY 1')]
+  some=sides.mine(c)
+  return [list(r) for r in c.execute('SELECT s.sub,coalesce(r.active,s.active),s.last FROM scope s LEFT JOIN subnominal_status r USING(sub) UNION ALL SELECT sub,active,NULL FROM subnominal_status r WHERE NOT EXISTS(SELECT 1 FROM scope s WHERE s.sub=r.sub) ORDER BY 1') if some is None or r[0] in some]
 
 def status(home,sub,active,reason):
  from intake import reason_text
@@ -138,7 +140,8 @@ def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
 
 def waiting(c,sub=''):
  """Total of manual reco differences not yet posted (for one subnominal, or by subnominal)."""
- q="SELECT sub,amount FROM manual_impact WHERE state='waiting'"+(' AND sub=?' if sub else '')
+ import sides
+ q="SELECT sub,amount FROM manual_impact WHERE state='waiting'"+(' AND sub=?' if sub else sides.only(c))
  out={}
  for k,v in c.execute(q,(sub,) if sub else ()):out[k]=out.get(k,e.ZERO)+Decimal(v)
  return out

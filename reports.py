@@ -99,7 +99,8 @@ def bucket(gl,period,today,detailed=False):
 
 
 def remarks_month(c,sub):
- f=' AND sub=?' if sub else '';args=(sub,) if sub else ();net=f"count(*),sum({e.cents('aed')}) FROM item";where="WHERE state IN ('open','pending')"+f
+ import sides
+ f=' AND sub=?' if sub else sides.only(c);args=(sub,) if sub else ();net=f"count(*),sum({e.cents('aed')}) FROM item";where="WHERE state IN ('open','pending')"+f
  # The lines that have a remark by the index of them, and all lines of a month from an index alone. The rest have none.
  out={tuple(r[:3]):r[3:] for r in c.execute(f"SELECT sub,period,trim(remarks) t,{net} INDEXED BY item_remark {where} AND trim(remarks)<>'' GROUP BY sub,period,t",args)};named=defaultdict(lambda:[0,0])
  for (k,p,_),(n,v) in out.items():named[k,p][0]+=n;named[k,p][1]+=v
@@ -114,7 +115,8 @@ def clip(sub):return e.normalize_sub(sub) if sub.strip() else ''
 
 
 def snapshot(c,sub,today,detailed=False,next_status=False):
- args=(sub,) if sub else ();f=' AND sub=?' if sub else ''
+ import sides
+ args=(sub,) if sub else ();f=' AND sub=?' if sub else sides.only(c)
  scopes={r[0]:Decimal(r[1]) for r in c.execute('SELECT sub,balance FROM scope WHERE 1=1'+f,args)}
  ageing=defaultdict(lambda:[0,e.ZERO,0]);out=defaultdict(lambda:[0,e.ZERO,0,0,e.ZERO,e.ZERO])
  for k,n in c.execute("SELECT sub,count(*) FROM item WHERE state='offset'"+f+' GROUP BY sub',args):out[k][2]=n
@@ -148,15 +150,15 @@ OPEN_HEAD=('Line ID','Subnominal','Period','Document','Invoice','OF GL Date','Ag
 
 def open_lines(c,sub,today,detailed=False,next_status=False,more='',order=''):
  """The open lines as OPEN_HEAD lists them. more: further columns of the item table, added at the end; order: an ORDER BY."""
- import tagging
- given=tagging.labels(c,sub);none=('','');only=' AND sub=?' if sub else ''
+ import sides,tagging
+ given=tagging.labels(c,sub);none=('','');only=' AND sub=?' if sub else sides.only(c)
  for r in c.execute(f"SELECT line_uid,sub,period,doc,inv,gl_date,aed,comment,remarks,notes,next_source,next_period{more} FROM item WHERE state IN ('open','pending')"+only+order,(sub,) if sub else ()):
   b,d,fb=bucket(r[5],r[2],today,detailed);yield (*tuple(r)[:6],d.isoformat() if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable','Next month' if next_status and r[10] else b,Decimal(r[6]),*tuple(r)[7:10],'Yes' if r[10] else '',r[11],r[10],*given.get(r[0],none),*tuple(r)[12:])
 
 
 def open_cells(c,sub,today,detailed=False,next_status=False):
  """open_lines() for a sheet of any length."""
- import tagging
+ import sides,tagging
  given=tagging.labels(c,sub);none=('','')
  @lru_cache(maxsize=65536)
  def aged(gl,period,i):
@@ -164,7 +166,7 @@ def open_cells(c,sub,today,detailed=False,next_status=False):
  c.create_function('aged',3,aged);c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
  later="CASE WHEN next_source<>'' THEN '{}' ELSE {} END"
  return lambda cells:cells.rows(c,('line_uid','sub','period','doc','inv','gl_date','aged(gl_date,period,0)','aged(gl_date,period,1)',later.format('Next month','aged(gl_date,period,2)') if next_status else 'aged(gl_date,period,2)','aed','comment','remarks','notes',
-  later.format('Yes',"''"),'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''"))),"FROM item WHERE state IN ('open','pending')"+(' AND sub=?' if sub else '')+pool.in_order(sub),(sub,) if sub else ())
+  later.format('Yes',"''"),'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''"))),"FROM item WHERE state IN ('open','pending')"+(' AND sub=?' if sub else sides.only(c))+pool.in_order(sub),(sub,) if sub else ())
 
 
 def write_report(b,view,s,a,months,lines,detailed,basis,head=OPEN_HEAD):

@@ -70,6 +70,14 @@ def row_query(period='',sub='',key='',state='all'):
  return (' AND '.join(where) or '1=1',args)
 
 
+def search(c,period,sub,key,state):
+ """row_query() and closed_query(), without the subnominals of the other tab (sides.py)."""
+ import sides
+ (mine,args),(found,more)=row_query(period,sub,key,state),closed_query(period,sub,key,state)
+ if not sub.strip():mine,found=mine+sides.only(c,'item.sub'),found and found+sides.only(c)
+ return mine,args,found,more
+
+
 def closed_query(period='',sub='',key='',state='all'):
  """row_query() for the closed lines in files, or None for the condition when none can fit."""
  key,group=split_key(key)
@@ -102,7 +110,7 @@ def transactions(home,period,sub='',state='all',page=0,size=25,key=''):
  if not key:e.period_key(period)
  page,size=o.paging(page,size)
  with closing(o.connect(home)) as c,closed.Closed(home,c) as x,c:
-  c.execute('BEGIN');total,page,ids=x.page(*row_query(period,sub,key,state),*closed_query(period,sub,key,state),page,size)
+  c.execute('BEGIN');total,page,ids=x.page(*search(c,period,sub,key,state),page,size)
   rows=list(values(home,c,f"item.id IN ({','.join(map(str,ids))})",()))
   if key and not total:shelved(c,key)
   note=archive.note(c,'Offset Pool') if state in ('all','offset') and not key else ''
@@ -116,25 +124,26 @@ def shelved(c,key):
 
 
 def workbook(home,dest,period='',sub='',state='all',key=''):
+ import sides
  if not key:e.period_key(period)
- where,args=row_query(period,sub,key,state);search=(where,args,*closed_query(period,sub,key,state))
+ row_query(period,sub,key,state)  # says what is wrong before the file is made
  facts=[('Subnominal',sub or 'All subnominals'),('Accounting period',period or 'All member periods'),('Reconciliation code',key),('Status',state)]
  with report_style.Book(dest,'Reconciled Detail' if key else 'Period Transactions',facts) as b:
   def add(name,headers,rows):b.sheet(name,headers,rows,(9,10) if name in ('Pool transactions','Reconciled lines') else [i for i,h in enumerate(headers) if h.endswith('AED')],listed=name!='Report basis')
   with closing(o.connect(home)) as c,closed.Closed(home,c) as x,c:
-   c.execute('BEGIN')
-   if key and not x.page(*search,0,1)[0]:shelved(c,key);raise ValueError('No reconciled lines found for that code.')
+   c.execute('BEGIN');asked=search(c,period,sub,key,state)
+   if key and not x.page(*asked,0,1)[0]:shelved(c,key);raise ValueError('No reconciled lines found for that code.')
    add('Report basis',('Field','Value'),[*facts,('Basis','Current stored state; not a historical closing snapshot. Original Document is resolved against the current ticket register.')])
    if key:
     code,group=split_key(key)
     if not group:add('Reconciliation',o.GROUP_HEAD,c.execute('SELECT * FROM offset_batch WHERE id=? UNION ALL SELECT * FROM offset_group WHERE id=?',(code,code)))
     mine=c.execute(f"""SELECT {','.join('g.'+k for k in closed.GROUP)},{o.group_ref('g.id')} AS ref,n.n FROM main.offset_group g LEFT JOIN main.offset_group_number n ON n.child=g.id
      WHERE g.id IN (SELECT child FROM main.offset_batch_member WHERE code=? UNION SELECT ?) AND ? IN ('',ref) ORDER BY n.n""",(code,code,group))
-    theirs=x.ask(f"SELECT {','.join(closed.GROUP.values())},printf('G%03d',g_n),g_n FROM closed WHERE g_first=1 AND {search[2]} ORDER BY g_n",search[3]) if x.any else ()
+    theirs=x.ask(f"SELECT {','.join(closed.GROUP.values())},printf('G%03d',g_n),g_n FROM closed WHERE g_first=1 AND {asked[2]} ORDER BY g_n",asked[3]) if x.any else ()
     add('Groups',o.GROUP_HEAD+('Group ID',),(tuple(r)[:-1] for r in merge(mine,theirs,key=lambda r:r[-1] or 0)))
    else:
-    add('Period releases',('Subnominal','Period','Run','Net OF AED','Independent closing AED','Released at'),c.execute('SELECT * FROM release WHERE period=? AND (? = \'\' OR sub=?) ORDER BY sub',(period,sub,sub)))
-   add('Reconciled lines' if key else 'Pool transactions',HEAD,lambda cells:ready(c,x,cells,*search))
+    add('Period releases',('Subnominal','Period','Run','Net OF AED','Independent closing AED','Released at'),c.execute('SELECT * FROM release WHERE period=? AND (? = \'\' OR sub=?)'+('' if sub else sides.only(c))+' ORDER BY sub',(period,sub,sub)))
+   add('Reconciled lines' if key else 'Pool transactions',HEAD,lambda cells:ready(c,x,cells,*asked))
  return Path(dest).name
 
 

@@ -31,6 +31,7 @@ import offsets
 import pool
 import report_style
 import reports
+import sides
 import wildcard
 
 AREA = 'saved-reports'
@@ -131,7 +132,12 @@ def _pool_lines(c, sub, day, detailed, later):
 
 
 def save(home, q, actor, say=lambda text: None):
-    """Keep the report and the open lines as they are now, as on the date given."""
+    """Keep the report and the open lines as they are now, as on the date given: of both tabs, each shows its own of it."""
+    with sides.whole():
+        return _save(home, q, actor, say)
+
+
+def _save(home, q, actor, say):
     day, title, note = _day(q.get('day')), _words(q.get('title'), 'Title', 80), _words(q.get('note'), 'Note', 500)
     sub, detailed, later = reports.clip(str(q.get('sub') or '')), q.get('age_mode') == 'detailed', q.get('age_status') == 'next-month'
     title = title or f'Report as on {day:%d %b %Y}'
@@ -231,12 +237,13 @@ def read(home, q, temp):
         raise ValueError('Choose a table of the saved report.')
     page, size = offsets.paging(q.get('page', 0), q.get('size', 25))
     with closing(pool.db(home)) as c:
-        r = _copy(c, q.get('id'))
+        r, beyond, some = _copy(c, q.get('id')), sides.only(c), sides.mine(c)
     out = dict(_facts(r), view=view)
     if view != 'lines':
-        rows = json.loads(zlib.decompress(r['payload']))[view]
+        rows = _tables(r, some)[view]
         return dict(out, headers=dict(summary=reports.SUMMARY_HEAD, ageing=reports.AGE_HEAD, remarks=reports.REMARKS_HEAD)[view], rows=rows, total=len(rows), page=0)
     where, args = _where(q)
+    where += '' if str(q.get('sub') or '').strip() else beyond
     with closing(datastore.duck()) as db:
         source = _reader(_paths(home, r, temp))
         total, aed = db.execute(f'SELECT count(*),coalesce(sum(aed),0) FROM {source}{where}', args).fetchone()
@@ -256,10 +263,22 @@ def _stream(db, sql, args=()):
         cur.close()
 
 
-def _in_order(db, paths):
+def _tables(r, some):
+    """The tables of a copy, of the subnominals some (None: all of them), the summary with the total of these."""
+    tables = json.loads(zlib.decompress(r['payload']))
+    if some is None:
+        return tables
+    tables = {k: [x for x in rows if x[0] in some] for k, rows in tables.items()}
+    if tables['summary']:
+        columns = list(zip(*tables['summary']))[1:]
+        tables['summary'].append(['Total', *(str(sum(map(Decimal, x), e.ZERO)) if isinstance(x[0], str) else sum(x) for x in columns)])
+    return tables
+
+
+def _in_order(db, paths, beyond=''):
     """The lines of a copy by subnominal, document and Line ID: each file has them in this order, so they only need merging."""
     names = ', '.join(k for k, _ in COLUMNS)
-    return merge(*(_stream(db, f'SELECT {names} FROM {_reader([p])}') for p in paths), key=itemgetter(1, 3, 0))
+    return merge(*(_stream(db, f'SELECT {names} FROM {_reader([p])} WHERE 1=1{beyond}') for p in paths), key=itemgetter(1, 3, 0))
 
 
 def _basis(r):
@@ -270,13 +289,13 @@ def _basis(r):
 def export(home, ident, dest, temp):
     """A saved report as the Excel workbook the report had on that day."""
     with closing(pool.db(home)) as c:
-        r = _copy(c, ident)
-    tables = json.loads(zlib.decompress(r['payload']))
+        r, beyond, some = _copy(c, ident), sides.only(c), sides.mine(c)
+    tables = _tables(r, some)
     number = lambda rows, at: [[Decimal(v) if i in at and v not in (None, '') else v for i, v in enumerate(row)] for row in rows]
     facts = [('As on', r['day']), ('Subnominal', r['sub'] or 'All subnominals'), ('Saved report', r['id'])]
     with report_style.Book(dest, r['title'], facts) as b, closing(datastore.duck()) as db:
         db.execute('SET threads=1')
-        lines = _in_order(db, _paths(home, r, temp))
+        lines = _in_order(db, _paths(home, r, temp), beyond)
         reports.write_report(b, 'all', number(tables['summary'], (1, 3, 6, 7, 8, 9)), number(tables['ageing'], (3,)), number(tables['remarks'], (4,)), lines, r['detailed'], _basis(r), LINE_HEAD)
     return Path(dest).name
 
@@ -311,7 +330,7 @@ def compare(home, then, now, folder, say=lambda text: None):
             raise ValueError('Choose two different reports.')
         if b and (b['day'], b['id']) < (a['day'], a['id']):
             a, b = b, a
-        sub = a['sub'] or (b['sub'] if b else '')
+        sub, beyond = a['sub'] or (b['sub'] if b else ''), sides.only(c)
         if b and a['sub'] and b['sub'] and a['sub'] != b['sub']:
             raise ValueError(f'{a["id"]} is about {a["sub"]} and {b["id"]} about {b["sub"]}.')
         first = _paths(home, a, folder)
@@ -321,7 +340,7 @@ def compare(home, then, now, folder, say=lambda text: None):
             say('Reading the pool of today')
             second = [p for p, _ in write_lines(_pool_lines(c, sub, date.today(), False, False), folder)[0]]
     say('Comparing the lines')
-    only = f' WHERE sub={_lit(sub)}' if sub else ''
+    only = f' WHERE sub={_lit(sub)}' if sub else ' WHERE 1=1' + beyond
     keep = ', '.join(('uid', 'sub', 'period', 'doc', 'inv', 'aed', *NOTED))
     part = folder / f'.{uuid4().hex}.parquet'
     with closing(datastore.duck(folder / 'tmp')) as db:

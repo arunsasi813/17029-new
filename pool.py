@@ -355,6 +355,8 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
  count,rows=('+' if doc or searched and not listed and not pending else ''),('+' if doc or not listed and not pending else '')
  summed=f"coalesce(sum({e.cents('aed')}),0)" if searched else 'NULL'
  with closing(db(home)) as c:
+  import sides
+  if not sub:sql+=sides.only(c)
   total,net=c.execute(f"SELECT count(*),{summed} FROM item WHERE {count}{sql}",args).fetchone();page=min(page,max(0,(total-1)//size))
   # The IDs of the page first: only those are sorted, not whole lines.
   rr=c.execute(f'SELECT * FROM item WHERE id IN (SELECT id FROM item WHERE {rows}{sql} ORDER BY id LIMIT ? OFFSET ?) ORDER BY id',(*args,size,page*size)).fetchall()
@@ -369,6 +371,7 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
   elif not pending:  # differences of the whole subnominal, not of the documents searched
    q="SELECT residual FROM variance_release WHERE mode='no-line'"; bind=[]
    if sub: q+=' AND sub=?';bind.append(sub)
+   else:q+=sides.only(c)
    if p: q+=' AND period=?';bind.append(p)
    out['accepted_gap']=str(-sum((Decimal(r[0]) for r in c.execute(q,bind)),e.ZERO))
    import operations
@@ -429,11 +432,12 @@ def breakup(parent,rows):
 
 def clear(home,path,sub='',p=''):
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
- import receivables,tagging
+ import receivables,sides,tagging
  sha,groups=store(home,path); result={'split':0,'document_rows':0,'pending':0,'inactive':0}
  with closing(db(home)) as c,c:
   c.execute('BEGIN IMMEDIATE');sql="SELECT i.*,s.active FROM item i JOIN scope s ON s.sub=i.sub WHERE i.state='pending' AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=i.line_uid AND a.entry<>'')";args=[]
   if sub:sql+=' AND i.sub=?';args.append(sub)
+  else:sql+=sides.only(c,'i.sub')
   if p:sql+=' AND i.period=?';args.append(p)
   # Keyset traversal is stable even as parents change state and new children are inserted.
   last=0

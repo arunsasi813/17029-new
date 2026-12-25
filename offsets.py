@@ -22,6 +22,7 @@ import pool
 import report_style
 import tickets
 import wildcard
+import sides
 
 TAGS={'Sale','Refund'}
 OTHER={'others','spreadsheet','receivables','manual','manual invoice'}
@@ -369,6 +370,7 @@ def listing(home,kind,sub,page,size,doc='',period=''):
  if period:sql+=' AND id IN (SELECT code FROM temp.month_code)'
  with closing(connect(home)) as c,closed.Closed(home,c) as x,c:
   c.execute('BEGIN')
+  if not sub:sql+=sides.only(c)
   if doc:find_document(x,doc)
   if period:find_month(x,period)
   total=c.execute('SELECT count(*) FROM ('+sql+')',args).fetchone()[0];page=min(page,max(0,(total-1)//size))
@@ -405,13 +407,13 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
   params=[*first]
   for col,value in clauses:
    if value:sql+=' AND '+col+'=?';params.append(value)
-  return c.execute(sql,params)
+  return c.execute(sql+('' if sub else sides.only(c)),params)
  with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else []),*([('Final remarks',remark)] if more and remark.strip() else []),*([('Archive',archive.notes(home,archive.OFFSETS))] if kind=='offsets' else [('Register values',register_values.told(register_values.standing(home,sub,hide)))] if hide is not None else [])]) as b:
   sheet=lambda name,headers,rows:b.sheet(name,headers,rows,money[name])
   with closing(connect(home)) as c,closed.Closed(home,c) as x,c:
    c.execute('BEGIN')
    if kind=='pool':
-    given=tagging.labels(c,sub);none=('','');params=[*extra];where=f"FROM item WHERE state IN ('open','pending'){more}"
+    given=tagging.labels(c,sub);none=('','');params=[*extra];where=f"FROM item WHERE state IN ('open','pending'){more}"+('' if sub else sides.only(c))
     for col,value in (('sub',sub),('period',period)):
      if value:where+=f' AND {col}=?';params.append(value)
     c.create_function('original_of',1,tickets.among(x.lines,c.execute('SELECT count(*) '+where,params).fetchone()[0],(r[0] for r in c.execute('SELECT doc '+where,params))))
@@ -434,18 +436,18 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
     codes=x.codes(sub,only)
     def both(cells,mine,tail,columns,more,by,whole=()):
      # What the database and the files hold, by subnominal, reconciliation, group and ID. by: SQL of these on both sides; more: what comes after closed in the SQL on the files.
-     here=cells.rows(c,mine,f"{tail} AND ? IN ('',{by[0][0]}) ORDER BY {','.join(by[0])}",(sub,),whole,by[0])
+     here=cells.rows(c,mine,f"{tail} AND ? IN ('',{by[0][0]}){'' if sub else sides.only(c,by[0][0])} ORDER BY {','.join(by[0])}",(sub,),whole,by[0])
      return report_style.merged(here,(r for batch in (x.batches(codes) if x.any else ()) for r in cells.rows(x.lines,columns,f"FROM closed {more} AND {batch}{theirs} ORDER BY {','.join(by[1])}",(),whole,by[1])))
     held=lambda child:(f'LEFT JOIN main.offset_batch_member m ON m.child={child} LEFT JOIN main.offset_group_number n ON n.child={child}',f'coalesce(m.code,{child})')
-    sheet('Reconciliation Batches',GROUP_HEAD,c.execute(f"SELECT * FROM offset_batch WHERE ? IN ('',sub) AND NOT {closed.SHELVED.format('id')}{some('id')}",(sub,)))
+    sheet('Reconciliation Batches',GROUP_HEAD,c.execute(f"SELECT * FROM offset_batch WHERE ? IN ('',sub){'' if sub else sides.only(c)} AND NOT {closed.SHELVED.format('id')}{some('id')}",(sub,)))
     if c.execute('SELECT 1 FROM group_reversal LIMIT 1').fetchone():
      sheet('Group Reversals',('Group ID','Subnominal','Reversed on','Actor','Reason','Reversal AED','Impact Line ID','Reopened lines'),c.execute(
-      f"SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal r WHERE ? IN ('',sub){some('coalesce((SELECT code FROM main.offset_batch_member WHERE child=r.child),r.child)')}{ours('r.child')}",(sub,)))
+      f"SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal r WHERE ? IN ('',sub){'' if sub else sides.only(c)}{some('coalesce((SELECT code FROM main.offset_batch_member WHERE child=r.child),r.child)')}{ours('r.child')}",(sub,)))
     joined,code=held('g.id');users=[r[0] for r in c.execute('SELECT DISTINCT actor FROM main.offset_group')]+[r[0] for r in (x.ask('SELECT DISTINCT g_actor FROM closed') if x.any else ())]
     sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),lambda cells:both(cells,(*(cells.person('g.'+k,users) if k=='actor' else 'g.'+k for k in closed.GROUP),code,group_ref('g.id')),
      f"FROM main.offset_group g {joined} WHERE 1=1{some(code)}{ours('g.id')}",(*(cells.person(k,users) if k=='g_actor' else k for k in closed.GROUP.values()),'g_code',"printf('G%03d',g_n)"),'WHERE g_first=1',
      (('g.sub',code,'coalesce(n.n,0)','g.id'),('sub','g_code','g_n','reco_group'))))
-    joined,code=held('i.reco_group');more=('line_uid','comment','remarks','notes');lines=f"FROM main.item i {joined} WHERE i.state='offset'{some(code)}{ours('i.reco_group')}"
+    joined,code=held('i.reco_group');more=('line_uid','comment','remarks','notes');lines=f"FROM main.item i {joined} WHERE i.state='offset'{some(code)}{ours('i.reco_group')}{'' if sub else sides.only(c,'i.sub')}"
     count=c.execute(f"SELECT count(*) {lines} AND ? IN ('',i.sub)",(sub,)).fetchone()[0]+sum(n for _,n in codes);listed,given=linefiles.many(code for code,_ in codes)
     c.create_function('original_of',1,x.originals(count,(r[0] for r in c.execute(f"SELECT i.doc {lines} AND ? IN ('',i.sub)",(sub,))),f'g_code IN (SELECT {listed})'+theirs if codes else None,[given]))
     join,original=tickets.with_original('doc')

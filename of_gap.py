@@ -28,6 +28,7 @@ import offsets
 import operations
 import pool
 import split
+import sides
 
 MOST = Decimal('100000000')
 KINDS = {
@@ -90,7 +91,7 @@ def figures(c, sub='', held=None):
 
     held: the open balances when the caller has them already, {subnominal: cents}.
     """
-    only, args = (' AND sub=?', (sub,)) if sub else ('', ())
+    only, args = (' AND sub=?', (sub,)) if sub else (sides.only(c), ())
     out = {r['sub']: dict(last=r['last'], active=r['active'], closing=Decimal(r['balance']), open=e.ZERO, **dict.fromkeys(KINDS, e.ZERO)) for r in c.execute('SELECT * FROM scope WHERE 1=1' + only, args)}
     if held is None:
         held = dict(c.execute(f"SELECT sub,sum({e.cents('aed')}) FROM item WHERE state IN ('open','pending')" + only + ' GROUP BY sub', args).fetchall())

@@ -27,7 +27,7 @@ import lookup
 import intake, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
-import originals, restore
+import originals, restore, sides
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
@@ -179,9 +179,9 @@ class Bridge:
             if self._sharing and not getattr(fn,'saves_itself',False):
                 # A background job runs on the latest shared data and keeps other PCs' saves back once it saves.
                 fn=self._shared_job(fn,getattr(self._tl,'op','') or 'job')
-            ident=uuid4().hex; bound=coord_ops.bind(self,fn)
+            ident=uuid4().hex; bound=coord_ops.bind(self,fn); side=sides.now()
             def job(*args):
-                self._tl.job=ident
+                self._tl.job=ident; sides.use(side)
                 try: return bound(*args)
                 finally: self._tl.job=None; self._steps.pop(ident,None); self._rest(True)
             self._jobs[ident]=self._pool.submit(job,*args)
@@ -486,9 +486,18 @@ class Bridge:
         raise ValueError('Unknown operation.')
 
     def _call(self, op, q):
+        side=str((q or {}).get('side') or '')  # the tab of the page: debit, credit, or '' for both (sides.py)
+        sides.use(side)
+        try: return self._asked(op,{k:v for k,v in (q or {}).items() if k!='side'})
+        finally: sides.use('')
+
+    def _asked(self, op, q):
         perms=workspace.permissions(self._data,self._actor)
         workspace.authorize(perms,op,q)
         allowed=workspace.scope_set(perms)
+        if sides.now() and op not in ('job','preferences') and not op.startswith(('coord-','settings-')):
+            if op not in sides.FREE:sides.check(self._data,q.get('sub'))
+            allowed=sides.allowed(self._data,allowed)
         if op.startswith('coord-'):return coord_ops.panel(self,op,q,perms)
         if op not in ('job','preferences'):self._coord.touch()
         body=lambda:self._dispatch(op,q,perms,allowed)
@@ -783,6 +792,8 @@ class Bridge:
         if op=='name-save':
             people.save(self._data,self._actor,q.get('name',''))
             return people.mine(self._data,self._actor)
+        if op=='side-list':return sides.listing(self._data)
+        if op=='side-save':return self._start(sides.save,self._data,q.get('sub',''),q.get('to',''),q.get('debit',''),q.get('nominal',''),q.get('reason',''),self._actor)
         if op=='subnominals':return operations.registry(self._data)
         if op=='subnominal-save':return self._start(operations.status,self._data,q['sub'],q['active'],q['reason'])
         if op=='source-remove':return self._start(intake.remove,self._data,int(q['id']),q['reason'])

@@ -16,6 +16,7 @@ import linefiles
 import offsets
 import report_style
 import tickets
+import sides
 
 INTER = ('Ticket', 'Subnominals', 'Lines', 'AED by subnominal', 'Net AED', 'Result')
 PAIRS = ('Ticket', 'Next ticket', 'Subnominal', 'Lines', 'Ticket AED', 'Next ticket AED', 'Net AED', 'Currency', 'Ticket FC', 'Next ticket FC', 'Net FC', 'Result')
@@ -39,7 +40,7 @@ def _open(c, lines):
     db = lines.db
     db.execute('CREATE TABLE open(k BIGINT,sub VARCHAR)')
     odd, other, rest = {}, [], 0
-    for (sub,) in c.execute('SELECT DISTINCT sub FROM item').fetchall():
+    for (sub,) in c.execute('SELECT DISTINCT sub FROM item WHERE 1=1' + sides.only(c)).fetchall():
         texts, filled, text = c.execute(f"SELECT count(doc),count(nullif(doc,'')),group_concat(doc,char(10)) FROM item WHERE sub=? AND {STATE}", (sub,)).fetchone()  # from an index alone
         found = lines.listed('d', [text])
         if found:
@@ -47,7 +48,7 @@ def _open(c, lines):
             rest += text.count('\n') + 1 - texts  # a line break inside a document
     if rest:  # documents of another kind
         usual = "(length(doc) IN (10,13) AND doc NOT GLOB '*[^0-9]*' OR length(doc)=14 AND doc GLOB '[0-9][0-9][0-9]-*' AND substr(doc,5) NOT GLOB '*[^0-9]*')"
-        for doc, sub in c.execute(f"SELECT DISTINCT doc,sub FROM item WHERE {STATE} AND doc<>'' AND NOT {usual}"):
+        for doc, sub in c.execute(f"SELECT DISTINCT doc,sub FROM item WHERE {STATE} AND doc<>'' AND NOT {usual}{sides.only(c)}"):
             if t := tickets.ticket(doc):
                 odd.setdefault(int('1' + t), []).append((doc, sub))
             else:
@@ -91,7 +92,7 @@ def inter(home, c, sub=''):
     many = Counter(doc for doc, _ in set(other))
     c.executemany('INSERT INTO temp.check_key VALUES(?,?)', ((doc, doc) for doc, n in many.items() if n > 1))
     c.execute('CREATE TEMP TABLE check_sub(key TEXT,sub TEXT,n INTEGER,v INTEGER,PRIMARY KEY(key,sub)) WITHOUT ROWID')
-    c.execute(f"INSERT INTO temp.check_sub SELECT k.key,item.sub,count(*),sum({e.cents('item.aed')}) FROM temp.check_key k CROSS JOIN item ON item.doc=k.doc WHERE +{OPEN} GROUP BY 1,2")
+    c.execute(f"INSERT INTO temp.check_sub SELECT k.key,item.sub,count(*),sum({e.cents('item.aed')}) FROM temp.check_key k CROSS JOIN item ON item.doc=k.doc WHERE +{OPEN}{sides.only(c, 'item.sub')} GROUP BY 1,2")
     _keep(c, "SELECT key,sum(n) AS n,sum(v) AS net,'' AS note FROM temp.check_sub GROUP BY key HAVING count(*)>1 AND (:sub='' OR max(sub=:sub)) ORDER BY abs(sum(v)),key", dict(sub=sub))
 
 
@@ -130,10 +131,10 @@ def conjunction(home, c, sub=''):
     # Their open and pending lines by document and subnominal: how many, their AED in fils, and which types are among them.
     theirs = 'temp.check_ticket t CROSS JOIN item ON item.doc=t.doc'
     c.execute('CREATE TEMP TABLE check_kind(tag TEXT,branch TEXT,kind TEXT)')
-    c.executemany('INSERT INTO temp.check_kind VALUES(?,?,?)', [(r['tag'], r['branch'], offsets.category(r)) for r in c.execute(f'SELECT DISTINCT tag,branch FROM {theirs} WHERE +{OPEN}')])
+    c.executemany('INSERT INTO temp.check_kind VALUES(?,?,?)', [(r['tag'], r['branch'], offsets.category(r)) for r in c.execute(f'SELECT DISTINCT tag,branch FROM {theirs} WHERE +{OPEN}{sides.only(c, "item.sub")}')])
     c.execute(f"""CREATE TEMP TABLE check_sum AS SELECT item.doc AS doc,item.sub AS sub,count(*) AS n,sum({e.cents('aed')}) AS v,max(k.kind='') AS unknown,max(k.kind='Sale') AS sale,max(k.kind='Refund') AS refund,
         CASE WHEN min({CCY})=max({CCY}) THEN min({CCY}) END AS ccy,{FC} AS fc
-        FROM {theirs} JOIN temp.check_kind k ON k.tag IS item.tag AND k.branch IS item.branch WHERE +{OPEN} GROUP BY item.doc,item.sub""")
+        FROM {theirs} JOIN temp.check_kind k ON k.tag IS item.tag AND k.branch IS item.branch WHERE +{OPEN}{sides.only(c, 'item.sub')} GROUP BY item.doc,item.sub""")
     c.execute(f'CREATE INDEX temp.check_number ON check_ticket(k%{tickets.TEN})')
     c.execute('CREATE INDEX temp.check_lines ON check_sum(doc,sub)')
     code = lambda t: f'{t}.k/{tickets.TEN}'  # 1 without an airline code
@@ -200,7 +201,7 @@ def export(home, sub, dest, kinds=tuple(CHECKS)):
                 def lines(docs=docs, title=title):
                     for r in found():
                         names = docs(c, r)
-                        for x in c.execute(f"SELECT sub,line_uid,period,doc,tag,branch,inv,ccy,fc,aed,state,comment,remarks FROM item WHERE state IN ('open','pending') AND doc IN ({','.join('?' * len(names))}) ORDER BY sub,period,id", names):
+                        for x in c.execute(f"SELECT sub,line_uid,period,doc,tag,branch,inv,ccy,fc,aed,state,comment,remarks FROM item WHERE state IN ('open','pending') {sides.only(c)} AND doc IN ({','.join('?' * len(names))}) ORDER BY sub,period,id", names):
                             yield (title, r[0], *x)
                 b.sheet('Lines - ' + ('subnominals' if kind == 'inter' else 'conjunction'), LINES, lines(), (10, 11))
     return Path(dest).name
