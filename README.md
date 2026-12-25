@@ -1,6 +1,6 @@
 # Compute registers: open lines against LG, RAF, EMD, Paid Seat and Short / Over
 
-**Exception Pool > Compute registers** adds up what each register holds for the ticket of every open document, and says which account clears it. **Nothing changes until you give the accounts.** The version before can stay in use on other PCs of a shared workspace; it only lacks this screen.
+**Exception Pool > Compute registers** adds up what each register holds for the ticket of every open document, and says which account clears it. **Nothing changes until you give the accounts.** The screens of the five registers have a button to it as well. The version before can stay in use on other PCs of a shared workspace; it only lacks this screen.
 
 ## What is compared
 

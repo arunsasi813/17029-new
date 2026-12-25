@@ -103,7 +103,7 @@
     save.disabled = !r.lines;
     const list = button('Save as an Excel list', () => work([list, save], status, 'match-accounts-export', q, x => { status.textContent = `Saved ${x.file} with ${some(x.lines, 'line')}. Change it in Excel and load it under Accounts for entries.`; }),
       { 'data-part': 'files.save', title: 'The list of Accounts for entries with these accounts and amounts filled in' });
-    const say = [[r.whole, 'line goes', 'lines go', ' to one account as a whole'], [r.split, 'line is', 'lines are', ' split over several accounts'], [r.changed, 'document has', 'documents have', ' changed since the comparison and is left out. Compute again to see it'.replace('is', r.changed === 1 ? 'is' : 'are').replace('it', r.changed === 1 ? 'it' : 'them')],
+    const say = [[r.whole, 'line goes', 'lines go', ' to one account as a whole'], [r.split, 'line is', 'lines are', ' split'], [r.changed, 'document has', 'documents have', ' changed since the comparison and is left out. Compute again to see it'.replace('is', r.changed === 1 ? 'is' : 'are').replace('it', r.changed === 1 ? 'it' : 'them')],
       [r.by_hand, 'document has', 'documents have', ' lines in both directions that cannot be shared out here. Give them their accounts by hand'], [r.outside || 0, 'document is', 'documents are', ' in a subnominal that is not assigned to you, and left out'], [r.problems, 'line has', 'lines have', ' a problem']]
       .filter(x => x[0]).map(([n, one, many, text]) => some(n, one, many) + text + '.');
     if (r.rest[0]) say.push(`${some(r.rest[0], 'new open line')} of AED ${amount(r.rest[1])} ${r.rest[0] === 1 ? 'holds' : 'in total hold'} what no register covers.`);
