@@ -1,4 +1,4 @@
-import argparse, json, logging, os, sys
+import argparse, json, logging, os, shutil, sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from concurrent.futures import ThreadPoolExecutor
@@ -9,7 +9,7 @@ import engine
 import related
 import ticket360
 import short_over
-import split, bulk_split, reopen, notes, open_checks, manual_month, view360, people, solutions, wildcard
+import split, bulk_split, receivables, reopen, notes, open_checks, manual_month, view360, people, solutions, wildcard
 import ccd_diff
 import entry_ops
 import register_values
@@ -27,6 +27,7 @@ import lookup
 import intake, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
+import originals, restore
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
@@ -51,6 +52,13 @@ def read_preferences(path):
     size=data.get('page_size')
     look={k:data[k] if isinstance(data.get(k),str) and data[k] in allowed else default for k,(default,allowed) in LOOK.items()}
     return dict(width=w,height=h,page_size=size if type(size) is int and size in (10,25,50,100) else 25,**look)
+
+
+def _save_types(name):
+    """What the save dialog offers for a file name: its own type, and any file for one that was uploaded."""
+    ext=Path(name).suffix.lower()
+    known={'.zip':'ZIP archives (*.zip)','.pdf':'PDF documents (*.pdf)','':'Excel workbooks (*.xlsx)','.xlsx':'Excel workbooks (*.xlsx)'}
+    return (known[ext],) if ext in known else ((f'{ext[1:].upper()} files (*{ext})',) if ext[1:].isalnum() else ())+('All files (*.*)',)
 
 
 class Bridge:
@@ -140,13 +148,14 @@ class Bridge:
             'OF':('OF data files (*.tsv;*.txt)',),
             'SLP':('SLP3209 text files (*.txt;*.dlt)',),
             'Exchange IT':('Excel workbooks (*.xlsx)',),
+            'Backup':('Workspace backups (*.zip)',),
             'Lookup list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),
             **{role:(text,) for role,(text,_) in uploads.ROLES.items()},
             uploads.ANY:(uploads.ANY_FILES,),
         }
         values=self._window.create_file_dialog(webview.SAVE_DIALOG if save else webview.OPEN_DIALOG,
               save_filename=(filename or '17029_Exception_Run.xlsx') if save else '',
-              file_types=(('ZIP archives (*.zip)',) if (filename or '').endswith('.zip') else ('PDF documents (*.pdf)',) if (filename or '').endswith('.pdf') else ('Excel workbooks (*.xlsx)',)) if save else filters[slot], allow_multiple=multiple)
+              file_types=_save_types(filename or '') if save else filters[slot], allow_multiple=multiple)
         if multiple:return [Path(x) for x in ([values] if isinstance(values,str) else values or ())]
         return Path(values if isinstance(values,str) else values[0]) if values else None
 
@@ -244,6 +253,18 @@ class Bridge:
         """A run result with the wording of the solutions its issues offer."""
         return dict(result,fixes=solutions.wording({f for a in result['advice'] for f in a['fixes']}))
 
+    def _drop_backup(self):
+        with self._lock:kept=self._files.pop('backup',None)
+        if kept:kept['work'].cleanup()
+
+    def read_list(self,path,sheet):
+        """lookup.read_file() of a copy on this PC, so that what is kept with the uploaded files is what was read."""
+        with self._lock:
+            if not hasattr(self,'_lists'):self._lists=datastore.own_folder('lists')
+        copy=Path(self._lists.name)/uuid4().hex/path.name
+        copy.parent.mkdir();shutil.copyfile(path,copy)
+        return dict(lookup.read_file(copy,sheet),path=copy)
+
     def _notes(self,op,q,perms,allowed):
         if op=='notes-template':
             empty=q.get('empty')=='1'
@@ -256,7 +277,7 @@ class Bridge:
             return notes.described(data)
         if op=='notes-file':
             path=self._dialog(slot='Notes list')
-            return self._start(lambda:keep(lookup.read_file(path,'Annotations'))) if path else None
+            return self._start(lambda:keep(self.read_list(path,'Annotations'))) if path else None
         if op=='notes-paste':
             text=q.get('text','')
             first=text.strip('\r\n').split('\n',1)[0].split('\t')
@@ -288,7 +309,7 @@ class Bridge:
             return dict(name=data['name'],rows=len(data['rows']))
         if op=='split-file':
             path=self._dialog(slot='Split list')
-            return self._start(lambda:keep(lookup.read_file(path,bulk_split.SHEET))) if path else None
+            return self._start(lambda:keep(self.read_list(path,bulk_split.SHEET))) if path else None
         if op=='split-paste':
             text=q.get('text','')
             if not bulk_split.has_heads(text.strip('\r\n').split('\n',1)[0].split('\t')):raise ValueError('Copy the cells together with their headings (Line ID, Part AED, …).')
@@ -554,7 +575,7 @@ class Bridge:
             if not dest.suffix:dest=dest.with_suffix(suffix)
             if dest.suffix.lower()!=suffix:raise ValueError('Save as '+suffix+'.')
             if op=='period-pack':return self._start(close_tools.period_pack,self._data,period,dest)
-            if op=='workspace-backup':return self._start(close_tools.backup,self._data,dest)
+            if op=='workspace-backup':return self._start(close_tools.backup,self._data,dest,tuple(a for a in datastore.AREAS if a!=originals.FOLDER or q.get('originals')!='0'))
             if dest.resolve().is_relative_to(self._data.resolve()):raise ValueError('Export outside the live workspace folder.')
             sub=engine.normalize_sub(q['sub']) if q.get('sub','').strip() else ''
             return self._start(close_tools.workbook,self._data,dest,period,sub,q.get('state','all'),key)
@@ -617,10 +638,37 @@ class Bridge:
         if op=='ref-configure':return ticket360.configure(self._data,q['role'],q['codes'],q['reason'],self._actor)
         if op=='ref-search':return ticket360.reference(self._data,q['role'],q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='storage-status':return self._start(storage.status,self._data,q.get('days',storage.KEEP_DAYS))
+        if op=='restore-pick':
+            path=self._dialog(slot='Backup')
+            if not path:return None
+            def look():
+                self._drop_backup()
+                held=datastore.own_folder('restore')
+                try:found=restore.check(self._data,path,Path(held.name),self._actor,self._say)
+                except BaseException:held.cleanup();raise
+                with self._lock:self._files['backup']=dict(path=path,work=held)
+                return found
+            return self._start(look)
+        if op=='restore-apply':
+            with self._lock:kept=self._files.get('backup')
+            if not kept or q.get('confirm')!='RESTORE':raise ValueError('Choose the backup, then type RESTORE to confirm.')
+            save=(lambda label,fn:self._sharing.run(label,fn,long=True)) if self._sharing else (lambda label,fn:fn())
+            def back():
+                done=restore.apply(self._data,kept['path'],Path(kept['work'].name),q.get('access')=='1',q.get('reason',''),self._actor,save,self._say)
+                self._drop_backup();people.load(self._data)
+                return done
+            back.saves_itself=True  # the copy of the present state is made before the first save
+            return self._start(back)
+        if op=='originals-clear':return self._start(originals.clear,self._data,q.get('month',''),q.get('count',''),self._actor)
         if op=='storage-compact':return self._start(storage.pack,self._data,self._say)
         if op=='storage-clean':return self._start(storage.clean,self._data,q['days'],q['count'],self._say,q.get('what','drafts'))
         if op=='files-pick':return self._files_pick(q.get('role'))
         if op=='files-load':return self._files_load(q)
+        if op=='originals':return originals.listing(self._data,perms['off'])
+        if op=='original-save':
+            name=originals.find(self._data,q,perms['off'])[0]
+            dest=self._dialog(save=True,filename=name)
+            return self._start(originals.save,self._data,q,dest if dest.suffix else dest.with_suffix(Path(name).suffix),perms['off']) if dest else None
         if op=='register-files':return registers.files(self._data,q.get('role'))
         if op=='register-month':return registers.set_month(self._data,q.get('role'),q.get('id'),q.get('period',''),q.get('reason',''),self._actor)
         if op=='register-remove':return self._start(registers.remove,self._data,q.get('role'),q.get('id'),q.get('reason',''),self._actor,self._say)
@@ -640,6 +688,9 @@ class Bridge:
         if op=='split-read':return split.read(self._data,q['uid'],allowed)
         if op=='split-list':return split.history(self._data,q.get('sub',''),of=q['of'] if bulk_split.is_list(q.get('of')) else '')
         if op in ('split-template','split-file','split-paste','split-check','split-apply','split-back'):return self._splits(op,q,perms,allowed)
+        if op=='ar-read':return receivables.read(self._data,q.get('uid',''),allowed)
+        if op=='ar-suggest':return self._start(receivables.suggest,self._data,q.get('uid',''),allowed)
+        if op=='ar-split':return self._start(receivables.split_off,self._data,q.get('uid',''),json.loads(q.get('parts') or '[]'),q.get('reason',''),q.get('accept',''),self._actor,allowed)
         if op=='line-split':return self._start(split.split,self._data,q['uid'],json.loads(q.get('parts') or '[]'),q.get('reason',''),self._actor,allowed)
         if op=='line-join':return self._start(split.undo,self._data,q['uid'],q.get('reason',''),self._actor,allowed)
         if op=='reopen-check':return self._start(reopen.reopen,self._data,q.get('keys',''),self._actor,allowed)

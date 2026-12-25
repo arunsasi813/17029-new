@@ -18,7 +18,7 @@ class Split(Home):
 
     def test_parts_must_total_the_line(self):
         uid = self.item('0000000001', '100', ccy='USD', fc='27.23')
-        for parts, text in (([dict(aed='60'), dict(aed='30')], 'Still to allot: 10.00'), ([dict(aed='60'), dict(aed='50')], 'Allotted too much: 10.00'), ([dict(aed='100')], '2 to 500'),
+        for parts, text in (([dict(aed='60'), dict(aed='30')], 'Still to allot: 10.00'), ([dict(aed='60'), dict(aed='50')], 'Allotted too much: 10.00'), ([dict(aed='100')], '2 to 2,000'),
                             ([dict(aed='100'), dict(aed='0')], 'cannot be zero'), ([dict(aed='60', fc='1'), dict(aed='40')], 'every part, or of none'), ([dict(aed='60', fc='1'), dict(aed='40', fc='2')], 'must total 27.23')):
             with self.assertRaisesRegex(ValueError, text):
                 split.split(self.home, uid, parts, 'why', 'me')

@@ -66,7 +66,7 @@ def _keep(b, data, named=True):
 
 def _file(b, q, perms, allowed):
     path = b._dialog(slot='Notes list')
-    return b._start(lambda: _keep(b, lookup.read_file(path, tagging.SHEET))) if path else None
+    return b._start(lambda: _keep(b, b.read_list(path, tagging.SHEET))) if path else None
 
 
 def _paste(b, q, perms, allowed):

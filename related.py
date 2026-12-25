@@ -14,6 +14,7 @@ import linefiles
 import pool
 import datastore
 import operations
+import originals
 import wildcard
 
 def prepare_tags(c):
@@ -158,6 +159,7 @@ def paid_upload(home, path, month, actor):
             ident=c.execute('INSERT INTO paid_file(period,sha,name,actor) VALUES (?,?,?,?)',(month,digest,path.name,actor)).lastrowid
             count=files.write('paid_row',ident,staged)['rows']
             dest=datastore.area(home,'objects')/digest;dest.parent.mkdir(parents=True,exist_ok=True)
+            originals.keep(c,home,copy,'Paid Seat',ident,actor,path.name)
             if not dest.exists():datastore.keep(copy,dest)
     return dict(rows=count,month=month)
 

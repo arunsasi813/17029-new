@@ -13,6 +13,7 @@ from contextlib import closing
 
 import accounts
 import engine as e
+import originals
 import pool
 import reports
 
@@ -231,4 +232,6 @@ def apply(home, data, spot, mode, proof, allowed=None):
             raise ValueError('The list changes nothing.')
         for uid, version, fields, _ in changes:
             reports.update(c, uid, version, fields, 'List: ' + data['name'][:120], allowed=allowed)
+        if data.get('path'):
+            originals.keep(c, home, data['path'], 'List of comments and final remarks', name=data['name'])
     return dict(lines=len(changes), rows=count['rows'], missing=count['missing'], problems=count['problems'])

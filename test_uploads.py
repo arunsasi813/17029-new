@@ -227,7 +227,7 @@ class Files(Home):
         with closing(pool.db(self.home)) as c, c:
             c.execute("INSERT INTO release(sub,period,run,net,closing) VALUES('M164','2026-09',?,'0','0')", ('b' * 32,))
         found = self.op('storage-status', days='30')
-        self.assertEqual((found['drafts'], found['loose']), (1, 3)); self.assertEqual(found['rows'][2][:3], ['Generated runs', 'data folder', 3])
+        self.assertEqual((found['drafts'], found['loose']), (1, 3)); self.assertEqual(found['rows'][3][:3], ['Generated runs', 'data folder', 3])
         packed = self.op('storage-compact')
         self.assertEqual(packed['files'], 3); self.assertLess(packed['after'], packed['before'])
         for name, days in (('a' * 32, 60), ('b' * 32, 60)): os.utime(runs / name, (time.time() - days * 86400,) * 2)

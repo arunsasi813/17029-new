@@ -9,6 +9,7 @@ import engine as e
 import offsets
 import pool
 import opening_workbook as ow
+import originals
 import workspace
 
 
@@ -99,5 +100,6 @@ def amend(home,path,actor,apply=False,reason='',expected=None):
    c.execute('UPDATE item SET comment=?,remarks=?,notes=? WHERE id=?',(*note,ident))
   if not r['released']:c.execute('UPDATE scope SET balance=? WHERE sub=?',(str(control),r['sub']))
   c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'",(r['sub'],))
+  originals.keep(c,home,path,'Opening',r['sub'],actor)
  return result
 

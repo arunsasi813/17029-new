@@ -22,7 +22,8 @@ import generation as g
 import offsets
 import pool
 
-LIMIT = 500
+LIMIT = 2000
+REST = 'Rest of the invoice, awaiting breakup'
 HEAD = ('Split on', 'Subnominal', 'Line ID', 'Document', 'AED', 'Parts', 'Reason', 'By')
 UID = re.compile(r'[A-Z0-9-]{4,40}')
 
@@ -81,14 +82,15 @@ def _amount(value, what, n):
         raise ValueError(f'Part {n}: {exc}') from None
 
 
-def check(r, parts):
-    """The parts as (document, invoice, fc, aed, tag, comment), completed and checked against the line."""
+def check(r, parts, rest=False):
+    """The parts as [document, invoice, fc, aed, tag, comment], completed and checked against the line. rest: what the parts leave over is
+    one more part, without a document, that stays pending."""
     if r['state'] not in ('open', 'pending'):
         raise ValueError('Only an open line can be split.')
     if r['branch'] == 'Exchange Impact':
         raise ValueError('An Exchange Impact line cannot be split.')
-    if not isinstance(parts, list) or not 2 <= len(parts) <= LIMIT:
-        raise ValueError(f'Enter 2 to {LIMIT} parts.')
+    if not isinstance(parts, list) or not (1 if rest else 2) <= len(parts) <= LIMIT:
+        raise ValueError(f'Enter {1 if rest else 2} to {LIMIT:,} parts.')
     out, total = [], Decimal(r['aed'])
     fc_line = None if r['fc'] in (None, '') else Decimal(r['fc'])
     for n, p in enumerate(parts, 1):
@@ -111,7 +113,11 @@ def check(r, parts):
         fc = _amount(text['fc'], 'entered value', n) if text['fc'] else None
         out.append([doc, text['inv'].upper() or r['inv'] or '', fc, aed, tag, text['comment']])
     gap = total - sum((p[3] for p in out), e.ZERO)
-    if gap:
+    typed = [p[2] for p in out]
+    if gap and rest:
+        left = fc_line - sum(typed, e.ZERO) if fc_line is not None and all(x is not None for x in typed) else None
+        out.append(['', r['inv'] or '', left, gap, r['tag'] or '', ''])
+    elif gap:
         raise ValueError(f'The parts must total AED {total:,.2f}. {"Still to allot" if gap * total > 0 else "Allotted too much"}: {abs(gap):,.2f}.')
     given = [p[2] is not None for p in out]
     if fc_line is None:
@@ -137,7 +143,8 @@ def check(r, parts):
 def _apply(c, r, parts, reason, actor, key):
     uids = []
     for doc, inv, fc, aed, tag, comment in parts:
-        i = pool.insert(c, r['sub'], r['period'], r['branch'], doc, r['ofdoc'] or '', inv, r['ccy'] or '', fc, aed, r['filename'], r['line'], 'open', 'Part of a split line', r['id'], key, r['gl_date'], tag)
+        waits = r['state'] == 'pending' and not doc  # the rest of an invoice (receivables.py)
+        i = pool.insert(c, r['sub'], r['period'], r['branch'], doc, r['ofdoc'] or '', inv, r['ccy'] or '', fc, aed, r['filename'], r['line'], 'pending' if waits else 'open', REST if waits else 'Part of a split line', r['id'], key, r['gl_date'], tag)
         c.execute('UPDATE item SET comment=?,remarks=?,notes=? WHERE id=?', (comment or r['comment'], r['remarks'], r['notes'], i))
         uids.append(c.execute('SELECT line_uid FROM item WHERE id=?', (i,)).fetchone()[0])
     c.execute("UPDATE item SET state='superseded',reason=?,split=CASE WHEN parent IS NULL THEN ? ELSE split END WHERE id=?", (f'Split into {len(parts)} parts', key, r['id']))
@@ -177,7 +184,7 @@ def rejoin(c, r, reason, actor):
     double = twice(c, r['sub']).get(r['sub'])
     if double and {r['parent'], *(p['id'] for p in parts)} & {p['parent'] for p in double['parts']}:
         raise ValueError('Lines that an earlier undo left in the pool count twice below this line. Take them out under Difference with OF first.')
-    busy = [p['line_uid'] for p in parts if p['state'] != 'open']
+    busy = [p['line_uid'] for p in parts if p['state'] not in ('open', 'pending')]  # pending: the rest of an invoice
     if busy:
         raise ValueError(f'{len(busy)} part(s) are no longer open ({", ".join(busy[:3])}). Reopen the offset or undo their own split first.')
     parent = c.execute('SELECT * FROM item WHERE id=?', (r['parent'],)).fetchone()
@@ -256,12 +263,15 @@ def history(home, sub='', limit=50, of=''):
 
 def from_ccd(home, sub, actor, allowed=None, say=lambda text: None):
     """Break up the pending lines of a subnominal whose invoice is in the official CCD files."""
+    import receivables
     sub = e.normalize_sub(sub)
     if allowed is not None and sub not in allowed:
         raise ValueError('Subnominal is outside your assignments.')
     with closing(offsets.connect(home)) as c:
         offsets.active(c, sub)
         waiting = [dict(r) for r in c.execute("SELECT * FROM item WHERE sub=? AND state='pending' AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'') ORDER BY id", (sub,)) if re.fullmatch(r'\d+R', r['inv'] or '') and r['fc'] not in (None, '')]
+        for r in waiting:
+            r.update(whole=receivables.top(c, r)['fc'], done=receivables.given(c, r))
     found, left, seen, claimed = [], [], defaultdict(int), set()
     for r in waiting:
         seen[r['inv'], r['ccy']] += 1
@@ -277,8 +287,12 @@ def from_ccd(home, sub, actor, allowed=None, say=lambda text: None):
             try:
                 if seen[r['inv'], r['ccy']] > 1:
                     raise ValueError('The invoice is on more than one pending line.')
-                matches = g.picked_ccd(ccd.find, by_month, g.ordered(r['period'], files), r['inv'], r['ccy'], Decimal(r['fc']))
+                matches = g.picked_ccd(ccd.find, by_month, g.ordered(r['period'], files), r['inv'], r['ccy'], Decimal(r['whole']))
                 ids = {m[0]['identity'] for m in matches}
+                if r['done']:  # the rest of an invoice: without the documents split off on the screen
+                    matches = receivables.without(matches, r['done'], lambda m: (receivables.key(m[0]['doc']), e.round2(m[0]['billed'])))
+                    if sum((e.round2(m[0]['billed']) for m in matches), e.ZERO) != Decimal(r['fc']):
+                        raise ValueError('The documents split off before are not those of the CCD file, so the rest stays pending.')
                 if ids & claimed:
                     raise ValueError('A CCD payment is already used by another invoice.')
                 parts = _priced(r, matches)

@@ -21,7 +21,8 @@ SUMMARY = ('Subnominal','Period','Status','OF rows','Detail rows','Net OF Accoun
 ISSUES = ('Subnominal','Period','Issue','Reference','Description')
 
 
-def excel_rows(path, sheet, fields):
+def excel_rows(path, sheet, fields, also=()):
+    # also: columns that may be missing; their cells are None then.
     from openpyxl import load_workbook
     with open(path,'rb') as stream:
         book=load_workbook(stream, read_only=True, data_only=True)
@@ -32,14 +33,21 @@ def excel_rows(path, sheet, fields):
             header=[str(x or '').strip() for x in next(it,())]
             if not set(fields).issubset(header) or any(header.count(f)!=1 for f in fields):
                 raise ValueError(f'{sheet}: required headers: '+', '.join(fields))
-            positions={f:header.index(f) for f in fields}
+            positions={f:header.index(f) for f in (*fields,*(f for f in also if header.count(f)==1))}
             for i,line in enumerate(it,2):
                 if any(x is not None for x in line):
-                    yield i,{f:line[j] if j<len(line) else None for f,j in positions.items()}
+                    yield i,dict.fromkeys(also)|{f:line[j] if j<len(line) else None for f,j in positions.items()}
         finally: book.close()
 
 EXCHANGE=('PROTYP','DOCNUM','EXCAMT','ACCCOD','FTNDAT')
 AUX={'Exchange IT':('Select slpmoptrn',EXCHANGE)}
+EXCHANGE_REF='EXCFTNNUM'  # of an Exchange IT line: the Reference No of the PGE Invoice line in SLP it belongs to
+
+
+def ref_key(x):
+    """A reference number as SLP and the Exchange IT file both have it: 010109 and 10109 are the same."""
+    if isinstance(x,float) and x==int(x): x=int(x)
+    return str('' if x is None else x).strip().upper().lstrip('0')
 
 
 def money(x):
@@ -228,6 +236,13 @@ def slp_key(r):
     return r.get('Reference No',''),r.get('Fin. Year',''),r.get('Cost Centre',''),r.get('Currency Code',''),r.get('Reco. Code','')
 
 
+def by_reference(keys):
+    """{reference number: its SLP references}: the Exchange IT file has the number only."""
+    out=defaultdict(set)
+    for k in keys: out[ref_key(k[0])].add(k)
+    return out
+
+
 def invoice_references(c,home,sub,period,lines,used):
     """The references of the SLP lines with JV Source PGE Invoice, which the Exchange IT file breaks up into documents."""
     out=set()
@@ -249,7 +264,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
         with CcdLines(home) as ccd: return generate(c,home,sub,period,profile,emit,issue,claimed,unmatched,allow_missing_slp_doc,lines,ccd,fx,used,treat,bridge)
     count=0; net=e.ZERO; total=e.ZERO; nout=0; errors=0; zero=False
     allow_missing_slp_doc=allow_missing_slp_doc is True or 'placeholder' in treat; from_of='of-lines' in treat
-    booked={}; covered=defaultdict(lambda:[e.ZERO,e.ZERO]); ccd_booked=ccd_made=exchange=e.ZERO  # OF RAPID postings and SLP lines by reference
+    booked={}; covered=defaultdict(lambda:[e.ZERO,e.ZERO]); ccd_booked=ccd_made=exchange=e.ZERO; by_ref=defaultdict(lambda:e.ZERO)  # OF RAPID postings and SLP lines by reference
     def problem(code,ref,description):
         nonlocal errors
         errors+=1;issue((sub,period,code,ref,description))
@@ -340,13 +355,13 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                             row('SLP',doc,'','',tag,r['Currency Code'],fc,None,v,f,n,next(iter(linked)) if len(linked)==1 else '')
                             s=covered[key]; s[0]+=fc; s[1]+=v
                     else:
-                        for n,r in excel_rows(path,*AUX[role]):
+                        for n,r in excel_rows(path,*AUX[role],(EXCHANGE_REF,)):
                             if str(r['ACCCOD'] or '').strip()!='17029-'+sub[1:] or month(r['FTNDAT'])!=period: continue
                             kind=str(r['PROTYP'] or '').strip().upper();v=money(r['EXCAMT'])
                             if kind not in ('R','S'): told('EXCHANGE_TAG',str(n),'Expected S or R in PROTYP.');continue
-                            v=-v if kind=='R' else v; exchange+=v
+                            v=-v if kind=='R' else v; exchange+=v; by_ref[ref_key(r[EXCHANGE_REF])]+=v
                             line=('Exch docs-IT',str(r['DOCNUM'] or ''),'','','Refund' if kind=='R' else 'Sale','AED',None,None,v,f,n)
-                            if from_of: held.append(line)
+                            if from_of: held.append((ref_key(r[EXCHANGE_REF]),line))
                             else: row(*line)
             except (ValueError,OSError) as err: told('INPUT',role,str(err))
         if from_of:
@@ -354,10 +369,18 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             if held:  # the file is the breakup of the PGE Invoice lines
                 invoices,rate_jv=jv.values()
                 agreed=next((some for some in (invoices,rate_jv,invoices|rate_jv) if unexplained(some)==exchange),None)
-                if agreed is None: issue((sub,period,TAKEN_NOTE,'Exchange IT','The file does not agree with what OF has for the PGE Invoice lines of SLP, so the OF postings were used.')); exchange=e.ZERO
-                else:
+                if agreed is not None:
                     explained=agreed
-                    for line in held: row(*line)
+                    for _,line in held: row(*line)
+                else:  # what agrees by reference stays; the OF postings are used for the other references
+                    groups=by_reference(invoices); fine={ref for ref,keys in groups.items() if ref and unexplained(keys)==by_ref.get(ref,e.ZERO)}
+                    explained={k for ref in fine for k in groups[ref]}
+                    for ref,line in held:
+                        if ref in fine: row(*line)
+                    left=len({ref for ref,_ in held}-fine)
+                    issue((sub,period,TAKEN_NOTE,'Exchange IT',f'{left:,} of {len({ref for ref,_ in held}):,} references of the file do not agree with what OF has for the PGE Invoice lines of SLP, so the OF postings were used for them.' if fine else
+                           'The file does not agree with what OF has for the PGE Invoice lines of SLP, so the OF postings were used.'))
+                    by_ref={ref:v for ref,v in by_ref.items() if ref in fine}; exchange=sum(by_ref.values(),e.ZERO)
             taken=[0,e.ZERO]
             for key in sorted(set(booked)|set(covered)):
                 if key in explained: continue
@@ -422,8 +445,14 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
         for key in sorted((set(booked)|set(covered))-invoices):
             b=booked.get(key); made=covered[key][1] if key in covered else e.ZERO; was=b[1] if b else e.ZERO
             if was!=made: bridge((sub,period,'SLP reference in both' if b and key in covered else 'SLP reference only in OF' if b else 'SLP reference only in SLP','/'.join(x for x in key[:2] if x),', '.join(b[3]) if b else '',key[3],was,made,made-was))
-        was=unexplained(invoices)
-        if was!=exchange: bridge((sub,period,'Exchange IT file','PGE Invoice' if invoices else '','','AED',was,exchange,exchange-was))
+        if any(by_ref) and invoices:  # the file names the references
+            groups=by_reference(invoices)
+            for ref in sorted(set(groups)|{k for k,v in by_ref.items() if v}):
+                keys=groups.get(ref,set()); was=unexplained(keys); made=by_ref.get(ref,e.ZERO)
+                if was!=made: bridge((sub,period,'Exchange IT file' if keys else 'Exchange IT file, not in SLP',', '.join(sorted({'/'.join(x for x in k[:2] if x) for k in keys})) or ref or 'without EXCFTNNUM',', '.join(dict.fromkeys(d for k in sorted(keys) if k in booked for d in booked[k][3])),'AED',was,made,made-was))
+        else:
+            was=unexplained(invoices)
+            if was!=exchange: bridge((sub,period,'Exchange IT file','PGE Invoice' if invoices else '','','AED',was,exchange,exchange-was))
         if ccd_booked!=ccd_made: bridge((sub,period,'CCD invoices','','','',ccd_booked,ccd_made,ccd_made-ccd_booked))
         rest=delta-(sum((x[1] for x in covered.values()),e.ZERO)-sum((x[1] for x in booked.values()),e.ZERO)+exchange+ccd_made-ccd_booked)
         if rest: bridge((sub,period,'Other','','','',e.ZERO,rest,rest))

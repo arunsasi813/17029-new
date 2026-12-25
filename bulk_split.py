@@ -20,6 +20,7 @@ from uuid import uuid4
 import engine as e
 import notes
 import offsets
+import originals
 import pool
 import report_style
 import split
@@ -273,6 +274,8 @@ def apply(home, data, keep, proof, reason, actor, allowed=None, say=lambda text:
             if n % 500 == 1:
                 say(f'Splitting line {n:,} of {len(changes):,}')
             split._apply(c, x['line'], x['parts'], reason, actor, f'{ident}-{n}')
+        if data.get('path'):
+            originals.keep(c, home, data['path'], 'List of splits', ident, actor, data['name'])
     return dict(id=ident, lines=len(changes), parts=sum(len(x['parts']) for x in changes))
 
 

@@ -54,8 +54,13 @@ class Operations(unittest.TestCase):
   pages=[op.search(self.home,q|dict(page=i),{'M164'})['rows'] for i in range(2)]
   self.assertEqual([len(x) for x in pages],[25,7])
   selected=op.search(self.home,q|dict(page=99,selection='all-filtered'),{'M164'})
-  self.assertEqual(selected,dict(total=32,rows=pages[0]+pages[1]))
-  with self.assertRaisesRegex(ValueError,'501 lines match'):op.search(self.home,dict(sub='M164',selection='all-filtered'))
+  self.assertEqual(selected,dict(total=32,ids=[r[0] for r in pages[0]+pages[1]],aed=[r[9] for r in pages[0]+pages[1]]))
+  # There is no limit to the number of lines.
+  with closing(pool.db(self.home)) as c,c:
+   for i in range(900):pool.insert(c,'M692','2026-09','SLP','MANY','','','AED','1','5.00' if i%2 else '-5.00','x',i,'open')
+  many=op.search(self.home,dict(sub='M692',doc='MANY',selection='all-filtered'))['ids'];self.assertEqual(len(many),900)
+  p=op.check(self.home,'M692',many);self.assertEqual((op.check(self.home,'M692',many,token=p['proof'],reason='All of them')['count'],op.search(self.home,dict(sub='M692',doc='MANY'))['total']),(900,0))
+  with self.assertRaisesRegex(ValueError,'at least two'):op.check(self.home,'M692',many[:1])
   with self.assertRaisesRegex(ValueError,'outside'):op.search(self.home,q|dict(selection='all-filtered'),{'M692'})
  def test_detailed_calendar_boundaries(self):
   for stamp,index in [('2026-02-28',0),('2026-03-01',1),('2026-04-01',2),('2026-05-01',3),('2027-01-31',4),('2027-02-01',5)]:

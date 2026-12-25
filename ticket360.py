@@ -14,6 +14,7 @@ import engine as e
 import datastore
 import linefiles
 import offsets
+import originals
 import tickets
 import wildcard
 
@@ -100,6 +101,7 @@ def upload(home,role,path,period,actor):
             accepted,dups,unlinked=add_lines(home,c,f,tmp,role,codes)
             if not accepted+dups:raise ValueError('No SLP data rows found.')
             c.execute('UPDATE ref_upload SET accepted=?,duplicates=?,unlinked=? WHERE id=?',(accepted,dups,unlinked,f))
+            originals.keep(c,home,tmp,role,f,actor,path.name)
             dest=objects/sha
             if not dest.exists():datastore.keep(tmp,dest)
         return dict(file=f,inserted=accepted,duplicates=dups,unlinked=unlinked)

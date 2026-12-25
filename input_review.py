@@ -44,10 +44,10 @@ SCOPE = {
 # What the app works out for each line besides the columns of the file: (name, whether it is a number, what it is).
 MORE = {
     'OF': (('Invoice key', False, 'Invoice Number as OF and CCD both write it: 395099/26-27 is 3950992627R'),),
-    'SLP': (),
+    'SLP': (('Reference key', False, 'Reference No without its leading zeros: the EXCFTNNUM of the Exchange IT file'),),
     'CCD': (('Invoice key', False, 'Invoice/Credit Note as OF writes it: 395099/26-27 is 3950992627R'), ('Signed amount', True, 'Billed Amount, negative for a Sale as in OF'),
             ('OF rate', True, 'The Currency Conv Rate of the invoice and currency in OF, empty when OF has none or several'), ('Signed AED', True, 'Signed amount x OF rate, the AED of the line as OF would book it')),
-    'EXCHANGE': (('Signed amount', True, 'EXCAMT, negative where PROTYP is R'), ('FTN month', False, 'The month of FTNDAT, for example 2026-09')),
+    'EXCHANGE': (('Signed amount', True, 'EXCAMT, negative where PROTYP is R'), ('Reference key', False, 'EXCFTNNUM without leading zeros: the Reference No of SLP'), ('FTN month', False, 'The month of FTNDAT, for example 2026-09')),
 }
 USUAL = {  # columns the files have besides those that are always there
     'OF': ('Invoice Number', 'Invoice Date', 'Document Number', 'Document Seq Name', 'GL Date', 'Currency Conv Rate'), 'SLP': (),
@@ -84,7 +84,7 @@ _item = {k: f for k, _, _, f in ITEMS}
 CHECKS = (
     dict(key='rapid', name='SLP vs OF RAPID', left=_item['slp-other'], right=_item['of-rapid']),
     dict(key='receivables', name='SLP vs OF Receivables', left=_item['slp-fx'], right=_item['of-receivables']),
-    dict(key='exchange', name='Exchange vs SLP', left=_item['exchange-all'], right=_item['slp-invoice']),
+    dict(key='exchange', name='Exchange vs SLP', left=_item['exchange-all'], right=_item['slp-invoice'], by_left='Exchange[Reference key]', by_right='SLP[Reference key]'),
     dict(key='ccd', name='CCD vs SLP FX JV', left=_item['ccd-aed'], right=_item['slp-fx']),
     dict(key='invoices', name='OF vs CCD invoices', left=_item['of-receivables'], right=_item['ccd-aed'], by_left='OF[Invoice key], OF[Currency]', by_right='CCD[Invoice key], CCD[Billing Currency]',
          left2=_item['of-entered'], right2=_item['ccd-billed'], tolerance='0.01'),
@@ -360,14 +360,15 @@ def _build(home, desk, db, work, sub, month, files, replaced, say):
         source = ' UNION ALL '.join(one(rank, *p) for rank, p in enumerate(parts))
         text = lambda n: at.get(n, "''")
         key = lambda n: f"(CASE WHEN regexp_full_match(upper({text(n)}),'[0-9]+/[0-9]{{2}}-[0-9]{{2}}') THEN replace(replace({text(n)},'/',''),'-','')||'R' ELSE upper({text(n)}) END)"
+        ref = lambda n: f"ltrim(upper({text(n)}),'0')"
         if table == 'OF':
             mine = f"{text('Nominal')}='17029' AND upper({text('Sub Nominal')})={lit(sub)} AND upper({text('Financial Period')}) IN ({lit(month)},{lit(f'{name}-{when:%y}')},{lit(f'{name}-{when:%Y}')})"
             more, note = [key('Invoice Number')], "''"
         elif table == 'SLP':
-            mine, more, note = f"{text('Account Code')}={lit(account)}", [], "''"
+            mine, more, note = f"{text('Account Code')}={lit(account)}", [ref('Reference No')], "''"
         elif table == 'EXCHANGE':
             mine = f"{text('ACCCOD')}={lit(account)} AND {text('FTN month')}={lit(month)}"
-            more = [f"round(num({text('EXCAMT')}),2)*CASE upper({text('PROTYP')}) WHEN 'R' THEN -1 WHEN 'S' THEN 1 END"]
+            more = [f"round(num({text('EXCAMT')}),2)*CASE upper({text('PROTYP')}) WHEN 'R' THEN -1 WHEN 'S' THEN 1 END", ref(generation.EXCHANGE_REF)]
             note = f"CASE WHEN upper({text('PROTYP')}) NOT IN ('R','S') THEN 'PROTYP is neither S nor R' WHEN num({text('EXCAMT')}) IS NULL THEN 'No amount' ELSE '' END"
         else:
             db.execute('CREATE OR REPLACE TEMP TABLE rate(inv VARCHAR,ccy VARCHAR,rate DECIMAL(28,8))')
@@ -384,7 +385,7 @@ def _build(home, desk, db, work, sub, month, files, replaced, say):
             mine = "t_key IN (SELECT inv FROM rate WHERE inv<>'')"
             more = ['t_key', signed, 't_rate', f'try_cast(({signed})*t_rate AS DECIMAL(28,8))']
             note = f"CASE WHEN {tag} NOT IN ('SALE','REFUND') THEN 'Sale/Refund is empty' WHEN t_none THEN 'OF has the invoice in another currency' WHEN t_rate IS NULL THEN 'OF has no rate for the invoice, or several' ELSE '' END"
-        extra = MORE[table][:1] if table == 'EXCHANGE' else MORE[table]  # FTN month was read with the file
+        extra = [m for m in MORE[table] if m[0] != 'FTN month']  # that was read with the file
         values = ','.join(f'CAST({sql} AS {rf.NUM if number else "VARCHAR"}) AS m{i}' for i, ((_, number, _), sql) in enumerate(zip(extra, more)))
         same = [at[n] for n in names if not (table == 'CCD' and n in ('File Name', 'Process Date'))]
         twice, more = 'false', ''
@@ -497,7 +498,8 @@ def _worked(db, sc, c, target, sums, out):
     lost, gap = xa + xb, None if a is None or b is None else a - b
     out.update(amounts=[None if v is None else str(v) for v in (a, b, gap)], lines=[na, nb if 'right' in c.totals else None], lost=lost)
     bad = 0
-    if c.keys:
+    empty = [side for side in ('left', 'right') if c.keys and (na if side == 'left' else nb) and not db.execute(f"SELECT 1 FROM {sc.source(c.keys[side].table)} WHERE NOT twice AND ({_any([s.lines() for s in c.sums(side)])}) AND ({_any([f"{sql}<>''" for _, sql in c.keys[side].cells])}) LIMIT 1").fetchone()]
+    if c.keys and not empty:
         out['by'] = by = _matched(db, sc, c, target)
         bad = by['bad']
     if 'right' not in c.totals:
@@ -512,6 +514,8 @@ def _worked(db, sc, c, target, sums, out):
         state, said = 'bad', f"{bad:,} of {out['by']['total']:,} differ"
     else:
         state, said = ('good', TIED) if abs(gap) <= c.tolerance else ('bad', 'Difference')
+        if empty:
+            said += f": only the totals are compared, {rf.TABLES[c.keys[empty[0]].table]} has no {generation.EXCHANGE_REF if c.keys[empty[0]].table == 'EXCHANGE' and c.keys[empty[0]].cells[0][0] == 'Reference key' else ' and no '.join(h for h, _ in c.keys[empty[0]].cells)}"
     return dict(out, state=state, result=said)
 
 
@@ -610,9 +614,9 @@ def _counts(sums):
     return f"CASE WHEN {_any([s.lost() for s in sums])} THEN NULL ELSE CAST(CAST({'+'.join(parts)} AS DECIMAL(28,2)) AS VARCHAR) END"
 
 
-def views(sc, c):
-    """What can be looked at for a comparison: [(key, name)]."""
-    out = [('by', 'Matched')] if c.keys else []
+def views(sc, c, by):
+    """What can be looked at for a comparison: [(key, name)]. by: whether its lines were matched."""
+    out = [('by', 'Matched')] if by else []
     names = {side: c.totals[side].tables if side in c.totals else [] for side in ('left', 'right')}
     return out + [(f'{side}:{t}', f"{side.capitalize()}: {rf.TABLES[t]} lines") for side, some in names.items() for t in some if t in sc.info['columns']]
 
@@ -648,12 +652,12 @@ def detail(desk, q):
     c = Comparison(d, sc.columns, sc.words)
     if c.problems or any(t not in sc.info['columns'] for t in c.tables):
         raise ValueError(r['results'][i]['result'])
-    choice = views(sc, c)
+    choice = views(sc, c, r['results'][i]['by'])
     view = q.get('view') or choice[0][0]
     with closing(datastore.duck()) as db:
         for m in rf.MACROS:
             db.execute(m)
-        if view == 'by' and c.keys:
+        if view == 'by' and r['results'][i]['by']:
             by = r['results'][i]['by']
             n = by['keys']
             heads = by['heads']

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from itertools import islice
 import archive
 import linefiles
+import originals as uploaded_files
 import pool
 
 
@@ -238,6 +239,7 @@ def upload(home,path,period,actor=''):
   if added:
    ident=c.execute('INSERT INTO ticket_file(period,name,actor,at) VALUES(?,?,?,?)',(period,path.name,actor or getpass.getuser(),stamp)).lastrowid
    lines.write('ticket_link',ident,'SELECT substr(CAST(reissued AS VARCHAR),2) AS reissued,substr(CAST(original AS VARCHAR),2) AS original FROM fresh')
+   uploaded_files.keep(c,home,path,'Reissue',ident,actor)
   total=sum(linefiles.counts(c,'ticket_link').values())
  return dict(added=added,duplicates=skipped,total=total)
 

@@ -1,6 +1,7 @@
 """Solutions for a blocked draft: each one ties the month to OF and leaves a note of what was taken."""
 import datetime
 import io
+from contextlib import closing
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -25,6 +26,10 @@ class Solutions(Home):
     def bridge(self, r):
         """The differences always add up to the amount the draft is off."""
         self.assertEqual(sum(Decimal(x[8]) for x in r['differences']), Decimal(r['summary'][0][7]))
+
+    def sources(self, query):
+        with closing(e.db(self.home)) as c:
+            return c.execute(query).fetchone()[0]
 
     def test_the_wording_covers_every_treatment(self):
         self.assertEqual(set(solutions.FIXES), set(g.TREATMENTS))
@@ -92,6 +97,23 @@ class Solutions(Home):
                 r = self.generate('of-lines'); self.tied(r)
                 self.assertEqual(sorted((x[3], x[4] or x[5], x[11]) for x in r['detail']), [('Exch docs-IT', '0000000005', '-3.00'), ('Exch docs-IT', '0000000006', '7.00'), ('SLP', '0000000001', '26.00'), ('SLP', '0000000001', '5.00'),
                                                                                               ('SLP', '000111', '-6.00'), ('SLP', '000111', '-8.00')])
+
+    def test_an_exchange_file_with_references(self):
+        """EXCFTNNUM names the SLP reference: the difference is shown for each one, and only the OF postings of those that differ are used."""
+        from openpyxl import Workbook
+        gaps = self.invoices()
+        import intake
+        intake.remove(self.home, self.sources("SELECT id FROM files WHERE role='Exchange IT'"), 'without references')
+        w = Workbook(); w.active.title, head = g.AUX['Exchange IT']; w.active.append([*head, 'EXCFTNNUM'])
+        for kind, doc, amount, ref in (('R', '0000000005', 3, 10109), ('S', '0000000006', 9, '010110'), ('S', '0000000008', 1, 10777)):
+            w.active.append([kind, doc, amount, '17029-164', datetime.date(2026, 9, 5), ref])
+        out = io.BytesIO(); w.save(out)
+        e.upload(self.home, 'Exchange IT', 'official', MONTH, 'it.xlsx', io.BytesIO(out.getvalue()), len(out.getvalue()), dict(mode='all', subs=''))
+        r = self.generate(); self.bridge(r)
+        self.assertEqual([x for x in gaps(r) if x[0].startswith('Exchange')], [('Exchange IT file', '010110/26-27', 7, 9, 2), ('Exchange IT file, not in SLP', '10777', 0, 1, 1)])
+        r = self.generate('of-lines'); self.tied(r)
+        self.assertEqual([(x[4], x[11]) for x in r['detail'] if x[3] == 'Exch docs-IT'], [('0000000005', '-3.00')])
+        self.assertIn('2 of 3 references of the file do not agree', str(r['issues']))
 
     def test_an_exchange_file_that_does_not_agree(self):
         gaps = self.invoices(('S', '0000000006', 9))

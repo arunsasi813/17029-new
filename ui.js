@@ -523,7 +523,7 @@
     catch (e) { said.textContent = e.message; buttons.forEach((b, i) => { b.disabled = was[i]; }); }
   }
   const check = message => storage('storage-status', { days: clean.elements.days.value || 30 }, r => {
-    found = r;
+    found = r; originals(r.originals);
     el('storage-grid').replaceChildren(table(['What', 'Where', 'Files', 'Size'], [...r.rows.map(x => [x[0], x[1], count(x[2]), size(x[3])]), ['Total', '', '', size(r.total)]]));
     el('storage-compact').disabled = !r.loose; clean.hidden = false; el('storage-remove').disabled = !r.drafts;
     el('storage-remove').textContent = r.drafts ? `Remove ${some(r.drafts, 'old draft')}` : 'No old drafts';
@@ -531,6 +531,16 @@
     said.textContent = [message, r.loose ? `${some(r.loose, 'stored file is', 'stored files are')} not compressed yet (${size(r.loose_bytes)}).` : '', r.drafts ? `${some(r.drafts, 'unreleased draft')} older than ${r.days} days: ${size(r.drafts_bytes)}.` : '',
       r.backups ? `${some(r.backups, 'upgrade backup')} older than ${r.days} days: ${size(r.backups_bytes)}.` : ''].filter(Boolean).join(' ') || 'Everything is compressed, and there are no old drafts or upgrade backups.';
   });
+  /* The uploaded originals, by the month they were uploaded in, to make room. */
+  function originals(months) {
+    const box = el('storage-originals'); box.hidden = !months.length; if (box.hidden) return;
+    const rows = months.map(([m, n, bytes]) => [month(m), count(n), size(bytes)]), at = new Map(rows.map((r, i) => [r, months[i]]));
+    box.replaceChildren(node('h3', { text: 'Uploaded originals by month of upload' }), node('p', { class: 'sub', text: 'Untouched copies of the uploaded files, kept only for downloading them again. Clearing a month makes room; the registers, the pool and generation are not affected.' }),
+      table(['Uploaded in', 'Files', 'Size'], rows, { actionsWidth: 110, actions: r => { const [m, n, bytes] = at.get(r); return [node('button', { type: 'button', class: 'danger', text: 'Clear', onclick: () => {
+        if (!confirm(`Clear ${some(n, 'original file')} uploaded in ${month(m)} (${size(bytes)})? They cannot be downloaded from here any more. What the app works with stays.`)) return;
+        storage('originals-clear', { month: m, count: n }, d => check(d.left ? `${some(d.left, 'file')} of ${month(m)} could not be cleared; they may be open on another PC. Try again later.` : `${some(d.removed, 'original file')} of ${month(m)} cleared, ${size(d.freed)} freed.`));
+      } })]; } }));
+  }
   el('storage-load').onclick = el('storage-recheck').onclick = () => check();
   el('storage-compact').onclick = () => storage('storage-compact', {}, r => check(`${some(r.files, 'file')} compressed from ${size(r.before)} to ${size(r.after)}.`));
   el('storage-backups').onclick = () => {
@@ -544,5 +554,31 @@
     if (String(found.days) !== clean.elements.days.value) { check(); return; }
     if (!confirm(`Remove ${some(found.drafts, 'draft')} older than ${found.days} days never released? The same inputs can generate the same draft again.`)) return;
     storage('storage-clean', { days: found.days, count: found.drafts }, r => check(`${some(r.removed, 'draft')} removed, ${size(r.freed)} freed.`));
+  };
+
+  /* ---- Settings > Backup and restore (administrators) ---- */
+  const box = el('restore-box'), told = el('backup-status');
+  async function job(button, op, q) {
+    button.disabled = true;
+    try { const j = await route(op, q); if (!j) return null; const r = await poll(j.id, told); told.textContent = ''; return r; }
+    catch (e) { told.textContent = e.message; return null; } finally { button.disabled = false; }
+  }
+  el('restore-pick').onclick = async e => {
+    box.replaceChildren(); const r = await job(e.currentTarget, 'restore-pick', {}); if (!r) return;
+    const word = node('input', { name: 'confirm', autocomplete: 'off', spellcheck: 'false' }), why = node('input', { name: 'reason', maxlength: '500', required: true }), staff = node('input', { type: 'checkbox', disabled: !r.access });
+    const go = node('button', { class: 'danger', text: 'Restore this backup', disabled: true }); word.oninput = () => { go.disabled = word.value.trim() !== 'RESTORE'; };
+    const form = node('form', {}, node('h3', { text: `${r.name}${r.made ? `, made ${when(r.made)}` : ''}` }),
+      node('p', { text: `Everything changed since then is taken back: releases, reconciliations, entries, notes and uploaded files. The workspace has ${some(r.files[0], 'loaded file')} now, the backup ${count(r.files[1])}. On a shared workspace this applies to every PC.` }),
+      table(r.headers, r.rows, { empty: 'No subnominal has an opening pool, neither now nor in the backup.' }),
+      node('label', { class: 'settings-check' }, staff, ' Staff, groups and features too' + (r.staff && !r.access ? ' (not possible: you are not an administrator in this backup)' : '')),
+      node('div', { class: 'forms' }, node('label', {}, 'Reason', why), node('label', {}, 'Type RESTORE to confirm', word)), node('div', { class: 'pager' }, go, node('button', { type: 'button', text: 'Cancel', onclick: () => box.replaceChildren() })),
+      node('p', { class: 'sub', text: 'The present state is saved as a backup first, so restoring that one brings it back.' }));
+    form.onsubmit = async ev => {
+      ev.preventDefault(); if (!form.reportValidity()) return;
+      const d = await job(go, 'restore-apply', { confirm: word.value.trim(), reason: why.value, access: staff.checked ? '1' : '0' }); if (!d) { go.disabled = false; return; }
+      box.replaceChildren(node('p', {}, `Restored: ${some(d.rows, 'row')} changed${d.files ? `, ${some(d.files, 'missing file')} put back` : ''}. The state before is saved as `, node('code', { text: d.before }), '.'));
+      try { await refresh(); } catch (e) { /* the screens load themselves when they are opened */ }
+    };
+    box.append(form); form.scrollIntoView({ block: 'nearest' });
   };
 })();

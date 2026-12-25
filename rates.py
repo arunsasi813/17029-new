@@ -18,6 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import engine as e
+import originals
 
 HEADS = {
     'ccy': ('currency', 'currency code', 'ccy', 'from currency', 'curr'),
@@ -226,6 +227,7 @@ def upload(home, path, period, actor):
                               (path.name, sha, actor, len(new), len(changed))).lastrowid
             c.executemany('INSERT INTO fx_rate(ccy, period, file, rate) VALUES(?,?,?,?)',
                           [(ccy, month, ident, format(rate, 'f')) for (ccy, month), rate in sorted((new | changed).items())])
+            originals.keep(c, home, path, 'Exchange rates', ident, actor)
     changes = [f'{ccy} {month}: {have[ccy, month]:f} to {rate:f}' for (ccy, month), rate in sorted(changed.items())]
     return dict(added=len(new), changed=len(changed), same=len(found) - len(new) - len(changed), changes=changes[:20],
                 months=sorted({m for _, m in found}))

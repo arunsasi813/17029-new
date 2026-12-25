@@ -26,6 +26,7 @@ import engine as e
 import generation as g
 import intake
 import linefiles
+import originals
 import report_style
 
 KIND = 'difference'
@@ -380,6 +381,7 @@ def load(home, month, path, actor, reason, gone=False, proof=None, say=lambda te
                 c.execute('INSERT INTO ccd_difference(file,base,full_name,sha,full_rows,same,added,changed,gone,kept,reason,actor) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                           (ident, file['id'], plan['name'], plan['sha'], plan['rows'], plan['same'], plan['added'], plan['changed'], result['taken'], result['kept'], reason, actor))
                 c.execute('INSERT INTO source_audit(file,action,reason,actor) VALUES(?,?,?,?)', (ident, 'CCD difference', reason, actor))
+                originals.keep(c, home, path, 'CCD', ident, actor)
                 target = datastore.area(home, 'objects') / sha
                 if not target.exists():
                     datastore.keep(small, target)

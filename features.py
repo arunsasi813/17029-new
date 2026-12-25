@@ -26,6 +26,7 @@ FEATURES = (
         ('view', 'See the loaded files', ''),
         ('load', 'Load files', 'inputs.view'),
         ('remove', 'Take a file out, or choose the version in use', 'inputs.view'),
+        ('original', 'Download the files as they were uploaded', 'inputs.view'),
         ('difference', 'CCD difference: load what changed in a newer file', 'inputs.view'),
         ('review', 'Input File Review', ''),
         ('checks', 'Input File Review: change and add comparisons', 'inputs.review'))),
@@ -77,6 +78,7 @@ FEATURES = (
     ('ar', 'Receivables pending', 'Invoices that wait for their breakup', (
         ('view', 'See the invoices', ''),
         ('breakup', 'Clear them with a breakup workbook', 'ar.view'),
+        ('split', 'Split one on the screen, whole or in part', 'ar.view'),
         ('ccd', 'Break them up from the CCD files', 'ar.view'))),
     *((key, name, note, (
         ('view', 'See and search the lines', ''),
@@ -202,7 +204,7 @@ def _document(q):
 # What an operation needs: parts that must all be on; with | between them, one of them is enough. A function works it out from the request.
 OPS = {
     # input files, exchange rates and the registers
-    'files': ['inputs.view'], 'files-board': ['inputs.view'], 'files-who': ['inputs.load'], 'ccd': ['inputs.view'], 'upload': ['inputs.load'], 'activate': ['inputs.remove'], 'source-remove': ['inputs.remove'],
+    'files': ['inputs.view'], 'files-board': ['inputs.view'], 'originals': ['inputs.original'], 'original-save': ['inputs.original', 'files.save'], 'files-who': ['inputs.load'], 'ccd': ['inputs.view'], 'upload': ['inputs.load'], 'activate': ['inputs.remove'], 'source-remove': ['inputs.remove'],
     'files-pick': _picked, 'files-load': _loaded, 'register-files': _role('view'), 'register-month': _role('correct'), 'register-remove': _role('correct'), 'register-export': _role('export'),
     'ccd-diff-list': ['inputs.difference'], 'ccd-diff-pick': ['inputs.difference'], 'ccd-diff-load': ['inputs.difference'], 'ccd-diff-export': ['inputs.difference'],
     **dict.fromkeys(('input-review-files', 'input-review-setup', 'input-review-check', 'input-review-values', 'input-review-changes', 'input-review-run', 'input-review-detail', 'input-review-export'), ['inputs.review']),
@@ -216,7 +218,7 @@ OPS = {
     'pool-list': ['pool.view'], 'export-pool': ['pool.export'], 'annotation-read': ['pool.notes'], 'annotation-save': ['pool.notes'],
     'notes-template': ['pool.bulk'], 'notes-file': ['pool.bulk'], 'notes-paste': ['pool.bulk'], 'notes-check': ['pool.bulk'], 'notes-apply': ['pool.bulk'],
     **dict.fromkeys(('split-template', 'split-file', 'split-paste', 'split-check', 'split-apply', 'split-back'), ['pool.splits']),
-    'split-read': ['pool.split'], 'split-list': ['pool.split'], 'line-split': ['pool.split'], 'line-join': ['pool.split'], 'next-tag': ['pool.next'], 'ticket-recalculate': ['pool.reissue'],
+    'split-read': ['pool.split'], 'split-list': ['pool.split'], 'line-split': ['pool.split'], 'line-join': ['pool.split|ar.split'], **dict.fromkeys(('ar-read', 'ar-suggest', 'ar-split'), ['ar.split']), 'next-tag': ['pool.next'], 'ticket-recalculate': ['pool.reissue'],
     **dict.fromkeys(('values-options', 'values-summary', 'values-list', 'values-export', 'values-page'), ['pool.registers']), 'values-run': ['pool.compute'], 'emd-coupons': ['pool.compute'],
     'open-check': _checked, 'open-check-export': ['pool.inter|pool.conjunction'], 'gap-list': ['pool.gap'], 'gap-read': ['pool.gap'], 'gap-post': ['pool.post'], 'gap-back': ['pool.post'],
     # matching
@@ -248,7 +250,7 @@ OPS = {
 ALWAYS = set('settings-status appearance save-appearance preferences save-preferences job names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
              'coord-status coord-leave coord-request coord-reply coord-force coord-data-share coord-data-copy coord-shared-test coord-shared-save coord-shared-clear '
              'settings-users settings-group-save settings-group-remove settings-user-save settings-user-remove settings-staff-add settings-folder-pick settings-folder-save settings-folder-open settings-history '
-             'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean'.split())
+             'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean originals-clear restore-pick restore-apply'.split())
 # These save a file: files.save has to be on as well.
 SAVES = {op for op in OPS if op.endswith(('-export', '-template', '-pdf', '-pack')) or op in ('export', 'export-pool', 'export-offsets', 'opening-current')}
 

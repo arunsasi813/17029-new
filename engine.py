@@ -177,7 +177,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
  if role in AUX and Path(name).suffix.lower()!='.xlsx': raise ValueError('Select an .xlsx workbook.')
  if kind not in {'official','interim'} or (kind=='interim' and role not in {'CCD','SLP'}):
   raise ValueError('Interim uploads are supported for CCD and SLP only.')
- import intake,loaded
+ import intake,loaded,originals
  if kind=='interim' and role=='SLP' and options is None:raise ValueError('Register interim SLP for one specified subnominal.')
  spec=intake.config(role,coverage,options) if options is not None else None
  coverage=spec[0][0] if spec else period_key(coverage)
@@ -202,7 +202,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
    prior_meta=c.execute('SELECT * FROM intake WHERE file=?',(hit['id'],)).fetchone() if hit else None
    if hit and prior_meta and prior_meta['removed']:
     if not spec:raise ValueError('This file was removed; use scoped registration to re-upload it.')
-    intake.register(c,home,hit['id'],role,kind,sha,spec,options);loaded.note(c,hit['id'],actor)
+    intake.register(c,home,hit['id'],role,kind,sha,spec,options);loaded.note(c,hit['id'],actor);originals.keep(c,home,temp,role,hit['id'],actor,name)
     return dict(hit)|{'duplicate':False,'ccd_audit':None}
    if hit:
     if spec and (not prior_meta or (json.loads(prior_meta['months']),prior_meta['mode'],json.loads(prior_meta['subs']))!=spec):raise ValueError('Identical file with a different scope. Remove the unprocessed prior registration first.')
@@ -236,6 +236,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
     if role=='OF' and not set(spec[0])<=observed:raise ValueError('OF does not contain all declared accounting periods.')
     if role=='SLP' and accounts!={'17029-'+spec[2][0][1:]}:raise ValueError('SLP Account Code does not match the selected single subnominal.')
     intake.register(c,home,ident,role,kind,sha,spec,options)
+   originals.keep(c,home,temp,role,ident,actor,name)  # before the next line, which moves the file
    if not dst.exists(): datastore.keep(temp,dst)
    c.execute('UPDATE files SET row_count=? WHERE id=?',(count,ident));loaded.note(c,ident,actor)
    if role=='CCD':

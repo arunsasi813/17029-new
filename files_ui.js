@@ -2,7 +2,7 @@
    What is shown comes from loaded.py. appearance.py adds this file after entry_ui.js, whose helpers it uses (window.kit). */
 (function () {
   'use strict';
-  const { node, count, some, month, when } = window.ui;
+  const { node, count, some, size, month, when } = window.ui;
   const { button, line, field, input, options, work, ask, reason, check } = window.kit;
   const SOURCES = ['OF', 'SLP', 'CCD', 'Exchange IT'], CALLED = { SLP: 'SLP3209', CCD: 'CCD4009' }, SHORT = { 'Exchange IT': 'IT', 'Paid Seat': 'Paid' };
   const called = role => CALLED[role] || role;
@@ -90,13 +90,35 @@
     const chip = (text, tone) => { const s = node('span', { class: 'chip', text }); if (tone) s.dataset.tone = tone; return s; };
     const small = text => node('small', { class: 'block', text });
     const removable = f => f.state === 'unused' && loads() && window.may('inputs.remove');
+    const remove = f => button('Remove', () => ask('Remove a file', `${f.name}, ${some(f.lines, 'line')}. The month is without it until another file is loaded. The original is kept.`, [reason()], 'Remove the file', q => ['source-remove', { id: String(f.id), reason: q.reason }, async text => { own = true; document.dispatchEvent(new CustomEvent('files-loaded', { detail: f.role })); own = false; await show(); said.textContent = text; }], true));
+    const actions = f => [f.original ? download({ role: f.role, id: f.id }, f.name) : null, removable(f) ? remove(f) : null].filter(Boolean);
     return table(['Kind', 'File', 'For', 'Lines', 'Loaded', 'Loaded by', 'State'], rows, { widths: { Kind: 116, For: 96, Lines: 80, Loaded: 148, State: 156 }, actionsWidth: 98,
       cells: {
         Kind: (x, r) => { const k = of.get(r).kind; return node('span', {}, x, k === 'interim' ? node('small', { class: 'block wait', text: 'interim' }) : k === 'difference' ? small('CCD difference') : null); },
         File: (x, r) => { const f = of.get(r); return node('span', {}, x, small([`#${f.id}`, f.months.length > 1 ? f.months.map(month).join(', ') : '', f.audit?.outside ? ccdAudit(f.audit) : ''].filter(Boolean).join(' · ')), ...f.log.filter(l => l[1] !== 'CCD difference').map(([at, what, why, by]) => small(`${{ remove: 'Removed', replace: 'Replaced' }[what] || what} ${when(at)} by ${window.person(by)}: ${why}`))); },
         State: (x, r) => chip(...STATE[of.get(r).state]),
       },
-      ...(files.some(removable) ? { actions: r => { const f = of.get(r); return [removable(f) ? button('Remove', () => ask('Remove a file', `${f.name}, ${some(f.lines, 'line')}. The month is without it until another file is loaded. The original is kept.`, [reason()], 'Remove the file', q => ['source-remove', { id: String(f.id), reason: q.reason }, async text => { own = true; document.dispatchEvent(new CustomEvent('files-loaded', { detail: f.role })); own = false; await show(); said.textContent = text; }], true)) : null]; } } : {}) });
+      ...(files.some(f => actions(f).length) ? { actions: r => actions(of.get(r)) } : {}) });
+  }
+
+  /* ---- 3. the files as they came, by the month they were uploaded in ---- */
+  const download = (q, name) => button('Download', e => work(e.currentTarget, said, 'original-save', q, r => { said.textContent = `Saved ${r.name}, ${size(r.bytes)}, as it was uploaded.`; }), { 'data-part': 'inputs.original files.save', title: `Save ${name} as it was uploaded` });
+  const rawFind = input('raw', { type: 'search', placeholder: 'File name, kind, user or date', oninput: () => drawRaw() }), rawInfo = node('p', { class: 'sub' }), rawMonths = node('div', { class: 'months' });
+  const rawBox = node('section', { class: 'panel', 'data-part': 'inputs.original' }, node('h2', { text: 'Uploaded originals' }),
+    node('p', { class: 'sub', text: 'Every uploaded file, untouched, by the month it was uploaded in: monthly files, registers, opening pools, breakups and lists. The app only keeps them for downloading. An administrator clears months in Settings > Storage.' }),
+    node('div', { class: 'forms' }, field('Search', rawFind)), rawInfo, rawMonths);
+  let raw = null, rawOpen = null;
+  function drawRaw() {
+    const words = rawFind.value.toLowerCase().split(/\s+/).filter(Boolean), by = new Map(), hits = (raw || []).filter(f => { const text = [f.name, f.kind, called(f.kind), f.ref, when(f.at), f.at, whom(f), f.by, month(f.month), f.month].join(' ').toLowerCase(); return words.every(w => text.includes(w)); });
+    for (const f of hits) by.set(f.month, [...(by.get(f.month) || []), f]);
+    if (!rawOpen) rawOpen = new Set([...by.keys()].slice(0, 1));
+    rawInfo.textContent = !raw ? '' : !raw.length ? 'None yet. Files uploaded from now on are kept here; for those loaded before, use Download under Registered files.' : `${some(hits.length, 'file')}, ${size(hits.reduce((n, f) => n + f.bytes, 0))}.`;
+    rawMonths.replaceChildren(...[...by].map(([m, files]) => {
+      const body = node('div'), box = node('details', { open: words.length ? true : rawOpen.has(m) }, node('summary', {}, node('strong', { text: month(m) }), node('span', { class: 'kinds', text: some(files.length, 'file') }), node('span', { class: 'last', text: size(files.reduce((n, f) => n + f.bytes, 0)) })), body);
+      const fill = () => { if (!box.open || body.childElementCount) return; const of = new Map(), rows = files.map(f => { const r = [called(f.kind), f.name, size(f.bytes), when(f.at), whom(f)]; of.set(r, f); return r; });
+        body.replaceChildren(table(['Kind', 'File', 'Size', 'Uploaded', 'Uploaded by'], rows, { widths: { Kind: 170, Size: 96, Uploaded: 148 }, actionsWidth: 116, actions: r => [download({ key: of.get(r).key }, of.get(r).name)] })); };
+      box.ontoggle = () => { fill(); if (!words.length) box.open ? rawOpen.add(m) : rawOpen.delete(m); }; fill(); return box;
+    }));
   }
 
   let own = false;  // a removal here, which draws the list itself
@@ -107,9 +129,10 @@
       options(subPick, [...(mine ? [['mine', 'Assigned to me']] : []), ['', 'All subnominals'], ...g.subs.map(s => [s, s])], chosen);
       const years = [...new Set(g.months.map(m => m.slice(0, 4)))]; options(spanPick, [['12', 'Latest 12 months'], ...years.map(y => [y, y]), ...(g.months.length > 12 ? [['', 'All months']] : [])], [...years, '12', ''].includes(was[0]) && spanPick.dataset.set ? was[0] : '12'); spanPick.dataset.set = '1';
       options(kind, [['', 'All kinds'], ...kinds.map(r => [r, called(r)])], kinds.includes(was[1]) ? was[1] : ''); said.textContent = ''; drawGrid(); drawList();
+      if (window.may('inputs.original')) { raw = await route('originals', {}); drawRaw(); }
     } catch (e) { info.textContent = e.message; }
   }
   window.filesShown = show;
   document.addEventListener('files-loaded', () => { if (!own && !el('page-inputs').hidden) void show(); });
-  el('files').replaceChildren(gridBox, listBox);
+  el('files').replaceChildren(gridBox, listBox, rawBox);
 })();

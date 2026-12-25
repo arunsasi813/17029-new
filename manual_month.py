@@ -11,6 +11,7 @@ only be added to it when they total 0.00.
 """
 import json
 import re
+import shutil
 from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -22,6 +23,7 @@ import engine as e
 import generation as g
 import inputs as line_store
 import opening_workbook as ow
+import originals
 import pool
 import report_style
 import solutions
@@ -37,6 +39,8 @@ TIPS = ('Enter one row per exception. Accounted Value (AED) is signed and all ro
         'Each row needs a Document Number, an Invoice Number or an OF DOC. A Receivables row without a document waits in Pending AR for its breakup.',
         'Sale / Refund: Sale, Refund, Others or blank. OF GL Date: MM/DD/YYYY or YYYY-MM-DD. Amounts are rounded to 2 decimals.')
 TYPE = 'Manual upload'
+WORKBOOK = 'workbook.xlsx'  # in the same folder: the workbook as it was uploaded
+KIND = 'Exceptions of a month'
 MANUAL = 'manual.json'  # in a run folder made here: who loaded which workbook, when and why
 NOTE_COLUMNS = ('Comment', 'Final remarks', 'Notes')
 LIMIT = 200_000
@@ -300,6 +304,7 @@ def load(home, path, reason, actor, say=lambda text: None):
         for issue in issues:
             tally.issue(issue)
             f.write(json.dumps(issue, ensure_ascii=False) + '\n')
+    shutil.copyfile(path, folder / WORKBOOK)  # kept with the uploaded files when the month is released
     (folder / MANUAL).write_text(json.dumps(dict(name=path.name, sha=sha, reason=reason, actor=actor, at=datetime.now(timezone.utc).isoformat(timespec='seconds')), ensure_ascii=False), encoding='utf-8')
     (folder / 'summary.json').write_text(json.dumps(summary), encoding='utf-8')
     advice = tally.advice(summary)
@@ -325,8 +330,16 @@ def add_lines(home, path, expected, reason, actor):
         c.execute('BEGIN IMMEDIATE')
         for r in rows:
             insert_row(c, q['sub'], q['period'], r, path.name, f'Added by upload: {reason}')
+        originals.keep(c, home, path, KIND, f"{q['sub']} {q['period']}", actor)
         c.execute('INSERT INTO opening_history(sub,action,period,balance,reason,actor) VALUES(?,?,?,?,?,?)', (q['sub'], 'lines-added', q['period'], '0.00', f'{len(rows)} lines from {path.name}. {reason}'[:500], actor))
     return dict(added=len(rows), sub=q['sub'], period=q['period'])
+
+
+def released(c, home, folder, sub, period, actor=''):
+    """Within the release of a month: keep the workbook its lines came from, if they came from one."""
+    if (folder / WORKBOOK).is_file() and (folder / MANUAL).is_file():
+        name = json.loads((folder / MANUAL).read_text(encoding='utf-8')).get('name')
+        originals.keep(c, home, folder / WORKBOOK, KIND, f'{sub} {period}', actor, name or '')
 
 
 def insert_row(c, sub, period, r, name, why):

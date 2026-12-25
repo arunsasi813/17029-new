@@ -14,6 +14,7 @@ from pathlib import Path
 import datastore
 import engine as e
 import intake
+import originals
 import registers
 from ccd_diff import KIND as DIFFERENCE
 
@@ -63,6 +64,10 @@ def files(home, off=()):
         for f in listed:
             out.append(dict(role=role, id=f['id'], kind='register', name=f['name'], months=_span(f['period']), mode='all', subs=[], lines=f['rows'], audit=None, at=_minute(f['at']), by=f['by'],
                             state='archive' if f['archived'] else 'kept', log=[]))
+    if 'inputs.original' not in off:
+        kept = {(r['kind'], r['ref']) for _, r in originals._rows(home)}
+        for f in out:
+            f['original'] = originals.offered(f['role'], f['kind'], f['id'], kept)
     return sorted(out, key=lambda f: (f['at'], f['id']), reverse=True)
 
 

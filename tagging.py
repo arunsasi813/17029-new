@@ -24,6 +24,7 @@ import accounts
 import engine as e
 import notes
 import offsets
+import originals
 import pool
 import report_style
 import reports
@@ -519,6 +520,8 @@ def apply(home, data, proof, actor, allowed=None):
             raise ValueError('The lines or the accounts changed after the check. Check the list again.')
         if not changes:
             raise ValueError('The list changes nothing.')
+        if data.get('path'):
+            originals.keep(c, home, data['path'], 'List of accounts', '', actor, data['name'])
         return _save(c, changes, actor, 'List: ' + data['name'][:120])
 
 

@@ -106,24 +106,24 @@ def search(home,q,allowed=None):
   page=min(page,max(0,(total-1)//size))
   select='SELECT line_uid,'+','.join(FIELDS)+',aed,fc FROM item WHERE '+where+' ORDER BY id'
   if q.get('selection')=='all-filtered':
-   if total>500:raise ValueError(f'{total:,} lines match. Narrow the filters to 500 or fewer; nothing was selected.')
-   return dict(rows=[list(r) for r in c.execute(select,args)],total=total)
+   # Only what the selection needs of each line: with many thousands the rest would take long to hand over.
+   return dict(ids=[r[0] for r in c.execute('SELECT line_uid FROM item WHERE '+where+' ORDER BY id',args)],aed=[r[0] for r in c.execute('SELECT aed FROM item WHERE '+where+' ORDER BY id',args)],total=total)
   rows=[list(r) for r in c.execute(select+' LIMIT ? OFFSET ?',(*args,size,page*size))]
  return dict(rows=rows,headers=HEAD,total=total,page=page,limit=str(LIMIT))
 
 def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
  sub=e.normalize_sub(sub)
  if allowed is not None and sub not in allowed:raise ValueError('Subnominal is outside your assignments.')
- if not isinstance(ids,list) or not 2<=len(ids)<=500 or not all(isinstance(x,str) and 1<=len(x)<=100 for x in ids) or len(set(ids))!=len(ids):raise ValueError('Select 2 to 500 distinct lines.')
+ if not isinstance(ids,list) or len(ids)<2 or not all(isinstance(x,str) and 1<=len(x)<=100 for x in ids) or len(set(ids))!=len(ids):raise ValueError('Select at least two distinct lines.')
  with closing(o.connect(home)) as c,c:
   c.execute('BEGIN IMMEDIATE' if token is not None else 'BEGIN');period=o.active(c,sub)
-  rows=list(c.execute("SELECT * FROM item WHERE sub=? AND state='open' AND branch<>'Exchange Impact' AND line_uid IN ("+','.join('?' for _ in ids)+') ORDER BY id',(sub,*ids)))
+  rows=list(c.execute("SELECT * FROM item WHERE sub=? AND state='open' AND branch<>'Exchange Impact' AND line_uid IN (SELECT value FROM json_each(?)) ORDER BY id",(sub,json.dumps(ids))))
   if len(rows)!=len(ids):raise ValueError('Some selected lines are no longer open and eligible. Refresh your selection.')
   tol=tolerance(c,tol);net=o.eligible(rows,tol)
   if net is None:raise ValueError(f'Select both positive and negative lines whose net difference is at most AED {tol}.')
   proof=hashlib.sha256(json.dumps([[(r['line_uid'],r['row_token'],r['aed'],r['annotation_version']) for r in rows],str(tol)]).encode()).hexdigest()
   # Lines waiting for the posting of an entry may be matched by hand: they then count as cleared there.
-  held=sorted({r[0] for r in c.execute("SELECT entry FROM item_account WHERE entry<>'' AND line_uid IN ("+','.join('?' for _ in ids)+')',ids)})
+  held=sorted({r[0] for r in c.execute("SELECT entry FROM item_account WHERE entry<>'' AND line_uid IN (SELECT value FROM json_each(?))",(json.dumps(ids),))})
   if token is None:return dict(proof=proof,net=str(net),count=len(rows),limit=str(tol),maximum=str(maximum(c)),entries=held)
   if token!=proof:raise ValueError('Selection or tolerance changed. Preview again.')
   from intake import reason_text

@@ -16,11 +16,12 @@ import closed
 import compact
 import datastore
 import linefiles
+import originals
 import pool
 import register_values
 
 RUN = re.compile(r'[0-9a-f]{32}')
-BACKUP = re.compile(r'before-(?:2-decimals|compact)-[0-9]{8}-[0-9]{6}')  # made by amounts.py and compact.py
+BACKUP = re.compile(r'before-(?:2-decimals|compact|restore)-([0-9]{8}-[0-9]{6})(?:\.zip)?')  # made by amounts.py, compact.py and restore.py
 KEEP_DAYS = 30
 
 
@@ -54,11 +55,12 @@ def _drafts(home, days):
 
 
 def _backups(home, days):
-    """(folder, bytes) of the copies made before one-time upgrades that are older than days."""
+    """(folder or ZIP, bytes) of the copies made before one-time upgrades and before a restore that are older than days."""
     folder, out = Path(home) / 'backups', []
     before = (datetime.now() - timedelta(days=days)).strftime('%Y%m%d-%H%M%S')  # the name says when it was made
     for p in sorted(folder.iterdir()) if folder.is_dir() else ():
-        if BACKUP.fullmatch(p.name) and p.is_dir() and not p.is_symlink() and p.name[-15:] < before:
+        found = BACKUP.fullmatch(p.name)
+        if found and not p.is_symlink() and p.is_dir() != (p.suffix == '.zip') and found[1] < before:
             out.append((p, _size(p)[1]))
     return out
 
@@ -80,14 +82,15 @@ def status(home, days=KEEP_DAYS):
     rows = []
     for title, note, paths in (
         ('Databases', 'data folder', [datastore.path(home, n) for n in ('inputs', 'pool', 'access') if datastore.exists(home, n)]),
-        ('Uploaded files (originals)', where, [datastore.area(home, 'objects'), datastore.area(home, 'receivables-input')]),
+        ('Uploaded files, untouched for downloading', where, [datastore.area(home, originals.FOLDER)]),
+        ('Uploaded files the app works with', where, [datastore.area(home, 'objects'), datastore.area(home, 'receivables-input')]),
         ('Generated runs', where, [datastore.area(home, 'exception-runs')]),
         ('Reports saved as on a date', where, [datastore.area(home, 'saved-reports')]),
         ('Register lines (LG, RAF, EMD, Paid Seat, Reissue, CCD)', 'data folder', [linefiles.folder(home, t) for t in linefiles.TABLES if t not in (closed.TABLE, register_values.TABLE)]),
         ('Computed register values', 'data folder', [linefiles.folder(home, register_values.TABLE)]),
         ('Closed lines of the Offset Pool', 'data folder', [linefiles.folder(home, closed.TABLE)]),
         ('Input line files', 'data folder', [home / 'inputs']),
-        ('Backups made before upgrades', 'data folder', [home / 'backups']),
+        ('Backups made before upgrades and restores', 'data folder', [home / 'backups']),
     ):
         found = [_size(p) for p in paths]
         rows.append([title, note, sum(f[0] for f in found), sum(f[1] for f in found)])
@@ -98,7 +101,7 @@ def status(home, days=KEEP_DAYS):
     drafts, backups = _drafts(home, days), _backups(home, days)
     return dict(rows=rows, total=sum(r[3] for r in rows if r[1] != 'counted above'), days=days,
                 loose=len(loose), loose_bytes=sum(p.stat().st_size for p, _, _ in loose),
-                drafts=len(drafts), drafts_bytes=sum(n for _, n in drafts),
+                originals=originals.months(home), drafts=len(drafts), drafts_bytes=sum(n for _, n in drafts),
                 backups=len(backups), backups_bytes=sum(n for _, n in backups))
 
 
@@ -123,6 +126,6 @@ def clean(home, days, expected, say=lambda text: None, what='drafts'):
     freed = 0
     for i, (folder, size) in enumerate(found, 1):
         say(f'Removing {what[:-1]} {i} of {len(found)}')
-        shutil.rmtree(folder)
+        folder.unlink() if folder.is_file() else shutil.rmtree(folder)
         freed += size
     return dict(removed=len(found), freed=freed)

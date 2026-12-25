@@ -24,6 +24,7 @@ import archive
 import datastore
 import engine as e
 import linefiles
+import originals
 import wildcard
 
 COUPONS = ('c1', 'c2', 'c3', 'c4')
@@ -360,6 +361,7 @@ def upload(home, path, period, actor, columns=None):
                 raise ValueError('No EMD rows were found below the headings.')
             c.execute('UPDATE emd_file SET accepted=?,duplicates=? WHERE id=?', (accepted, duplicates, ident))
             _keep_columns(c, heads, columns, actor)
+            originals.keep(c, home, copy, POOL, ident, actor, path.name)
             if not (objects / sha).exists():
                 datastore.keep(copy, objects / sha)
     return dict(inserted=accepted, duplicates=duplicates, skipped=skipped, month=period)

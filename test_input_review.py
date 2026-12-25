@@ -188,7 +188,7 @@ class Comparisons(Files):
     def test_what_the_app_comes_with(self):
         self.month()
         self.assertEqual(self.review(), {
-            'SLP vs OF RAPID': ('130.00', '130.00', '0.00', 2, 1, 'Tied'), 'SLP vs OF Receivables': ('-367.25', '-367.25', '0.00', 1, 1, 'Tied'), 'Exchange vs SLP': ('30.00', '30.00', '0.00', 2, 1, 'Tied'),
+            'SLP vs OF RAPID': ('130.00', '130.00', '0.00', 2, 1, 'Tied'), 'SLP vs OF Receivables': ('-367.25', '-367.25', '0.00', 1, 1, 'Tied'), 'Exchange vs SLP': ('30.00', '30.00', '0.00', 2, 1, 'Tied: only the totals are compared, Exchange has no EXCFTNNUM'),
             'CCD vs SLP FX JV': ('-367.25', '-367.25', '0.00', 2, 1, 'Tied'), 'OF vs CCD invoices': ('-367.25', '-367.25', '0.00', 1, 2, 'Tied'), 'OF excluded and other': ('8.00', None, None, 3, None, 'Not compared')})
         self.assertEqual([(x[0], x[6], x[7]) for x in self.r['files']], [('OF', 5, 0), ('SLP', 3, 0), ('CCD', 1, 0), ('CCD', 1, 1), ('Exchange IT', 2, 0)])  # the ticket that is in both CCD files counts once
         by = self.detail([x['name'] for x in self.r['results']].index('OF vs CCD invoices'))
@@ -202,7 +202,7 @@ class Comparisons(Files):
         every = dict(self.q)
         self.q = {k: every[k] for k in ('sub', 'period', 'slp', 'exchange')}
         got = {k: v[-1] for k, v in self.review().items()}
-        self.assertEqual(got, {'SLP vs OF RAPID': 'No OF file is ticked', 'SLP vs OF Receivables': 'No OF file is ticked', 'Exchange vs SLP': 'Tied', 'CCD vs SLP FX JV': 'No CCD file is ticked', 'OF vs CCD invoices': 'No OF file and no CCD file is ticked', 'OF excluded and other': 'No OF file is ticked'})
+        self.assertEqual(got, {'SLP vs OF RAPID': 'No OF file is ticked', 'SLP vs OF Receivables': 'No OF file is ticked', 'Exchange vs SLP': 'Tied: only the totals are compared, Exchange has no EXCFTNNUM', 'CCD vs SLP FX JV': 'No CCD file is ticked', 'OF vs CCD invoices': 'No OF file and no CCD file is ticked', 'OF excluded and other': 'No OF file is ticked'})
         with self.assertRaisesRegex(ValueError, 'No OF file is ticked'):
             self.detail(0)
         self.q = {k: every[k] for k in ('sub', 'period', 'ccd', 'slp')}  # without OF no line of a CCD file belongs to the subnominal
@@ -361,6 +361,24 @@ class Kept(Files):
         self.assertIn('Own column', next(f for f in ir.setup(self.home)['files'] if f['table'] == 'SLP')['columns'])
 
 
+    def test_the_exchange_file_by_reference(self):
+        """EXCFTNNUM is the Reference No of SLP, there with leading zeros and here as a number."""
+        from openpyxl import Workbook
+        import generation
+        ids = dict(slp=self.table('SLP', MONTH, [self.slp('010109', '-3', source='PGE Invoice'), self.slp('010110', '9', source='PGE Invoice'), self.slp('010110', '1', source='PGE Invoice'), self.slp('010111', '4', source='PGE Invoice'), self.slp('010112', '70')])['id'])
+        w = Workbook(); w.active.title, head = generation.AUX['Exchange IT']; w.active.append([*head, 'EXCFTNNUM'])
+        for r in (['R', '5', 3, '17029-164', '2026-09-05', 10109], ['S', '6', 7.5, '17029-164', '2026-09-05', '010110'], ['S', '7', 2, '17029-164', '2026-09-05', 10110.0], ['S', '8', 4.5, '17029-164', '2026-09-05', 10113]):
+            w.active.append(r)
+        out = io.BytesIO(); w.save(out)
+        ids['exchange'] = e.upload(self.home, 'Exchange IT', 'official', MONTH, 'it.xlsx', io.BytesIO(out.getvalue()), len(out.getvalue()))['id']
+        desk = ir.Desk(self.home / 'desk')
+        r = ir.run(self.home, desk, dict(sub='M164', period=MONTH, **{k: str(v) for k, v in ids.items()}), ir.checks(self.home))
+        i, x = next((i, x) for i, x in enumerate(r['results']) if x['key'] == 'exchange')
+        self.assertEqual((x['amounts'], x['result']), (['11.00', '11.00', '0.00'], '3 of 4 differ'))  # the totals agree, the references do not
+        d = ir.detail(desk, dict(review=r['review'], check=i, view='by'))
+        self.assertEqual({y[0]: (y[1], y[2], y[-1]) for y in d['rows']}, {'10109': ('-3.00', '-3.00', 'Tied'), '10110': ('9.50', '10.00', 'Difference'), '10111': (None, '4.00', 'Only in SLP'), '10113': ('4.50', None, 'Only in Exchange')})
+
+
 class Screen(App):
     def files(self):
         ids = dict(of=self.table('OF', MONTH, [self.of('RAPID', '130.00')])['id'], slp=self.table('SLP', MONTH, [self.slp('0101', '100.00'), self.slp('0102', '30.00', source='PGE Invoice')])['id'], exchange=self.exchange(MONTH, [['S', '1', 31, '17029-164', '2026-09-03']])['id'])
@@ -375,7 +393,7 @@ class Screen(App):
         self.assertEqual(self.op('input-review-values', **q), dict(values={}, columns={}))  # nothing is read while somebody types
         r = self.op('input-review-run', **q)
         self.assertEqual(self.op('input-review-values', **q)['values']['SLP']['JV Source'], ['PAX Level2', 'PGE Invoice'])
-        self.assertEqual({x['key']: x['result'] for x in r['results']}, {'rapid': 'Tied', 'receivables': 'No lines on either side', 'exchange': 'Difference', 'ccd': 'No CCD file is ticked', 'invoices': 'No CCD file is ticked', 'excluded': 'Not compared'})
+        self.assertEqual({x['key']: x['result'] for x in r['results']}, {'rapid': 'Tied', 'receivables': 'No lines on either side', 'exchange': 'Difference: only the totals are compared, Exchange has no EXCFTNNUM', 'ccd': 'No CCD file is ticked', 'invoices': 'No CCD file is ticked', 'excluded': 'Not compared'})
         # A comparison as it is typed is tried without being saved, and the review before it can still be looked at.
         self.assertEqual(self.op('input-review-check', left='SUM(SLP[x])', right='')['problems'][0][0], 'left')
         t = self.op('input-review-run', only=json.dumps(dict(left='SUM(Exchange[EXCAMT])', right='SUM(SLP[Amount])')), **q)
@@ -390,7 +408,7 @@ class Screen(App):
         self.assertEqual(self.op('input-review-export', review=r['review']), path.name)
         w = load_workbook(path)
         rows = lambda n: [[c.value for c in x] for x in w[n].iter_rows()]
-        self.assertEqual((rows('Comparisons')[3][:9], rows('Comparisons')[3][10]), (['Exchange vs SLP', 'Exchange breakup', 31, 'SLP PGE Invoice', 30, 1, 1, 1, 'Difference'], ir._item['exchange-all']))
+        self.assertEqual((rows('Comparisons')[3][:9], rows('Comparisons')[3][10]), (['Exchange vs SLP', 'Exchange breakup', 31, 'SLP PGE Invoice', 30, 1, 1, 1, 'Difference: only the totals are compared, Exchange has no EXCFTNNUM'], ir._item['exchange-all']))
         slp = rows('SLP lines')
         self.assertEqual([(r[slp[0].index('JV Source')], r[slp[0].index('SLP vs OF RAPID, left')], r[slp[0].index('Exchange vs SLP, right')]) for r in slp[1:]], [('PAX Level2', 100, None), ('PGE Invoice', 30, 30)])
         w.close()

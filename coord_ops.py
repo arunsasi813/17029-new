@@ -31,7 +31,7 @@ GROUP = {'manual-commit': 'manual', 'reco-all-approve': 'reco', 'reco-approve': 
 # Workspace-wide activities.
 GLOBAL = {
     'upload': ('inputs', 'Input upload'), 'files-who': ('inputs', 'Users of earlier files'), 'activate': ('inputs', 'Input activation'),
-    'archive-put': ('inputs', 'Archive'), 'archive-back': ('inputs', 'Archive'),
+    'originals-clear': ('inputs', 'Clearing uploaded originals'), 'archive-put': ('inputs', 'Archive'), 'archive-back': ('inputs', 'Archive'),
     'source-remove': ('inputs', 'Input removal'), 'files-load': ('inputs', 'Register upload'), 'ccd-diff-load': ('inputs', 'CCD difference'),
     'values-run': ('values', 'Computing registers'), 'emd-coupons': ('inputs', 'Coupons of EMD files'), 'register-month': ('inputs', 'Register month change'), 'register-remove': ('inputs', 'Register file removal'),
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
@@ -77,6 +77,11 @@ def plan(bridge, op, q):
     if op in GLOBAL:
         scope, activity = GLOBAL[op]
         return [scope], activity, None, False
+    if op == 'restore-apply':
+        import pool
+        with closing(pool.db(home)) as c:
+            subs = [r[0] for r in c.execute('SELECT sub FROM scope')]
+        return sorted({scope for scope, _ in GLOBAL.values()}) + _subs(subs), 'Restoring a backup', None, False
     if op == 'ar-clear':
         subs = [q['sub']] if str(q.get('sub', '')).strip() else _pending_subs(home)
         return _subs(subs), 'Receivables breakup clearing', None, False
@@ -86,9 +91,9 @@ def plan(bridge, op, q):
         entry = bridge._files.get('opening amendment')
         sub = entry[2] if isinstance(entry, tuple) and len(entry) > 2 else ''
         return _subs([sub]), 'Opening amendment', None, False
-    if op in ('line-split', 'line-join'):
+    if op in ('line-split', 'line-join', 'ar-split'):
         import split
-        return _subs([split.sub_of(home, q.get('uid', ''))]), 'Line split', None, False
+        return _subs([split.sub_of(home, q.get('uid', ''))]), 'Receivables split' if op == 'ar-split' else 'Line split', None, False
     if op == 'split-apply':
         return _subs((bridge._files.get('split check') or {}).get('subs', ())), 'Split of many lines', None, False
     if op == 'split-back':

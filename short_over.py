@@ -13,6 +13,7 @@ import datastore
 import engine
 import tickets
 import offsets
+import originals
 import report_style
 import wildcard
 from intake import reason_text
@@ -111,6 +112,7 @@ def replace(home,path,q,actor,expected=None):
         # Of the replaced snapshot only the lines missing from the new one are still shown (archive view).
         c.execute(SUPERSEDED,(previous,batch))
         c.execute('UPDATE soc_account SET latest=? WHERE n=? AND s=?',(batch,n,s))
+        originals.keep(c,home,path,'Short / Over',batch,actor)
         objects=datastore.area(home,'objects');objects.mkdir(parents=True,exist_ok=True)
         if not (objects/digest).exists():
             with NamedTemporaryFile(dir=objects,delete=False) as f:f.write(raw)

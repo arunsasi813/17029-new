@@ -10,6 +10,7 @@ import engine as e
 import datastore
 import generation as g
 import opening_workbook as ow
+import originals
 import rates
 import wildcard
 
@@ -286,6 +287,7 @@ def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason=''):
   count=insert_all(c,lines())
   if total!=control:raise ValueError(f'Opening lines total {total}; independent OF closing is {control}.')
   if expected_sha and ow.digest(path)!=expected_sha:raise ValueError('The opening file changed during registration. No rows were committed.')
+  originals.keep(c,home,path,'Opening',sub)
  return f"{sub} opening {'replaced' if revision is not None else 'registered'} through {p}. {count} open item(s); AED {total}."
 
 def release(home,run,sub,p,control,mode='exact',reason=''):
@@ -332,8 +334,8 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
    if mode=='exchange': insert(c,sub,p,'Exchange Impact','','','','AED',None,residual,'Monthly variance '+run,'','open')
   c.execute('INSERT INTO release(sub,period,run,net,closing) VALUES(?,?,?,?,?)',(sub,p,run,str(net),str(control)))
   c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
-  import entries
-  entries.tell(c,sub)
+  import entries,manual_month
+  entries.tell(c,sub);manual_month.released(c,home,folder,sub,p)
  return f'{sub} / {p} released locally. {count} source rows.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
 
 def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account=''):
@@ -362,6 +364,7 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
   if not pending:  # what each line is taken to, its entry, and a transfer from another subnominal
    import entries
    said=entries.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]);out['tags']=[said[r['line_uid']] for r in rr]
+  if pending:out['uids']=[r['line_uid'] for r in rr]
   if searched: out['aed']=str(e.from_cents(net))
   elif not pending:  # differences of the whole subnominal, not of the documents searched
    q="SELECT residual FROM variance_release WHERE mode='no-line'"; bind=[]
@@ -399,6 +402,11 @@ def store(home,path):
  finally:
   if temp:temp.unlink(missing_ok=True)
 
+def billed(x):
+ try:return g.money(x)
+ except (ValueError,ArithmeticError):return None  # told by breakup()
+
+
 def breakup(parent,rows):
  if not parent['inv']:raise ValueError('Missing OF invoice reference')
  if not rows:raise ValueError('No invoice breakup in selected file')
@@ -421,7 +429,7 @@ def breakup(parent,rows):
 
 def clear(home,path,sub='',p=''):
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
- import tagging
+ import receivables,tagging
  sha,groups=store(home,path); result={'split':0,'document_rows':0,'pending':0,'inactive':0}
  with closing(db(home)) as c,c:
   c.execute('BEGIN IMMEDIATE');sql="SELECT i.*,s.active FROM item i JOIN scope s ON s.sub=i.sub WHERE i.state='pending' AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=i.line_uid AND a.entry<>'')";args=[]
@@ -437,6 +445,8 @@ def clear(home,path,sub='',p=''):
     id=parent['id']
     if not parent['active']:result['inactive']+=1;continue
     rows=groups.get(parent['inv'],[])
+    if parent['parent'] and (done:=receivables.given(c,parent)):  # the rest of an invoice: without the documents split off on the screen
+     rows=receivables.without(rows,done,lambda x:(receivables.key(x[1][FIELDS[2]]),billed(x[1][FIELDS[3]])))
     try:
      if rows and c.execute("SELECT COUNT(*) FROM item i WHERE i.inv=? AND (i.state='pending' OR i.state='superseded' AND EXISTS(SELECT 1 FROM allocation a WHERE a.parent=i.id))",(parent['inv'],)).fetchone()[0]!=1:raise ValueError('Invoice belongs to multiple pool postings; allocation is ambiguous')
      children=breakup(parent,rows)
@@ -449,4 +459,5 @@ def clear(home,path,sub='',p=''):
      c.execute('INSERT INTO input_used VALUES(?,?,?)',(sha,n,key))
     c.execute("UPDATE item SET state='superseded',reason='',split=? WHERE id=?",(key,id));result['split']+=1;result['document_rows']+=len(children)
     tagging.inherit(c,parent['line_uid'],[u for (u,) in c.execute('SELECT line_uid FROM item WHERE split=? AND parent=?',(key,id)).fetchall()])
+  if result['split']:originals.keep(c,home,path,'Receivables breakup')
  return result

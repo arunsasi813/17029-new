@@ -22,6 +22,7 @@ import linefiles
 import offsets
 import related
 import replica
+import restore
 import segments
 import shared_mode
 import short_over
@@ -254,6 +255,21 @@ class Folder(Earlier):
         datastore.share_with(None)
         shutil.unpack_archive(self.base / 'backup.zip', self.base / 'restored')
         self.compare(self.base / 'restored', self.expected['share'])
+
+    def test_a_backup_of_each_earlier_version_is_restored(self):
+        for n in VERSIONS:
+            with self.subTest(version=n):
+                base, expected = self.unpack(n)
+                old, new, work = base / 'local', base / 'new', base / 'work'
+                shutil.make_archive(base / 'backup', 'zip', old)  # what its backup held: the folder as it is
+                with closing(workspace.connect(new, workspace.account())):
+                    pass
+                found = restore.check(new, base / 'backup.zip', work, workspace.account())
+                self.assertEqual({r[0]: (r[1], r[3]) for r in found['rows']}, {r[0]: ('', 0) for r in found['rows']})
+                self.assertTrue(found['rows'])
+                restore.apply(new, base / 'backup.zip', work, False, 'back to it', workspace.account())
+                self.compare(new, expected['local'])
+                self.assertFalse(amounts.needed(new) or compact.needed(new))
 
     def test_running_sessions_are_seen_by_their_heartbeat(self):
         self.start(LATEST)

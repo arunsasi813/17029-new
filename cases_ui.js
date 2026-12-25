@@ -174,11 +174,14 @@
     closeSplit(); lineEdit = null; annEdit.hidden = true; annLookup.elements.uid.value = splitAsk.elements.uid.value = '';
     await splits(); splitAsked.textContent = text;
   }
-  function parts(r) {
+  /* at: where the editor stands. at.rest: what the parts leave over stays pending (receivables). */
+  const inPool = { box: splitBox, title: splitTitle, note: splitNote, body: splitBody, foot: splitFoot, close: closeSplit, done: afterSplit };
+  function parts(r, at = inPool) {
     const total = cents(r.aed), entered = cents(r.fc), foreign = entered !== null && !(r.ccy === 'AED' && entered === total);  // an AED line has one amount
     const rows = node('tbody'), status = line(), left = node('strong');
-    const reason = input('reason', { maxlength: '500', 'aria-label': 'Reason for the split' }), go = button('Split line', save, { class: 'primary' }), last = button('Put the rest in the last part', rest);
-    const COLS = [['doc', 'Document', r.doc], ['inv', 'Invoice', r.inv], ['fc', 'Entered value ' + (r.ccy || ''), ''], ['aed', 'AED', ''], ['tag', 'Sale / Refund', r.tag], ['comment', 'Comment', '']].filter(c => c[0] !== 'fc' || foreign);
+    const reason = input('reason', { maxlength: '500', 'aria-label': 'Reason for the split' }), go = button('Split line', save, { class: 'primary' }), last = button(at.rest ? 'Give the rest to the last document' : 'Put the rest in the last part', rest);
+    const COLS = [['doc', 'Document', r.doc], ['inv', 'Invoice', r.inv], ['fc', 'Entered value ' + (r.ccy || ''), ''], ['aed', 'AED', ''], ['tag', 'Sale / Refund', r.tag], ['comment', 'Comment', '']].filter(c => c[0] === 'fc' ? foreign : c[0] !== 'inv' || !at.rest);
+    const twice = node('div', { class: 'confirm', hidden: true }), accept = input('accept', { maxlength: '500' });  // documents that are there already
     function add(v = {}) {
       const cells = COLS.map(([k, label, hint]) => {
         const x = k === 'tag' ? options(node('select', {}), [['', r.tag ? `As the line (${r.tag})` : 'Blank'], ['Sale', 'Sale'], ['Refund', 'Refund'], ['Others', 'Others']]) : input(k, { placeholder: hint || null, inputmode: k === 'fc' || k === 'aed' ? 'decimal' : null, spellcheck: 'false', maxlength: k === 'comment' ? '2000' : '200' });
@@ -191,7 +194,13 @@
     const get = () => [...rows.rows].map(tr => Object.fromEntries([...tr.querySelectorAll('[data-part]')].map(x => [x.dataset.part, x.value.trim()])));
     const sum = k => get().reduce((n, p) => n + (cents(p[k]) ?? 0n), 0n);
     function tally() {
+      if (!twice.hidden) { twice.hidden = true; accept.value = ''; go.textContent = 'Split line'; }
       const gap = total - sum('aed'), typed = get().some(p => p.fc), fc = typed && entered !== null ? entered - sum('fc') : 0n;
+      if (at.rest) {
+        const any = get().some(p => p.aed), open = gap === 0n && fc !== 0n;
+        left.textContent = open ? `Still to allot: ${r.ccy} ${amount(plain(fc))}` : gap === 0n ? 'The whole line goes to documents.' : `AED ${amount(plain(gap))} stays pending.`;
+        left.dataset.tone = open ? 'wait' : 'good'; go.disabled = open || !any; return;
+      }
       left.textContent = gap === 0n && fc === 0n ? 'The parts agree with the line.' : 'Still to allot: ' + [gap !== 0n ? `AED ${amount(plain(gap))}` : '', fc !== 0n ? `${r.ccy} ${amount(plain(fc))}` : ''].filter(Boolean).join(' and ');
       left.dataset.tone = gap === 0n && fc === 0n ? 'good' : 'wait'; go.disabled = gap !== 0n || fc !== 0n || rows.rows.length < 2;
     }
@@ -205,29 +214,41 @@
       if (!lines.length) return;
       for (const tr of [...rows.rows]) if (![...tr.querySelectorAll('input')].some(x => x.value.trim())) tr.remove();
       // two columns are document and AED, three have the entered value or the invoice between them, more follow the columns above
-      const order = lines[0].length <= 2 ? ['doc', 'aed'] : lines[0].length === 3 ? ['doc', foreign ? 'fc' : 'inv', 'aed'] : COLS.map(c => c[0]);
-      for (const cells of lines.slice(0, 500)) add(Object.fromEntries(order.map((k, i) => [k, cells[i] || ''])));
-      area.value = ''; tally(); status.textContent = `${some(Math.min(lines.length, 500), 'part')} pasted.`;
+      const order = lines[0].length <= 2 ? ['doc', 'aed'] : lines[0].length === 3 ? foreign ? ['doc', 'fc', 'aed'] : at.rest ? ['doc', 'aed', 'comment'] : ['doc', 'inv', 'aed'] : COLS.map(c => c[0]);
+      for (const cells of lines.slice(0, 2000)) add(Object.fromEntries(order.map((k, i) => [k, cells[i] || ''])));
+      area.value = ''; tally(); status.textContent = `${some(Math.min(lines.length, 2000), 'part')} pasted.`;
     }
-    const area = node('textarea', { rows: '4', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder: `Document, AED\nor Document, ${foreign ? 'Entered value' : 'Invoice'}, AED\nor all the columns above` });
+    const area = node('textarea', { rows: '4', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder: `Document, AED\nor ${foreign ? 'Document, Entered value, AED' : at.rest ? 'Document, AED, Comment' : 'Document, Invoice, AED'}\nor all the columns above` });
     function save() {
       if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); }
-      work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(get()), reason: reason.value }, x => afterSplit(`Line ${r.line_uid} is split into ${x.count} parts.`));
+      const send = { uid: r.line_uid, parts: JSON.stringify(at.rest ? get().filter(p => p.doc || p.aed) : get()), reason: reason.value };
+      if (at.rest) return work([go, last], status, 'ar-split', { ...send, accept: accept.value }, x => {
+        if (!x.duplicates) return at.done(`${some(x.count, 'document')} split off` + (x.left ? `; AED ${amount(x.left)} stays pending as the rest of the invoice.` : '; nothing of the invoice is left.') + ' A split can be undone while its lines are open.');
+        twice.replaceChildren(node('p', {}, node('strong', { text: `${some(x.count, 'document is a receivable', 'documents are receivables')} already` }), ', or typed twice. Correct the parts above, or take them all the same and say why.'),
+          table(x.headers, x.duplicates, doc360), field('Reason to accept the duplicates', accept));
+        twice.hidden = false; go.textContent = 'Split with these duplicates'; accept.focus();
+      });
+      work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(get()), reason: reason.value }, x => at.done(`Line ${r.line_uid} is split into ${x.count} parts.`));
     }
-    splitTitle.textContent = 'Line ' + r.line_uid; splitNote.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '');
-    add(); add();
-    splitBody.replaceChildren(window.valuesOf(r), node('p', { class: 'sub', text: `The parts must total the line. A blank document, invoice or Sale / Refund is taken from the line.${foreign ? ' Leave the entered value blank in every part to share it like the AED.' : ''}` }),
+    at.title.textContent = 'Line ' + r.line_uid; at.note.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '');
+    add(); if (!at.rest) add();
+    const fill = at.rest && window.may('ar.ccd') ? button('Fill in from the CCD files', () => work([fill, go], status, 'ar-suggest', { uid: r.line_uid }, x => {
+      if (!x.parts.length) { status.textContent = 'The loaded CCD files have no document for this invoice.'; return; }
+      rows.replaceChildren(); for (const [doc, fc, aed, tag] of x.parts.slice(0, 2000)) add({ doc, ...(foreign ? { fc } : {}), aed, tag }); tally();
+      status.textContent = x.complete ? `The CCD files have the whole of it: ${some(x.parts.length, 'document')}.` : `The CCD files have ${some(x.parts.length, 'document')}, but not for the whole amount. Take out what does not belong.`;
+    })) : null;
+    at.body.replaceChildren(window.valuesOf(r), at.rest ? node('p', { class: 'sub', text: `Give the documents their amounts, all of them or only those you know. What is left stays pending as the rest of the invoice.${foreign ? ' Leave the entered value blank in every row to share it like the AED.' : ''}${r.done ? ` ${some(r.done, 'document was', 'documents were')} split off before, from AED ${amount(r.whole)}.` : ''}` }) : node('p', { class: 'sub', text: `The parts must total the line. A blank document, invoice or Sale / Refund is taken from the line.${foreign ? ' Leave the entered value blank in every part to share it like the AED.' : ''}` }),
       node('div', { class: 'table-wrap' }, node('table', { class: 'keep split-table' }, node('thead', {}, node('tr', {}, ...COLS.map(([k, label]) => node('th', { scope: 'col', class: k === 'fc' || k === 'aed' ? 'amount' : null, text: label })), node('th', { 'aria-label': 'Remove' }))), rows)),
-      node('div', { class: 'pager' }, button('Add a part', () => { add().querySelector('input').focus(); tally(); }), last, left),
-      node('details', {}, node('summary', { text: 'Paste the parts from Excel' }), area, node('div', { class: 'pager' }, button('Use the pasted cells', () => paste(area.value)))), field('Reason', reason));
-    splitFoot.replaceChildren(go, button('Cancel', closeSplit), status); tally();
+      node('div', { class: 'pager' }, button(at.rest ? 'Add a document' : 'Add a part', () => { add().querySelector('input').focus(); tally(); }), last, fill || '', left),
+      node('details', {}, node('summary', { text: 'Paste the parts from Excel' }), area, node('div', { class: 'pager' }, button('Use the pasted cells', () => paste(area.value)))), field('Reason', reason), twice);
+    at.foot.replaceChildren(go, at.rest && r.split ? button('Undo the split before', () => undo(r, at)) : '', button('Cancel', at.close), status); tally();
   }
-  function undo(r) {
+  function undo(r, at = inPool) {
     const s = r.split, status = line(), reason = input('reason', { maxlength: '500' });
-    const go = button('Undo the split', () => { if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); } work(go, status, 'line-join', { uid: s.parts[0][0], reason: reason.value }, x => afterSplit(`The ${x.parts} parts are one line again: ${x.line_uid}.`)); }, { class: 'primary' });
-    splitTitle.textContent = r.line_uid === s.line_uid ? 'A split line' : 'A part of a split line'; splitNote.textContent = `Line ${s.line_uid}, ${s.doc || 'no document'}, AED ${amount(s.aed)}: split by ${window.person(s.actor)}. ${s.reason}`;
-    splitBody.replaceChildren(table(['Line ID', 'Document', 'Entered value', 'AED', 'State'], s.parts.map(x => [...x.slice(0, 4), { open: 'Open', pending: 'Pending', offset: 'Offset', superseded: 'Split again' }[x[4]] || x[4]])), node('p', { class: 'sub', text: 'The split can be undone while every part is open.' }), field('Reason', reason));
-    splitFoot.replaceChildren(go, r.line_uid === s.line_uid ? '' : button('Split this part further', () => parts(r)), button('Cancel', closeSplit), status);
+    const go = button('Undo the split', () => { if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); } work(go, status, 'line-join', { uid: s.parts[0][0], reason: reason.value }, x => at.done(`The ${x.parts} parts are one line again: ${x.line_uid}.`)); }, { class: 'primary' });
+    at.title.textContent = r.line_uid === s.line_uid ? 'A split line' : 'A part of a split line'; at.note.textContent = `Line ${s.line_uid}, ${s.doc || 'no document'}, AED ${amount(s.aed)}: split by ${window.person(s.actor)}. ${s.reason}`;
+    at.body.replaceChildren(table(['Line ID', 'Document', 'Entered value', 'AED', 'State'], s.parts.map(x => [...x.slice(0, 4), { open: 'Open', pending: 'Pending', offset: 'Offset', superseded: 'Split again' }[x[4]] || x[4]])), node('p', { class: 'sub', text: 'The split can be undone while every part is open.' }), field('Reason', reason));
+    at.foot.replaceChildren(go, r.line_uid === s.line_uid ? '' : button('Split this part further', () => parts(r, at)), button('Cancel', at.close), status);
   }
   async function openSplit(uid) {
     splitAsk.elements.uid.value = uid; closeSplit(); splitAsked.textContent = '';
@@ -436,6 +457,22 @@
       window.archiveNote(arSaid, r.note);
       if (r.left.length) el('ar-ccd-out').replaceChildren(table(r.left_headers, r.left, doc360));
     });
+  };
+
+  /* ---- Pending AR: split one on the screen ---- */
+  const atAr = { rest: true, box: node('section', { class: 'panel split-panel', hidden: true }), title: node('h2'), note: node('p'), body: node('div', { class: 'split-body' }), foot: node('div', { class: 'pager split-foot' }),
+    close: () => { atAr.box.hidden = true; }, done: async text => { atAr.close(); await loadLocal('ar', localPages.ar); arSaid.textContent = text; } };
+  atAr.box.append(node('div', { class: 'split-head' }, atAr.title, atAr.note), atAr.body, atAr.foot); el('ar-ccd-out').before(atAr.box);
+  async function splitAr(b, uid) {
+    b.disabled = true; arSaid.textContent = '';
+    try { parts(await route('ar-read', { uid }), atAr); atAr.box.hidden = false; atAr.box.scrollIntoView({ block: 'nearest' }); atAr.body.querySelector('input:not([type=hidden])')?.focus({ preventScroll: true }); }
+    catch (e) { arSaid.textContent = e.message; } finally { b.disabled = false; }
+  }
+  const AR_MAIN = ['Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', 'Currency', 'Entered value', 'Accounted AED', 'Pending reason'];
+  window.arTable = (headers, r) => {
+    const uid = new Map(r.rows.map((x, i) => [x, r.uids[i]])), opts = { ...doc360, primary: AR_MAIN };
+    if (window.may('ar.split') && window.rights?.level !== 'viewer') Object.assign(opts, { actionsWidth: 80, actions: row => [button('Split', e => splitAr(e.currentTarget, uid.get(row)))] });
+    return table(headers, r.rows, opts);
   };
 
   /* ---- Document 360 ---- */
