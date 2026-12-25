@@ -75,13 +75,13 @@ class Notes(Home):
         r = self.run_list('Ticket\tComment\n0000000001\tlonger\n', 'append')
         self.assertEqual((r['lines'], r['problems']), (0, 1)); self.assertIn('2,000', r['not_used'][0][-1])
         self.assertEqual(self.texts(self.a)[0], '')
-        r = self.run_list('Ticket\tRemarks\n0000000001\tone\n0000000001\ttwo\n')
+        r = self.run_list('Ticket\tFinal remarks\n0000000001\tone\n0000000001\ttwo\n')
         self.assertEqual((r['lines'], r['problems'], self.texts(self.a)[1]), (2, 1, 'one'))
 
     def test_only_remarks_of_the_list(self):
         r = self.run_list(f'Line ID\tRemarks\n{self.a}\tPending with bank\n{self.c}\tONE\n')
-        self.assertEqual((r['lines'], r['problems'], self.texts(self.a)[1], self.texts(self.c)[1]), (1, 1, '', 'one')); self.assertIn('not in the Remarks list', r['not_used'][0][-1])
-        with self.assertRaisesRegex(ValueError, 'not in the Remarks list'):
+        self.assertEqual((r['lines'], r['problems'], self.texts(self.a)[1], self.texts(self.c)[1]), (1, 1, '', 'one')); self.assertIn('not in the list of final remarks', r['not_used'][0][-1])
+        with self.assertRaisesRegex(ValueError, 'not in the list of final remarks'):
             reports.save_line(self.home, self.a, 0, {'remarks': 'Pending with bank'})
         self.save("UPDATE item SET remarks='Written before the list' WHERE line_uid=?", self.a)  # a line keeps what it has
         reports.save_line(self.home, self.a, 0, {'remarks': 'Written before the list', 'comment': 'ok'}); self.assertEqual(self.texts(self.a), ('ok', 'Written before the list', ''))

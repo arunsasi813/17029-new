@@ -1,10 +1,10 @@
-"""Accounts for entries, the Remarks list, the list of subnominals and the layout of the entry file.
+"""Accounts for entries, the list of final remarks, the list of subnominals and the layout of the entry file.
 
-An administrator keeps them on the Accounts & remarks screen:
+An administrator keeps them on the Accounts & final remarks screen:
 
   accounts     what an open exception line can be taken to: RAF, LG, Revenue, Exchange, another
                subnominal ... each with the nominal, subnominal and cost centre the entry posts to
-  remarks      the texts every Remarks drop-down offers; no other text can be given to a line
+  remarks      the texts every Final remarks drop-down offers; no other text can be given to a line
   subnominals  the 17029 subnominals an amount can be transferred to, in use in this app or not
   entry file   the columns of the Excel file of an entry, in the order the OF upload needs
 
@@ -68,8 +68,8 @@ REMARKS = (
 LAYOUT = (('Entry ID', '<ENTRY>'), ('Line', '<LINE>'), ('Accounting Month', '<MONTH>'), ('Nominal', '<NOMINAL>'), ('Subnominal', '<SUBNOMINAL>'), ('Cost Centre', '<CENTRE>'),
           ('Currency', 'AED'), ('Debit', '<DEBIT>'), ('Credit', '<CREDIT>'), ('Reconciliation Code', '<DOC>'), ('Description', '<TEXT>'))
 # Headings of the Excel list of open lines: an account cannot have one of these names (tagging.py). VALUES: those of its columns with what the registers hold.
-VALUES = re.compile(r'(lg|raf|short / over|paid seat|emd) (doc|related) (coupon [1-4] |total )?(aed|fc)|conjunction (ticket|aed|fc)|entered value')
-RESERVED = {'line id', 'revision', 'subnominal', 'period', 'month', 'document', 'invoice', 'of doc', 'branch', 'sale / refund', 'currency', 'accounted aed', 'aed', 'current remarks',
+VALUES = re.compile(r'(lg|raf|short / over|paid seat|emd) (doc|related) (coupon [1-4] |total )?(aed|fc)|conjunction (ticket|aed|fc)|registers computed|entered value')
+RESERVED = {'line id', 'revision', 'subnominal', 'period', 'month', 'document', 'invoice', 'of doc', 'branch', 'sale / refund', 'currency', 'accounted aed', 'aed', 'current remarks', 'current final remarks', 'final remarks', 'final remark',
             'current comment', 'entry', 'transfer to', 'transfer amount', 'remarks', 'remark', 'comment', 'comments', 'notes', 'note', 'left open'}
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9 .&/()_-]{0,29}')
 CONTROL = re.compile(r'[\x00-\x1f\ud800-\udfff]')
@@ -143,6 +143,14 @@ def by_key(c):
     return _merged(c, 'account', DEFAULTS)
 
 
+FINAL = 'Final remarks'  # the heading of these texts on the screens and in the files
+
+
+def headings(names):
+    """The headings of a file as this version names them: earlier ones wrote Remarks."""
+    return tuple(FINAL if n == 'Remarks' else n for n in names)
+
+
 def remarks(c, every=False):
     rows = sorted(_merged(c, 'remark', REMARKS).values(), key=lambda r: (r['place'], r['text'].casefold()))
     return [r for r in rows if every or r['active'] and r['key'] != 'CLEARED']
@@ -159,7 +167,7 @@ def canonical(c, text):
     for r in remarks(c):
         if r['text'].casefold() == text.casefold():
             return r['text']
-    raise ValueError(f'"{text[:80]}" is not in the Remarks list. Choose a listed remark, or ask an administrator to add it under Accounts & remarks.')
+    raise ValueError(f'"{text[:80]}" is not in the list of final remarks. Choose a listed one, or ask an administrator to add it under Accounts & final remarks.')
 
 
 def carries(line=''):
@@ -168,7 +176,7 @@ def carries(line=''):
 
 
 def unlisted(c):
-    """Remarks open lines carry that are not in the list, with the number of lines, most used first."""
+    """Final remarks open lines carry that are not in the list, with the number of lines, most used first."""
     known = {r['text'].casefold() for r in remarks(c)}
     rows = c.execute("SELECT trim(remarks) t,count(*) n FROM item INDEXED BY item_remark WHERE state IN ('open','pending') AND trim(remarks)<>'' GROUP BY t ORDER BY n DESC,t").fetchall()
     return [[t, n] for t, n in rows if t.casefold() not in known]
@@ -196,7 +204,7 @@ def lists(home):
 
 
 def read(home):
-    """Everything the Accounts & remarks screen shows."""
+    """Everything the Accounts & final remarks screen shows."""
     with closing(pool.db(home)) as c:
         c.execute('BEGIN')
         used = dict(c.execute("SELECT account,count(*) FROM item_account GROUP BY account").fetchall())
@@ -299,15 +307,15 @@ def save_remark(home, q, actor):
         c.execute('BEGIN IMMEDIATE')
         rows = _merged(c, 'remark', REMARKS)
         if key and key not in rows:
-            raise ValueError('The remark was not found. Open the screen again.')
+            raise ValueError('The final remark was not found. Open the screen again.')
         old = rows.get(key)
         if any(k != key and r['text'].casefold() == text.casefold() for k, r in rows.items()):
-            raise ValueError('This remark is already in the list.')
+            raise ValueError('This final remark is already in the list.')
         if not old and len(rows) >= MOST['remarks']:
-            raise ValueError(f'At most {MOST["remarks"]} remarks can be listed.')
+            raise ValueError(f'At most {MOST["remarks"]} final remarks can be listed.')
         active = int(str(q.get('active', '1')) != '0')
         if not active and any(key == d['key'] for d in REMARKS):
-            raise ValueError('The app sets this remark itself. Its text can be changed, but it stays in the list.')
+            raise ValueError('The app sets this final remark itself. Its text can be changed, but it stays in the list.')
         key = key or _next_remark(rows)
         place = _place(q.get('place'), max(r['place'] for r in rows.values())) if str(q.get('place') or '').strip() or not old else old['place']
         c.execute('INSERT INTO remark(key,text,active,place) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET text=excluded.text,active=excluded.active,place=excluded.place', (key, text, active, place))
@@ -315,9 +323,9 @@ def save_remark(home, q, actor):
         if old and old['text'] != text and str(q.get('rename')) == '1':
             lines = c.execute("UPDATE item SET remarks=?,annotation_version=annotation_version+1 WHERE state IN ('open','pending') AND " + carries(), (text, old['text'])).rowcount
             c.execute("UPDATE entry SET remark=? WHERE state='waiting' AND remark=? COLLATE NOCASE", (text, old['text']))
-        _note(c, 'Remark ' + text, 'Added' if not old else '; '.join(x for x in ('was: ' + old['text'] if old['text'] != text else '', '' if active else 'no longer offered',
+        _note(c, 'Final remark ' + text, 'Added' if not old else '; '.join(x for x in ('was: ' + old['text'] if old['text'] != text else '', '' if active else 'no longer offered',
                                                                                f'changed on {lines:,} open lines' if lines else '') if x) or 'Saved', actor)
-    return dict(key=key, lines=lines, text='Remark saved.' + (f' {lines:,} open lines now carry the new text.' if lines else ''))
+    return dict(key=key, lines=lines, text='Final remark saved.' + (f' {lines:,} open lines now carry the new text.' if lines else ''))
 
 
 def _next_remark(rows):
@@ -325,7 +333,7 @@ def _next_remark(rows):
 
 
 def add_remarks(home, texts, actor):
-    """Add several remarks, such as those open lines already carry; listed ones are left as they are."""
+    """Add several final remarks, such as those open lines already carry; listed ones are left as they are."""
     given = list(dict.fromkeys(_remark_text(t) for t in texts))
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
@@ -337,15 +345,15 @@ def add_remarks(home, texts, actor):
                 c.execute('UPDATE remark SET active=1 WHERE key=?', (known[text.casefold()],))
                 continue
             if len(rows) >= MOST['remarks']:
-                raise ValueError(f'At most {MOST["remarks"]} remarks can be listed. Add the ones in use one at a time.')
+                raise ValueError(f'At most {MOST["remarks"]} final remarks can be listed. Add the ones in use one at a time.')
             key = _next_remark(rows)
             rows[key] = dict(key=key, text=text, active=1, place=max(r['place'] for r in rows.values()) + 1)
             known[text.casefold()] = key
             c.execute('INSERT INTO remark(key,text,active,place) VALUES(?,?,?,?)', (key, text, 1, rows[key]['place']))
             added += 1
         if added:
-            _note(c, 'Remarks', f'{added:,} added: ' + '; '.join(given), actor)
-    return dict(added=added, text=f'{added:,} remark{"" if added == 1 else "s"} added to the list.')
+            _note(c, 'Final remarks', f'{added:,} added: ' + '; '.join(given), actor)
+    return dict(added=added, text=f'{added:,} final remark{"" if added == 1 else "s"} added to the list.')
 
 
 def remove_remark(home, key, actor):
@@ -354,10 +362,10 @@ def remove_remark(home, key, actor):
         c.execute('BEGIN IMMEDIATE')
         row = c.execute('SELECT text FROM remark WHERE key=?', (key,)).fetchone()
         if not row or any(d['key'] == key for d in REMARKS):
-            raise ValueError('This remark cannot be removed.')
+            raise ValueError('This final remark cannot be removed.')
         c.execute('DELETE FROM remark WHERE key=?', (key,))
-        _note(c, 'Remark ' + row['text'], 'Removed from the list; lines keep it', actor)
-    return dict(text='Remark removed from the list. Lines that carry it keep it.')
+        _note(c, 'Final remark ' + row['text'], 'Removed from the list; lines keep it', actor)
+    return dict(text='Final remark removed from the list. Lines that carry it keep it.')
 
 
 def parse_subs(text):

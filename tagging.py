@@ -6,7 +6,7 @@ new open line without an account. Lines with an account get the remark "Reviewed
 generated", which the entry generator (entries.py) works from.
 
 template() writes the Excel list of open lines: an Entry drop-down for the whole line, one amount
-column for each account chosen, a subnominal and amount for a transfer, and a Remarks drop-down.
+column for each account chosen, a subnominal and amount for a transfer, and a drop-down of final remarks.
 wishes() reads the list back (or pasted cells, or the choice made on the screen), check() says what
 would change without saving anything, and apply() saves exactly what was checked.
 """
@@ -16,7 +16,7 @@ import json
 import re
 from contextlib import closing
 from decimal import Decimal
-from itertools import zip_longest
+from itertools import repeat, zip_longest
 from pathlib import Path
 from uuid import uuid4
 
@@ -32,11 +32,11 @@ import wildcard
 from opening_workbook import opening_amount
 
 SHEET = 'Exceptions'
-FIXED = ('Line ID', 'Revision', 'Subnominal', 'Period', 'Document', 'Invoice', 'Branch', 'Sale / Refund', 'Currency', 'Accounted AED', 'Current remarks', 'Current comment')
+FIXED = ('Line ID', 'Revision', 'Subnominal', 'Period', 'Document', 'Invoice', 'Branch', 'Sale / Refund', 'Currency', 'Accounted AED', 'Current final remarks', 'Current comment')
 FIELDS = {
     'uid': ('line id', 'lineid', 'line'), 'version': ('revision',), 'doc': ('document', 'document number', 'ticket', 'ticket number'), 'inv': ('invoice', 'invoice number'),
     'ofdoc': ('of doc', 'of document'), 'sub': ('subnominal', 'sub nominal', 'sub'), 'period': ('period', 'month', 'accounting period'), 'entry': ('entry', 'account'),
-    'to': ('transfer to', 'to subnominal', 'other subnominal code'), 'part': ('transfer amount',), 'remarks': ('remarks', 'remark'), 'comment': ('comment', 'comments'), 'notes': ('notes', 'note'),
+    'to': ('transfer to', 'to subnominal', 'other subnominal code'), 'part': ('transfer amount',), 'remarks': ('final remarks', 'final remark', 'remarks', 'remark'), 'comment': ('comment', 'comments'), 'notes': ('notes', 'note'),
 }
 KEYS = ('uid', 'doc', 'inv', 'ofdoc', 'sub', 'period')
 CLEAR = notes.CLEAR
@@ -163,26 +163,27 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
         if count > LIMIT:
             raise ValueError(f'{count:,} lines fit this choice. Narrow it to {LIMIT:,} or fewer: choose a subnominal and a period.')
         ask = [a['name'] for a in single]
-        headers, beside, joins = [*FIXED, 'Entry', *ask, *(['Transfer to', 'Transfer amount'] if transfer else []), 'Remarks', 'Comment', 'Notes'], [], ''
+        headers, beside = [*FIXED, 'Entry', *ask, *(['Transfer to', 'Transfer amount'] if transfer else []), 'Final remarks', 'Comment', 'Notes'], []
         if hide is not None:
             import register_values
-            beside, joins = register_values.beside(home, c, 'SELECT i.sub,i.doc' + FROM + where, args, hide, 'i')
-            beside.insert(0, ('Entered value', 'i.fc'))
+            beside = ['Entered value', *(name for _, some in register_values.columns(hide) for _, name, _ in some)]
         info = range(len(headers), len(headers) + len(beside))
-        headers += [name for name, _ in beside]
+        headers += beside
 
         def rows():
-            blank, more = [None] * len(ask), ''.join(',' + sql for _, sql in beside)
-            for r in c.execute(f'SELECT i.line_uid,i.annotation_version,i.sub,i.period,i.doc,i.inv,i.branch,i.tag,i.ccy,i.aed,i.remarks,i.comment,a.account,a.to_sub{more}' + FROM.replace(' WHERE', joins + ' WHERE', 1) + where + ' ORDER BY i.sub,i.doc,i.id', args):
-                yield [*tuple(r)[:9], Decimal(r['aed']), r['remarks'], r['comment'], names.get(r['account'], ''), *blank, *([r['to_sub'] or None, None] if transfer else []), None, None, None, *tuple(r)[14:]]
+            blank, order = [None] * len(ask), ' ORDER BY i.sub,i.doc,i.id'
+            values = register_values.beside(home, c, FROM + where + order, args, hide, 'i.') if beside else repeat(())
+            lines = c.execute('SELECT i.line_uid,i.annotation_version,i.sub,i.period,i.doc,i.inv,i.branch,i.tag,i.ccy,i.aed,i.remarks,i.comment,a.account,a.to_sub,i.fc' + FROM + where + order, args)
+            for r, held in zip(lines, values):
+                yield [*tuple(r)[:9], Decimal(r['aed']), r['remarks'], r['comment'], names.get(r['account'], ''), *blank, *([r['to_sub'] or None, None] if transfer else []), None, None, None, *([r['fc'], *held] if beside else ())]
         facts = [('Subnominal', sub.strip().upper() or 'All subnominals'), ('Period', period)]
         with report_style.Book(dest, 'Accounts for entries', facts, cover=False) as b:
             at = {h: i for i, h in enumerate(headers)}
-            wide = {0: 13, 4: 16, 5: 16, 9: 15, 10: 26, 11: 26, at['Entry']: 18, at['Remarks']: 32, at['Comment']: 36, at['Notes']: 26}
-            b.sheet(SHEET, headers, rows(), [j for j in info if not headers[j].endswith('ticket')], widths=wide, colors=lambda row: None, freeze=1)
+            wide = {0: 13, 4: 16, 5: 16, 9: 15, 10: 26, 11: 26, at['Entry']: 18, at['Final remarks']: 32, at['Comment']: 36, at['Notes']: 26}
+            b.sheet(SHEET, headers, rows(), [j for j in info if headers[j].endswith((' AED', ' FC', ' value'))], widths=wide, colors=lambda row: None, freeze=1)
             ws, last = b.book.get_worksheet_by_name(SHEET), count + 500  # spare rows: a line may be repeated below
             typed = dict(bg_color='#FFFBEA', border=1, border_color='#E7E0C8')
-            for h in ('Entry', 'Transfer to', 'Remarks', 'Comment', 'Notes'):
+            for h in ('Entry', 'Transfer to', 'Final remarks', 'Comment', 'Notes'):
                 if h in at:
                     ws.set_column(at[h], at[h], wide.get(h) or wide.get(at[h]) or 16, b.format(**typed))
             amounts = [at[h] for h in (*ask, 'Transfer amount') if h in at]
@@ -192,13 +193,13 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
                                                        error_message='Enter an amount in AED, or leave the cell empty.'))
             columns = ([a['name'] for a in offered] + [CLEAR], [s for s, _, _ in subs], listed)
             for h, values, col, text in (('Entry', columns[0], 'A', 'Choose a listed account.'), ('Transfer to', columns[1], 'B', 'Choose a listed subnominal.'),
-                                         ('Remarks', columns[2], 'C', 'Choose a listed remark. An administrator can add one under Accounts & remarks.')):
+                                         ('Final remarks', columns[2], 'C', 'Choose a listed final remark. An administrator can add one under Accounts & final remarks.')):
                 if h in at and values:
                     ws.data_validation(1, at[h], last, at[h], dict(validate='list', source=f'=Lists!${col}$2:${col}${len(values) + 1}', error_title=h, error_message=text))
             if amounts:  # amber while the amounts typed do not add up to the line
                 cells = ','.join(f'${_col(j)}2' for j in amounts)
                 ws.conditional_format(1, 9, last, 9, dict(type='formula', criteria=f'=AND(COUNT({cells})>0,ROUND(ABS(SUM({cells}))-ABS($J2),2)<>0)', format=b.format(bg_color='#FFE2A8', bold=True)))
-            b.sheet('Lists', ('Entry', 'Subnominal', 'Remarks', 'Subnominal name'), zip_longest(columns[0], columns[1], columns[2], [n for _, n, _ in subs]), listed=False)
+            b.sheet('Lists', ('Entry', 'Subnominal', 'Final remarks', 'Subnominal name'), zip_longest(columns[0], columns[1], columns[2], [n for _, n, _ in subs]), listed=False)
             b.sheet('How to fill', ('Column', 'What to enter'), _help(ask, bool(transfer), accounts.remark(c, 'READY'), headers[info.start:]), widths={0: 24, 1: 110}, listed=False)
     return dict(file=Path(dest).name, lines=count)
 
@@ -217,11 +218,12 @@ def _help(ask, transfer, ready, info=()):
         out.append(('Transfer to, Transfer amount', 'Choose the subnominal that takes the amount. Leave the amount empty when the whole line is transferred.'))
         out.append(('Several transfers of one line', 'Copy the row below, keep the Line ID, and enter the other subnominal and amount there.'))
     out += [('Sign of the amounts', 'On a negative line the amounts can be typed without the minus; the check shows how they were taken.'),
-            ('Remarks', f'Leave it empty: a line with an account gets "{ready}". Choose another remark only when that one does not fit.'),
+            ('Final remarks', f'Leave it empty: a line with an account gets "{ready}". Choose another one only when that one does not fit.'),
             ('Comment, Notes', 'Empty cells leave the text as it is. ' + CLEAR + ' removes it. A comment can hold <MONTH>, <ENTRY> or another variable, for example "Reviewed and cleared in <MONTH>": the entry of the line fills them in.'),
             ('Line ID, Revision', 'Do not change them. The revision prevents overwriting what somebody else entered meanwhile.')]
     if info:
-        out.append((f'{info[0]} to {info[-1]}', 'For information, not read when the list is loaded. doc: what the register holds for the document of the line. related: for its original and reissued tickets together, without the document itself.'))
+        out.append((f'{info[0]} to {info[-1]}', 'For information, not read when the list is loaded. Registers computed: when the values were computed, on the screen Compute registers. doc: what the register held for the document of the line. '
+                    'related: for its original and reissued tickets together, without the document itself.'))
     return out
 
 
@@ -243,7 +245,7 @@ def _amount(text, what):
 
 
 def _fields(c, given, cache):
-    """The comment, remarks and notes of a row, checked; [CLEAR] is an empty text."""
+    """The comment, final remarks and notes of a row, checked; [CLEAR] is an empty text."""
     out = {}
     for k in reports.META:
         v = given.get(k, '').strip()
@@ -285,7 +287,7 @@ def wishes(c, data, allowed=None):
     if not any(k in spot for k in ('uid', 'doc', 'inv')):
         raise ValueError('The list needs a column with the Line ID (or the document). Download the Excel list and fill that one.')
     if not (amounts or any(k in spot for k in ('entry', 'to', 'remarks', 'comment', 'notes'))):
-        raise ValueError('The list has no Entry, account or Remarks column to read.')
+        raise ValueError('The list has no Entry, account or Final remarks column to read.')
     if len(data['rows']) > LIMIT + 500:
         raise ValueError(f'Use at most {LIMIT:,} rows at a time.')
     by_name = {a['name'].casefold(): a for a in known.values() if a['kind'] != 'own'}
@@ -321,7 +323,7 @@ def wishes(c, data, allowed=None):
             if to:
                 to = e.normalize_sub('M' + to if to.isdigit() else to)
                 if to not in subs:
-                    raise ValueError(f'{to} is not in the list of subnominals. An administrator can add it under Accounts & remarks.')
+                    raise ValueError(f'{to} is not in the list of subnominals. An administrator can add it under Accounts & final remarks.')
             if entry.upper() == CLEAR:
                 if items or to or part:
                     raise ValueError(f'{CLEAR} takes the account off the line, so the row cannot hold amounts or a transfer as well.')
@@ -436,7 +438,7 @@ def _change(r, w, known, ready):
 def _said(x, known, ready):
     """What a change does, in words."""
     money = lambda v: f'{Decimal(v):,.2f}'
-    text = [f'{dict(comment="Comment", remarks="Remarks", notes="Notes")[k]}: {v or "(cleared)"}' for k, v in x['fields'].items() if not (k == 'remarks' and v == ready)]
+    text = [f'{dict(comment="Comment", remarks="Final remarks", notes="Notes")[k]}: {v or "(cleared)"}' for k, v in x['fields'].items() if not (k == 'remarks' and v == ready)]
     if x['kind'] == 'split':
         text = [f'{named(known, k, t)} {money(a)}' for k, t, a, _ in x['parts']] + ([f'new open line {money(x["rest"])}'] if Decimal(x['rest']) else [])
         said = {v for _, _, _, f in x['parts'] for k, v in f.items() if v and v != ready}
@@ -563,7 +565,7 @@ def give(home, uids, q, actor, allowed=None):
                     raise ValueError('Choose the subnominal the amount is transferred to.')
                 to = e.normalize_sub(to)
                 if to not in subs:
-                    raise ValueError(f'{to} is not in the list of subnominals. An administrator can add it under Accounts & remarks.')
+                    raise ValueError(f'{to} is not in the list of subnominals. An administrator can add it under Accounts & final remarks.')
             return [a['key'], to if a['kind'] == 'transfer' else '', amount, more]
         fields, cache = _fields(c, {k: str(q.get(k) or '') for k in reports.META}, {}), {}
         amounts = q.get('amounts') or []
@@ -651,5 +653,5 @@ def summary(home, sub=''):
         known = accounts.by_key(c)
         rows = c.execute(f"SELECT i.sub,trim(i.remarks) t,a.account,a.to_sub,count(*) n,sum({e.cents('i.aed')}) v" + FROM + where + ' GROUP BY i.sub,t,a.account,a.to_sub', args).fetchall()
     rows.sort(key=lambda r: (r['sub'], r['t'], known[r['account']]['place'] if r['account'] in known else 0, r['to_sub'] or ''))
-    return dict(headers=('Subnominal', 'Remarks', 'Account', 'Open lines', 'AED'),
+    return dict(headers=('Subnominal', 'Final remarks', 'Account', 'Open lines', 'AED'),
                 rows=[[r['sub'], r['t'] or BLANK, named(known, r['account'], r['to_sub']) if r['account'] else '', r['n'], str(e.from_cents(r['v']))] for r in rows])

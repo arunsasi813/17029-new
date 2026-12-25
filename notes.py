@@ -1,4 +1,4 @@
-"""Comments, remarks and notes for many exception lines at once, from Excel or pasted cells.
+"""Comments, final remarks and notes for many exception lines at once, from Excel or pasted cells.
 
 The list needs a column that says which line is meant (Line ID, document or invoice; subnominal and
 month narrow it down) and one to three text columns. read() takes the list and finds the columns,
@@ -25,7 +25,7 @@ FIELDS = {
     'period': ('Month', ('month', 'period', 'accounting period')),
     'version': ('Revision', ('revision',)),
     'comment': ('Comment', ('comment', 'comments')),
-    'remarks': ('Remarks', ('remarks', 'remark')),
+    'remarks': ('Final remarks', ('final remarks', 'final remark', 'remarks', 'remark')),
     'notes': ('Notes', ('notes', 'note', 'noted')),
 }
 KEYS = ('uid', 'doc', 'inv', 'ofdoc')
@@ -135,7 +135,7 @@ def _plan(c, data, spot, mode, allowed):
     if not any(k in spot for k in KEYS):
         raise ValueError('Choose the column with the Line ID, the document or the invoice.')
     if not texts:
-        raise ValueError('Choose the column with the comment, the remarks or the notes.')
+        raise ValueError('Choose the column with the comment, the final remarks or the notes.')
     if len(set(spot.values())) != len(spot):
         raise ValueError('Each column can be used for one thing only.')
     if len(data['rows']) > LIMIT:
@@ -155,7 +155,7 @@ def _plan(c, data, spot, mode, allowed):
                 raise ValueError('A text is longer than 2,000 characters.')
             where, args, name = _where(row, spot)
             text = given.get('remarks')
-            if text and text != CLEAR:  # as the Remarks list writes it
+            if text and text != CLEAR:  # as the list of final remarks writes it
                 if text not in listed:
                     listed[text] = accounts.canonical(c, text)
                 given['remarks'] = listed[text]

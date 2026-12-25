@@ -146,8 +146,8 @@ class View360(Home):
         entries.cancel(self.home, done['id'], 'Not posted', 'boss')
         notes = {x['key']: x for x in self.look(A)['sections']}['notes']['rows']
         self.assertEqual([r[3] for r in notes], ['Accounts', 'Accounts', *['Entry ' + done['id']] * 2, *['Entry ' + done['id'] + ' cancelled'] * 2])
-        self.assertEqual({tuple(r[4:]) for r in notes[2:4]}, {('Remarks: Reviewed entry to be generated', 'Remarks: Entry generated, waiting for OF; Entry: ' + done['id'])})
-        self.assertEqual({r[5] for r in notes[4:]}, {'Remarks: Reviewed entry to be generated'})
+        self.assertEqual({tuple(r[4:]) for r in notes[2:4]}, {('Final remarks: Reviewed entry to be generated', 'Final remarks: Entry generated, waiting for OF; Entry: ' + done['id'])})
+        self.assertEqual({r[5] for r in notes[4:]}, {'Final remarks: Reviewed entry to be generated'})
         dest = self.home / 'v.xlsx'; view360.excel(self.look(A), dest)
         self.assertIn('Accounts and entries', load_workbook(dest).sheetnames)
 
@@ -270,7 +270,7 @@ class Bridge(Home):
         accounts.add_remarks(self.home, ['from Excel'], 'boss'); path = self.home / 'n.xlsx'
         with self.picks(self.user, path):
             self.op(self.user, 'notes-template', sub='M164', period='')
-            w = load_workbook(path); w['Annotations']['C2'] = 'from Excel'; w.save(path); w.close()
+            w = load_workbook(path); w['Annotations']['L2'] = 'from Excel'; w.save(path); w.close()
             seen = self.op(self.user, 'notes-file')
         found = self.op(self.user, 'notes-check', columns=json.dumps(seen['columns']), mode='replace')
         self.op(self.user, 'notes-apply', proof=found['proof'])

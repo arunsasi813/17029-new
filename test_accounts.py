@@ -1,4 +1,4 @@
-"""Accounts, the Remarks list, the list of subnominals, and accounts given to open lines."""
+"""Accounts, the list of final remarks, the list of subnominals, and accounts given to open lines."""
 from decimal import Decimal
 
 from openpyxl import load_workbook
@@ -26,7 +26,7 @@ class Setup(Home):
         self.assertEqual((new['key'], accounts.save_account(self.home, dict(name='Waiver', nominal='55002'), 'boss')['key']), ('A1', 'A2'))
         names = {a['key']: a for a in accounts.read(self.home)['accounts']}
         self.assertEqual((names['RAF']['name'], names['RAF']['nominal'], names['A1']['single'], names['A1']['place']), ('RAF claims', '21150', 1, 6))
-        for q, why in ((dict(name='Bank Charges'), 'already an account'), (dict(name='Remarks'), 'column of the Excel list'), (dict(name='=x'), 'Name:'), (dict(name='X', nominal='<BANK>'), '<BANK> is not a variable'),
+        for q, why in ((dict(name='Bank Charges'), 'already an account'), (dict(name='Remarks'), 'column of the Excel list'), (dict(name='Final remarks'), 'column of the Excel list'), (dict(name='=x'), 'Name:'), (dict(name='X', nominal='<BANK>'), '<BANK> is not a variable'),
                        (dict(key='TRANSFER', name='Other', nominal='17029', sub='M1'), 'needs <TO>'), (dict(key='OWN', nominal=''), 'needs its nominal'), (dict(key='A9', name='X'), 'not found')):
             with self.assertRaisesRegex(ValueError, why):
                 accounts.save_account(self.home, q, 'boss')
@@ -119,10 +119,10 @@ class Give(Home):
         self.assertEqual(tagging.template(self.home, path, 'M692', chosen=['RAF', 'LG'])['lines'], 4)
         ws = load_workbook(path)['Exceptions']
         head = [c.value for c in ws[1]]
-        self.assertEqual(head[9:], ['Accounted AED', 'Current remarks', 'Current comment', 'Entry', 'RAF', 'LG', 'Transfer to', 'Transfer amount', 'Remarks', 'Comment', 'Notes'])
+        self.assertEqual(head[9:], ['Accounted AED', 'Current final remarks', 'Current comment', 'Entry', 'RAF', 'LG', 'Transfer to', 'Transfer amount', 'Final remarks', 'Comment', 'Notes'])
         lists = {str(v.sqref).split(':')[0][:-1]: v.formula1 for v in ws.data_validations.dataValidation if v.type == 'list'}
         self.assertEqual(lists, {'M': 'Lists!$A$2:$A$7', 'P': 'Lists!$B$2:$B$4', 'R': 'Lists!$C$2:$C$3'})
-        wb = load_workbook(path); self.assertEqual([[c.value for c in r] for r in wb['Lists'].iter_rows()][:4], [['Entry', 'Subnominal', 'Remarks', 'Subnominal name'], ['RAF', 'M164', READY, None],
+        wb = load_workbook(path); self.assertEqual([[c.value for c in r] for r in wb['Lists'].iter_rows()][:4], [['Entry', 'Subnominal', 'Final remarks', 'Subnominal name'], ['RAF', 'M164', READY, None],
                                                                                                              ['LG', 'M200', 'Entry generated, waiting for OF', 'Cargo'], ['Revenue', 'M692', None, None]])
         with self.assertRaisesRegex(ValueError, 'No open line fits'):
             tagging.template(self.home, path, 'M164')
@@ -160,7 +160,7 @@ class Give(Home):
         def fill(ws, head, rows):
             ws.cell(rows[self.a], head['Entry'], 'Other subnominal')
             ws.cell(rows[self.b], head['Entry'], 'Petty cash')
-            ws.cell(rows[self.c], head['RAF'], 5); ws.cell(rows[self.c], head['Remarks'], 'My own words')
+            ws.cell(rows[self.c], head['RAF'], 5); ws.cell(rows[self.c], head['Final remarks'], 'My own words')
             ws.cell(rows[self.d], head['RAF'], 1)
             for n, (col, v) in enumerate((('Transfer to', 'M999'), ('Transfer to', 'M692'), ('LG', 'abc'), ('Transfer amount', 4)), ws.max_row + 1):
                 ws.cell(n, 1, self.a); ws.cell(n, head[col], v)
@@ -168,7 +168,7 @@ class Give(Home):
         seen, done = self.load(self.filled(fill))
         self.assertIsNone(done)
         said = ' '.join(r[-1] for r in seen['not_used'])
-        for words in ('Choose the subnominal under Transfer to', '"Petty cash" is not an account', '"My own words" is not in the Remarks list', 'goes to one account as a whole', 'M999 is not in the list of subnominals',
+        for words in ('Choose the subnominal under Transfer to', '"Petty cash" is not an account', '"My own words" is not in the list of final remarks', 'goes to one account as a whole', 'M999 is not in the list of subnominals',
                       'The line is in M692 already', 'LG: "abc" is not an amount', 'Choose the subnominal the amount is transferred to', 'No open line found'):
             self.assertIn(words, said)
 

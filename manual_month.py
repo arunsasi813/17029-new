@@ -27,7 +27,7 @@ import report_style
 import solutions
 
 HEADERS = ('Document Number', 'Invoice Number', 'OF DOC', 'Currency', 'Entered Value', 'Accounted Value (AED)', 'Branch', 'OF GL Date',
-           'Sale / Refund', 'Comment', 'Remarks', 'Notes', 'Source file', 'Source line(s)')
+           'Sale / Refund', 'Comment', 'Final remarks', 'Notes', 'Source file', 'Source line(s)')
 SETUP = (('sub', 'Subnominal', 'One OF subnominal per workbook. Example: M164.'),
          ('period', 'Month', 'YYYY-MM, the accounting month of the lines.'),
          ('net', 'Net OF movement (AED)', 'Leave as it is when the OF file of the month is loaded: the app reads it from there. Otherwise enter the signed OF movement of the month.'))
@@ -38,7 +38,7 @@ TIPS = ('Enter one row per exception. Accounted Value (AED) is signed and all ro
         'Sale / Refund: Sale, Refund, Others or blank. OF GL Date: MM/DD/YYYY or YYYY-MM-DD. Amounts are rounded to 2 decimals.')
 TYPE = 'Manual upload'
 MANUAL = 'manual.json'  # in a run folder made here: who loaded which workbook, when and why
-NOTE_COLUMNS = ('Comment', 'Remarks', 'Notes')
+NOTE_COLUMNS = ('Comment', 'Final remarks', 'Notes')
 LIMIT = 200_000
 
 
@@ -121,10 +121,10 @@ def template(home, path, sub='', period='', run=''):
             s.write_string(at, 2, 'Correct, add or remove rows until nothing is left to explain. See the Differences sheet.' if left else 'The lines already agree with OF.', wrap)
         b.sheet('Exceptions', HEADERS, rows, (4, 5), widths=dict(enumerate((22, 24, 22, 11, 18, 24, 18, 18, 14, 32, 28, 28, 30, 18))), freeze=0,
                 text=(0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13))
-        at = HEADERS.index('Remarks')  # other texts stay possible: a month can bring remarks written before the list was kept
-        b.book.get_worksheet_by_name('Exceptions').data_validation(1, at, len(rows) + 2000, at, dict(validate='list', source=f'=Lists!$A$2:$A${len(listed) + 1}', error_type='information', error_title='Remarks',
-                                                                   error_message='This text is not in the list of remarks. An administrator can add it under Accounts & remarks.'))
-        b.sheet('Lists', ('Remarks',), [(x,) for x in listed], listed=False)
+        at = HEADERS.index('Final remarks')  # other texts stay possible: a month can bring remarks written before the list was kept
+        b.book.get_worksheet_by_name('Exceptions').data_validation(1, at, len(rows) + 2000, at, dict(validate='list', source=f'=Lists!$A$2:$A${len(listed) + 1}', error_type='information', error_title='Final remarks',
+                                                                   error_message='This text is not in the list of final remarks. An administrator can add it under Accounts & final remarks.'))
+        b.sheet('Lists', ('Final remarks',), [(x,) for x in listed], listed=False)
         if gaps:
             b.sheet('Differences', g.BRIDGE, gaps, (6, 7, 8))
         s.activate()
@@ -165,7 +165,7 @@ def _read(path):
         names = [c.value for c in next(lines, ())]
         while names and names[-1] is None:
             names.pop()
-        if tuple(names) != HEADERS:
+        if accounts.headings(names) != HEADERS:
             raise ValueError('Keep the column names of the Exceptions sheet as in the template.')
         rows, problems = [], []
         for n, cells in enumerate(lines, 2):

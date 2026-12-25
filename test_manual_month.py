@@ -36,7 +36,7 @@ class ManualMonth(Home):
         self.assertEqual(self.sql('SELECT doc,inv,branch,aed,state,comment,notes FROM item ORDER BY id'),
                          [('0000000001', '', 'Manual', '12.01', 'open', 'check', 'from mail'), ('', '123R', 'Receivables', '7.99', 'pending', '', '')])
         out = self.home / 'run.xlsx'; g.export(self.home, r['run'], out)
-        w = load_workbook(out); self.assertEqual([c.value for c in w['Exception Detail'][1]][-3:], ['Comment', 'Remarks', 'Notes']); w.close()
+        w = load_workbook(out); self.assertEqual([c.value for c in w['Exception Detail'][1]][-3:], ['Comment', 'Final remarks', 'Notes']); w.close()
 
     def test_without_an_of_file_the_typed_movement_is_used(self):
         path = self.book([self.row('0000000001', 10)])
@@ -50,6 +50,18 @@ class ManualMonth(Home):
         self.scope('M164', last='2026-08')
         with self.assertRaises(ValueError):
             pool.release(self.home, r['run'], 'M164', MONTH, '80')
+
+    def test_a_file_of_an_earlier_version(self):
+        """Its column was called Remarks."""
+        path = self.book([self.row('0000000001', 10, **{'Final remarks': 'Seen'})], net='10')
+        w = load_workbook(path); ws = w['Exceptions']
+        at = mm.HEADERS.index('Final remarks') + 1; ws.cell(1, at).value = 'Remarks'; w.save(path); w.close()
+        r = mm.load(self.home, path, 'x', WHO)
+        self.scope('M164', last='2026-08'); pool.release(self.home, r['run'], 'M164', MONTH, '10')
+        self.assertEqual(self.sql('SELECT doc,remarks FROM item'), [('0000000001', 'Seen')])
+        w = load_workbook(path); w['Exceptions'].cell(1, at).value = 'Remark'; w.save(path); w.close()
+        with self.assertRaisesRegex(ValueError, 'Keep the column names'):
+            mm.load(self.home, path, 'x', WHO)
 
     def test_mistakes_are_named_with_their_row(self):
         path = self.book([self.row('', 1), self.row('1', 'abc'), self.row('1', 2, **{'Sale / Refund': 'both'}), self.row('1', 2, Branch='Exchange Impact')], net='1')

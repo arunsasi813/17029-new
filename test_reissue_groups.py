@@ -53,4 +53,4 @@ class ReissueGroupTest(unittest.TestCase):
   view=view360.collect(self.home,'0000000001');self.assertEqual({s['key']:s['count'] for s in view['sections'] if s['key'] in ('open','offset')},{'open':2,'offset':2})
   self.assertEqual([p[0] for p in view['position']],['M164','M692'])
   out=self.home/'remarks.xlsx';reports.export(self.home,'report','','',out,view='remarks')
-  with closing(load_workbook(out,read_only=True)) as w:self.assertEqual(w.sheetnames,['Report','Monthly by Remarks','Report Basis'])
+  with closing(load_workbook(out,read_only=True)) as w:self.assertEqual(w.sheetnames,['Report','Monthly by Final remarks','Report Basis'])

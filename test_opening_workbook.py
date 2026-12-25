@@ -33,6 +33,14 @@ class OpeningWorkbook(unittest.TestCase):
             job=b.call('pool-opening',self.q)['value']['id']
             with self.assertRaisesRegex(ValueError,'already registered'):b._jobs[job].result()
 
+    def test_a_file_of_an_earlier_version(self):
+        """Its column of the final remarks was called Remarks."""
+        ow.save(self.xlsx,self.q);self.add_items()
+        with self.xlsx.open('rb') as f:w=load_workbook(f)
+        d=w['Opening Items'];at=[c.value for c in d[1]].index('Final remarks')+1;d.cell(1,at).value='Remarks';d.cell(2,at).value='Seen';w.save(self.xlsx);w.close()
+        p=pool.preview_opening(self.xlsx);pool.opening(self.home,'M164','2026-08','80.25',self.xlsx,p['sha'])
+        self.assertIn('Seen',pool.list_rows(self.home,'M164',pending=False)['rows'][0])
+
     def test_mismatch_and_changed_preview_are_blocked(self):
         ow.save(self.xlsx,self.q|{'closing':'80.26'});self.add_items()
         p=pool.preview_opening(self.xlsx);self.assertEqual(p['difference'],'-0.01')

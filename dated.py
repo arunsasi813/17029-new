@@ -1,4 +1,4 @@
-"""Reports saved as on a date: the summary, the ageing, the remarks, and every open line with its comment.
+"""Reports saved as on a date: the summary, the ageing, the final remarks, and every open line with its comment.
 
 save() keeps the Exception Pool as it is now under a date and a title. The tables of the report go
 to one row of report_copy; the open lines go to Parquet files in the file area saved-reports, which
@@ -46,11 +46,11 @@ LIST_HEAD = ('Copy', 'As on', 'Title', 'Subnominal', 'Open lines', 'Open AED', '
 VIEWS = ('summary', 'ageing', 'remarks', 'lines')
 CHANGE = {'new': 'New lines', 'cleared': 'Cleared lines', 'changed': 'Changed lines'}
 TOTAL_HEAD = ('Subnominal', 'Lines then', 'AED then', 'Lines cleared', 'Cleared AED', 'Lines new', 'New AED', 'Lines with another amount', 'Amount change AED', 'Lines now', 'AED now', 'Lines with other notes')
-REMARK_HEAD = ('Remarks', 'Lines then', 'AED then', 'Lines now', 'AED now', 'Change AED')
+REMARK_HEAD = ('Final remarks', 'Lines then', 'AED then', 'Lines now', 'AED now', 'Change AED')
 DIFF_HEAD = {
-    'new': ('Line ID', 'Subnominal', 'Period', 'Document', 'Invoice', 'Accounted AED', 'Remarks', 'Comment', 'Account'),
-    'cleared': ('Line ID', 'Subnominal', 'Period', 'Document', 'Invoice', 'Accounted AED', 'Remarks', 'Comment', 'Account', 'What became of it'),
-    'changed': ('Line ID', 'Subnominal', 'Period', 'Document', 'Accounted AED then', 'Accounted AED now', 'Remarks then', 'Remarks now', 'Comment then', 'Comment now', 'Account then', 'Account now', 'Notes now'),
+    'new': ('Line ID', 'Subnominal', 'Period', 'Document', 'Invoice', 'Accounted AED', 'Final remarks', 'Comment', 'Account'),
+    'cleared': ('Line ID', 'Subnominal', 'Period', 'Document', 'Invoice', 'Accounted AED', 'Final remarks', 'Comment', 'Account', 'What became of it'),
+    'changed': ('Line ID', 'Subnominal', 'Period', 'Document', 'Accounted AED then', 'Accounted AED now', 'Final remarks then', 'Final remarks now', 'Comment then', 'Comment now', 'Account then', 'Account now', 'Notes now'),
 }
 NOTED = ('remarks', 'comment', 'notes', 'account')
 
@@ -144,7 +144,7 @@ def save(home, q, actor, say=lambda text: None):
             say('Working out the report')
             summary, ageing = reports.snapshot(c, sub, day, detailed, later)
             tables = dict(summary=_plain(summary), ageing=_plain(ageing), remarks=_plain(reports.remarks_month(c, sub)))
-            say('Saving the open lines with their comments and remarks')
+            say('Saving the open lines with their comments and final remarks')
             files, total = write_lines(_pool_lines(c, sub, day, detailed, later), tmp)
         try:
             for i, (path, _) in enumerate(files):
@@ -264,7 +264,7 @@ def _in_order(db, paths):
 
 def _basis(r):
     return [('Saved report', r['id']), ('As on', r['day']), ('Title', r['title']), ('Note', r['note']), ('Saved at', f'{r["at"]} UTC'), ('Saved by', r['actor']), ('Scope', r['sub'] or 'All subnominals'),
-            ('Population', 'The open lines at the time of saving, with the comments, remarks and accounts they had then.'), ('Ageing', f'As on {r["day"]}. Single valid OF GL Date; else period-end (flagged).')]
+            ('Population', 'The open lines at the time of saving, with the comments, final remarks and accounts they had then.'), ('Ageing', f'As on {r["day"]}. Single valid OF GL Date; else period-end (flagged).')]
 
 
 def export(home, ident, dest, temp):

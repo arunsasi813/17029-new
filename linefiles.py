@@ -191,11 +191,15 @@ TABLES = {
                                      ('g_doc', V, '{doc}'), ('g_day', V), ('g_mode', V), ('g_residual', V), ('g_impact', V), ('g_unrepresented', V), ('g_tolerance', V), ('g_reason', V), ('g_actor', V),
                                      ('g_code', V), ('g_n', I), ('g_first', I)),
                     ('g_code', 'doc', 'g_n', 'id'), ('id',), ('(doc)', '(line_uid)', '(reco_group)')),
+    # What the registers held for the open documents when somebody computed it (register_values.py): a set of lines for each subnominal, k the ticket.
+    'register_value': Table('pool', 'pack', (('pack', I), ('sub', V), ('k', 'BIGINT'), ('run', I), ('months', V), ('lines', I), ('money', V), ('fc', M), ('aed', M), ('kin', 'BIGINT'), ('kins', I),
+                                             *((k + end, M) for k in ('lg', 'raf', 'short', 'paid') for end in ('', '_r')), *((k + end, V) for k in ('c1', 'c2', 'c3', 'c4', 'emd', 'ccy') for end in ('', '_r')),
+                                             ('next', V), ('next_aed', M), ('next_fc', V), ('next_ccy', V)), ('k',), ('k',)),
     'ref_sig': SIGNATURES, 'emd_sig': SIGNATURES,
 }
 
 
-WORDS = dict(ref_line='LG and RAF lines', emd_row='EMD rows', paid_row='Paid Seat rows', ccd='CCD lines', ticket_link='Reissue links', closed='closed offset lines',
+WORDS = dict(register_value='computed register values', ref_line='LG and RAF lines', emd_row='EMD rows', paid_row='Paid Seat rows', ccd='CCD lines', ticket_link='Reissue links', closed='closed offset lines',
              ref_sig='LG and RAF signatures', emd_sig='EMD signatures')
 
 
@@ -398,7 +402,7 @@ class Lines:
             lost = [r for r in rows if not (folder(self.home, table) / r[2]).is_file()]
             if lost:
                 raise ValueError(f'{len(lost)} of the files with {WORDS[table]} are missing from {folder(self.home, table)}, for example {lost[0][2]}. '
-                                 'Restore them from a backup of the workspace.')
+                                 + ('Compute them again.' if table == 'register_value' else 'Restore them from a backup of the workspace.'))
         return rows
 
     def source(self, table, uploads=None):
@@ -563,8 +567,9 @@ class Lines:
         return (f"read_csv({lit(text)}, header=false, delim=',', quote='\"', escape='\"', columns={columns}, auto_detect=false, strict_mode=true, parallel=false, new_line='\\n', "
                 'allow_quoted_nulls=false, max_line_size=1000000)')
 
-    def write(self, table, upload, rows, against=None, tally='false'):
-        """Within a save, on its connection: write the lines of upload to files and list them.
+    def write(self, table, upload, rows, against=None, tally='false', to=None):
+        """Within a save, on its connection: write the lines of upload to files and list them. to: a list that gets the rows of the catalog
+        instead, for a save that comes later: enter().
 
         rows: tuples in the order of the table's columns without the upload, with a signature() at the end for a table that finds
         repeated lines, what stage() gave for them, or a query for execute() that gives them; against: the uploads repeated lines
@@ -601,19 +606,18 @@ class Lines:
         plain = lambda t: ', '.join(f'CAST({n} AS VARCHAR)' if k == M else n for n, k, _ in t.columns)
         kept, counted, *hashes = db.execute(f"SELECT count(*), count(*) FILTER ({tally}), bit_xor(hash({plain(spec)})){', bit_xor(hash(' + plain(SIGNATURES) + '))' if signed else ''} FROM ({lines})").fetchone()
         if kept:
-            self._place(table, upload, lines, kept, hashes[0])
+            self._place(table, upload, lines, kept, hashes[0], to)
             if signed:
-                self._place(spec.signatures, upload, lines, kept, hashes[1])
+                self._place(spec.signatures, upload, lines, kept, hashes[1], to)
         work.unlink()
         if signed:
             db.execute('DROP TABLE gone')
         db.execute(f'SET threads={threads}')
         return dict(rows=kept, repeated=total - kept if signed else 0, tally=counted)
 
-    def _place(self, table, upload, lines, count, want):
+    def _place(self, table, upload, lines, count, want, to=None):
         """Sort, write, check and list lines (a SELECT with their columns) as files of table. want: their hash."""
         spec, db = TABLES[table], self.db
-        c = self._c[spec.dataset]
         target = folder(self.home, table)
         target.mkdir(parents=True, exist_ok=True)
         key, parts = spec.key[-1], -(-count // spec.part)
@@ -635,8 +639,17 @@ class Lines:
             db.execute('DROP TABLE portion')
         if back != want or sum(x[4] for x in listing) != count:
             raise RuntimeError('The lines could not be read back as they were written. Nothing was saved.')
+        if to is not None:
+            to += listing
+            return
+        c = self._c[spec.dataset]
         schema(c)
-        c.executemany(f'INSERT INTO main.{CATALOG}(tbl,file,part,name,rows,bytes) VALUES(?,?,?,?,?,?)', listing)
+        enter(c, listing)
+
+
+def enter(c, listing):
+    """Within a save: files that write() made are listed in the catalog."""
+    c.executemany(f'INSERT INTO main.{CATALOG}(tbl,file,part,name,rows,bytes) VALUES(?,?,?,?,?,?)', listing)
 
 
 def place(made, target):

@@ -44,7 +44,7 @@ class Saved(Home):
         x = self.read(dict(id='r00001', view='lines', sub='m692', size=10))
         self.assertEqual((x['total'], x['shown_aed'], x['day'], x['headers'][:5]), (2, '69.50', '2026-11-30', ('Line ID', 'Subnominal', 'Period', 'Document', 'Invoice')))
         row = dict(zip(x['headers'], x['rows'][0]))
-        self.assertEqual([row[k] for k in ('Line ID', 'Accounted AED', 'Comment', 'Remarks', 'Currency', 'Entered Value', 'Ageing bucket', 'State')],
+        self.assertEqual([row[k] for k in ('Line ID', 'Accounted AED', 'Comment', 'Final remarks', 'Currency', 'Entered Value', 'Ageing bucket', 'State')],
                          [self.a, '110.00', 'Asked, "bank"\nsecond line, with comma', 'Pending with bank', 'USD', '29.95', 'Up to 3 months', 'open'])
         self.assertEqual(self.read(dict(id='R00001'))['rows'][0][:4], ['M164', '0.00', 1, '7.00'])
         self.assertEqual(self.read(dict(id='R00001', view='remarks'))['rows'], [['M164', '2026-09', '(Blank)', 1, '7.00'], ['M692', '2026-09', '(Blank)', 1, '-40.50'], ['M692', '2026-09', 'Pending with bank', 1, '110.00']])
@@ -86,7 +86,7 @@ class Saved(Home):
         one = self.keep(day='2026-11-30', title='Month end')
         path = self.home / 'copy.xlsx'; self.assertEqual(dated.export(self.home, one, path, self.box.name), 'copy.xlsx')
         wb = load_workbook(path)
-        self.assertEqual(set(wb.sheetnames) - {'Summary', 'Cover', 'Contents'} >= {'Monthly by Remarks', 'Reconciliation Summary', 'Ageing Summary', 'Open Items', 'Report Basis'}, True, wb.sheetnames)
+        self.assertEqual(set(wb.sheetnames) - {'Summary', 'Cover', 'Contents'} >= {'Monthly by Final remarks', 'Reconciliation Summary', 'Ageing Summary', 'Open Items', 'Report Basis'}, True, wb.sheetnames)
         self.assertEqual([c.value for c in wb['Open Items'][3]][:2], [self.a, 'M692']); self.assertEqual(wb['Open Items']['J3'].value, 110)
         dated.remove(self.home, one, 'Saved twice', 'boss')
         self.assertEqual((dated.listing(self.home)['rows'], list((self.home / dated.AREA).iterdir())), ([], []))

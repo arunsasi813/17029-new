@@ -185,7 +185,7 @@ def _build(c, q, allowed, ident='E……'):
         at[0] += 1; at[1] += Decimal(r['aed'])
     problems = []
     if missing:
-        problems.append(f'Enter the nominal of {", ".join(missing)} under Accounts & remarks first.')
+        problems.append(f'Enter the nominal of {", ".join(missing)} under Accounts & final remarks first.')
     if lines and not rows:
         problems.append('The lines of each document net to zero, so there is nothing to post. Use Reconciliation or Manual Reconciliation for them.')
     code = hashlib.sha256(json.dumps([want, [[r['line_uid'], r['annotation_version'], r['aed'], r['account'], r['to_sub'], r['ref']] for r in lines], [known[k] for k in sorted(known)]], sort_keys=True).encode()).hexdigest()

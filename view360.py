@@ -286,7 +286,7 @@ def _sections(home, p, c, shut, invoices, also, variants, carriers, archives=Fal
     yield 'reissue', 'Reissue register', ('Ticket', 'Direct original', 'Month', 'Source file', 'Uploaded by', 'Uploaded'), (list(r) for r in p.execute(
         "SELECT l.reissued,l.original,t.period,t.name,t.actor,replace(substr(t.at,1,16),'T',' ') FROM ticket_link l JOIN ticket_file t ON t.id=l.file JOIN family_lookup f ON l.reissued=f.raw WHERE f.ticket=l.reissued ORDER BY l.original,l.reissued")), (), None
     yield 'short', 'Short / Over Collection', ('Ticket', *short_over.HEAD), (list(r) for r in short_over.matched(c)), (6,), (None, 6)
-    yield 'notes', 'Changes of comments, remarks and notes', ('Changed', 'Line ID', 'Changed by', 'From', 'Before', 'After'), (
+    yield 'notes', 'Changes of comments, final remarks and notes', ('Changed', 'Line ID', 'Changed by', 'From', 'Before', 'After'), (
         _notes(p, uids, extra)), (), None
 
 
@@ -304,7 +304,7 @@ def _notes(p, uids, args):
     """The changes of lines in their order: those kept for each line, and what their entries wrote."""
     rows = [[r['at'], r['line_uid'], r['actor'], r['source'], json.loads(r['before_json'] or '{}'), json.loads(r['after_json'] or '{}')] for r in p.execute(f'SELECT * FROM annotation_audit WHERE line_uid IN ({uids}) ORDER BY id', args)]
     rows += entries.wrote(p, uids, args)
-    text = lambda d: '; '.join(f'{k.capitalize()}: {v}' for k, v in d.items() if v)
+    text = lambda d: '; '.join(f"{entries.accounts.FINAL if k == 'remarks' else k.capitalize()}: {v}" for k, v in d.items() if v)
     order = lambda r: (r[0], r[3].startswith('Entry ') + r[3].endswith(' cancelled'))  # within one second: line, entry, cancellation
     return [[*r[:4], text(r[4]), text(r[5])] for r in sorted(rows, key=order)]
 

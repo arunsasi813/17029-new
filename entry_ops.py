@@ -1,10 +1,9 @@
-"""The bridge operations of accounts, the Remarks list, accounts on open lines, entries, the difference with OF, and saved reports.
+"""The bridge operations of accounts, the list of final remarks, accounts on open lines, entries, the difference with OF, and saved reports.
 
 desktop.Bridge calls run() after it checked the permission of the operation (workspace.py) and with
 the locks of coord_ops.plan(). What the user picked or checked is kept in bridge._files.
 """
 import json
-import shutil
 from contextlib import closing
 from tempfile import TemporaryDirectory
 
@@ -20,7 +19,7 @@ import register_values
 import tagging
 import workspace
 
-LIST, CHECK, CHANGES, VALUES = 'accounts list', 'accounts check', 'report comparison', 'register values'
+LIST, CHECK, CHANGES = 'accounts list', 'accounts check', 'report comparison'
 
 
 def _numbers(q):
@@ -37,7 +36,7 @@ def _json(q, key, empty):
     return value
 
 
-# ---- accounts and remarks ----------------------------------------------------------------------------
+# ---- accounts and final remarks ----------------------------------------------------------------------------
 
 def _save(fn, *keys):
     """An administrator's change of one list."""
@@ -53,7 +52,7 @@ def _template(b, q, perms, allowed):
     if not dest:
         return None
     chosen = _json(q, 'chosen', []) if 'chosen' in q else None  # every account
-    return b._start(lambda: tagging.template(b._data, b._xlsx_path(dest), q.get('sub', ''), q.get('period', ''), q.get('doc', ''), q.get('remark', ''), q.get('only') or 'all', chosen, q.get('account', ''), beside(b, q, perms)))
+    return b._start(lambda: tagging.template(b._data, b._xlsx_path(dest), q.get('sub', ''), q.get('period', ''), q.get('doc', ''), q.get('remark', ''), q.get('only') or 'all', chosen, q.get('account', ''), beside(perms)))
 
 
 def _keep(b, data, named=True):
@@ -174,7 +173,7 @@ def _changes_export(b, q, perms, allowed):
     return b._start(dated.export_changes, b._data, _temp(b), found, b._xlsx_path(dest)) if dest else None
 
 
-# ---- what the registers hold for the open documents ---------------------------------------------------
+# ---- what the registers held for the open documents ---------------------------------------------------
 
 def hidden(perms):
     """What is left out of the values because this person's screen or part of it is switched off."""
@@ -182,9 +181,9 @@ def hidden(perms):
     return {k for k, r in register_values.REGISTERS.items() if r[2] in off} | {k for k, part in (('reissue', 'reissue.view'), ('conjunction', 'pool.conjunction')) if part in off}
 
 
-def beside(b, q, perms):
-    """What is left out of the values beside open lines, None when they are not asked for."""
-    return hidden(perms) if q.get('registers') == 'yes' and 'pool.registers' not in perms['off'] else None
+def beside(perms):
+    """What is left out of the values beside open lines, None when this person does not see any."""
+    return hidden(perms) if 'pool.registers' not in perms['off'] else None
 
 
 def _values_options(b, q, perms, allowed):
@@ -195,39 +194,27 @@ def _values_options(b, q, perms, allowed):
         return dict(subs=[s for s in subs if allowed is None or s in allowed], unread=len(emd.unread(c)))
 
 
+def _save_by(b, long=False):
+    """What runs a save of a job that saves by itself: on the latest shared data, on a shared workspace."""
+    return (lambda label, fn: b._sharing.run(label, fn, long=long)) if b._sharing else (lambda label, fn: fn())
+
+
 def _values_run(b, q, perms, allowed):
     def work():
-        with b._lock:
-            before = b._files.pop(VALUES, None)
-        if before:
-            shutil.rmtree(before['place'], ignore_errors=True)
-        state = register_values.compute(b._data, q, _temp(b), hidden(perms), b._say)
-        with b._lock:
-            b._files[VALUES] = state
-        return {k: v for k, v in state.items() if k not in ('place', 'hide')}
+        return register_values.compute(b._data, q, b._actor, allowed, _save_by(b), b._say)
+    work.saves_itself = True  # a short save at the end
     return b._start(work)
 
 
-def _computed(b):
-    with b._lock:
-        state = b._files.get(VALUES)
-    if not state:
-        raise ValueError('Compute the registers first.')
-    return state
-
-
 def _values_export(b, q, perms, allowed):
-    state = _computed(b)
-    dest = b._dialog(save=True, filename='17029_Registers' + ('_' + state['sub'] if state['sub'] else '') + '.xlsx')
-    return b._start(register_values.export, b._data, state, q, b._xlsx_path(dest)) if dest else None
+    dest = b._dialog(save=True, filename='17029_Registers' + ('_' + q['sub'].strip().upper() if q.get('sub', '').strip() else '') + '.xlsx')
+    return b._start(register_values.export, b._data, q, b._xlsx_path(dest), hidden(perms)) if dest else None
 
 
 def _coupons(b, q, perms, allowed):
     """The coupons of EMD files an earlier version loaded, read from their stored originals."""
-    save = (lambda label, fn: b._sharing.run(label, fn, long=True)) if b._sharing else (lambda label, fn: fn())
-
     def work():
-        found, lost = emd.read_coupons(b._data, save, b._say)
+        found, lost = emd.read_coupons(b._data, _save_by(b, True), b._say)
         return dict(files=found, lost=lost)
     work.saves_itself = True  # a save for each file
     return b._start(work)
@@ -235,8 +222,9 @@ def _coupons(b, q, perms, allowed):
 
 OPS = {
     'values-options': _values_options, 'values-run': _values_run, 'values-export': _values_export, 'emd-coupons': _coupons,
-    'values-list': lambda b, q, perms, allowed: register_values.rows(_computed(b), _numbers(q)),
-    'values-page': lambda b, q, perms, allowed: dict(rows=register_values.page(b._data, _json(q, 'lines', []), hidden(perms)), note=register_values.note(b._data, hidden(perms))),  # not a job, which would keep others waiting
+    'values-summary': lambda b, q, perms, allowed: register_values.summary(b._data, q, hidden(perms)),
+    'values-list': lambda b, q, perms, allowed: register_values.rows(b._data, _numbers(q), hidden(perms)),
+    'values-page': lambda b, q, perms, allowed: dict(rows=register_values.page(b._data, _json(q, 'lines', []), hidden(perms))),  # not a job, which would keep others waiting
     'accounts-lists': lambda b, q, perms, allowed: accounts.lists(b._data),
     'accounts-read': lambda b, q, perms, allowed: accounts.read(b._data),
     'account-save': _save(accounts.save_account, '*'),

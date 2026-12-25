@@ -1,4 +1,4 @@
-"""Split one open exception line into parts, and put it back together.
+"""Split one open exception line into parts, and put it back together. bulk_split.py does it for many lines of a list.
 
 The parts carry the invoice, OF DOC, dates and notes of the line; their AED must total the line
 exactly, and so must their entered value. The line itself stays as 'superseded', as for a
@@ -165,26 +165,30 @@ def undo(home, uid, reason, actor, allowed=None):
     reason = reason_text(reason)
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        r = line(home, c, uid, allowed)
-        found = _split_of(c, r)
-        if not found:
-            raise ValueError('This line is not a part of a split line.')
-        parts = c.execute('SELECT id,line_uid,state FROM item WHERE parent=?', (r['parent'],)).fetchall()
-        double = twice(c, r['sub']).get(r['sub'])
-        if double and {r['parent'], *(p['id'] for p in parts)} & {p['parent'] for p in double['parts']}:
-            raise ValueError('Lines that an earlier undo left in the pool count twice below this line. Take them out under Difference with OF first.')
-        busy = [p['line_uid'] for p in parts if p['state'] != 'open']
-        if busy:
-            raise ValueError(f'{len(busy)} part(s) are no longer open ({", ".join(busy[:3])}). Reopen the offset or undo their own split first.')
-        parent = c.execute('SELECT * FROM item WHERE id=?', (r['parent'],)).fetchone()
-        waits = parent['branch'] == 'Receivables' and not parent['doc']
-        import tagging
-        tagging.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
-        c.executemany('DELETE FROM item WHERE id=?', [(p['id'],) for p in parts])
-        above = _split_of(c, parent)  # the line can itself be a part
-        c.execute('UPDATE item SET state=?,reason=?,split=? WHERE id=?', ('pending' if waits else 'open', 'Awaiting breakup' if waits else '', above['id'] if above else None, parent['id']))
-        c.execute('UPDATE item_split SET undone_by=?,undone_at=CURRENT_TIMESTAMP,reason=reason||? WHERE id=?', (actor, ' | Undone: ' + reason, found['id']))
-        c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (r['sub'],))
+        return rejoin(c, line(home, c, uid, allowed), reason, actor)
+
+
+def rejoin(c, r, reason, actor):
+    """Within a save: undo the split the line r is a part of."""
+    found = _split_of(c, r)
+    if not found:
+        raise ValueError('This line is not a part of a split line.')
+    parts = c.execute('SELECT id,line_uid,state FROM item WHERE parent=?', (r['parent'],)).fetchall()
+    double = twice(c, r['sub']).get(r['sub'])
+    if double and {r['parent'], *(p['id'] for p in parts)} & {p['parent'] for p in double['parts']}:
+        raise ValueError('Lines that an earlier undo left in the pool count twice below this line. Take them out under Difference with OF first.')
+    busy = [p['line_uid'] for p in parts if p['state'] != 'open']
+    if busy:
+        raise ValueError(f'{len(busy)} part(s) are no longer open ({", ".join(busy[:3])}). Reopen the offset or undo their own split first.')
+    parent = c.execute('SELECT * FROM item WHERE id=?', (r['parent'],)).fetchone()
+    waits = parent['branch'] == 'Receivables' and not parent['doc']
+    import tagging
+    tagging.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
+    c.executemany('DELETE FROM item WHERE id=?', [(p['id'],) for p in parts])
+    above = _split_of(c, parent)  # the line can itself be a part
+    c.execute('UPDATE item SET state=?,reason=?,split=? WHERE id=?', ('pending' if waits else 'open', 'Awaiting breakup' if waits else '', above['id'] if above else None, parent['id']))
+    c.execute('UPDATE item_split SET undone_by=?,undone_at=CURRENT_TIMESTAMP,reason=reason||? WHERE id=?', (actor, ' | Undone: ' + reason, found['id']))
+    c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (r['sub'],))
     return dict(sub=r['sub'], line_uid=parent['line_uid'], parts=len(parts), aed=parent['aed'])
 
 
@@ -232,12 +236,20 @@ def take_out(c, sub, reason, actor):
     return uids
 
 
-def history(home, sub='', limit=50):
+def history(home, sub='', limit=50, of=''):
+    """The latest splits. Those of one list (bulk_split.py) are one row, and lists names the list of a row; of: the lines of a list."""
+    key = "CASE WHEN substr(h.id,19,1)='-' THEN substr(h.id,1,18) ELSE h.id END"
     with closing(offsets.connect(home)) as c:
         where, args = (' WHERE h.sub=?', [e.normalize_sub(sub)]) if sub.strip() else ('', [])
-        rows = [[r['at'], r['sub'], r['line_uid'], r['doc'], r['aed'], len(json.loads(r['parts'])), r['reason'], r['actor']] for r in c.execute(
-            'SELECT h.*,i.doc,i.aed FROM item_split h JOIN item i ON i.line_uid=h.line_uid' + where + ' ORDER BY h.at DESC,h.rowid DESC LIMIT ?', (*args, limit))]
-    return dict(headers=HEAD, rows=rows)
+        if of:
+            where, args, key, limit = where + (' AND' if where else ' WHERE') + ' h.id>? AND h.id<?', [*args, of + '-', of + '.'], 'h.id', 1000
+        rows, lists = [], []
+        for r in c.execute(f"SELECT {key} k,count(*) n,min(h.id) id,max(h.at) at,min(h.sub) sub,count(DISTINCT h.sub) subs,min(h.line_uid) line_uid,min(i.doc) doc,sum({e.cents('i.aed')}) aed,sum(json_array_length(h.parts)) parts,"
+                           f"min(h.reason) reason,min(h.actor) actor,sum(h.undone_at='') live FROM item_split h JOIN item i ON i.line_uid=h.line_uid{where} GROUP BY k ORDER BY max(h.rowid) DESC LIMIT ?", (*args, limit)):
+            whole = r['k'] != r['id']  # a list, also of one line
+            rows.append([r['at'], r['sub'] if r['subs'] == 1 else f"{r['subs']} subnominals", f"List of {r['n']:,} line{'' if r['n'] == 1 else 's'}" if whole else r['line_uid'], '' if whole else r['doc'], str(e.from_cents(r['aed'])), r['parts'], r['reason'], r['actor']])
+            lists.append(dict(id=r['k'], live=r['live']) if whole else None)
+    return dict(headers=HEAD, rows=rows, lists=lists)
 
 
 # ---- Pending AR lines that a CCD file breaks up ------------------------------------------------------

@@ -1,9 +1,9 @@
-"""What LG, RAF, Short / Over, Paid Seat and EMD hold for the open documents.
+"""What LG, RAF, Short / Over, Paid Seat and EMD held for the open documents when somebody computed it.
 
 Information beside the exceptions, as the original ticket is: no line is matched, given an account or posted because of it.
 
 Each register has two values for a document, that of the document itself and that of its related documents together. Related are the other
-tickets of its reissue chain, as the Reissue Pool links them now, so these values always come after the reissue links. LG, RAF and Short /
+tickets of its reissue chain, as the Reissue Pool linked them then, so these values always come after the reissue links. LG, RAF and Short /
 Over are in AED. Paid Seat and EMD are in FC, EMD by coupon, 1 to 4, and in total. A value is empty where the register has no line.
 
 Beside them is the conjunction ticket: the next or the previous number, open too and with the other sign, as open_checks.py has it. Of that
@@ -12,23 +12,28 @@ ticket the open AED and FC are shown.
 An FC is shown as an amount when it is in the currency of the exception, and with its currency code when it is in another one. Amounts of
 different currencies are never added up: each is named. Paid Seat files do not say a currency.
 
-page() has the values for the lines of a page of the pool list, beside() for the lines of an Excel file, and compute() for every open
-document, in files in a folder of this run of the app, so that the screen can turn its pages (rows, export). Nothing is stored in the
-workspace. Each register is read once, however many documents are asked for. Months in the archive are not read.
+compute() works the values out for the open documents of a subnominal or month, or of all, and keeps them. From then on everybody sees these
+values, whatever is loaded into the registers later, until the documents are computed again. They are kept in line files (linefiles.py, table
+register_value), one set for each subnominal: value_set names it, and value_run says when, by whom and from what it was computed. When only a
+month is computed, or only the documents without values, the others keep what they have.
+
+page() has the values for the lines of a page of the pool list, beside() for the lines of an Excel file; summary(), rows() and export() are
+for the screen Compute registers. standing() says what came after a computation. Each register is read once, however many documents are asked
+for. Months in the archive are not read.
 """
-import shutil
-import uuid
+import hashlib
+import json
 from contextlib import closing
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
 import archive
-import datastore
 import emd
 import engine as e
 import linefiles
 import offsets
+import people
 import pool
 import related
 import report_style
@@ -41,12 +46,15 @@ REGISTERS = {'lg': ('LG', 'AED', 'lg.view'), 'raf': ('RAF', 'AED', 'raf.view'), 
 COUPONS = emd.COUPONS
 TEN = tickets.TEN
 SEP = '\x1f'
+TABLE = 'register_value'  # of linefiles
+SPEC = linefiles.TABLES[TABLE]
+NEVER = 'Not computed'    # in the column of the date
 FEW = 200         # tickets that are named one by one in a question
 PAGE = 200        # lines of a page at most
 CHUNK = 100_000   # open lines read at a time
-SLICE = 400_000   # documents put together at a time
-FETCH = 50 * 2**20  # bytes of register files that may come from a shared folder without anybody asking for them
+SUBS = 4096       # sets in one computation at most, for the number of a set
 PLAIN = 'CAST(CAST(CAST({0} AS DECIMAL(20,2))/100 AS DECIMAL(18,2)) AS VARCHAR)'
+AMOUNT = 'CAST(CAST({0} AS DECIMAL(20,2))/100 AS DECIMAL(18,2))'  # as it is kept
 MONEY = "format('{{:,.2f}}',CAST({0} AS DOUBLE)/100)"
 TICKET = "regexp_full_match(trim({0}),'([0-9]{{3}}-?)?[0-9]{{10}}')"
 KEY = "CAST('1'||replace(trim({0}),'-','') AS BIGINT)"  # a ticket as the number its digits make with a 1 before them, as in tickets.py
@@ -55,9 +63,10 @@ OPEN = "i.state IN ('open','pending') AND i.doc<>''"
 
 def columns(hide=(), home=None):
     """The columns beside an exception: [(heading above them, [(key, heading by itself, heading below that one)])]. hide: registers that are
-    left out, 'reissue' for the related documents and 'conjunction' for the conjunction ticket. home: without those nothing is loaded for."""
-    hide = {*hide, *(empty(home) if home else ())}
-    out, sides = [], (('', 'doc', 'Document', 'this document'), ('_r', 'related', 'Related', 'related documents'))[:1 if 'reissue' in hide else 2]
+    left out, 'reissue' for the related documents and 'conjunction' for the conjunction ticket. home: without those that hold nothing and of
+    which nothing is kept."""
+    hide = {*hide, *(empty(home) - _kept(home) if home else ())}
+    out, sides = [('Register values', [('at', 'Registers computed', 'Computed')])], (('', 'doc', 'Document', 'this document'), ('_r', 'related', 'Related', 'related documents'))[:1 if 'reissue' in hide else 2]
     for key, (name, ccy, _) in REGISTERS.items():
         if key == 'emd' and key not in hide:
             out += [(f'EMD FC, {words}', [*((c + end, f'EMD {word} coupon {i} FC', f'Coupon {i}') for i, c in enumerate(COUPONS, 1)), ('emd' + end, f'EMD {word} total FC', 'Total')]) for end, word, _, words in sides]
@@ -89,36 +98,42 @@ def _in_use(c, key):
     return 'paid_row', linefiles.used(c, 'paid_row', [r[0] for r in c.execute('SELECT id FROM paid_file')])
 
 
+def _there(c):
+    """The registers whose tables exist: a workspace has them once the register was used."""
+    have = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    return {k for k, table in dict(lg='ref_upload', raf='ref_upload', short='soc_line', emd='emd_file', paid='paid_file').items() if table in have}
+
+
 def empty(home):
     """The registers without a line in use. It is asked with each page of the pool list, so it only reads."""
-    own = dict(lg='ref_upload', raf='ref_upload', short='soc_line', emd='emd_file', paid='paid_file')
-
     def loaded(key):
-        if own[key] not in there:
+        if key not in there:
             return False
         if key == 'short':
             return bool(c.execute('SELECT 1' + short_over.OPEN + ' LIMIT 1').fetchone())
         table, uploads = _in_use(c, key)
         return any(counts[table].get(x) for x in uploads)
     with closing(e.db(home)) as c:
-        there = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        counts = {t: linefiles.counts(c, t) for t in ('ref_line', 'emd_row', 'paid_row')} if linefiles.CATALOG in there else dict.fromkeys(('ref_line', 'emd_row', 'paid_row'), {})
+        there, counts = _there(c), {t: linefiles.counts(c, t) for t in ('ref_line', 'emd_row', 'paid_row')}
         return {k for k in REGISTERS if not loaded(k)}
 
 
-def at_hand(home):
-    """Whether the columns start switched on beside the pool list, until this PC chooses: a register is loaded, and at most a little of the
-    files has to be copied from a shared folder first."""
-    keys = [k for k in REGISTERS if k not in empty(home)]
-    if not keys:
-        return False
-    with closing(e.db(home)) as c, closing(pool.db(home)) as p:
-        parts = [(c, *_in_use(c, k)) for k in keys if k != 'short'] + [(p, 'ticket_link', None)]
-        return sum(r[4] for c_, table, uploads in parts for r in linefiles.listed(c_, table, uploads) if not (linefiles.folder(home, table) / r[2]).is_file()) <= FETCH
+def _kept(home):
+    """The registers of which a value is kept."""
+    with closing(pool.db(home)) as p:
+        return {k for r in p.execute('SELECT held FROM value_set') for k in r[0].split(',') if k}
+
+
+def _tokens(c, p):
+    """What each register and the Reissue Pool hold, in short: kept with a computation, so that a screen can say which of them changed later."""
+    there = _there(c)
+    used = {k: [] if k not in there else [r[0] for r in c.execute('SELECT latest FROM soc_account WHERE active=1')] if k == 'short' else _in_use(c, k)[1] for k in REGISTERS}
+    used['reissue'] = linefiles.used(p, 'ticket_link', [r[0] for r in p.execute('SELECT id FROM ticket_file')])
+    return {k: hashlib.sha256(json.dumps(sorted(x for x in ids if x is not None)).encode()).hexdigest()[:12] if ids else '' for k, ids in used.items()}
 
 
 def note(home, hide=()):
-    """What the values are without: months in the archive, and the coupons of EMD files of an earlier version until they are read. Or ''."""
+    """What a computation is without: months in the archive, and the coupons of EMD files of an earlier version until they are read. Or ''."""
     late = 0
     if 'emd' not in hide:
         with closing(e.db(home)) as c:
@@ -233,8 +248,8 @@ def _emd_values(db, joined):
 
 
 def _joined(k):
-    """({column: SQL}, joins) that read the tables of values() for the ticket k: amounts as text."""
-    cells = {key + end: PLAIN.format(f'r_{key}.v{end}') for key in REGISTERS if key != 'emd' for end in ('', '_r')}
+    """({column: SQL}, joins) that read the tables of values() for the ticket k, as the values are kept."""
+    cells = {key + end: AMOUNT.format(f'r_{key}.v{end}') for key in REGISTERS if key != 'emd' for end in ('', '_r')}
     cells.update({('emd' if n == 'v' else n) + end: f'r_emd.{n}{end}' for n in (*COUPONS, 'v', 'ccy') for end in ('', '_r')})
     return cells, ' '.join(f'LEFT JOIN r_{key} ON r_{key}.k={k}' for key in REGISTERS)
 
@@ -263,12 +278,12 @@ def _fils(sql):
 
 
 def _give(files, name, rows):
-    """The table name(sub,k,aed,fc,ccy,mine,plain) of files.db from texts of open lines, many in each. plain: no Exchange Impact line."""
+    """The table name(sub,k,aed,fc,ccy,mine,plain,period) of files.db from texts of open lines, many in each. plain: no Exchange Impact line."""
     found = files.listed('d', rows)
-    files.db.execute(f'CREATE OR REPLACE TABLE {name}(sub VARCHAR,k BIGINT,aed BIGINT,fc BIGINT,ccy VARCHAR,mine BOOLEAN,plain BOOLEAN)')
+    files.db.execute(f'CREATE OR REPLACE TABLE {name}(sub VARCHAR,k BIGINT,aed BIGINT,fc BIGINT,ccy VARCHAR,mine BOOLEAN,plain BOOLEAN,period VARCHAR)')
     if found:
         fc = _fils("nullif(trim(p[4]),'')")
-        files.db.execute(f"INSERT INTO {name} SELECT p[1],{KEY.format('p[2]')},{_fils('p[3]')},{fc},upper(trim(p[5])),p[6]='1',p[7]='1' FROM (SELECT string_split(d,'{SEP}') AS p FROM {found}) WHERE {TICKET.format('p[2]')}")
+        files.db.execute(f"INSERT INTO {name} SELECT p[1],{KEY.format('p[2]')},{_fils('p[3]')},{fc},upper(trim(p[5])),p[6]='1',p[7]='1',p[8] FROM (SELECT string_split(d,'{SEP}') AS p FROM {found}) WHERE {TICKET.format('p[2]')}")
 
 
 _CELL = '||char(31)||'.join(("i.sub", "replace(i.doc,char(10),' ')", 'i.aed', "coalesce(i.fc,'')", "coalesce(i.ccy,'')"))
@@ -279,7 +294,7 @@ def _open_lines(p, mine='1', args=(), say=lambda text: None):
     """The open lines of the pool on p as texts for _give(). mine: SQL that says which of them are asked for."""
     last = done = 0
     while True:
-        rows, n, last_ = p.execute(f"SELECT group_concat(t,char(10)),count(*),max(id) FROM (SELECT i.id AS id,{_CELL}||char(31)||({mine})||char(31)||{_PLAIN} AS t FROM item i WHERE i.id>? AND +{OPEN} ORDER BY i.id LIMIT {CHUNK})", (*args, last)).fetchone()
+        rows, n, last_ = p.execute(f"SELECT group_concat(t,char(10)),count(*),max(id) FROM (SELECT i.id AS id,{_CELL}||char(31)||({mine})||char(31)||{_PLAIN}||char(31)||i.period AS t FROM item i WHERE i.id>? AND +{OPEN} ORDER BY i.id LIMIT {CHUNK})", (*args, last)).fetchone()
         if not n:
             return
         last, done = last_, done + n
@@ -287,7 +302,132 @@ def _open_lines(p, mine='1', args=(), say=lambda text: None):
         yield rows
 
 
-# ---- beside the lines of a page ----------------------------------------------------------------------
+# ---- computing and keeping ---------------------------------------------------------------------------
+
+def prepare(c):
+    """The tables of the pool that name what is kept. value_run: a computation. value_set: what is kept for a subnominal, by the computation
+    run and, for the documents that kept their values, earlier ones since first; last: the newest line of the pool then; without: documents that
+    were not asked for and have no values; held: the registers with a value; uses: _tokens() of the registers."""
+    c.execute('CREATE TABLE IF NOT EXISTS value_run(id INTEGER PRIMARY KEY,at TEXT NOT NULL,actor TEXT NOT NULL,sub TEXT NOT NULL,period TEXT NOT NULL,documents INTEGER NOT NULL,note TEXT NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS value_set(sub TEXT PRIMARY KEY,pack INTEGER NOT NULL,run INTEGER NOT NULL,first INTEGER NOT NULL,last INTEGER NOT NULL,documents INTEGER NOT NULL,without INTEGER NOT NULL,'
+              'held TEXT NOT NULL,uses TEXT NOT NULL) WITHOUT ROWID')
+
+
+def _asked(q):
+    """(subnominal or '', period or '') of a request."""
+    return (e.normalize_sub(q['sub']) if str(q.get('sub') or '').strip() else ''), (e.period_key(q['period']) if str(q.get('period') or '').strip() else '')
+
+
+def _packs(p, subs=None):
+    """{subnominal: number of the set that is kept for it}, for some of them or all."""
+    return {r[0]: r[1] for r in p.execute('SELECT sub,pack FROM value_set') if subs is None or r[0] in subs}
+
+
+def compute(home, q, actor, allowed=None, save=lambda label, fn: fn(), say=lambda text: None):
+    """Work out the values of the open documents of a subnominal or month, or of all (q: sub, period), and keep them. q['new']='1': only of
+    documents without values. allowed: the subnominals of this person, None for all. save(label, fn) runs the save, which takes a moment.
+    Returns the figures of what was computed."""
+    sub, period = _asked(q)
+    if sub and allowed is not None and sub not in allowed:
+        raise ValueError('Choose a subnominal assigned to your user group for this action.')
+    subs = {sub} if sub else allowed
+    new, without = str(q.get('new') or '') == '1', note(home)
+    keys = [k for k in REGISTERS if k not in empty(home)]
+    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files:
+        p.execute('BEGIN')
+        db, was, uses = files.db, _packs(p, subs), _tokens(c, p)
+        run, last = p.execute('SELECT (SELECT coalesce(max(id),0)+1 FROM value_run),(SELECT coalesce(max(id),0) FROM item)').fetchone()
+        ours, theirs = '' if subs is None else f"sub IN ({','.join(map(linefiles.lit, sorted(subs))) or 'NULL'})", [period] if period else []
+        asked = ' AND '.join(filter(None, [ours and 'i.' + ours, period and 'i.period=?']))
+        _give(files, 'line', _open_lines(p, asked or '1', theirs, say))
+        one = lambda col: f'CASE WHEN min({col})=max({col}) THEN min({col}) END'
+        db.execute(f"""CREATE TABLE doc AS SELECT sub,k,CAST(count(*) AS INTEGER) AS lines,CAST(sum(aed) AS BIGINT) AS aed,{one('ccy')} AS money,CASE WHEN min(ccy)=max(ccy) AND min(ccy)<>'' AND count(fc)=count(*) THEN CAST(sum(fc) AS BIGINT) END AS fc,
+            string_agg(DISTINCT period,',' ORDER BY period) AS months,bool_or(mine) AS now FROM line {ours and 'WHERE ' + ours} GROUP BY sub,k""")
+        old = files.source(TABLE, was.values()) if was and (new or period) else ''  # what the documents that are not computed now keep
+        db.execute('CREATE TABLE stays AS ' + (f'SELECT sub,k FROM {old}' if old else 'SELECT sub,k FROM doc WHERE false'))
+        if new:
+            db.execute('UPDATE doc SET now=false FROM stays s WHERE s.sub=doc.sub AND s.k=doc.k')
+        count, lines, aed = db.execute('SELECT count(*),coalesce(sum(lines),0),coalesce(sum(aed),0) FROM doc WHERE now').fetchone()
+        every, = p.execute("SELECT count(*) FROM item i WHERE i.state IN ('open','pending')" + (asked and ' AND ' + asked), theirs).fetchone()
+        said = dict(sub=sub, period=period, documents=count, lines=int(lines), aed=str(e.from_cents(aed)), others=every - db.execute('SELECT count(*) FROM line WHERE mine').fetchone()[0], note=without,
+                    empty=[r[0] for k, r in REGISTERS.items() if k not in keys])
+        if new and not count:
+            return said
+        say('Looking for conjunction tickets')
+        db.execute('CREATE TABLE near AS SELECT k,sub,aed,fc,ccy FROM line WHERE plain')
+        db.execute('DROP TABLE line')
+        db.execute('CREATE TABLE mine AS SELECT DISTINCT k,sub FROM doc WHERE now')
+        conjunctions(db)
+        db.execute('DROP TABLE mine')  # before the registers need the memory
+        db.execute('CREATE TABLE want AS SELECT DISTINCT k FROM doc WHERE now')
+        say('Following the reissue links')
+        values(files, c, keys, True, say)
+        cells, joins = _joined('d.k')
+        cells.update({n: f'd.{n}' for n in ('sub', 'k', 'months', 'lines', 'money')}, run=run, fc=AMOUNT.format('d.fc'), aed=AMOUNT.format('d.aed'), kin='kin.first', kins='CAST(kin.many AS INTEGER)',
+                     next='b.next', next_aed='CAST(b.next_aed AS DECIMAL(18,2))', next_fc='b.next_fc', next_ccy='b.next_ccy')
+        names = [n for n in SPEC.names if n != SPEC.upload]
+        # A subnominal of which nothing is computed keeps its set; one without open documents loses it.
+        todo = db.execute(f"""SELECT d.sub,count(*) FILTER (NOT d.now AND s.k IS NOT NULL),count(*) FILTER (NOT d.now AND s.k IS NULL) FROM doc d LEFT JOIN stays s ON s.sub=d.sub AND s.k=d.k
+            GROUP BY d.sub HAVING {'bool_or(d.now)' if old else 'true'} ORDER BY d.sub""").fetchall()
+        gone = [s for s in was if s in {t[0] for t in todo} or not db.execute('SELECT 1 FROM doc WHERE sub=? LIMIT 1', [s]).fetchone()]
+        if len(todo) >= SUBS:
+            raise ValueError(f'Compute at most {SUBS - 1:,} subnominals at a time.')
+        sets, listed = [], []
+        for i, (s, stay, lacks) in enumerate(todo, 1):
+            say(f'Keeping the values of {s}' + (f', {i} of {len(todo)}' if len(todo) > 1 else ''))
+            this, pack = linefiles.lit(s), run * SUBS + i
+            select = f"SELECT {','.join(f'{cells[n]} AS {n}' for n in names)} FROM (SELECT * FROM doc WHERE now AND sub={this}) d {joins} LEFT JOIN kin ON kin.k=d.k LEFT JOIN beside b ON b.k=d.k AND b.sub=d.sub"
+            if stay:
+                select += f" UNION ALL SELECT {','.join(names)} FROM {old} o WHERE o.sub={this} AND EXISTS(SELECT 1 FROM doc d WHERE d.sub={this} AND d.k=o.k AND NOT d.now)"
+            if not files.write(TABLE, pack, select, to=listed)['rows']:
+                continue
+            made = '[' + ','.join(linefiles.lit(linefiles.folder(home, TABLE) / x[3]) for x in listed if x[1] == pack) + ']'
+            total, first, *held = db.execute(f"SELECT count(*),min(run),{','.join(f'bool_or({_has(k)})' for k in REGISTERS)} FROM read_parquet({made})").fetchone()
+            before = json.loads(p.execute('SELECT uses FROM value_set WHERE sub=?', (s,)).fetchone()[0]) if stay else {}
+            sets.append((s, pack, run, first, last, total, lacks, ','.join(k for k, x in zip(REGISTERS, held) if x), json.dumps({**uses, **before})))
+
+    def keep():
+        with closing(offsets.connect(home)) as p, p:
+            p.execute('BEGIN IMMEDIATE')
+            if _packs(p, subs) != was or p.execute('SELECT 1 FROM value_run WHERE id>=?', (run,)).fetchone():
+                raise ValueError('Another computation of the registers was saved at the same moment. Compute again.')
+            for s in gone:
+                linefiles.drop(p, TABLE, was[s])
+                p.execute('DELETE FROM value_set WHERE sub=?', (s,))
+            p.execute('INSERT INTO value_run VALUES(?,?,?,?,?,?,?)', (run, datetime.now().strftime('%Y-%m-%d %H:%M'), actor, sub, period, count, without))
+            linefiles.enter(p, listed)
+            p.executemany(f"INSERT INTO value_set VALUES({','.join('?' * 9)})", sets)
+    save('Register values', keep)
+    return said
+
+
+def _has(key):
+    """SQL: whether a register has the document or a related one."""
+    return f'{key} IS NOT NULL OR {key}_r IS NOT NULL'
+
+
+# ---- what is kept ------------------------------------------------------------------------------------
+
+def _runs(files, p):
+    """The table value_made(id,made) in files.db: when each computation was made."""
+    files.db.execute('CREATE OR REPLACE TABLE value_made(id INTEGER,made VARCHAR)')
+    if rows := [tuple(r) for r in p.execute('SELECT id,at FROM value_run')]:
+        files.db.execute('INSERT INTO value_made SELECT unnest(?::INTEGER[]),unnest(?::VARCHAR[])', [[r[0] for r in rows], [r[1] for r in rows]])
+
+
+def _source(files, p, subs=None):
+    """What is kept for some subnominals or for all, as a relation, '' when there is nothing."""
+    packs = _packs(p, subs)
+    return files.source(TABLE, packs.values()) if packs else ''
+
+
+def _read(name, t='v'):
+    """SQL of a value that is kept, as text."""
+    return 'r.made' if name == 'at' else f'CAST({t}.{name} AS VARCHAR)' if next(k for n, k, _ in SPEC.columns if n == name) == linefiles.M else f'{t}.{name}'
+
+
+VALUES = ('at', *SPEC.names[SPEC.names.index('lg'):])
+
 
 def _named(ccy, value):
     return None if value is None else f'{ccy} {Decimal(value):,.2f}'
@@ -299,184 +439,196 @@ def _shown(value, ccy, own):
 
 
 def page(home, lines, hide=()):
-    """The values for the few lines of a page, [subnominal, document, currency] each: {key of columns(): value} for each line, only what is there."""
+    """The values for the few lines of a page, [subnominal, document, currency] each: {key of columns(): value} for each line, only what is
+    there. at says when they were computed, or that they were not; a line without a ticket number has nothing."""
     keys, tick = [k for _, some in columns(hide) for k, _, _ in some], {}
     for sub, doc, _ in lines[:PAGE]:
         if t := tickets.ticket(str(doc or '')):
             tick[str(doc)] = int('1' + t)
-    if not keys or not tick:
+    if not tick:
         return [{} for _ in lines]
-    with closing(e.db(home)) as c, closing(pool.db(home)) as p, linefiles.Lines(home, inputs=c, pool=p) as files:
-        db, want = files.db, sorted(set(tick.values()))
-        db.execute('CREATE TABLE want AS SELECT unnest(?::BIGINT[]) AS k', [want])
-        values(files, c, [k for k in REGISTERS if k not in hide], 'reissue' not in hide)
-        cells, joins = _joined('w.k')
-        names = [*cells]
-        got = {r[0]: dict(zip(names, r[1:])) for r in db.execute(f"SELECT w.k,{','.join(cells.values())} FROM want w {joins}").fetchall()}
-        near = {}
-        if 'conjunction' not in hide:
-            db.execute('CREATE TABLE mine(k BIGINT,sub VARCHAR)')
-            db.executemany('INSERT INTO mine VALUES(?,?)', sorted({(tick[str(doc)], sub) for sub, doc, _ in lines if str(doc) in tick}))
-            numbers = sorted({f'{(k % TEN + way) % TEN:010d}' for k in want for way in (-1, 0, 1)})
-            marks = ','.join('?' * len(numbers))
-            text = f"SELECT group_concat({_CELL}||char(31)||'1'||char(31)||{_PLAIN},char(10)) FROM item i WHERE +{OPEN} AND "
-            _give(files, 'line', [r[0] for where in (f'i.doc IN ({marks})', f'length(i.doc)>=13 AND substr(i.doc,-10) IN ({marks})') for r in p.execute(text + where, numbers)])
-            db.execute('CREATE TABLE near AS SELECT k,sub,aed,fc,ccy FROM line WHERE plain')
-            conjunctions(db)
-            near = {(r[0], r[1]): dict(zip(('next', 'next_aed', 'next_fc', 'next_ccy'), r[2:])) for r in db.execute('SELECT k,sub,next,next_aed,next_fc,next_ccy FROM beside').fetchall()}
+    got = {}
+    with closing(pool.db(home)) as p, linefiles.Lines(home, pool=p) as files:
+        if source := _source(files, p, {sub for sub, _, _ in lines}):
+            _runs(files, p)
+            for sub, k, *r in files.db.execute(f"SELECT v.sub,v.k,{','.join(map(_read, VALUES))} FROM {source} v JOIN value_made r ON r.id=v.run WHERE v.k IN ({','.join(map(str, sorted(set(tick.values()))))})").fetchall():
+                got[sub, k] = dict(zip(VALUES, r))
     out = []
     for sub, doc, ccy in lines:
         k = tick.get(str(doc))
-        mine = {**got.get(k, {}), **near.get((k, sub), {})}
+        mine = got.get((sub, k)) or ({'at': NEVER} if k else {})
         out.append({key: _shown(mine[key], mine.get(_emd(key)), str(ccy or '').strip().upper()) if _emd(key) else mine[key] for key in keys if mine.get(key) is not None})
     return out
 
 
-# ---- beside the lines of an Excel file ---------------------------------------------------------------
-
-def beside(home, p, found, args, hide=(), line='item'):
-    """Give SQL on the connection p of the pool the values for many lines, in temporary tables. found, args: SQL on p that gives (subnominal,
-    document) of the lines. line: how their SQL names the lines.
-    Returns ([(heading, SQL of the column)], joins to put behind the table of the lines)."""
-    heads = [(key, name) for _, some in columns(hide, home) for key, name, _ in some]
-    p.create_function('named_fc', 2, lambda ccy, value: ccy and _named(ccy, value), deterministic=True)
-    p.execute('DROP TABLE IF EXISTS temp.value_doc')
-    p.execute('DROP TABLE IF EXISTS temp.value_next')
-    names = [*_joined('')[0]]
-    p.execute(f"CREATE TEMP TABLE value_doc(v_doc TEXT PRIMARY KEY,{','.join(f'v_{n} TEXT' for n in names)}) WITHOUT ROWID")
-    p.execute('CREATE TEMP TABLE value_next(n_doc TEXT,n_sub TEXT,n_next TEXT,n_next_aed TEXT,n_next_fc TEXT,n_next_ccy TEXT,PRIMARY KEY(n_doc,n_sub)) WITHOUT ROWID')
-    with closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files:
-        text, db = files.listed('d', (f'{sub}{SEP}{doc}' for sub, doc in p.execute(found, args))), files.db
-        if text and heads:
-            db.execute(f"CREATE TABLE doc AS SELECT d,sub,{KEY.format('d')} AS k FROM (SELECT DISTINCT split_part(d,'{SEP}',1) AS sub,split_part(d,'{SEP}',2) AS d FROM {text}) WHERE {TICKET.format('d')}")
-            db.execute('CREATE TABLE want AS SELECT DISTINCT k FROM doc')
-            values(files, c, [k for k in REGISTERS if k not in hide], 'reissue' not in hide)
-            cells, joins = _joined('w.k')
-            cur = db.execute(f"SELECT w.d,{','.join(cells.values())} FROM (SELECT DISTINCT d,k FROM doc) w {joins} WHERE {' OR '.join(f'r_{k}.k IS NOT NULL' for k in REGISTERS)}")
-            while batch := cur.fetchmany(20000):
-                p.executemany(f"INSERT INTO temp.value_doc VALUES({','.join('?' * (1 + len(names)))})", batch)
-            if 'conjunction' not in hide:
-                _give(files, 'line', _open_lines(p))
-                db.execute('CREATE TABLE mine AS SELECT DISTINCT k,sub FROM doc')
-                db.execute('CREATE TABLE near AS SELECT k,sub,aed,fc,ccy FROM line WHERE plain')
-                conjunctions(db)
-                cur = db.execute('SELECT DISTINCT d.d,d.sub,b.next,b.next_aed,b.next_fc,b.next_ccy FROM doc d JOIN beside b ON b.k=d.k AND b.sub=d.sub')
-                while batch := cur.fetchmany(20000):
-                    p.executemany('INSERT INTO temp.value_next VALUES(?,?,?,?,?,?)', batch)
-
-    def cell(key):
-        at = ('n_' if key.startswith('next') else 'v_') + key
-        ccy = _emd(key) and ('n_' if key.startswith('next') else 'v_') + _emd(key)
-        return f"coalesce(CASE WHEN {ccy} IN ('','*',upper(trim({line}.ccy))) THEN {at} ELSE named_fc({ccy},{at}) END,'')" if ccy else f"coalesce({at},'')"
-    return [(name, cell(key)) for key, name in heads], f' LEFT JOIN temp.value_doc ON v_doc={line}.doc LEFT JOIN temp.value_next ON n_doc={line}.doc AND n_sub={line}.sub'
+def _beside(files, p, found, args, line):
+    """Give files.db the lines of an Excel file as l(n,sub,k,ccy), numbered in their order. found, args: SQL on p that lists them, from FROM
+    on; line: how it names the pool. Returns the relation of l with the values that are kept, v, or '' without a line."""
+    cells = ','.join(f"replace(replace(coalesce({line}{x},''),char(10),' '),char(31),' ')" for x in ('sub', 'doc', 'ccy'))
+    text = files.listed('d', (SEP.join((str(n), *r)) for n, r in enumerate(p.execute(f'SELECT {cells} {found}', args))))
+    if not text:
+        return ''
+    _runs(files, p)
+    ticket = f"CASE WHEN {TICKET.format('d')} THEN {KEY.format('d')} END"
+    files.db.execute(f"CREATE OR REPLACE TABLE beside_line AS SELECT n,sub,ccy,{ticket} AS k FROM (SELECT CAST(p[1] AS BIGINT) AS n,p[2] AS sub,p[3] AS d,upper(trim(p[4])) AS ccy FROM (SELECT string_split(d,'{SEP}') AS p FROM {text}))")
+    return f"beside_line l LEFT JOIN {_source(files, p) or f'(SELECT {SPEC.empty()} WHERE false)'} v ON v.sub=l.sub AND v.k=l.k LEFT JOIN value_made r ON r.id=v.run"
 
 
-# ---- every open document -----------------------------------------------------------------------------
+def _told(key, own='l.ccy'):
+    """SQL of a value beside a line, as text: an FC with its currency when that is another one than own."""
+    if key == 'at':
+        return f"CASE WHEN l.k IS NOT NULL THEN coalesce(r.made,'{NEVER}') END"
+    if ccy := _emd(key):
+        return f"CASE WHEN v.{ccy} IN ('','*',{own}) THEN {_read(key)} ELSE v.{ccy}||' '||format('{{:,.2f}}',CAST(v.{key} AS DOUBLE)) END"
+    return _read(key)
+
+
+def _heads(hide):
+    return [(key, name) for _, some in columns(hide) for key, name, _ in some]
+
+
+def beside(home, p, found, args, hide=(), line=''):
+    """The values of the columns beside the lines of an Excel file, a row for each line. found, args, line: as in _beside()."""
+    with linefiles.Lines(home, pool=p) as files:
+        if source := _beside(files, p, found, args, line):
+            cur = files.db.execute(f"SELECT {','.join(_told(k) for k, _ in _heads(hide))} FROM {source} ORDER BY l.n")
+            while batch := cur.fetchmany(2000):
+                yield from batch
+
+
+def ready(home, p, cells, start, found, args, hide=(), line=''):
+    """The same as cells that are ready, for report_style.Cells.rows(more), the first in column start. They are put together in portions, so
+    that very many lines take little memory."""
+    with linefiles.Lines(home, pool=p) as files:
+        source = _beside(files, p, found, args, line)
+        if not source:
+            return
+        count = files.db.execute('SELECT count(*) FROM beside_line').fetchone()[0]
+        heads = _heads(hide)
+        made, told = cells.made(start, [('x_' + k, False if k in ('at', 'next') else None if _emd(k) else True) for k, _ in heads]), ','.join(f'{_told(k)} AS x_{k}' for k, _ in heads)
+        for first in range(0, count, CHUNK):
+            cur = files.db.execute(f'SELECT {made} FROM (SELECT l.n,{told} FROM {source} WHERE l.n BETWEEN {first} AND {first + CHUNK - 1}) ORDER BY n')
+            while batch := cur.fetchmany(2000):
+                yield from (r[0] for r in batch)
+
+
+def standing(home, sub='', hide=()):
+    """What a screen says about the values of a subnominal or of all: when they were computed last (at, and since for the oldest), by whom, and
+    what came after: later, open lines; changed, registers; without, documents that were not asked for; none, subnominals nothing is kept for."""
+    sub = e.normalize_sub(sub) if str(sub or '').strip() else ''
+    with closing(pool.db(home)) as p, closing(e.db(home)) as c:
+        rows = p.execute("SELECT s.sub,s.without,s.last,s.uses,r.at,r.actor,f.at AS since FROM value_set s JOIN value_run r ON r.id=s.run JOIN value_run f ON f.id=s.first WHERE ? IN ('',s.sub) ORDER BY r.id", (sub,)).fetchall()
+        have = {r['sub'] for r in rows}
+        none = [r[0] for r in p.execute("SELECT sub FROM scope WHERE active=1 AND ? IN ('',sub) ORDER BY sub", (sub,)) if r[0] not in have]
+        if not rows:
+            return dict(at='', none=none)
+        now, names = _tokens(c, p), {**{k: r[0] for k, r in REGISTERS.items()}, 'reissue': 'Reissue'}
+        changed = [name for k, name in names.items() if k not in hide and any(json.loads(r['uses']).get(k, '') != now[k] for r in rows)]
+        later = p.execute(f"SELECT count(*) FROM item i JOIN value_set s ON s.sub=i.sub WHERE i.id>? AND i.id>s.last AND ? IN ('',i.sub) AND +{OPEN}", (min(r['last'] for r in rows), sub)).fetchone()[0]
+        return dict(at=rows[-1]['at'], since=min(r['since'] for r in rows), actor=rows[-1]['actor'], later=later, changed=changed, without=sum(r['without'] for r in rows), none=none)
+
+
+# ---- the screen Compute registers --------------------------------------------------------------------
 
 FIXED = (('sub', 'Subnominal'), ('doc', 'Document'), ('lines', 'Lines'), ('money', 'Currency'), ('fc', 'Open FC'), ('aed', 'Open AED'), ('kin', 'Related documents'))
 
 
-def compute(home, q, folder, hide=(), say=lambda text: None):
-    """The values of every open document of a subnominal or month, or of all; the answer goes to a new folder in folder. hide: as in columns();
-    a register nothing is loaded for is left out as well. Returns what rows() and export() need, with the figures the screen shows."""
-    sub = e.normalize_sub(q['sub']) if str(q.get('sub') or '').strip() else ''
-    period = e.period_key(q['period']) if str(q.get('period') or '').strip() else ''
-    bare, away = empty(home) - set(hide), note(home, hide)
-    hide = {*hide, *bare}
-    keys = [k for k in REGISTERS if k not in hide]
-    place = Path(folder) / f'registers-{uuid.uuid4().hex}'
-    place.mkdir(parents=True)
-    try:
-        with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files:
-            p.execute('BEGIN')
-            db, chains = files.db, 'reissue' not in hide
-            asked = [(f'i.{col}=?', v) for col, v in (('sub', sub), ('period', period)) if v]
-            _give(files, 'line', _open_lines(p, ' AND '.join(x for x, _ in asked) or '1', [v for _, v in asked], say))
-            one = lambda col: f'CASE WHEN min({col})=max({col}) THEN min({col}) END'
-            db.execute(f"""CREATE TABLE doc AS SELECT CAST(row_number() OVER (ORDER BY abs(aed) DESC,sub,k) AS INTEGER) AS cid,* FROM (SELECT sub,k,CAST(count(*) AS INTEGER) AS lines,CAST(sum(aed) AS BIGINT) AS aed,
-                {one('ccy')} AS money,CASE WHEN min(ccy)=max(ccy) AND min(ccy)<>'' AND count(fc)=count(*) THEN CAST(sum(fc) AS BIGINT) END AS fc FROM line WHERE mine GROUP BY sub,k)""")
-            if 'conjunction' in hide:
-                db.execute('CREATE TABLE beside(k BIGINT,sub VARCHAR,next VARCHAR,next_aed VARCHAR,next_fc VARCHAR,next_ccy VARCHAR)')
-            else:
-                say('Looking for conjunction tickets')
-                db.execute('CREATE TABLE near AS SELECT k,sub,aed,fc,ccy FROM line WHERE plain')
-                db.execute('DROP TABLE line')
-                db.execute('CREATE TABLE mine AS SELECT DISTINCT k,sub FROM doc')
-                conjunctions(db)
-            for name in ('line', 'mine'):  # before the registers need the memory
-                db.execute(f'DROP TABLE IF EXISTS {name}')
-            db.execute('CREATE TABLE want AS SELECT DISTINCT k FROM doc')
-            say('Following the reissue links' if chains else 'Reading the registers')
-            values(files, c, keys, chains, say)
-            say('Putting the values together')
-            cells, joins = _joined('d.k')
-            cells.update({n: f'b.{n}' for n in ('next', 'next_aed', 'next_fc', 'next_ccy')})
-            for key in list(cells):
-                if ccy := _emd(key):
-                    cells[key] = f"CASE WHEN {cells[ccy]} IN ('','*',coalesce(d.money,'')) THEN {cells[key]} ELSE {cells[ccy]}||' '||format('{{:,.2f}}',CAST({cells[key]} AS DOUBLE)) END"
-            ticket = lambda k: f'substr(CAST({k} AS VARCHAR),2)'
-            whole = dict(cid='d.cid', sub='d.sub', doc=ticket('d.k'), lines='d.lines', money='d.money', fc=PLAIN.format('d.fc'), aed=PLAIN.format('d.aed'), v='d.aed', n=f'd.k%{TEN}',
-                         kin=f"{ticket('kin.first')}||CASE WHEN kin.many>1 THEN ' +'||(kin.many-1) ELSE '' END", **{k: v for k, v in cells.items() if 'ccy' not in k})
-            count, lines, aed = db.execute('SELECT count(*),coalesce(sum(lines),0),coalesce(sum(aed),0) FROM doc').fetchone()
-            every, = p.execute("SELECT count(*) FROM item i WHERE i.state IN ('open','pending')" + ''.join(f' AND {x}' for x, _ in asked), [v for _, v in asked]).fetchone()
-            for part, start in enumerate(range(1, max(count, 1) + 1, SLICE)):
-                db.execute(f"COPY (SELECT {','.join(f'{sql} AS {name}' for name, sql in whole.items())} FROM (SELECT * FROM doc WHERE cid BETWEEN {start} AND {start + SLICE - 1}) d {joins} LEFT JOIN kin ON kin.k=d.k "
-                           f"LEFT JOIN beside b ON b.k=d.k AND b.sub=d.sub) TO {linefiles.lit(place / f'part-{part:03d}.parquet')} (FORMAT PARQUET,ROW_GROUP_SIZE 20480)")
-            found, pairs, *held = db.execute(f"SELECT count(*) FILTER ({_some(keys)}),count(next){''.join(f',count({k}),count({k}_r),count(coalesce({k},{k}_r))' for k in keys)} FROM {_source(place)}").fetchone()
-    except BaseException:
-        shutil.rmtree(place, ignore_errors=True)
-        raise
-    return dict(place=str(place), sub=sub, period=period, documents=count, lines=int(lines), others=every - int(lines), aed=str(e.from_cents(aed)), at=datetime.now().strftime('%H:%M'), note=away, hide=sorted(hide), chains=chains,
-                held=[dict(key=k, name=REGISTERS[k][0], doc=held[3 * i], related=held[3 * i + 1], either=held[3 * i + 2]) for i, k in enumerate(keys)], any=found, pairs=None if 'conjunction' in hide else pairs, empty=[r[0] for k, r in REGISTERS.items() if k in bare])
-
-
-def _source(place):
-    return f"read_parquet({linefiles.lit(Path(place) / 'part-*.parquet')})"
-
-
 def _some(keys):
     """SQL: whether one of these registers has the document or a related one."""
-    return ' OR '.join(f'{k} IS NOT NULL OR {k}_r IS NOT NULL' for k in keys) or 'false'
+    return ' OR '.join(map(_has, keys)) or 'false'
 
 
-def _where(state, q):
-    """(condition, arguments) for what the screen shows: documents found in a register, or one ticket."""
-    if not list(Path(state['place']).glob('part-*.parquet')):
-        raise ValueError('Compute the registers again.')
-    keys, found = [k for k in REGISTERS if k not in state['hide']], str(q.get('found') or '')
-    if found and found not in (*keys, 'any', 'none', 'next'):
+def _where(q, hide):
+    """(condition, arguments) for what the screen shows: the documents of a subnominal or month, found in a register, or one ticket."""
+    sub, period = _asked(q)
+    keys, found = [k for k in REGISTERS if k not in hide], str(q.get('found') or '')
+    if found and (found not in (*keys, 'any', 'none', 'next') or found == 'next' and 'conjunction' in hide):
         raise ValueError('Choose a listed register.')
     sql, args = {'': 'true', 'none': f'NOT ({_some(keys)})', 'next': 'next IS NOT NULL'}.get(found) or f"({_some(keys if found == 'any' else [found])})", []
+    if period:
+        sql += " AND list_contains(string_split(months,','),?)"
+        args.append(period)
     if str(q.get('doc') or '').strip():
         t = tickets.ticket(q['doc'])
         if not t:
             raise ValueError('Enter a ticket of 10 or 13 digits.')
-        sql += ' AND n=?'
+        sql += f' AND k%{TEN}=?'
         args.append(int(t[-10:]))
-    return sql, args
+    return sub, sql, args
 
 
-def rows(state, q):
+def _cell(key):
+    """SQL of a column of the screen, on a row v of what is kept."""
+    ticket = lambda k: f'substr(CAST(v.{k} AS VARCHAR),2)'
+    if key in ('doc', 'kin'):
+        return ticket('k') if key == 'doc' else f"{ticket('kin')}||CASE WHEN v.kins>1 THEN ' +'||(v.kins-1) ELSE '' END"
+    if ccy := _emd(key):
+        return f"CASE WHEN v.{ccy} IN ('','*',coalesce(v.money,'')) THEN {_read(key)} ELSE v.{ccy}||' '||format('{{:,.2f}}',CAST(v.{key} AS DOUBLE)) END"
+    return _read(key)
+
+
+def _listed(home, hide):
+    hide = {*hide, *(empty(home) - _kept(home))}
+    return [x for x in FIXED if x[0] != 'kin' or 'reissue' not in hide], columns(hide)
+
+
+def summary(home, q, hide=()):
+    """The figures above the documents the screen shows, for a subnominal or month, or for all."""
+    sub, where, args = _where(dict(q, found='', doc=''), hide)
+    keys = [k for k in REGISTERS if k not in {*hide, *(empty(home) - _kept(home))}]
+    out = dict(standing(home, sub, hide), documents=0, lines=0, aed='0.00', any=0, held=[], pairs=None if 'conjunction' in hide else 0, chains='reissue' not in hide, note='')
+    with closing(pool.db(home)) as p, linefiles.Lines(home, pool=p) as files:
+        source = _source(files, p, {sub} if sub else None)
+        if source:
+            some = [x if 'reissue' not in hide else 'NULL' for k in keys for x in (k + '_r',)]
+            count, lines, aed, found, pairs, *held = files.db.execute(f"SELECT count(*),coalesce(sum(lines),0),coalesce(sum(aed),0),count(*) FILTER ({_some(keys)}),count(next)"
+                                                                       f"{''.join(f',count({k}),count({r}),count(*) FILTER ({_has(k)})' for k, r in zip(keys, some))} FROM {source} WHERE {where}", args).fetchone()
+            out.update(documents=count, lines=int(lines), aed=str(aed), any=found, pairs=None if 'conjunction' in hide else pairs,
+                       held=[dict(key=k, name=REGISTERS[k][0], doc=held[3 * i], related=held[3 * i + 1], either=held[3 * i + 2]) for i, k in enumerate(keys)])
+            out['note'] = p.execute("SELECT r.note FROM value_run r JOIN value_set s ON s.run=r.id WHERE ? IN ('',s.sub) ORDER BY r.id DESC", (sub,)).fetchone()[0]
+    return out
+
+
+def rows(home, q, hide=()):
     """A page of the documents, the largest open amounts first. The headings come in the groups of columns()."""
     at, size = offsets.paging(q.get('page', 0), q.get('size', 25))
-    groups = columns(state['hide'])
-    names = [k for k, _ in FIXED if k != 'kin' or state['chains']] + [k for _, some in groups for k, _, _ in some]
-    with closing(datastore.duck()) as db:
-        where, args = _where(state, q)
-        total, lines, aed = db.execute(f"SELECT count(*),coalesce(sum(lines),0),coalesce(sum(v),0) FROM {_source(state['place'])} WHERE {where}", args).fetchone()
-        at = min(at, max(0, (total - 1) // size))
-        found = db.execute(f"SELECT {','.join(names)} FROM {_source(state['place'])} WHERE {where} ORDER BY cid LIMIT {size} OFFSET {at * size}", args).fetchall()
-    return dict(headers=[name for k, name in FIXED if k in names], groups=groups, rows=[list(r) for r in found], total=total, lines=int(lines), aed=str(e.from_cents(aed)), page=at)
+    sub, where, args = _where(q, hide)
+    fixed, groups = _listed(home, hide)
+    names = [k for k, _ in fixed] + [k for _, some in groups for k, _, _ in some]
+    total = lines = 0
+    aed, found = Decimal(0), []
+    with closing(pool.db(home)) as p, linefiles.Lines(home, pool=p) as files:
+        if source := _source(files, p, {sub} if sub else None):
+            _runs(files, p)
+            total, lines, aed = files.db.execute(f'SELECT count(*),coalesce(sum(lines),0),coalesce(sum(aed),0) FROM {source} WHERE {where}', args).fetchone()
+            at = min(at, max(0, (total - 1) // size))
+            found = files.db.execute(f"SELECT {','.join(map(_cell, names))} FROM (SELECT * FROM {source} WHERE {where} ORDER BY abs(aed) DESC,sub,k LIMIT {size} OFFSET {at * size}) v JOIN value_made r ON r.id=v.run ORDER BY abs(v.aed) DESC,v.sub,v.k", args).fetchall()
+    return dict(headers=[name for _, name in fixed], groups=groups, rows=[list(r) for r in found], total=total, lines=int(lines), aed=str(e.round2(aed)), page=at)
 
 
-def export(home, state, q, dest):
+def told(state):
+    """standing() in a line, for the cover sheet of an Excel file."""
+    if not state['at']:
+        return 'Not computed yet'
+    first = f"{state['since']} to " if state['since'] != state['at'] else ''
+    more = [state['later'] and f"{state['later']:,} open lines came later", state['without'] and f"{state['without']:,} documents were not asked for",
+            state['changed'] and f"changed since: {', '.join(state['changed'])}", state['none'] and f"not yet for {', '.join(state['none'])}"]
+    return '; '.join([f"Computed {first}{state['at']} by {people.show(state['actor'])}", *filter(None, more)])
+
+
+def export(home, q, dest, hide=()):
     """The documents the screen shows, with all their values."""
-    fixed, more = [x for x in FIXED if x[0] != 'kin' or state['chains']], [(k, name) for _, some in columns(state['hide']) for k, name, _ in some]
+    sub, where, args = _where(q, hide)
+    fixed, groups = _listed(home, hide)
     kinds = {'any': 'Found in any register', 'none': 'In no register', 'next': 'With a conjunction ticket', **{k: 'Found in ' + r[0] for k, r in REGISTERS.items()}}
-    facts = [('Subnominal', state['sub'] or 'All subnominals'), ('Period', state['period'] or 'All periods'), ('Selection', kinds.get(q.get('found'), 'All open documents')), ('Ticket', q.get('doc', '')), ('Archive', state['note'])]
-    names = [*fixed, *more]
-    money = [i for i, (k, _) in enumerate(names) if k not in ('sub', 'doc', 'lines', 'money', 'kin', 'next')]
-    with report_style.Book(dest, 'Open documents and registers', facts) as b, closing(datastore.duck()) as db:
-        where, args = _where(state, q)
-        b.sheet('Documents', [name for _, name in names], lambda x: x.rows(db.cursor(), [k for k, _ in names], f"FROM {_source(state['place'])} WHERE {where} ORDER BY cid", args, whole=[2]), money)
+    facts = [('Subnominal', sub or 'All subnominals'), ('Period', _asked(q)[1] or 'All periods'), ('Selection', kinds.get(q.get('found'), 'All open documents')), ('Ticket', q.get('doc', '')), ('Register values', told(standing(home, sub, hide)))]
+    names = [*fixed, *((k, name) for _, some in groups for k, name, _ in some)]
+    money = [i for i, (k, _) in enumerate(names) if k not in ('sub', 'doc', 'lines', 'money', 'kin', 'next', 'at')]
+    with closing(pool.db(home)) as p, linefiles.Lines(home, pool=p) as files:
+        source = _source(files, p, {sub} if sub else None)
+        if not source:
+            raise ValueError('Compute the registers first.')
+        _runs(files, p)
+        with report_style.Book(dest, 'Open documents and registers', facts) as b:
+            b.sheet('Documents', [name for _, name in names], lambda x: x.rows(files.db.cursor(), [_cell(k) for k, _ in names], f'FROM {source} v JOIN value_made r ON r.id=v.run WHERE {where} ORDER BY abs(v.aed) DESC,v.sub,v.k', args, whole=[2]), money)
     return Path(dest).name

@@ -19,7 +19,7 @@ import tickets
 
 INTER = ('Ticket', 'Subnominals', 'Lines', 'AED by subnominal', 'Net AED', 'Result')
 PAIRS = ('Ticket', 'Next ticket', 'Subnominal', 'Lines', 'Ticket AED', 'Next ticket AED', 'Net AED', 'Currency', 'Ticket FC', 'Next ticket FC', 'Net FC', 'Result')
-LINES = ('Check', 'Ticket', 'Subnominal', 'Line ID', 'Accounting period', 'Document', 'Sale / Refund', 'Branch', 'Invoice', 'Currency', 'Entered value', 'Accounted AED', 'State', 'Comment', 'Remarks')
+LINES = ('Check', 'Ticket', 'Subnominal', 'Line ID', 'Accounting period', 'Document', 'Sale / Refund', 'Branch', 'Invoice', 'Currency', 'Entered value', 'Accounted AED', 'State', 'Comment', 'Final remarks')
 NETS = 'Nets to zero'
 NEAR = 100  # fils
 STATE = "item.state IN ('open','pending')"

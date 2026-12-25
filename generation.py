@@ -479,7 +479,7 @@ def export(home,runid,dest,capacity=1048575):
     span=lambda k:', '.join(sorted({r[k] for r in summary}))
     with report_style.Book(dest,'Generated Exceptions',[('Subnominals',span(0)),('Periods',span(1)),('Run',runid)]) as b:
         b.sheet('Run Summary',SUMMARY,summary,(5,6,7),capacity=capacity)
-        b.sheet('Exception Detail',DETAIL+(('Comment','Remarks','Notes') if (folder/'manual.json').is_file() else ()),records('detail.jsonl'),(9,10,11,17),freeze=2,capacity=capacity)
+        b.sheet('Exception Detail',DETAIL+(('Comment','Final remarks','Notes') if (folder/'manual.json').is_file() else ()),records('detail.jsonl'),(9,10,11,17),freeze=2,capacity=capacity)
         b.sheet('Issues',ISSUES,records('issues.jsonl'),capacity=capacity)
         if datastore.run_file(folder,'ccd-unmatched.jsonl').exists(): b.sheet('Unmatched CCD',UNMATCHED,records('ccd-unmatched.jsonl'),(8,9,11,12,13),capacity=capacity)
         gap=datastore.run_file(folder,'differences.jsonl').exists() and list(records('differences.jsonl'))

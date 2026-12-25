@@ -19,7 +19,13 @@ import report_style
 import wildcard
 
 META=('comment','remarks','notes')
-BULK=('Line ID','Comment','Remarks','Notes','Revision')
+WRITE=('Comment','Final remarks','Notes')
+TEMPLATE=('Line ID','Revision','Subnominal','Period','Document','Invoice','Accounted AED','Current comment','Current final remarks','Current notes',*WRITE)
+HOW=(('Comment, Final remarks, Notes','Fill in the yellow cells you want to change. An empty cell leaves the text as it is, [CLEAR] removes it. Final remarks takes a text of its list.'),
+ ('Line ID, Revision','Say which line it is. Do not change them: the revision prevents overwriting what somebody else entered meanwhile.'),
+ ('The other columns','Show what the line is and what it holds now. They are not read.'),
+ ('A list of your own','In place of the Line ID a Document, Invoice or OF DOC will do. The text then goes to every open line that has it; a Subnominal and a Period narrow it down.'),
+ ('Loading it','Exception Pool > Comments and notes > Many lines. The check shows what would change before anything is saved.'))
 BUCKETS=('Up to 3 months','Over 3 to 6 months','Over 6 to 12 months','Over 1 year','Future date','Date unavailable')
 AGE_HEAD=('Subnominal','Ageing bucket','Open lines','Open AED','Period fallback lines')
 SUMMARY_HEAD=('Subnominal','OF closing AED','Open lines','Open pool AED','Offset lines','Offset groups','Monthly no-line (OF minus pool) AED','Offset no-line (OF minus pool) AED','Manual reco impact waiting (OF minus pool) AED','Unexplained (OF minus pool) AED')
@@ -101,7 +107,7 @@ def remarks_month(c,sub):
   if n>named[k,p][0]:out[k,p,'']=[n-named[k,p][0],v-named[k,p][1]]
  return [[k,p,t or '(Blank)',n,e.from_cents(v)] for (k,p,t),(n,v) in sorted(out.items())]
 
-REMARKS_HEAD=('Subnominal','Accounting period','Remarks','Open lines','AED')
+REMARKS_HEAD=('Subnominal','Accounting period','Final remarks','Open lines','AED')
 
 
 def clip(sub):return e.normalize_sub(sub) if sub.strip() else ''
@@ -137,7 +143,7 @@ def summary(home,sub,detailed=False,next_status=False):
  return dict(monthly=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in m],day=today.isoformat(),summary=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in s],ageing=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in a])
 
 
-OPEN_HEAD=('Line ID','Subnominal','Period','Document','Invoice','OF GL Date','Age basis date','Date basis','Ageing bucket','Accounted AED','Comment','Remarks','Notes','Next month','Next month coverage','Next month source','Account','Entry')
+OPEN_HEAD=('Line ID','Subnominal','Period','Document','Invoice','OF GL Date','Age basis date','Date basis','Ageing bucket','Accounted AED','Comment','Final remarks','Notes','Next month','Next month coverage','Next month source','Account','Entry')
 
 
 def open_lines(c,sub,today,detailed=False,next_status=False,more='',order=''):
@@ -163,7 +169,7 @@ def open_cells(c,sub,today,detailed=False,next_status=False):
 
 def write_report(b,view,s,a,months,lines,detailed,basis,head=OPEN_HEAD):
  """The sheets of the report: s and a from snapshot(), months from remarks_month(), lines from open_lines() or open_cells()."""
- if view in ('all','remarks'):b.sheet('Monthly by Remarks',REMARKS_HEAD,months)
+ if view in ('all','remarks'):b.sheet('Monthly by Final remarks',REMARKS_HEAD,months)
  if view in ('all','summary'):b.sheet('Reconciliation Summary',SUMMARY_HEAD,s)
  if view in ('all','ageing'):
   if a:
@@ -177,10 +183,10 @@ def write_report(b,view,s,a,months,lines,detailed,basis,head=OPEN_HEAD):
  b.sheet('Report Basis',('Field','Value'),listed=False,rows=basis)
 
 
-def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False,doc=''):
+def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False,doc='',empty=False):
  doc=wildcard.clean(doc)
  sub=clip(sub);period=e.period_key(period) if period.strip() else '';today=date.today()
- titles=dict(template='Comment Template',report={'summary':'Reconciliation Summary','ageing':'Open-item Ageing','remarks':'Monthly by Remarks'}.get(view,'Reconciliation & Ageing'))
+ titles=dict(template='Comments, final remarks and notes',report={'summary':'Reconciliation Summary','ageing':'Open-item Ageing','remarks':'Monthly by Final remarks'}.get(view,'Reconciliation & Ageing'))
  if kind not in titles:raise ValueError('Unknown export.')
  facts=[('Subnominal',sub or 'All subnominals'),('Period',period),('Ageing date',today.isoformat() if kind=='report' else '')]
  with report_style.Book(dest,titles[kind],facts,cover=kind!='template') as b, closing(offsets.connect(home)) as c,c:
@@ -189,17 +195,20 @@ def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False
    if val:f+=f' AND {col}=?';args.append(val)
   if kind=='template':
    if doc:more,extra=wildcard.pool(doc);f+=' AND '+more;args+=extra
-   rows=c.execute("SELECT line_uid,NULL,NULL,NULL,annotation_version FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f+' ORDER BY item.id',args)
-   # Do not silently put rows on tabs that the import does not read.
-   n=c.execute("SELECT count(*) FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f,args).fetchone()[0]
+   if empty:f+=' AND 0'
+   f="FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f
+   n=c.execute('SELECT count(*) '+f,args).fetchone()[0]
+   if not n and not empty:raise ValueError('No open line fits this choice.')
    if n>1048575:raise ValueError('Filter by subnominal and period until the template fits one Excel sheet.')
-   b.sheet('Annotations',BULK,rows,widths={0:18,1:40,2:40,3:40},text=(1,2,3))
-   allowed=[r['text'] for r in accounts.remarks(c)]+['[CLEAR]']
-   b.book.get_worksheet_by_name('Annotations').data_validation(1,2,n+500,2,dict(validate='list',source=f'=Lists!$A$2:$A${len(allowed)+1}',error_title='Remarks',error_message='Choose a listed remark. An administrator can add one under Accounts & remarks.'))
-   refs=c.execute("SELECT line_uid,sub,period,doc,inv,aed,comment,remarks,notes FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f+' ORDER BY item.id',args)
-   b.sheet('Line Reference',('Line ID','Subnominal','Period','Document','Invoice','Accounted AED','Current Comment','Current Remarks','Current Notes'),((*(tuple(ref)[:5]),Decimal(ref[5]),*(tuple(ref)[6:])) for ref in refs))
-   b.sheet('Instructions',('Field','Instructions'),[('Line ID and Revision','Do not edit. The revision prevents overwriting a newer update.'),('Comment, Remarks, Notes','Blank leaves unchanged. Type [CLEAR] to clear an existing value. Remarks takes a text of its list.'),('Line Reference','Read-only context and current annotations. Only the Annotations sheet is imported.'),('Upload','Preview the workbook and confirm Apply. Any error blocks the whole upload.')])
-   b.sheet('Lists',('Remarks',),[(x,) for x in allowed],listed=False)
+   at={h:i for i,h in enumerate(TEMPLATE)};write=[at[h] for h in WRITE]
+   rows=((*tuple(r)[:6],Decimal(r['aed']),*tuple(r)[7:],None,None,None) for r in c.execute('SELECT line_uid,annotation_version,sub,period,doc,inv,aed,comment,remarks,notes '+f+' ORDER BY item.id',args))
+   b.sheet('Annotations',TEMPLATE,rows,widths={0:13,1:9,4:16,5:16,6:15,7:28,8:28,9:24,**dict(zip(write,(42,34,34)))},text=write,freeze=1)
+   ws=b.book.get_worksheet_by_name('Annotations')
+   for i,w in zip(write,(42,34,34)):ws.set_column(i,i,w,b.format(bg_color='#FFFBEA',border=1,border_color='#E7E0C8',num_format='@'))
+   allowed=[r['text'] for r in accounts.remarks(c)]+['[CLEAR]'];i=at['Final remarks']
+   ws.data_validation(1,i,n+1000,i,dict(validate='list',source=f'=Lists!$A$2:$A${len(allowed)+1}',error_title='Final remarks',error_message='Choose a listed final remark. An administrator can add one under Accounts & final remarks.'))
+   b.sheet('How to fill',('Column','What to enter'),HOW,widths={0:30,1:112},listed=False)
+   b.sheet('Lists',('Final remarks',),[(x,) for x in allowed],listed=False)
   elif kind=='report':
    if view not in ('all','summary','ageing','remarks'):raise ValueError('Choose a supported report.')
    s,a=snapshot(c,sub,today,detailed,next_status) if view!='remarks' else ([],[])

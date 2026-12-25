@@ -44,7 +44,7 @@ def release_options(home,summary,allowed):
  return result
 
 COMMON="coalesce((SELECT code FROM offset_batch_member WHERE child=item.reco_group),reco_group)"
-HEAD=o.ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Actual offset date','Group ID')
+HEAD=o.ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Original Document','Actual offset date','Group ID')
 
 
 def split_key(key):

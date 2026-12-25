@@ -25,6 +25,24 @@
   function field(label, input) { return node('label', {}, label, input); }
   const input = (name, props = {}) => node('input', { name, autocomplete: 'off', ...props });
 
+  /* A list that changes many lines, in three steps: get the template, with the lines of a choice or empty, fill it in, and load it or paste
+     its cells. from() starts with the filters of the Exception Pool. */
+  function listSteps({ op, fill, said, more = [], file, paste, placeholder }) {
+    const form = node('form', { class: 'forms' }, field('Subnominal', input('sub', { list: 'sub-codes', placeholder: 'All subnominals' })), field('Period', input('period', { type: 'month' })), field('Document or invoice', input('doc', { maxlength: '150', placeholder: 'Whole number, or part with %' })), ...more);
+    const get = empty => () => work([withLines, without, choose, use], said, op, { ...formValues(form), ...(empty ? { empty: '1' } : {}) }, r => { said.textContent = `Saved ${r.file || r}` + (r.lines ? ` with ${some(r.lines, 'line')}.` : '.'); });
+    const withLines = button('Download the template with these lines', get(false), { class: 'primary' }), without = button('Download an empty template', get(true));
+    const text = node('textarea', { rows: '6', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder });
+    const choose = button('Load the filled file', () => file([withLines, without, choose, use])), use = button('Use the pasted cells', () => paste([withLines, without, choose, use], text.value));
+    form.onsubmit = e => { e.preventDefault(); withLines.click(); };
+    const step = (title, ...body) => node('li', {}, node('h3', { text: title }), ...body);
+    return {
+      text, buttons: [withLines, without, choose, use],
+      box: node('ol', { class: 'list-steps' }, step('Download the template', form, node('div', { class: 'pager', 'data-part': 'files.save' }, withLines, without)), step('Fill it in', node('p', { class: 'sub', text: fill })),
+        step('Load it', node('div', { class: 'pager' }, choose), node('details', {}, node('summary', { text: 'Or paste cells from Excel' }), text, node('div', { class: 'pager' }, use)), said)),
+      from(sub, period, doc) { const f = form.elements; f.sub.value = sub; f.period.value = /^\d{4}-\d{2}$/.test(period) ? period : ''; f.doc.value = doc; }
+    };
+  }
+
   /* ---- names ---- */
   let known = {}, me = '';
   const key = account => String(account || '').trim().replaceAll('/', '\\').split('\\').pop().toLowerCase();
@@ -224,17 +242,60 @@
   const splitSaid = line(), splitList = node('div');
   async function splits() {
     await work(null, splitSaid, 'split-list', {}, r => {
-      splitList.replaceChildren(...(r.rows.length ? [table(r.headers, r.rows, { ...doc360, onID: uid => { openSplit(uid); window.scrollTo(0, 0); } })] : []));
-      splitSaid.textContent = r.rows.length ? 'Click a Line ID to see the parts and undo the split.' : 'No line has been split yet.';
+      const lists = new Map(r.rows.map((row, i) => [row, r.lists[i]]));
+      const open = (x, row) => lists.get(row) ? button(x, () => openList(row, lists.get(row)), { class: 'line-link' }) : button(shortID(x), () => { openSplit(x); window.scrollTo(0, 0); }, { class: 'line-link', title: x });
+      splitList.replaceChildren(...(r.rows.length ? [table(r.headers, r.rows, { ...doc360, cells: { 'Line ID': open } })] : []));
+      splitSaid.textContent = r.rows.length ? 'Click a Line ID or a list to see the parts and undo the split.' : 'No line has been split yet.';
     });
   }
   el('splits-box').append(splitSaid, splitList);
+  /* The splits that one Excel list made: they can be undone together. */
+  async function openList([at, sub, name, , aed, , reason, actor], list) {
+    closeSplit(); splitAsked.textContent = '';
+    try {
+      const r = await route('split-list', { of: list.id }), status = line(), why = input('reason', { maxlength: '500' });
+      const go = button('Undo the splits of this list', () => { if (!why.value.trim()) { status.textContent = 'Enter a reason.'; return why.focus(); }
+        work(go, status, 'split-back', { id: list.id, reason: why.value }, x => afterSplit(`${some(x.done, 'line is', 'lines are')} whole again.` + (x.left_count ? ` ${some(x.left_count, 'line stays', 'lines stay')} split: ${x.left.slice(0, 3).map(l => l.join(': ')).join('; ')}` : ''))); }, { class: 'primary' });
+      splitTitle.textContent = name; splitNote.textContent = `${sub} · AED ${amount(aed)} · split ${at} by ${window.person(actor)}. ${reason}`;
+      splitBody.replaceChildren(table(r.headers.slice(1, 6), r.rows.map(x => x.slice(1, 6)), { ...doc360, onID: uid => openSplit(uid) }), ...(list.live && window.may('pool.splits') ? [node('p', { class: 'sub', text: 'A line can be put back together while every one of its parts is open.' }), field('Reason', why)] : []));
+      splitFoot.replaceChildren(list.live && window.may('pool.splits') ? go : '', button('Close', closeSplit), status);
+      splitBox.hidden = false; splitBox.scrollIntoView({ block: 'nearest' });
+    } catch (e) { splitAsked.textContent = e.message; }
+  }
 
-  /* ---- comments, remarks and notes for many lines ---- */
-  const noteSaid = line(), notePlan = node('div'), noteText = node('textarea', { rows: '6', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder: 'Document\tComment\n2858212345\tRefund claimed on 12 Oct' });
-  const noteTemplate = button('Download the template', () => work(noteTemplate, noteSaid, 'notes-template', formValues(el('pool-filter')), saved(noteSaid)), { 'data-part': 'files.save' });
-  const noteFile = button('Choose an Excel or CSV file', () => { notePlan.replaceChildren(); work([noteFile, notePaste], noteSaid, 'notes-file', {}, notes); });
-  const notePaste = button('Use the pasted cells', () => { notePlan.replaceChildren(); work([noteFile, notePaste], noteSaid, 'notes-paste', { text: noteText.value }, notes); });
+  /* ---- many lines split from an Excel list ---- */
+  const manySaid = line(), manyPlan = node('div'), manyTimes = options(node('select', { name: 'times' }), [2, 3, 4, 5, 10].map(n => [String(n), `${n} rows`]), '2');
+  const loaded = (op, q) => buttons => { manyPlan.replaceChildren(); return work(buttons, manySaid, op, q, () => work(buttons, manySaid, 'split-check', {}, r => drawMany(r, false))); };
+  const many = listSteps({
+    op: 'split-template', said: manySaid, more: [field('Rows for each line', manyTimes)], placeholder: 'Line ID\tPart document\tPart AED\nL000000012\t2858212345\t60.00\nL000000012\t2858212346\t40.00',
+    fill: 'Each row is one part, and the rows with the same Line ID are the parts of that line. Enter the AED of each part, and its document where it differs. The amount of one part may stay empty: it takes what the others leave over. The template counts what is left to allot.',
+    file: loaded('split-file', {}), paste: (buttons, text) => loaded('split-paste', { text })(buttons)
+  });
+  function drawMany(r, keep) {
+    const status = line(), reason = input('reason', { maxlength: '500', placeholder: 'Kept with each split' }), rest = node('input', { type: 'checkbox' }); rest.checked = keep;
+    rest.onchange = () => work([go, rest, ...many.buttons], status, 'split-check', { keep: rest.checked ? '1' : '0' }, x => { const typed = reason.value; drawMany(x, rest.checked); manyPlan.querySelector('[name=reason]').value = typed; });
+    const go = button(r.lines ? `Split ${some(r.lines, 'line')}` : 'Nothing to split', () => {
+      if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); }
+      work([go, rest, ...many.buttons], status, 'split-apply', { proof: r.proof, reason: reason.value }, async d => { manyPlan.replaceChildren(); many.text.value = ''; await splits(); manySaid.textContent = `${some(d.lines, 'line is', 'lines are')} split into ${count(d.parts)} parts. The list can be undone under Latest splits.`; });
+    }, { class: 'primary' });
+    go.disabled = !r.lines;
+    const say = [r.lines ? `${some(r.lines, 'line')} of AED ${amount(r.aed)} would be split into ${count(r.parts)} parts.` : 'No line would be split.', r.rest ? `On ${some(r.rest, 'line')} what the parts leave over stays an open line of its own.` : '', r.flipped ? `On ${some(r.flipped, 'negative line')} the amounts were typed without the minus and are taken as negative.` : '',
+      r.empty ? `${some(r.empty, 'row')} without a part ${r.empty === 1 ? 'was' : 'were'} not read.` : '', r.problems ? `${some(r.problems, 'problem')}: these lines stay as they are.` : ''].filter(Boolean);
+    manyPlan.replaceChildren(node('h3', { text: r.name }), node('ul', { class: 'd360-facts' }, ...say.map(t => node('li', { text: t }))),
+      node('label', { class: 'inline-switch' }, rest, node('span', {}, 'Keep what the parts leave over as an open line', node('small', { text: 'Without this, a line whose parts do not total it is not split' }))),
+      ...(r.lines ? [node('div', { class: 'forms' }, field('Reason', reason), go)] : []), status,
+      ...(r.shown.length ? [node('h3', { text: `Lines (${r.lines > r.shown.length ? 'first ' : ''}${count(r.shown.length)})` }), table(r.headers, r.shown, { ...doc360, widths: { Row: 54, 'Line ID': 108, Subnominal: 98, Month: 82, Document: 122, AED: 112 } })] : []),
+      ...(r.not_used.length ? [node('details', { open: true }, node('summary', { text: 'Not split' }), table(['Row', 'Line', 'Why'], r.not_used, { widths: { Row: 54, Line: 150 } }))] : []));
+  }
+  el('split-box').append(many.box, manyPlan);
+
+  /* ---- comments, final remarks and notes for many lines ---- */
+  const noteSaid = line(), notePlan = node('div');
+  const noteList = listSteps({
+    op: 'notes-template', said: noteSaid, placeholder: 'Document\tComment\n2858212345\tRefund claimed on 12 Oct',
+    fill: 'Write in the yellow columns Comment, Final remarks and Notes. An empty cell leaves the text as it is, and [CLEAR] removes it. A list of your own is found by Line ID, document, invoice or OF DOC.',
+    file: buttons => { notePlan.replaceChildren(); return work(buttons, noteSaid, 'notes-file', {}, notes); }, paste: (buttons, text) => { notePlan.replaceChildren(); return work(buttons, noteSaid, 'notes-paste', { text }, notes); }
+  });
   function notes(r) {
     const spot = Object.fromEntries(Object.entries(r.columns).map(([k, i]) => [i, k])), result = node('div'), status = line();
     const picks = r.headers.map((h, i) => options(node('select', { 'aria-label': 'What the column ' + h + ' holds', onchange: () => result.replaceChildren() }), [['', 'Not used'], ...r.fields], spot[i] || ''));
@@ -244,7 +305,7 @@
       for (const [i, s] of picks.entries()) if (s.value) { if (s.value in columns) { status.textContent = `Two columns are chosen as ${s.selectedOptions[0].text}.`; return s.focus(); } columns[s.value] = i; }
       work(check, status, 'notes-check', { columns: JSON.stringify(columns), mode: mode.value }, x => {
         const apply = button(x.lines ? `Save ${some(x.lines, 'line')}` : 'Nothing to save', () => work([apply, check], status, 'notes-apply', { proof: x.proof }, async d => {
-          notePlan.replaceChildren(); noteText.value = ''; noteSaid.textContent = `${some(d.lines, 'line')} saved from ${some(d.rows, 'row')}.` + (d.missing + d.problems ? ` ${some(d.missing + d.problems, 'row')} not used.` : ''); lineEdit = null; annEdit.hidden = true;
+          notePlan.replaceChildren(); noteList.text.value = ''; noteSaid.textContent = `${some(d.lines, 'line')} saved from ${some(d.rows, 'row')}.` + (d.missing + d.problems ? ` ${some(d.missing + d.problems, 'row')} not used.` : ''); lineEdit = null; annEdit.hidden = true;
         }), { class: 'primary' });
         if (!x.lines) apply.disabled = true;
         result.replaceChildren(node('p', { text: [`${some(x.lines, 'line')} would change.`, x.same ? `${some(x.same, 'line already has', 'lines already have')} the text.` : '', x.missing ? `${some(x.missing, 'row was', 'rows were')} not found in the open pool.` : '', x.problems ? `${some(x.problems, 'row has', 'rows have')} a problem.` : '', x.empty ? `${some(x.empty, 'row has', 'rows have')} no text.` : '', 'Nothing is saved yet.'].filter(Boolean).join(' ') }),
@@ -252,13 +313,14 @@
           ...(x.not_used.length ? [node('details', { open: true }, node('summary', { text: 'Rows not used' }), table(['Row', 'Given', 'Why'], x.not_used.map(b => [b[0], b[1], b[b.length - 1]])))] : []));
       });
     }
-    notePlan.replaceChildren(node('h3', { text: `${r.name}: ${some(r.count, 'row')}` }), node('p', { class: 'sub', text: 'Say what each column holds. A line is found by its Line ID, document, invoice or OF DOC; a subnominal and month narrow it down. Write [CLEAR] in a cell to remove a text.' }),
-      node('div', { class: 'table-wrap' }, node('table', { class: 'keep' }, node('thead', {}, node('tr', {}, ...r.headers.map((h, i) => node('th', { scope: 'col' }, h, picks[i])))), node('tbody', {}, ...r.rows.map(row => node('tr', {}, ...r.headers.map((_, i) => node('td', { text: row[i] ?? '' }))))))),
+    const ours = 'uid' in r.columns && 'version' in r.columns;  // the template of this screen: its columns are known
+    const what = [node('p', { class: 'sub', text: 'Say what each column holds. A line is found by its Line ID, document, invoice or OF DOC; a subnominal and month narrow it down. Write [CLEAR] in a cell to remove a text.' }),
+      node('div', { class: 'table-wrap lookup-wrap' }, node('table', { class: 'keep' }, node('thead', {}, node('tr', {}, ...r.headers.map((h, i) => node('th', { scope: 'col' }, h, picks[i])))), node('tbody', {}, ...r.rows.map(row => node('tr', {}, ...r.headers.map((_, i) => node('td', { text: row[i] ?? '' })))))))];
+    notePlan.replaceChildren(node('h3', { text: `${r.name}: ${some(r.count, 'row')}` }), ...(ours ? [node('details', {}, node('summary', { text: 'Columns of the file' }), ...what)] : what),
       node('div', { class: 'forms' }, field('When a line already has a text', mode), check), status, result);
+    if (ours) examine();
   }
-  const noteScope = node('p', { class: 'sub' });
-  el('notes-box').append(node('p', { class: 'sub', text: 'Load an Excel or CSV list, or paste cells copied from Excel. A blank cell leaves the text as it is.' }), noteScope, node('div', { class: 'pager' }, noteTemplate, noteFile),
-    node('details', {}, node('summary', { text: 'Paste cells instead' }), noteText, node('div', { class: 'pager' }, notePaste)), noteSaid, notePlan);
+  el('notes-box').append(noteList.box, notePlan);
 
   /* ---- checks on the open pool ---- */
   const checkSaid = line(), checkGrid = node('div'), checkInfo = node('span'), kinds = [['inter', 'Open in more than one subnominal'], ['conjunction', 'Conjunction tickets (the next number is open too)']];
@@ -446,12 +508,9 @@
     if (forms[id] && one) forms[id].elements.sub.value = one;
     if (id === 'pool-reissue' && /^\d{4}-\d{2}$/.test(period.value.trim())) forms[id].elements.period.value = period.value.trim();
     if (id === 'pool-checks' && one) checkSub.value = one;
-    if (id === 'pool-split') splits();
+    if (id === 'pool-split') { splits(); many.from(one, period.value.trim(), doc.value.trim()); }
     if (id === 'ccd-diff') { differences(ccdWanted || ccdMonth.value); ccdWanted = ''; }
-    if (id === 'pool-notes') {
-      const parts = [one, period.value.trim(), doc.value.trim() && 'document ' + doc.value.trim()].filter(Boolean);
-      noteScope.textContent = parts.length ? `The template holds the open lines filtered in the Exception Pool: ${parts.join(', ')}.` : 'The template holds every open line. Filter the Exception Pool first to get fewer.';
-    }
+    if (id === 'pool-notes') noteList.from(one, period.value.trim(), doc.value.trim());
   };
 
   /* What entry_ui.js uses too. */

@@ -66,7 +66,7 @@
      A control names its parts in data-part, and is hidden when one of them is off. SHOWS: the controls that are in the page from the start. */
   const SHOWS = {
     'home.figures': '#home-tiles,#home-todo,#home-chart,#home-close,#home-registers,h2:has(+#home-registers)', 'inputs.load': '#upload-one', 'inputs.remove': '#source-remove,details:has(>#activate)',
-    'generate.draft': '#append', 'generate.manual': '#month-panel', 'generate.release': '#release-box', 'pool.export': '#pool-export', 'pool.split': '#line-split-open', 'pool.registers': '#pool-filter label:has([name=registers])', 'pool.notes': '#page-pool-notes .panel:has(#annotation-lookup)', 'pool.bulk': '#page-pool-notes .panel:has(#notes-box)',
+    'generate.draft': '#append', 'generate.manual': '#month-panel', 'generate.release': '#release-box', 'pool.export': '#pool-export', 'pool.split': '#line-split-open', 'pool.splits': '#split-many', 'pool.notes': '#page-pool-notes .panel:has(#annotation-lookup)', 'pool.bulk': '#page-pool-notes .panel:has(#notes-box)',
     'entries.accounts': '#pool-ticks,#line-account-open,#annotation-account,#pool-grid .pick', 'reco.approve': '#reco-review,#reco-select-all,#reco-grid .row-detail', 'manual.match': '#manual-find,#manual-selection-bar,#manual-grid,.pager:has(>#manual-prev),#manual-commit', 'manual.impact': '#manual-impact',
     'offsets.export': '#offset-export,#detail-xlsx', 'offsets.reopen': '#reopen-panel,#offsets-grid .pick', 'ar.breakup': '#ar-clear>.actions:has([data-slot]),#ar-clear>p:first-child', 'ar.ccd': '#ar-clear>.actions:has(#ar-ccd),#ar-clear>.actions+p',
     'short.load': '#page-short .panel:has(#so-preview)', 'short.export': '#so-export', 'doc360.files': '#d360-form label:has([name=files])', 'doc360.archive': '#d360-archive',

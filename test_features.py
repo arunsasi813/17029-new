@@ -63,8 +63,8 @@ class Catalogue(unittest.TestCase):
         rules = {('group', 'clerks', 'pool.split'): False, ('group', 'clerks', 'pool.next'): False, ('person', 'a', 'pool.next'): True, ('person', 'a', 'pool.gap'): False,
                  ('everyone', '', 'reco.conjunction'): False, ('person', 'a', 'reco.conjunction'): True, ('group', 'clerks', 'entries.view'): False, ('person', 'a', 'entries.generate'): True}
         entries = {k: 'group' for k in f.NAMES if f.NEEDS[k] == 'entries.view'} | {'entries.view': 'group'}  # what is on that screen goes with it
-        self.assertEqual(f.switched_off(rules, 'Clerks', 'A'), {'pool.split': 'group', 'pool.gap': 'person', 'pool.post': 'person', 'reco.conjunction': 'everyone', **entries})
-        self.assertEqual(f.switched_off(rules, 'Clerks', 'b'), {'pool.split': 'group', 'pool.next': 'group', 'reco.conjunction': 'everyone', **entries})
+        self.assertEqual(f.switched_off(rules, 'Clerks', 'A'), {'pool.split': 'group', 'pool.splits': 'group', 'pool.gap': 'person', 'pool.post': 'person', 'reco.conjunction': 'everyone', **entries})
+        self.assertEqual(f.switched_off(rules, 'Clerks', 'b'), {'pool.split': 'group', 'pool.splits': 'group', 'pool.next': 'group', 'reco.conjunction': 'everyone', **entries})
         self.assertEqual(f.switched_off(rules, 'Others'), {'reco.conjunction': 'everyone'})
         self.assertEqual(f.pages_off(f.switched_off(rules, 'Clerks', 'b')), ['pool-next', 'pool-split', 'entries'])
 

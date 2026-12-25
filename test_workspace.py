@@ -58,7 +58,7 @@ class Workspace(unittest.TestCase):
   allowed=w.scope_set(w.permissions(self.home,self.operator))
   with self.assertRaisesRegex(ValueError,'outside'):reports.save_line(self.home,uid,0,dict(comment='No'),allowed)
   from openpyxl import load_workbook
-  x=self.base/'notes.xlsx';reports.export(self.home,'template','M692','',x);b=load_workbook(x);b['Annotations']['B2']='No';b.save(x);b.close()
+  x=self.base/'notes.xlsx';reports.export(self.home,'template','M692','',x);b=load_workbook(x);b['Annotations']['K2']='No';b.save(x);b.close()
   data=dict(lookup.read_file(x,'Annotations'),named=True);found=notes.check(self.home,data,notes.described(data)['columns'],'replace',allowed);self.assertEqual(found['lines'],0);self.assertIn('Outside',str(found['not_used']))
   offsets.generate(self.home,'M692','0.01','exchange');key=offsets.listing(self.home,'proposals','M692',0,10)['rows'][0][0]
   with self.assertRaisesRegex(ValueError,'outside'):offsets.approve(self.home,key,'exchange','Test',allowed)

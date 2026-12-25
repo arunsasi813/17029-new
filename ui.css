@@ -327,7 +327,7 @@ input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
 table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:100%;max-width:100%;font-size:12.5px}
 th,td{overflow-wrap:anywhere;white-space:normal;text-align:left;vertical-align:top;padding:8px 11px;border-bottom:1px solid var(--line)}
 th{background:var(--head);color:var(--sub);font-size:11.9px;font-weight:660;line-height:1.3;border-bottom:1px solid var(--line-strong)}
-.table-wrap:not(.lookup-wrap,.wide)>table>thead>tr:first-child>th{position:sticky;top:var(--bar);z-index:2}
+.table-wrap:not(.lookup-wrap,.wide,.sided)>table>thead>tr:first-child>th{position:sticky;top:var(--bar);z-index:2}
 /* fits() in index.html: first a look whether anything would break, then widths by content, at last sideways scrolling. */
 .ruler{height:0}
 table.probe :is(th,td:not(.long),.line-link){overflow-wrap:normal}
@@ -607,24 +607,43 @@ strong[data-tone=good]{color:var(--good)}
 #welcome-dialog .dialog-body{min-height:0}
 input.pick{margin:0 8px 0 0;vertical-align:middle}
 /* table({wide}) in index.html: every column, in a box that scrolls. The heading and the first columns stay in view. */
-.table-wrap.wide{overflow:auto}
+.table-wrap:is(.wide,.sided){overflow:auto}
 .wide>table{table-layout:auto;width:max-content;min-width:100%;max-width:none}
-.wide>table :is(th,td){white-space:nowrap!important;overflow-wrap:normal;vertical-align:middle}
-html[data-density] .wide :is(th,td){padding-inline:8px}
-.wide>table>thead>tr>th{position:sticky;top:0;z-index:2;vertical-align:bottom}
-.wide>table>thead>tr:first-child>th[scope=colgroup]{height:25px;padding-block:3px;text-align:center;border-bottom-color:var(--line)}
+.wide>table :is(th,td),.sided>table :is(.more,thead>tr:nth-child(2)>th){white-space:nowrap!important;overflow-wrap:normal;vertical-align:middle}
+html[data-density] :is(.wide :is(th,td),.sided :is(.more,thead>tr:nth-child(2)>th)){padding-inline:8px}
+:is(.wide,.sided)>table>thead>tr>th{position:sticky;top:0;z-index:2;vertical-align:bottom}
+:is(.wide,.sided)>table>thead>tr:first-child>th[scope=colgroup]{height:25px;padding-block:3px;text-align:center;border-bottom-color:var(--line)}
 /* The name above its columns stays in view while one of them does. */
-.wide th[scope=colgroup]>span{display:inline-block;position:sticky;left:262px;right:8px}
-.wide>table>thead>tr:nth-child(2)>th{top:25px;padding-block:4px}
-.wide .starts{border-left:1px solid var(--line-strong)}
+:is(.wide,.sided) th[scope=colgroup]>span{display:inline-block;position:sticky;left:calc(var(--held,254px) + 8px);right:8px}
+:is(.wide,.sided)>table>thead>tr:nth-child(2)>th{top:25px;padding-block:4px}
+:is(.wide,.sided) .starts{border-left:1px solid var(--line-strong)}
 .wide td:not(.amount)>span{display:inline-block}
 .wide .held{position:sticky;left:0;z-index:1;width:118px;min-width:118px;max-width:118px;background:var(--solid)}
 .wide .held+.held{left:118px;width:136px;min-width:136px;max-width:136px;border-right:1px solid var(--line-strong)}
-.wide>table>thead>tr>.held{z-index:3;background:var(--head)}
-.wide tbody tr:hover>.held{background:linear-gradient(var(--accent-06),var(--accent-06)),var(--solid)}
-.wide :is(td[data-label=Remarks],td[data-label=Comment],td[data-label=Notes]){max-width:300px;overflow:hidden;text-overflow:ellipsis}
-.wide[data-wait] td.starts::after{content:'…';color:var(--faint)}
+:is(.wide,.sided.moved)>table>thead>tr>.held{z-index:3;background:var(--head)}
+:is(.wide,.sided.moved) tbody tr:hover>.held{background:linear-gradient(var(--accent-06),var(--accent-06)),var(--solid)}
+.wide :is(td[data-label='Final remarks'],td[data-label=Comment],td[data-label=Notes]){max-width:300px;overflow:hidden;text-overflow:ellipsis}
+/* table({beside}): the usual columns fill the box as without the others, which come when it is scrolled sideways. */
+.sided>table{width:calc(100% + var(--more,0px));max-width:none}
+.sided .more{overflow:hidden;text-overflow:ellipsis}
+.sided .held{position:sticky}
+.sided.moved tbody .held{z-index:1;background:var(--solid)}
+.sided.moved .edge{border-right:1px solid var(--line-strong)}
+.sided .detail-expansion>td>*{position:sticky;left:16px;width:calc(var(--room,100%) - 32px)}
+.sided[data-wait] td.more.starts::after{content:'…';color:var(--faint)}
 #registers-box>[role=status]:empty{display:none}
+.never{color:var(--faint);font-style:italic}
+/* The steps of an Excel list, listSteps() in cases_ui.js */
+.list-steps{list-style:none;counter-reset:step;margin:8px 0 14px;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:18px 26px}
+.list-steps>li{counter-increment:step;position:relative;padding-left:38px;min-width:0}
+.list-steps>li::before{content:counter(step);position:absolute;left:0;top:-2px;width:26px;height:26px;border-radius:50%;display:grid;place-content:center;background:var(--accent-soft);color:var(--accent-ink);font:650 13px/1 var(--display)}
+.list-steps h3{margin:0 0 8px;font-size:14.4px;line-height:22px}
+.list-steps .forms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px}
+.list-steps .forms>label:nth-child(3):last-child{grid-column:1/-1}
+.list-steps .pager{margin:10px 0 0}
+.list-steps details{margin-top:10px}
+#pool-values{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin-left:auto}
+#pool-values:empty{display:none}
 .pager select{width:auto}
 .pager>input{flex:1 1 230px;width:auto;max-width:460px}
 #pool-filter .filters>label:not(.inline-switch){flex:1 1 170px;max-width:230px}

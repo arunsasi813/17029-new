@@ -40,12 +40,14 @@ FEATURES = (
     ('pool', 'Exception Pool', 'The open lines of the released months', (
         ('view', 'See the open lines', ''),
         ('export', 'Download to Excel', 'pool.view'),
-        ('notes', 'Comment, remarks and notes of a line', 'pool.view'),
+        ('notes', 'Comment, final remarks and notes of a line', 'pool.view'),
         ('bulk', 'Comments and notes for many lines from Excel', 'pool.view'),
         ('split', 'Split a line, or undo a split', 'pool.view'),
+        ('splits', 'Split many lines from Excel', 'pool.split'),
         ('next', 'Next month tagging', 'pool.view'),
         ('reissue', 'Recalculate reissues', 'pool.view'),
-        ('registers', 'Register values: LG, RAF, Short / Over, Paid Seat, EMD', 'pool.view'),
+        ('registers', 'Register values: see LG, RAF, Short / Over, Paid Seat, EMD', 'pool.view'),
+        ('compute', 'Register values: compute them', 'pool.registers'),
         ('inter', 'Check: tickets open in more than one subnominal', 'pool.view'),
         ('conjunction', 'Check: conjunction tickets', 'pool.view'),
         ('gap', 'Difference with OF: see it', 'pool.view'),
@@ -93,7 +95,7 @@ FEATURES = (
         ('export', 'Save the PDF or Excel report', 'doc360.search'))),
     ('reports', 'Reports', 'Balances, ageing and reports of your own', (
         ('summary', 'Reconciliation summary', ''),
-        ('remarks', 'Monthly by Remarks', ''),
+        ('remarks', 'Monthly by Final remarks', ''),
         ('ageing', 'Open-item ageing', ''),
         ('period', 'Period transactions and files', ''),
         ('dated', 'Saved as on a date: open and compare', ''),
@@ -106,7 +108,7 @@ FEATURES = (
         ('export', 'Save the result to Excel', 'lookup.run'))),
     ('setup', 'Setup', 'What the workspace is set up with', (
         ('opening', 'Opening & Subnominals', ''),
-        ('accounts', 'Accounts & remarks', ''))),
+        ('accounts', 'Accounts & final remarks', ''))),
     ('files', 'Downloads', 'Every Excel, PDF and ZIP file the app can save, on any screen', (
         ('save', 'Save files', ''),)),
 )
@@ -211,8 +213,9 @@ OPS = {
     # the open pool
     'pool-list': ['pool.view'], 'export-pool': ['pool.export'], 'annotation-read': ['pool.notes'], 'annotation-save': ['pool.notes'],
     'notes-template': ['pool.bulk'], 'notes-file': ['pool.bulk'], 'notes-paste': ['pool.bulk'], 'notes-check': ['pool.bulk'], 'notes-apply': ['pool.bulk'],
+    **dict.fromkeys(('split-template', 'split-file', 'split-paste', 'split-check', 'split-apply', 'split-back'), ['pool.splits']),
     'split-read': ['pool.split'], 'split-list': ['pool.split'], 'line-split': ['pool.split'], 'line-join': ['pool.split'], 'next-tag': ['pool.next'], 'ticket-recalculate': ['pool.reissue'],
-    **dict.fromkeys(('values-options', 'values-run', 'values-list', 'values-export', 'values-page', 'emd-coupons'), ['pool.registers']),
+    **dict.fromkeys(('values-options', 'values-summary', 'values-list', 'values-export', 'values-page'), ['pool.registers']), 'values-run': ['pool.compute'], 'emd-coupons': ['pool.compute'],
     'open-check': _checked, 'open-check-export': ['pool.inter|pool.conjunction'], 'gap-list': ['pool.gap'], 'gap-read': ['pool.gap'], 'gap-post': ['pool.post'], 'gap-back': ['pool.post'],
     # matching
     'reco-generate': _basis, 'reco-detail': ['|'.join(MATCHES)], 'reco-proposals': ['|'.join(MATCHES)], 'reco-approve': ['reco.approve'], 'reco-all-preview': ['reco.approve'], 'reco-all-approve': ['reco.approve'],

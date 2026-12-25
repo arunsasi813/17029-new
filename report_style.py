@@ -190,11 +190,18 @@ class _Zip(ZipFile):
 
 ROW = '\x02'      # in cells a database put together: the number of their row
 READY = object()  # begins a row of such cells: (READY, cells, what it adds to the total in fils)
+
+
+class Ready(str):
+    """Such cells at the end of a row that comes as its values."""
+
+
 _EDGE = r'[ \x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]'
 # Whether Python has to look at a row: at its texts with | between them, and at its amounts with | after each.
 ODD_DUCK = rf'[&<>\x00-\x1f\x{{fffe}}\x{{ffff}}]|_x|(^|\|){_EDGE}|{_EDGE}(\||$)'
 ODD_TEXTS = re.compile(r'[&<>\x00-\x1f\ufffe\uffff]|_x|(?:\A|\|)\s|\s(?:\||\Z)').search
 USUAL_AMOUNTS = re.compile(r'(?:(?:0|0\.00|-?(?!0\.00)(?:0|[1-9][0-9]{0,11})\.[0-9]{2})?\|)*').fullmatch
+USUAL_DUCK = "regexp_full_match({0},'-?(0|[1-9][0-9]{{0,11}})\\.[0-9]{{2}}')"
 _looks = itertools.count()
 JOINS = sqlite3.sqlite_version_info >= (3, 44)  # SQLite has concat(), which takes half the time of ||
 
@@ -212,10 +219,10 @@ class Cells:
     def __init__(self, columns, amounts, paid, total):
         self.columns, self.amounts, self.paid, self.total = columns, amounts, paid, total if total in paid else None
 
-    def rows(self, run, columns, rest, args=(), whole=(), keys=()):
+    def rows(self, run, columns, rest, args=(), whole=(), keys=(), more=None):
         """The rows of SELECT columns + rest, in its order. run: line files (linefiles.Lines) or a SQLite connection that executes it.
         columns: SQL of each cell, a text, an amount as text or, at the places in whole, a whole number. keys: SQL of what comes with
-        each row, as (its keys, the row), for merged().
+        each row, as (its keys, the row), for merged(). more: the cells of further columns for each row, as made() puts them together.
 
         A row Python has to look at comes as its values: the first ones, which set the widths, and those with a text to escape or an
         amount in another form."""
@@ -239,12 +246,28 @@ class Cells:
             cur = run.execute(f"SELECT CASE WHEN {look}({joined(texts)}, {joined(paid)}) THEN json_array({', '.join(x)}) ELSE {f'concat({chr(44).join(cells)})' if JOINS else '||'.join(cells)} END, {fils}, 0{given} "
                               f'FROM (SELECT {inner} {rest} LIMIT -1) WHERE 1', args)
             value = json.loads
+        more = None if more is None else iter(more)
         while batch := cur.fetchmany(2000):
             for cells, total, raw, *key in batch:
                 if not duck and cells[:1] == '[':
                     raw, cells = cells, None
                 row = (READY, cells, total) if cells is not None else value(raw)
+                if more is not None:
+                    row = (READY, cells + next(more), total) if cells is not None else [*row, Ready(next(more))]
                 yield (key, row) if keys else row
+        if more is not None and next(more, None) is not None:
+            raise RuntimeError('The columns of this file do not belong to the same lines. Nothing was saved.')
+
+    def made(self, start, columns):
+        """SQL for DuckDB of the cells from place start on in one text, for rows(more). columns: [(name of a column of texts, whether it holds
+        amounts: True, False, or None when only a look at the text tells)]."""
+        out = []
+        for j, (c, paid) in enumerate(columns, start):
+            place = f'<c r="{self.columns[j]}{ROW}"'
+            safe = f"replace(replace(replace(regexp_replace({c}, '[\\x00-\\x1f]', ' ', 'g'), '&', '&amp;'), '<', '&lt;'), '>', '&gt;')"
+            amount, text = f"'{place}{self.amounts[j]}><v>'||{c}||'</v></c>'", f"'{place} t=\"inlineStr\"><is><t>'||{safe}||'</t></is></c>'"
+            out.append(f"CASE WHEN {c}<>'' THEN {amount if paid else text if paid is False else f'CASE WHEN {USUAL_DUCK.format(c)} THEN {amount} ELSE {text} END'} ELSE '' END")
+        return f"concat({', '.join(out)})"
 
     @staticmethod
     def person(sql, accounts):
@@ -376,6 +399,9 @@ class Book:
                 out = [f'<row r="{line}">']
                 for j, v in enumerate(row):
                     if v is None or v == '':
+                        continue
+                    if v.__class__ is Ready:
+                        out.append(v.replace(ROW, str(line)))
                         continue
                     if v.__class__ is str and n > SAMPLE:  # nearly every cell: the same as below in fewer steps
                         if not paid[j]:

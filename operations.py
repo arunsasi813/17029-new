@@ -37,7 +37,7 @@ def status(home,sub,active,reason):
  return f'{sub} saved as '+('Active' if active=='1' else 'Inactive')
 
 FIELDS=('period','doc','tag','branch','ofdoc','inv','ccy','remarks')
-HEAD=('Line ID','Period','Document','Sale / Refund','Branch','OF DOC','Invoice','Currency','Remarks','Accounted AED','Entered Value')
+HEAD=('Line ID','Period','Document','Sale / Refund','Branch','OF DOC','Invoice','Currency','Final remarks','Accounted AED','Entered Value')
 LIMIT=Decimal('0.01')  # tolerance used when the user leaves it blank
 MAXIMUM=Decimal('1.00')  # maximum tolerance until an administrator sets one
 IMPACT_HEAD=('Reconciliation ID','Period','Date','Lines','Tolerance AED','Difference AED','Local account','Reason')

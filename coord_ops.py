@@ -33,12 +33,12 @@ GLOBAL = {
     'upload': ('inputs', 'Input upload'), 'activate': ('inputs', 'Input activation'),
     'archive-put': ('inputs', 'Archive'), 'archive-back': ('inputs', 'Archive'),
     'source-remove': ('inputs', 'Input removal'), 'files-load': ('inputs', 'Register upload'), 'ccd-diff-load': ('inputs', 'CCD difference'),
-    'emd-coupons': ('inputs', 'Coupons of EMD files'), 'register-month': ('inputs', 'Register month change'), 'register-remove': ('inputs', 'Register file removal'),
+    'values-run': ('values', 'Computing registers'), 'emd-coupons': ('inputs', 'Coupons of EMD files'), 'register-month': ('inputs', 'Register month change'), 'register-remove': ('inputs', 'Register file removal'),
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
     'gap-limit-save': ('config', 'Largest monthly difference'),
-    **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and remarks')),
+    **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and final remarks')),
     **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),
     'settings-folder-save': ('settings', 'Data folder setting'),
     'storage-compact': ('settings', 'Storage clean-up'), 'storage-clean': ('settings', 'Storage clean-up'),
@@ -88,6 +88,11 @@ def plan(bridge, op, q):
     if op in ('line-split', 'line-join'):
         import split
         return _subs([split.sub_of(home, q.get('uid', ''))]), 'Line split', None, False
+    if op == 'split-apply':
+        return _subs((bridge._files.get('split check') or {}).get('subs', ())), 'Split of many lines', None, False
+    if op == 'split-back':
+        import bulk_split
+        return _subs(bulk_split.subs(home, q.get('id', ''))), 'Split of many lines', None, False
     if op == 'reopen-apply':
         import reopen
         return _subs(reopen.subs(home, q.get('keys', ''))), 'Reopening offset cases', None, False

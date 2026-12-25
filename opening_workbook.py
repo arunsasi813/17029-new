@@ -4,11 +4,12 @@ from datetime import date
 from zipfile import BadZipFile
 import hashlib
 
+import accounts
 import engine as e
 import report_style
 
 HEADERS=('Document Number','Invoice Number','OF DOC','Currency','Entered Value','Accounted Value (AED)','Branch','OF GL Date')
-EXTRA=('Sale / Refund','Comment','Remarks','Notes','Line ID')
+EXTRA=('Sale / Refund','Comment','Final remarks','Notes','Line ID')
 LABELS=('Subnominal','Cutover month','Independent OF closing (AED)')
 KEYS=('sub','period','closing')
 
@@ -96,7 +97,7 @@ def read(path):
         names=tuple(c.value for c in h)
         while names and names[-1] is None:names=names[:-1]
         width=len(names)
-        if names[:8]!=HEADERS or names[8:]!=EXTRA[:width-8]:raise ValueError('Keep the Opening Items headers from the template.')
+        if names[:8]!=HEADERS or accounts.headings(names[8:])!=EXTRA[:width-8]:raise ValueError('Keep the Opening Items headers from the template.')
         if setup['B15'].value is not None:q['revision']=text(setup['B15'].value)
         def rows():
             for n,cells in enumerate(it,2):

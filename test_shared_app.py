@@ -283,7 +283,7 @@ class TwoPCs(unittest.TestCase):
         self.assertEqual(self.run_op(self.a, 'emd-search', {})['total'], 3)
 
     def test_register_values_on_two_pcs(self):
-        """One PC loads the registers and the reissues, the other has the values beside its lines, with nothing saved for them."""
+        """One PC loads the registers and the reissues, the other computes the values, and both see them."""
         docs, base = [f'28582000{i:02d}' for i in range(7)], Path(self.tmp.name)
         (base / 'lg.txt').write_text(slp_text('LG', [(d, '-5.00') for d in docs[:3]]))
         (base / 'emd.csv').write_text('EMD Number,Coupon,Associated Ticket,Currency,Amount\n' + f'1768200000001,1,{docs[0]},USD,10\n1768200000001,2,{docs[0]},USD,20\n')
@@ -297,19 +297,42 @@ class TwoPCs(unittest.TestCase):
         self.a._sharing.run('Lines for the test', lines)
         self.load(self.a, 'LG', (base / 'lg.txt', '2026-09')); self.load(self.a, 'EMD', (base / 'emd.csv', '2026-09')); self.load(self.a, 'Reissue', (base / 'reissue.csv', '2026-09'))
         self.b._sharing.sync()
-        values = lambda b: self.run_op(b, 'values-page', {'lines': json.dumps([['M164', d, 'AED'] for d in (docs[0], docs[6])])})['rows']
-        # The columns start switched on where little has to come from the shared folder first.
-        starts = lambda b: self.run_op(b, 'settings-status', {})['registers']
-        with mock.patch.object(register_values, 'FETCH', 0):
-            self.assertEqual((starts(self.a), starts(self.b)), (True, False))
-        self.assertTrue(starts(self.b))
+        plain = lambda r: {k: v for k, v in r.items() if k != 'at'}
+        values = lambda b: [plain(r) for r in self.run_op(b, 'values-page', {'lines': json.dumps([['M164', d, 'AED'] for d in (docs[0], docs[6])])})['rows']]
+        self.assertEqual((values(self.a), values(self.b)), ([{}, {}], [{}, {}]))
         want = [dict(lg='-5.00', c1='USD 10.00', c2='USD 20.00', emd='USD 30.00'), dict(lg_r='-5.00', c1_r='USD 10.00', c2_r='USD 20.00', emd_r='USD 30.00')]
+        self.assertEqual(self.run_op(self.b, 'values-run', {})['documents'], 7)
+        self.a._sharing.sync()
+        # The other PC copies the file with the values when it first needs it.
+        here = linefiles.folder(self.a._data, register_values.TABLE)
+        self.assertEqual(list(here.glob('*.parquet')) if here.is_dir() else [], [])
         self.assertEqual((values(self.b), values(self.a)), (want, want))
-        with mock.patch.object(register_values, 'FETCH', 0):
-            self.assertTrue(starts(self.b))  # its files are here now
-        before = fingerprints(self.a._data)
-        self.assertEqual([(r['documents'], r['any'], [x['either'] for x in r['held']]) for r in (self.run_op(b, 'values-run', {}) for b in (self.a, self.b))], [(7, 4, [4, 2])] * 2)
-        self.assertEqual((fingerprints(self.a._data), fingerprints(self.b._data)), (before, before))
+        self.assertEqual(len(list(here.glob('*.parquet'))), 1)
+        self.assertEqual(self.run_op(self.a, 'values-summary', {}), self.run_op(self.b, 'values-summary', {}))
+        self.assertEqual(self.run_op(self.a, 'pool-list', {})['values']['actor'], self.b._actor)
+        self.assertEqual(fingerprints(self.a._data)['pool'], fingerprints(self.b._data)['pool'])
+        # What is loaded later changes nothing on either PC until one of them computes again.
+        (base / 'more.txt').write_text(slp_text('LG', [(d, '-1.00') for d in docs[:3]]))
+        self.load(self.a, 'LG', (base / 'more.txt', '2026-10')); self.b._sharing.sync()
+        self.assertEqual((values(self.b), values(self.a), self.run_op(self.b, 'pool-list', {})['values']['changed']), (want, want, ['LG']))
+        # Another PC saves while one computes: the values are kept all the same, without working them out twice.
+        real, runs = register_values.conjunctions, []
+
+        def meanwhile(db):
+            runs.append(1)
+            self.a._sharing.run('For the test', lambda: note(self.a))
+            return real(db)
+
+        def note(b):
+            with closing(pool.db(b._data)) as c, c:
+                c.execute("UPDATE item SET comment='Seen' WHERE doc=?", (docs[1],))
+        with mock.patch.object(register_values, 'conjunctions', meanwhile):
+            self.assertEqual(self.run_op(self.b, 'values-run', {})['documents'], 7)
+        self.a._sharing.sync()
+        want[0]['lg'] = want[1]['lg_r'] = '-6.00'
+        self.assertEqual((values(self.a), values(self.b), len(runs)), (want, want, 1))
+        with closing(pool.db(self.b._data)) as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM item WHERE comment=?', ('Seen',)).fetchone()[0], 1)
         # Coupons of a file that an earlier version loaded: one PC reads them, the other has them with the next change.
         def forget():
             with closing(e.db(self.a._data)) as c, c:

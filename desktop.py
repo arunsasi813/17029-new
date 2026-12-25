@@ -9,7 +9,7 @@ import engine
 import related
 import ticket360
 import short_over
-import split, reopen, notes, open_checks, manual_month, view360, people, solutions, wildcard
+import split, bulk_split, reopen, notes, open_checks, manual_month, view360, people, solutions, wildcard
 import ccd_diff
 import entry_ops
 import register_values
@@ -39,7 +39,7 @@ def valid_size(width,height):
 
 # How the app looks on this PC: preference -> (default, allowed values).
 LOOK={'theme':('system',{'system',*appearance.THEMES}),'density':('compact',{'compact','comfortable'}),'rail':('0',{'0','1'}),
-      'effects':('on',{'on','off'}),'registers':('',{'','0','1'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
+      'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
 
 def read_preferences(path):
@@ -131,7 +131,7 @@ class Bridge:
         import webview
         filters={
             'Short / Over':('CSV extracts (*.csv)',),
-            'Notes list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),
+            **dict.fromkeys(('Notes list','Split list'),('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',)),
             'Manual month':('Filled template (*.xlsx)',),
             'Opening pool':('Opening pool files (*.xlsx;*.csv)',),
             'Receivables breakup':('Receivables workbook (*.xlsx)',),
@@ -245,9 +245,10 @@ class Bridge:
 
     def _notes(self,op,q,perms,allowed):
         if op=='notes-template':
-            workspace.require_scope(perms,q.get('sub',''))
-            dest=self._dialog(save=True,filename='17029_Notes_Template.xlsx')
-            return self._start(reports.export,self._data,'template',q.get('sub',''),q.get('period',''),self._xlsx_path(dest),False,'all',False,q.get('doc','')) if dest else None
+            empty=q.get('empty')=='1'
+            if not empty:workspace.require_scope(perms,q.get('sub',''))
+            dest=self._dialog(save=True,filename='17029_Comments_Template.xlsx')
+            return self._start(reports.export,self._data,'template',q.get('sub',''),q.get('period',''),self._xlsx_path(dest),False,'all',False,q.get('doc',''),empty) if dest else None
         def keep(data,named=True):
             data['named']=named
             with self._lock:self._files['notes list']=data;self._files.pop('notes check',None)
@@ -272,6 +273,37 @@ class Bridge:
         if op=='notes-apply':
             if not checked or checked['proof']!=q.get('proof'):raise ValueError('Check the list first.')
             return self._start(notes.apply,self._data,data,checked['spot'],checked['mode'],checked['proof'],allowed)
+        raise ValueError('Unknown operation.')
+
+    def _splits(self,op,q,perms,allowed):
+        if op=='split-template':
+            if q.get('empty')!='1':workspace.require_scope(perms,q.get('sub',''))
+            dest=self._dialog(save=True,filename='17029_Split_Template.xlsx')
+            return self._start(bulk_split.template,self._data,self._xlsx_path(dest),q) if dest else None
+        if op=='split-back':return self._start(bulk_split.back,self._data,q.get('id',''),q.get('reason',''),self._actor,allowed)
+        def keep(data):
+            data['named']=True;bulk_split.columns(data['headers'])  # says what is missing
+            with self._lock:self._files['split list']=data;self._files.pop('split check',None)
+            return dict(name=data['name'],rows=len(data['rows']))
+        if op=='split-file':
+            path=self._dialog(slot='Split list')
+            return self._start(lambda:keep(lookup.read_file(path,bulk_split.SHEET))) if path else None
+        if op=='split-paste':
+            text=q.get('text','')
+            if not bulk_split.has_heads(text.strip('\r\n').split('\n',1)[0].split('\t')):raise ValueError('Copy the cells together with their headings (Line ID, Part AED, …).')
+            return keep(lookup.read_text(text,True))
+        with self._lock:data=self._files.get('split list');checked=self._files.get('split check')
+        if not data:raise ValueError('Choose the filled template or paste its cells first.')
+        if op=='split-check':
+            rest=q.get('keep')=='1'
+            def look():
+                found=bulk_split.check(self._data,data,rest,allowed)
+                with self._lock:self._files['split check']=dict(proof=found['proof'],subs=found['subs'],keep=rest)
+                return dict(found,name=data['name'])
+            return self._start(look)
+        if op=='split-apply':
+            if not checked or checked['proof']!=q.get('proof'):raise ValueError('Check the list first.')
+            return self._start(bulk_split.apply,self._data,data,checked['keep'],checked['proof'],q.get('reason',''),self._actor,allowed,self._say)
         raise ValueError('Unknown operation.')
 
     def _kept_lines(self):
@@ -425,8 +457,7 @@ class Bridge:
             pending=workspace.configured(self._profile) if admin and self._profile else None
             folder=str(self._data)
             if self._sharing: folder=f'{self._sharing.root} (shared workspace; this PC keeps its copy in {self._data})'
-            beside=self._prefs['registers'] or str(int(register_values.at_hand(self._data)))
-            return dict(registers=beside=='1',account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),off=perms['off'],pages=features.pages_off(perms['off']),token=features.token(perms),folder=folder if admin else '',pending=str(pending) if pending and pending!=self._data and not self._sharing else '',can_switch=bool(self._profile) and admin and not self._sharing)
+            return dict(account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),off=perms['off'],pages=features.pages_off(perms['off']),token=features.token(perms),folder=folder if admin else '',pending=str(pending) if pending and pending!=self._data and not self._sharing else '',can_switch=bool(self._profile) and admin and not self._sharing)
         if op=='settings-users':return workspace.access_list(self._data,self._actor)
         if op in ('settings-folder-pick','settings-folder-save') and self._sharing:
             raise ValueError(f'This PC works on the shared workspace in {self._sharing.root}. To use a local data folder again, '
@@ -509,8 +540,8 @@ class Bridge:
             return {'page_size':n}
         if op in ('pool-list','ar-pending'):
             result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list',q.get('doc',''),q.get('remark',''),q.get('account',''))
-            hide=entry_ops.beside(self,q,perms) if op=='pool-list' else None
-            if hide is not None:result['groups']=register_values.columns(hide,self._data)  # their headings; the values follow (values-page)
+            hide=entry_ops.beside(perms) if op=='pool-list' else None
+            if hide is not None:result.update(groups=register_values.columns(hide,self._data),values=register_values.standing(self._data,q.get('sub',''),hide))  # their headings; the values follow (values-page)
             return result
         if op=='annotation-read':return reports.read_line(self._data,q['uid'])
         if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in reports.META},allowed)
@@ -580,7 +611,8 @@ class Bridge:
             kinds=[k for k in open_checks.CHECKS if 'pool.'+k not in perms['off']]
             return self._start(open_checks.export,self._data,q.get('sub',''),self._xlsx_path(dest),kinds) if dest else None
         if op=='split-read':return split.read(self._data,q['uid'],allowed)
-        if op=='split-list':return split.history(self._data,q.get('sub',''))
+        if op=='split-list':return split.history(self._data,q.get('sub',''),of=q['of'] if bulk_split.is_list(q.get('of')) else '')
+        if op in ('split-template','split-file','split-paste','split-check','split-apply','split-back'):return self._splits(op,q,perms,allowed)
         if op=='line-split':return self._start(split.split,self._data,q['uid'],json.loads(q.get('parts') or '[]'),q.get('reason',''),self._actor,allowed)
         if op=='line-join':return self._start(split.undo,self._data,q['uid'],q.get('reason',''),self._actor,allowed)
         if op=='reopen-check':return self._start(reopen.reopen,self._data,q.get('keys',''),self._actor,allowed)
@@ -605,7 +637,7 @@ class Bridge:
             if not dest:return None
             if not dest.suffix:dest=dest.with_suffix('.xlsx')
             if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
-            hide=entry_ops.beside(self,q,perms) if kind=='pool' else None
+            hide=entry_ops.beside(perms) if kind=='pool' else None
             return self._start(offsets.export_data,self._data,kind,q.get('sub',''),q.get('period',''),dest,q.get('doc',''),q.get('remark',''),q.get('account',''),hide)
         if op=='opening-dashboard':return self._start(oc.dashboard,self._data)
         if op=='opening-amend-template':
