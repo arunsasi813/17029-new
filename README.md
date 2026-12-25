@@ -47,6 +47,7 @@ Files loaded with an earlier version have only totals at first. **Compute** read
 | | 480,000 open lines, 13 million register lines | 1.36 million open lines, 47 million register lines |
 |---|---|---|
 | Compute | 5 s, 0.7 GB of memory | 11 s, 1.5 GB |
+| Recalculate reissues first, all 12 subnominals | 8 s | |
 | Turn a page of the result | less than 0.1 s | 0.2 s at most |
 | Columns beside a page of the pool list | 0.3 to 0.6 s, after the lines | 0.5 to 0.9 s, after the lines |
 | Download the whole pool | 21 to 26 s, without the columns 7 s | 44 s |
