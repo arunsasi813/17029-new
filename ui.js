@@ -71,7 +71,7 @@
     'offsets.export': '#offset-export,#detail-xlsx', 'offsets.reopen': '#reopen-panel,#offsets-grid .pick', 'ar.breakup': '#ar-clear>.actions:has([data-slot]),#ar-clear>p:first-child', 'ar.ccd': '#ar-clear>.actions:has(#ar-ccd),#ar-clear>.actions+p',
     'short.load': '#page-short .panel:has(#so-preview)', 'short.export': '#so-export', 'doc360.files': '#d360-form label:has([name=files])', 'doc360.archive': '#d360-archive',
     ...Object.fromEntries(['summary', 'remarks', 'ageing', 'period', 'dated', 'custom'].map(k => ['reports.' + k, `[data-report-open=${k}]`])), 'reports.relations': '[data-report-open=relationships]', 'reports.export': '#report-download,#period-xlsx,#period-pack,#cr-export', 'lookup.export': '#lookup-export',
-    'files.save': '#export-xlsx,#ir-export,#pool-export,#offset-export,#detail-xlsx,#so-export,#report-download,#period-xlsx,#period-pack,#cr-export,#lookup-export,#oc-template,#opening-template,#opening-edit',
+    'files.save': '#export-xlsx,#pool-export,#offset-export,#detail-xlsx,#so-export,#report-download,#period-xlsx,#period-pack,#cr-export,#lookup-export,#oc-template,#opening-template,#opening-edit',
     ...Object.fromEntries([['rates', 'Exchange rates'], ['lg', 'LG'], ['raf', 'RAF'], ['paid', 'Paid Seat'], ['emd', 'EMD'], ['reissue', 'Reissue']].map(([k, name]) => [k + '.load', `[data-files="${name}"]`])),
   };
   const FEATURE = { OF: 'inputs', SLP: 'inputs', CCD: 'inputs', 'Exchange IT': 'inputs', 'Exchange rates': 'rates', LG: 'lg', RAF: 'raf', 'Paid Seat': 'paid', EMD: 'emd', Reissue: 'reissue' };

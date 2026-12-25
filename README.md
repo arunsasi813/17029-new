@@ -1,6 +1,47 @@
+# Input File Review with formulas
+
+**Monthly close > Input File Review** compares amounts of the OF, SLP3209, CCD4009 and Exchange IT files of a subnominal and month with each other. Nothing is posted or marked as processed.
+
+**1. Tick the files.** The files in use are ticked at first. Tick as many as the items are spread over: several CCD files, also of one month (an interim file beside the official one), of the month before or after, several SLP parts, several Exchange IT files. A line that is in more than one of them counts once. CCD differences loaded on a file come with it. Only one OF file can be ticked, because each holds all postings of its month.
+
+**2. Compare.** Each comparison has a left and a right side:
+
+| Comparison | Left | Right |
+|---|---|---|
+| SLP vs OF RAPID | SLP without PGE Exchange Rate JV | OF RAPID |
+| SLP vs OF Receivables | SLP PGE Exchange Rate JV | OF Receivables, without CCe |
+| **Exchange vs SLP** | The Exchange IT breakup, R negative | SLP with JV Source PGE Invoice |
+| CCD vs SLP FX JV | CCD at the rate OF used | SLP PGE Exchange Rate JV |
+| OF vs CCD invoices | OF Receivables | CCD at the rate OF used, invoice by invoice, in AED and in the currency of the invoice |
+| OF excluded and other | OF CCe, Spreadsheet and other | Nothing |
+
+**Lines** shows what is behind a comparison: what was matched, and the lines of each file with the amount they count with. **Save to Excel** writes all of it, with the formulas.
+
+**3. Change them, or add your own.** Select **Change**, or **New comparison**. Each side is an amount you choose from the list or a formula as in Excel:
+
+```text
+=SUMIFS(SLP[Amount in Default Currency], SLP[JV Source], "PGE Invoice")
+=SUM(Exchange[Signed amount]) - SUMIFS(OF[Accounted Value], OF[Batch Source], "RAPID", OF[Document Seq Name], "RAP*")
+```
+
+- **Insert a column** lists the columns of every file. Once the files were compared, the values of a column with few different ones are offered to click into the formula. **Files, columns and functions** below the formulas lists the functions, and what the app works out for each line: the invoice key, the signed amount, the OF rate, the AED at that rate.
+- What is wrong with a formula is said while you type. **Try it with the ticked files** shows the amounts before you save.
+- **Match line by line:** name the columns that belong together on both sides, for example `OF[Invoice key], OF[Currency]` and `CCD[Invoice key], CCD[Billing Currency]`. The lines are then added up and compared for each value. A second amount can be compared too.
+- **Tolerance:** a difference up to this amount counts as tied. It is 0.00 when empty, and 0.01 for OF vs CCD invoices.
+- The comparisons are the same for everybody. **What was changed** lists who changed what. A comparison of the app is hidden, not removed, and **Restore the original** brings back its formulas. Yours can be removed. **Copy as a new one** starts from an existing comparison.
+- Changing them can be switched off in the Admin panel (**Input files > Input File Review: change and add comparisons**). Operators and reviewers can change them, viewers can only look.
+
+Which lines the formulas see is fixed: those of the subnominal and month, and of CCD those whose invoice OF booked for the subnominal in the month.
+
+**Measured** with 3 CCD files of 750,000 lines, 400,000 SLP lines, 200,000 OF lines and 50,000 exchange lines: 12.5 s the first time, with 0.4 GB of memory; 0.3 s when the same files are compared again; a changed formula 0.1 s; the Excel file 5 s. The version before took 10 s for one CCD file. The lines stay in temporary files (126 MB) until the app closes.
+
+**Generate Exceptions** uses the same rule. When the difference is taken from OF, the exchange lines stay if they agree with what OF has for the PGE Invoice references of SLP. The difference list has one line for the Exchange IT file, instead of one for each of these references.
+
 # What the registers hold for each exception
 
-**Exception Pool > Show registers** puts beside every open line what LG, RAF, Short / Over, Paid Seat and EMD hold for its document. It is information, as the original ticket is: no line is matched, given an account or changed because of it.
+**Compute registers once after the update.** The values are then kept, and the same for everybody, until somebody computes them again.
+
+**Exception Pool > Compute registers** finds for every open document what LG, RAF, Short / Over, Paid Seat and EMD hold for it. It is information, as the original ticket is: no line is matched, given an account or changed because of it.
 
 | Columns | | Amounts |
 |---|---|---|
@@ -17,42 +58,46 @@
 - **Conjunction ticket** is the previous or the next number when it is open too and has the opposite sign, with its open AED and FC. When it is open in another subnominal, that one is named.
 - Months in the archive are not in the amounts, and the list says so. A register nothing is loaded for has no columns.
 
-The columns are in four places:
+**The values stay as they were computed.** A register file that is loaded, a new original ticket or a cleared line changes nothing until the next computation. The app says when they were computed and by whom, what was loaded since, and how many documents have no values yet, for example those of a month released since. These show **Not computed**.
 
-1. **The Exception Pool list.** The subnominal and the document stay in view while the table scrolls. The choice is kept for this PC. Until you choose, the columns are on once a register is loaded. On a shared workspace they start switched off while more than 50 MB of register files would have to come from the network folder first; tick **Show registers** to fetch them.
-2. **Download Exception Pool**, at the right end, when **Show registers** is ticked.
-3. **The Excel list of Accounts for entries**, with **What the registers hold** ticked: to see the amounts while you share a line out. These columns are not read when the list comes back.
+They are in four places:
+
+1. **The Exception Pool list**, to the right of the usual columns. Scroll the table to the right to see them, or select **Registers**. The subnominal and the document stay in view. Nothing is read for them before you scroll.
+2. **Download Exception Pool**, always, at the right end.
+3. **The Excel list of Accounts for entries**, always: to see the amounts while you share a line out. These columns are not read when the list comes back.
 4. **Compute registers**, for all documents at once.
 
-**Accounts for entries**, **Split a line** and **Comments and notes** say the same in words when they show a single line.
+**Accounts for entries**, **Split lines** and **Comments and notes** say the same in words when they show a single line.
 
 ## Compute registers
 
-The step after **Recalculate reissues**, which leads to it with **Next: Compute registers**. It lists every open document of a subnominal or month, or of all, with these columns:
+The step after **Recalculate reissues**, which leads to it with **Next: Compute registers**. Choose a subnominal or all, and:
 
+- **Compute** works out the values of every open document again. **Only documents without values** adds those that are new since the last time and leaves the others as they are.
 - **Recalculate reissues first** brings the original tickets of the open lines up to date before it computes, for the subnominals you may change.
-- The buttons above the list show the documents that are in a register, in LG, in RAF and so on, those with a conjunction ticket, and those in no register.
+- The list shows every open document with its values. The buttons above it show the documents that are in a register, in LG, in RAF and so on, those with a conjunction ticket, and those in no register.
 - **Save to Excel** writes what is listed, with every column.
 
-Open lines without a ticket number are counted, not listed. Nothing is stored: the result lies in temporary files until the next one, or until the app closes.
+Operators compute the subnominals they are assigned, reviewers and administrators all. Open lines without a ticket number are counted, not listed.
 
 ## Coupons of EMD
 
 The EMD register keeps the coupon of each row. A file can say it in a column (Coupon, Coupon number, CPN), behind the number (176-8200000001-2), or have a column with the amount of each coupon (Coupon 1 to Coupon 4). If a heading is not recognised, choose it when you load the file; the choice is remembered.
 
-Files loaded with an earlier version have only totals at first. **Compute** reads their coupons once from the stored originals. A viewer cannot do that; the list says when it is still to be done.
+Files loaded with an earlier version have only totals at first. **Compute** reads their coupons once from the stored originals.
 
 ## Measured
 
 | | 480,000 open lines, 13 million register lines | 1.36 million open lines, 47 million register lines |
 |---|---|---|
-| Compute | 5 s, 0.7 GB of memory | 11 s, 1.5 GB |
-| Recalculate reissues first, all 12 subnominals | 8 s | |
-| Turn a page of the result | less than 0.1 s | 0.2 s at most |
-| Columns beside a page of the pool list | 0.3 to 0.6 s, after the lines | 0.5 to 0.9 s, after the lines |
-| Download the whole pool | 21 to 26 s, without the columns 7 s | 44 s |
+| Compute all of them and keep the values | 11 s, 0.7 GB of memory | 22 s, 1.4 GB |
+| The same, first time after a start of the PC | 23 s | 50 s |
+| Compute one subnominal | 3 s | 7 s |
+| Values beside a page of the pool list | 0.1 s | 0.2 s |
+| Download the whole pool with them | 12 s | 28 s |
+| Files with the values | 9 MB | 15 MB |
 
-The version before can stay in use on other PCs of a shared workspace. It has the first form of this screen, and does not show the coupons.
+The version before worked them out for every page, 0.3 to 0.9 s, and needed 21 to 26 s and 44 s for the download. It can stay in use on other PCs of a shared workspace: it does not see the kept values and works them out as before.
 
 # Admin panel: staff, features and the archive
 
@@ -75,10 +120,10 @@ The version before can stay in use on other PCs of a shared workspace. It has th
 | Feature | Parts |
 |---|---|
 | Overview | Figures, charts, close status and what is waiting |
-| Input files | See, load, take out or choose the version, CCD difference, Input File Review |
+| Input files | See, load, take out or choose the version, CCD difference, Input File Review, change and add its comparisons |
 | Exchange rates | See, load, correct, export |
 | Generate exceptions | Drafts, upload from Excel, release a month |
-| Exception Pool | See, download, comments of a line, comments of many lines, split, next month tagging, recalculate reissues, register values, inter-subnominal check, conjunction check, see the difference with OF, add a line for it |
+| Exception Pool | See, download, comments of a line, comments of many lines, split a line, split many lines, next month tagging, recalculate reissues, see the register values, compute them, inter-subnominal check, conjunction check, see the difference with OF, add a line for it |
 | Reconciliation | By document number, by original ticket, by conjunction tickets, approve proposals |
 | Manual Reco | Offset lines, post the waiting differences |
 | Entries | Accounts of open lines, see, generate, OF references, clear, cancel, transfers from other subnominals, download |
@@ -87,9 +132,9 @@ The version before can stay in use on other PCs of a shared workspace. It has th
 | LG, RAF, Paid Seat, EMD, Reissue Pool | See, load, correct, export (each register by itself) |
 | Short / Over | See, load, export |
 | Document 360 | Search, look inside the uploaded files, look in the archive, save the report |
-| Reports | Summary, by Remarks, ageing, period transactions, saved as on a date (open; save), custom reports, relationships, download |
+| Reports | Summary, by Final remarks, ageing, period transactions, saved as on a date (open; save), custom reports, relationships, download |
 | Bulk Lookup | Look up, save |
-| Setup | Opening & Subnominals, Accounts & remarks |
+| Setup | Opening & Subnominals, Accounts & final remarks |
 | Downloads | Every Excel, PDF and ZIP file of the app in one tick |
 
 **Who it counts for:**
@@ -247,12 +292,12 @@ How a reviewed line leaves 17029:
 3. Post the Excel file in OF and enter the **OF document number** under the entry.
 4. The lines stay in the Exception Pool. When the posting comes in with a later month, the reconciliation clears both sides to the Offset Pool.
 
-## Set up first: Accounts & remarks
+## Set up first: Accounts & final remarks
 
-An administrator keeps these lists under **Setup > Accounts & remarks**; everybody can see them. **The nominals of RAF, LG, Revenue and Exchange are empty and must be entered before the first entry.**
+An administrator keeps these lists under **Setup > Accounts & final remarks**; everybody can see them. **The nominals of RAF, LG, Revenue and Exchange are empty and must be entered before the first entry.**
 
 - **Accounts:** RAF, LG, Revenue, Exchange and Other subnominal are there. Add others, or change their nominal, subnominal, cost centre and description. **In the entry** says whether an account gets a line for each document or, like Exchange, one line for the whole entry (one for each currency when its code holds the currency).
-- **Remarks:** the texts of every Remarks drop-down. No other text can be given to a line. Texts that open lines already carry stay on them, and are listed so that they can be added.
+- **Final remarks:** the texts of every Final remarks drop-down. No other text can be given to a line. Texts that open lines already carry stay on them, and are listed so that they can be added.
 - **Subnominals:** the subnominals an amount can be transferred to, whether this app works on them or not. Type them, or take them from the loaded OF files.
 - **Entry file:** the columns of the Excel file of an entry, their order and their headings. Set them once to what the OF upload needs.
 - **Changes:** who changed what, and when.
@@ -282,10 +327,10 @@ The Exchange account starts with the subnominal `Z<CUR>`, so a USD document goes
 | Entry | The account, from the drop-down, when the whole line goes to it |
 | RAF, LG, Revenue … | The AED for each account, when the line goes to several: RAF 30, LG 20, Revenue 60 |
 | Transfer to, Transfer amount | Another subnominal, from the drop-down, and its AED. Without an amount the whole line is transferred. For several subnominals, copy the row below |
-| Remarks | From the drop-down. Empty gives "Reviewed entry to be generated" |
+| Final remarks | From the drop-down. Empty gives "Reviewed entry to be generated" |
 | Comment, Notes | Empty leaves the text as it is; `[CLEAR]` removes it |
 
-A line with several amounts is split into one line for each account. **What the amounts leave over becomes a new open line**, or goes to the account chosen under Entry. The list turns amber where the amounts do not add up. With **What the registers hold** ticked, the amounts of LG, RAF and the other registers are at the right end of the list, for information. **Load the filled list**, or paste its cells: the check shows every line and split before anything is saved, and the rows it cannot use with the reason. A line that somebody changed after the download is not overwritten.
+A line with several amounts is split into one line for each account. **What the amounts leave over becomes a new open line**, or goes to the account chosen under Entry. The list turns amber where the amounts do not add up. The computed values of LG, RAF and the other registers are at the right end of the list, for information. **Load the filled list**, or paste its cells: the check shows every line and split before anything is saved, and the rows it cannot use with the reason. A line that somebody changed after the download is not overwritten.
 
 `[CLEAR]` under Entry takes an account off a line. A line in an entry cannot be changed until the entry is cancelled.
 
@@ -334,7 +379,7 @@ When the CCD file may be the cause, **Generate Exceptions** offers this screen f
 
 ## Reports saved as on a date
 
-**Reports > Saved as on a date** keeps the summary, the ageing, the totals by remarks and every open line with its remarks, comment, notes, account and entry, as they are now. The ageing is counted to the date you enter. A saved report never changes.
+**Reports > Saved as on a date** keeps the summary, the ageing, the totals by final remarks and every open line with its final remarks, comment, notes, account and entry, as they are now. The ageing is counted to the date you enter. A saved report never changes.
 
 - **Open** shows it on the screen; **Excel** saves the whole report.
 - **Compare** sets two saved reports, or one and the pool of today, side by side: new lines, cleared lines with their offset, and lines with another amount, remark, comment or account.
@@ -342,7 +387,7 @@ When the CCD file may be the cause, **Generate Exceptions** offers this screen f
 
 ## Who can do what
 
-Everybody can see entries, transfers, differences and saved reports, and save them to Excel. Accounts, entries and Exchange Impact lines are for operators on their assigned subnominals, reviewers and administrators. The lists under Accounts & remarks, and the limits in the Admin panel, are for administrators. An administrator can also switch off any of this for everyone, a group or a person (see **Features**).
+Everybody can see entries, transfers, differences and saved reports, and save them to Excel. Accounts, entries and Exchange Impact lines are for operators on their assigned subnominals, reviewers and administrators. The lists under Accounts & final remarks, and the limits in the Admin panel, are for administrators. An administrator can also switch off any of this for everyone, a group or a person (see **Features**).
 
 # Exception cases, Document 360 and names
 
@@ -368,7 +413,7 @@ No solution changes an amount: what is missing comes from what OF booked, so the
 
 ## Exception Pool and its options
 
-**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Recalculate reissues**, **Compute registers**, **Accounts for entries**, **Next month tagging**, **Split a line**, **Comments and notes**, **Checks** and **Difference with OF**. **Show registers** adds what LG, RAF, Short / Over, Paid Seat and EMD hold for each document (first section). They start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
+**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Recalculate reissues**, **Compute registers**, **Accounts for entries**, **Next month tagging**, **Split lines**, **Comments and notes**, **Checks** and **Difference with OF**. Scrolled to the right, the list shows what LG, RAF, Short / Over, Paid Seat and EMD hold for each document. The screens start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
 
 ## Search with % and *
 
@@ -388,11 +433,23 @@ A ticket is found with and without its airline code. The Excel download of a scr
 
 ## Split an open line
 
-In **Exception Pool > Split a line**, enter the Line ID, or click a Line ID in the pool and select **Split this line…**. Enter the parts or paste them from Excel (document and AED, or more columns). The parts must total the line exactly; **Put the rest in the last part** does the arithmetic. Up to 500 parts, each with its own Line ID. While every part is still open, **Undo the split** brings the line back: enter the Line ID of the line or of any part. **Latest splits** lists the last ones.
+In **Exception Pool > Split lines**, enter the Line ID, or click a Line ID in the pool and select **Split this line…**. Enter the parts or paste them from Excel (document and AED, or more columns). The parts must total the line exactly; **Put the rest in the last part** does the arithmetic. Up to 500 parts, each with its own Line ID. While every part is still open, **Undo the split** brings the line back: enter the Line ID of the line or of any part. **Latest splits** lists the last ones.
 
-## Comments, remarks and notes for many lines
+### Many lines from Excel
 
-**Exception Pool > Comments and notes > Many lines** takes an Excel or CSV file, or cells pasted from Excel. The list needs a Line ID, document or invoice, and one or more of Comment, Remarks and Notes; the columns are recognised by their headings and can be changed. Choose whether to replace a text, add after it, or fill only empty ones. An empty cell changes nothing and `[CLEAR]` removes the text. Remarks takes only the texts of the Remarks list. The check shows every change, and the rows it cannot use with the reason; nothing is saved before you confirm.
+**Exception Pool > Split lines > Many lines from Excel** splits up to 50,000 rows at once:
+
+1. **Download the template**, with the open lines of a subnominal, month and account, or empty. Each line has its Line ID, document and AED, beside the cells for a part: document, invoice, entered value, **Part AED**, Sale / Refund and comment. Choose how many rows each line gets, one for each part; more can be copied below. **Left to allot** counts what is still missing.
+2. **Fill it in.** The parts of a line must add up to it, or leave one part without an amount: it gets the rest. The parts of a negative line can be typed without the minus.
+3. **Load the filled template**, or paste its cells with their headings. The check shows every split, and the rows it cannot use with the reason. What the parts of a line leave over can stay as an open line. Nothing is split before you confirm.
+
+A list is split as one step. **Undo the splits of this list**, under **Latest splits**, brings back every line whose parts are all still open.
+
+## Comments, final remarks and notes for many lines
+
+**Exception Pool > Comments and notes > Many lines from Excel** works in the same three steps. **Download the template** gives every open line with its present texts, and yellow cells beside them for the new comment, final remark and notes; final remarks have a drop-down. An empty template can be downloaded too.
+
+Any other Excel or CSV file, or cells pasted from Excel, can be loaded as well. It needs a Line ID, document or invoice, and one or more of Comment, Final remarks and Notes; the columns are recognised by their headings and can be changed. Files with the earlier heading **Remarks** still load. Choose whether to replace a text, add after it, or fill only empty ones. An empty cell changes nothing and `[CLEAR]` removes the text. Final remarks takes only the texts of its list. The check shows every change, and the rows it cannot use with the reason; nothing is saved before you confirm.
 
 ## Reopen offset cases
 
@@ -479,6 +536,7 @@ The first start upgrades the data folder once, after a backup. Only the columns 
 |---|---|
 | LG, RAF, EMD, Paid Seat, Reissue and CCD lines | Once, in compact files in `lines` (see the first section); without the copy of all source columns, File Name and per-line file details of earlier versions |
 | Closed lines of the Offset Pool | In compact files in `lines\closed` when there are many |
+| Computed register values | In compact files in `lines\register_value`, one set for each subnominal: 9 MB for 480,000 documents |
 | Exception Pool, Short / Over, and what users enter | In the databases, without unused columns and duplicate indexes |
 | Opening changes | One compressed copy of the earlier lines per change |
 | Uploaded originals, generated runs | Complete, compressed |
@@ -738,7 +796,7 @@ The opening importer accepts up to 16 decimal places and 20 digits after redunda
 
 - **Offset Pool:** click a reconciliation code to view all member lines. Enter the code plus the shown Group ID, for example `000001/G002`, to view or export only that group. Group IDs are local to the code; existing codes and line IDs stay valid. Old batches get stable group IDs when first accessed. A batch-level Exchange Impact is still one line, not one per group.
 - **Reissue Pool:** browse or search the existing register by original or reissued ticket and optionally filter by coverage month. Upload monthly CSV/XLSX links using the existing template. In **Exception Pool > Recalculate reissues**, select one authorised active subnominal and optionally one accounting month. This writes only the Original Ticket display field for open or pending lines with a document. It uses the current register and clears a stale value if a match becomes ambiguous or cannot be resolved. It does not offset anything. Existing original-document exports and the original-ticket matching basis still resolve against the current register.
-- **Reports:** open Period transactions and files, Reconciliation summary, Monthly by Remarks or Open-item ageing separately. Document 360 replaces the document search. Offset history remains available in Offset Pool.
+- **Reports:** open Period transactions and files, Reconciliation summary, Monthly by Final remarks or Open-item ageing separately. Document 360 replaces the document search. Offset history remains available in Offset Pool.
 - **Verification:** 53 automated tests passed, plus the desktop self-test and JavaScript syntax check. Live Windows WebView2 rendering and the compiled EXE were not tested. The included PostgreSQL foundation remains separate, not a shared deployment. Back up the existing local workspace and run `Run_From_Source.cmd` from the extracted app folder.
 
 ## Supplied interface update
@@ -781,7 +839,7 @@ In Reconciliation, enter one active subnominal and use **Select all proposals** 
 3. **Input Centre:** select a role, choose coverage and scope, then pick one or more same-role files. For OF and Exchange IT, enter comma-separated periods (e.g. `2026-09,2026-10`) and choose All, Include or Exclude. For example, Exchange IT with Exclude `M164` is skipped for M164 but eligible for other subnominals. OF and Exchange IT generation selects source rows for the requested period and subnominal. CCD is shared: use the native `.dlt`, one official coverage month per file, independent of Process Date. Register each SLP file against one subnominal and one period.
 4. **Remove or replace:** use the file ID and a reason. A file used by exception generation is protected. Removal keeps the archive and audit entry. To replace an unused file, select its ID and upload a valid file of identical role, scope and periods. For a CCD file that was issued again, use **CCD difference**: it also works for a file that a run has used. The old input remains active if validation fails. Byte duplicates and overlapping official versions cannot be forced through. Allow a distinct SLP part only when justified; generation blocks exact repeated rows across those parts.
 5. **Manual Reconciliation:** specify one active, permitted subnominal. Use the column-header filters, select 2 to 500 open lines, preview the signed difference, then enter the reason and confirm. The current absolute manual tolerance is AED 0.01 inclusive, not the AED 10 monthly release limit. A nonzero difference produces one local Exchange Impact line under the MAN code; a zero difference produces none. Nothing posts to OF.
-6. **Reports:** choose standard or detailed calendar ageing. Detailed splits the first three months into up to 1, over 1 to 2, and over 2 to 3 months. Monthly by Remarks groups current open and pending lines by subnominal, accounting period and Remarks; it is included in Excel export. To keep it as on a date, use **Saved as on a date**.
+6. **Reports:** choose standard or detailed calendar ageing. Detailed splits the first three months into up to 1, over 1 to 2, and over 2 to 3 months. Monthly by Final remarks groups current open and pending lines by subnominal, accounting period and Final remarks; it is included in Excel export. To keep it as on a date, use **Saved as on a date**.
 7. **Overview** shows the monthly steps, the open balance and the state of each subnominal. The menu on the left lists every screen.
 
 Validation: 40 Python tests passed, along with the desktop source self-test and JavaScript syntax check. This is a local source release; the Windows EXE, live WebView2 layout and production concurrency were not validated.
@@ -872,7 +930,7 @@ New monthly releases retain the source Sale / Refund tag. For existing releases 
 
 Upgrade with the existing complete local data directory after taking a backup. The first pool access adds permanent Line IDs to existing rows; new lines get IDs on insert. Moving a row to the Offset Pool preserves its ID and annotations. A replacement or split that creates new rows assigns new IDs; old annotations are not copied automatically to new rows.
 
-**Exception Pool > Comments and notes:** Click a Line ID in the pool, or enter it here, and save the three text fields. For many lines, see **Comments, remarks and notes for many lines** at the top of this file. Closed/offset records and inactive subnominals are read-only. The app stores before/after annotations, the local account and timestamp.
+**Exception Pool > Comments and notes:** Click a Line ID in the pool, or enter it here, and save the three text fields. For many lines, see **Comments, final remarks and notes for many lines** at the top of this file. Closed/offset records and inactive subnominals are read-only. The app stores before/after annotations, the local account and timestamp.
 
 **Reports:** View counts, signed open AED, recorded OF closing balance, cleared lines/groups, known no-line differences and the remaining unexplained balance. Monthly and offset no-line amounts are shown with an OF-minus-pool sign. Ageing uses a valid single OF GL date or explicitly flagged accounting period-end, measured in calendar months against the local current date. Exact 3, 6 and 12 month boundaries are assigned to the younger bucket. Future and unavailable dates are separate. Ageing includes currently open and pending lines, not closed rows. Download the summary, ageing and complete open-item detail for the chosen subnominal (or all). These show the pool as it is now; **Saved as on a date** keeps them.
 
@@ -916,9 +974,9 @@ See [Original tickets and batch reconciliation](docs/ORIGINAL_TICKETS_AND_OFFSET
 
 ## Opening controls and custom reports
 
-- In Opening & Subnominals, refresh the opening register for controls, exact differences, editable rows and cleared group counts. Download the editable workbook and use Comment, Remarks and Notes. Retain existing Line IDs; leave new IDs blank. Omitted editable lines are retired. Cleared and split opening rows remain protected. After release, amend only an equal-total breakup.
+- In Opening & Subnominals, refresh the opening register for controls, exact differences, editable rows and cleared group counts. Download the editable workbook and use Comment, Final remarks and Notes. Retain existing Line IDs; leave new IDs blank. Omitted editable lines are retired. Cleared and split opening rows remain protected. After release, amend only an equal-total breakup.
 - To reopen a group containing opening lines, use **Offset Pool > Reopen offset cases** with the full code (e.g. 000001/G002). This reopens the lines of that group, not of its siblings, and records the history and any compensating Exchange Impact. Download a fresh amendment workbook after reversal.
-- Reports > Custom reports: choose a base table and optionally one approved many-to-one lookup; use Rows, Values and Filters. For example: Opening breakup, Rows = Subnominal / Remarks, Values = Sum(Accounted AED), Filter = Subnominal Equals M164. Use `aed / 1000` as a calculated measure if needed. Save your layout or export to Excel. Opening history contains multiple versions, so use Opening breakup for current-line totals.
+- Reports > Custom reports: choose a base table and optionally one approved many-to-one lookup; use Rows, Values and Filters. For example: Opening breakup, Rows = Subnominal / Final remarks, Values = Sum(Accounted AED), Filter = Subnominal Equals M164. Use `aed / 1000` as a calculated measure if needed. Save your layout or export to Excel. Opening history contains multiple versions, so use Opening breakup for current-line totals.
 - Reports > Relationships explains source lineage. Administrators can edit approved report lookup keys and transformations, not posting rules. Raw OF, SLP and Exchange IT are catalogued but not queryable as detail tables here.
 - Reissue upload uses ORIGINAL TICKET and Document, formatted as text. Legacy REISSUED TICKET files are still accepted.
 

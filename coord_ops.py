@@ -38,6 +38,7 @@ GLOBAL = {
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
     'gap-limit-save': ('config', 'Largest monthly difference'),
+    **dict.fromkeys(('input-review-save', 'input-review-change'), ('config', 'Comparisons of the file review')),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and final remarks')),
     **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),
     'settings-folder-save': ('settings', 'Data folder setting'),

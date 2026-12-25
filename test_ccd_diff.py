@@ -222,9 +222,10 @@ class Difference(Home):
         self.assertEqual(e.ccd_lookup(self.home, INV, 'USD', MONTH, '-300')['status'], 'STANDALONE_FILE_TIE')
         self.assertNotIn('difference', {f['kind'] for f in input_review.catalog(self.home)})
         slp = self.inputs("SELECT id FROM files WHERE role='SLP' AND coverage=?", MONTH)[0][0]
-        review = input_review.run(self.home, self.home / 'review.sqlite', dict(sub='M164', period=MONTH, of=str(self.of_id), slp=str(slp), ccd=str(self.base)))
-        self.assertEqual([x[4] for x in review['files']], ['official', 'official', 'official', 'difference'])
-        self.assertEqual((review['summary'][3][4:6], review['skipped_ccd']), ([1, 3], 1))
+        review = input_review.run(self.home, input_review.Desk(self.home / 'review'), dict(sub='M164', period=MONTH, of=str(self.of_id), slp=str(slp), ccd=str(self.base)), input_review.checks(self.home))
+        kind, used = (review['file_headers'].index(x) for x in ('Kind', 'Lines used'))
+        self.assertEqual([(x[kind], x[used]) for x in review['files'] if x[0] == 'CCD'], [('Official', 1), ('CCD difference', 2)])  # the changed line only as the difference has it
+        self.assertEqual([x['lines'] for x in review['results'] if x['key'] == 'invoices'], [[1, 3]])
         data = self.of_text([self.slp('2', '1.00')])
         e.upload(self.home, 'SLP', 'official', MONTH, 'scoped.txt', io.BytesIO(data), len(data), {'mode': 'include', 'subs': 'M164', 'override': 'yes', 'reason': 'part'})
         with closing(e.db(self.home)) as c:

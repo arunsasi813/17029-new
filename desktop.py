@@ -306,6 +306,32 @@ class Bridge:
             return self._start(bulk_split.apply,self._data,data,checked['keep'],checked['proof'],q.get('reason',''),self._actor,allowed,self._say)
         raise ValueError('Unknown operation.')
 
+    def _review(self,op,q):
+        """The Input File Review. The lines it reads stay in a folder on this PC until the app closes, so that a changed formula takes a moment."""
+        if op=='input-review-files':return input_review.catalog(self._data)
+        if op=='input-review-changes':return input_review.history(self._data)
+        if op=='input-review-save':return self._start(input_review.save,self._data,q,self._actor)
+        if op=='input-review-change':return self._start(input_review.change,self._data,q.get('key',''),q.get('what',''),self._actor)
+        with self._lock:
+            if not hasattr(self,'_review_dir'):self._review_dir=TemporaryDirectory(prefix='project17029-review-',ignore_cleanup_errors=True)
+        desk=input_review.Desk(self._review_dir.name)
+        if op=='input-review-setup':return input_review.setup(self._data,desk)
+        if op=='input-review-check':return dict(problems=input_review.problems(self._data,q,desk))
+        if op=='input-review-values':return input_review.values(self._data,desk,q)
+        if op=='input-review-run':
+            tried=json.loads(q['only']) if q.get('only') else None  # one comparison as it is typed, not saved
+            if tried is not None and not isinstance(tried,dict):raise ValueError('Invalid request.')
+            return self._start(lambda:input_review.run(self._data,desk,q,input_review.checks(self._data) if tried is None else [input_review.typed(tried)],self._say,tried is not None))
+        if op=='input-review-detail':return input_review.detail(desk,q)
+        if op=='input-review-export':
+            input_review.known(desk,q.get('review'))
+            dest=self._dialog(save=True,filename='17029_Input_File_Review.xlsx')
+            if not dest:return None
+            dest=self._xlsx_path(dest)
+            if dest.resolve().is_relative_to(self._data.resolve()):raise ValueError('Save outside the live workspace.')
+            return self._start(input_review.export,desk,q['review'],dest)
+        raise ValueError('Unknown operation.')
+
     def _kept_lines(self):
         """A folder on this PC for the lines of the CCD file compared last, until the app closes."""
         with self._lock:
@@ -719,32 +745,7 @@ class Bridge:
             return self._start(operations.post_impacts,self._data,q.get('sub',''),codes,q.get('reason',''),allowed)
         if op=='manual-tolerance':return operations.tolerance_info(self._data)
         if op=='manual-tolerance-save':return operations.save_maximum(self._data,q.get('maximum',''),q.get('reason',''),self._actor)
-        if op=='input-review-files':return input_review.catalog(self._data)
-        if op=='input-review-run':
-            with self._lock:
-                if not hasattr(self,'_review_dir'):self._review_dir=TemporaryDirectory(prefix='project17029-review-')
-            ident=uuid4().hex
-            def review_job():
-                directory=Path(self._review_dir.name)
-                report=input_review.run(self._data,directory/(ident+'.sqlite'),q)
-                with self._lock:
-                    self._review_latest=ident
-                    for old in directory.glob('*.sqlite'):
-                        if old.stem!=ident:
-                            try:old.unlink()
-                            except PermissionError:pass
-                return dict(report,review=ident)
-            return self._start(review_job)
-        if op in ('input-review-detail','input-review-export'):
-            ident=getattr(self,'_review_latest',None)
-            if not ident or q.get('review')!=ident:raise ValueError('Run Input File Review again.')
-            path=Path(self._review_dir.name)/(ident+'.sqlite')
-            if op=='input-review-detail':return input_review.detail(path,q)
-            dest=self._dialog(save=True,filename='17029_Input_File_Review.xlsx')
-            if not dest:return None
-            dest=self._xlsx_path(dest)
-            if dest.resolve().is_relative_to(self._data.resolve()):raise ValueError('Save outside the live workspace.')
-            return self._start(input_review.export,path,dest)
+        if op.startswith('input-review-'):return self._review(op,q)
         if op=='files': return engine.inventory(self._data)
         if op=='job':
             with self._lock: f=self._jobs.get(q.get('id'))

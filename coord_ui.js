@@ -7,7 +7,7 @@
   const PAGES = { 'page-manual': 'sub', 'page-admin': 'sub', 'page-append': 'sub', 'page-pool-next': 'sub', 'page-pool-split': 'sub', 'page-pool-reissue': 'sub', 'page-reco': 'sub', 'page-pool-tags': 'sub', 'page-pool-gap': 'sub', 'page-entries': 'sub', 'page-accounts': ['config'],
     'page-ar': 'sub', 'page-tickets': ['inputs'], 'page-inputs': ['inputs'], 'page-ccd-diff': ['inputs'], 'page-paid': ['inputs'], 'page-emd': ['inputs'], 'page-rates': ['inputs'],
     'page-raf': ['inputs', 'config'], 'page-lg': ['inputs', 'config'], 'page-short': ['short', 'config'],
-    'page-reports': ['config'], 'page-settings': ['settings'], 'page-staff': ['settings'], 'page-features': ['settings'], 'page-limits': ['config'], 'page-archive': ['inputs'] };
+    'page-pool-registers': ['values'], 'page-input-review': ['config'], 'page-reports': ['config'], 'page-settings': ['settings'], 'page-staff': ['settings'], 'page-features': ['settings'], 'page-limits': ['config'], 'page-archive': ['inputs'] };
   let lastInput = Date.now(), timer = null, state = null, currentPage = '', answered = new Set(), asking = null, seenPool = -1;  // seenPool: the version of the pool this page last looked at
 
   function api() { const a = window.pywebview && window.pywebview.api; return a && typeof a.call === 'function' ? a : null; }

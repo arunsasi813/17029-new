@@ -267,6 +267,14 @@ class Lines:
             return None
         return self._rows(m, 'SLP', 'k_take=?', ['17029-' + sub[1:]])
 
+    def slp_invoices(self, path, sub):
+        """The SLP lines slp_rows() leaves out because the Exchange IT file has their documents."""
+        m = self._lines('SLP', path, _slp_records)
+        if m is None:
+            return None
+        at = m['header'].index
+        return self._rows(m, 'SLP', f"k_take IS NULL AND c{at('Account Code')}=? AND c{at('JV Source')}=?", ['17029-' + sub[1:], PGE[0]])
+
 
 def open_lines(home):
     """The Parquet route for a generation batch, or None for the SQLite route."""

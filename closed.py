@@ -46,7 +46,7 @@ ITEM = [n for n in SPEC.names if n != 'pack' and not n.startswith('g_')]
 FIXED = {'state': "CAST('offset' AS TEXT)", 'parent': 'CAST(NULL AS INTEGER)', 'split': 'CAST(NULL AS TEXT)'}
 GROUP = dict(id='reco_group', sub='sub', doc='g_doc', day='g_day', mode='g_mode', residual='g_residual', impact='g_impact', unrepresented='g_unrepresented', tolerance='g_tolerance',
              reason='g_reason', actor='g_actor')
-CENTS = 'CAST(CAST(aed AS DECIMAL(20,2))*100 AS HUGEINT)'
+CENTS = 'CAST(CAST(CAST(aed AS DECIMAL(18,2)) AS DECIMAL(20,2))*100 AS HUGEINT)'  # by 18 digits: a text is read a hundred times as quick
 CHILD = SPEC.shown('reco_group')  # the ID of the group, on the columns as stored and as ask() names them
 VIEWS = ('item', 'offset_group', 'offset_batch_member', 'offset_group_number')
 

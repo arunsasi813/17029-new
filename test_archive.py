@@ -308,7 +308,7 @@ class Sources(Archive):
         for role in ('OF', 'SLP'):
             with self.assertRaisesRegex(ValueError, f'{role} of 2026-08 is in the archive, so no file can be added'):
                 e.upload(self.home, role, 'official', '2026-08', 'x.txt', io.BytesIO(self.raw(role)), len(self.raw(role)), dict(mode='include', subs='M164') if role == 'SLP' else dict(mode='all'))
-        self.assertEqual({f['role'] for f in self.op('input-review-files') if '2026-08' in f['months']}, {'CCD'})
+        self.assertEqual({f['role'] for f in self.op('input-review-files') if '2026-08' in f['months']}, {'CCD', 'Exchange IT'})  # neither OF nor SLP
         state = {(f['role'], f['coverage']): f['archived'] for f in self.op('files')}
         self.assertEqual({k for k, v in state.items() if v}, {('OF', '2026-08'), ('SLP', '2026-08')})
         self.refused('This file is in the archive', 'source-remove', id=next(f['id'] for f in self.op('files') if f['archived']), reason='x')

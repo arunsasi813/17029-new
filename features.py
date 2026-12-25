@@ -27,7 +27,8 @@ FEATURES = (
         ('load', 'Load files', 'inputs.view'),
         ('remove', 'Take a file out, or choose the version in use', 'inputs.view'),
         ('difference', 'CCD difference: load what changed in a newer file', 'inputs.view'),
-        ('review', 'Input File Review', ''))),
+        ('review', 'Input File Review', ''),
+        ('checks', 'Input File Review: change and add comparisons', 'inputs.review'))),
     ('rates', 'Exchange rates', 'Monthly rates to AED', (
         ('view', 'See the rates', ''),
         ('load', 'Load rate files', 'rates.view'),
@@ -204,7 +205,8 @@ OPS = {
     'files': ['inputs.view'], 'ccd': ['inputs.view'], 'upload': ['inputs.load'], 'activate': ['inputs.remove'], 'source-remove': ['inputs.remove'],
     'files-pick': _picked, 'files-load': _loaded, 'register-files': _role('view'), 'register-month': _role('correct'), 'register-remove': _role('correct'), 'register-export': _role('export'),
     'ccd-diff-list': ['inputs.difference'], 'ccd-diff-pick': ['inputs.difference'], 'ccd-diff-load': ['inputs.difference'], 'ccd-diff-export': ['inputs.difference'],
-    'input-review-files': ['inputs.review'], 'input-review-run': ['inputs.review'], 'input-review-detail': ['inputs.review'], 'input-review-export': ['inputs.review'],
+    **dict.fromkeys(('input-review-files', 'input-review-setup', 'input-review-check', 'input-review-values', 'input-review-changes', 'input-review-run', 'input-review-detail', 'input-review-export'), ['inputs.review']),
+    'input-review-save': ['inputs.checks'], 'input-review-change': ['inputs.checks'],
     'rates-search': ['rates.view'], 'ref-codes': _role('view'), 'ref-search': _role('view'), 'ref-configure': _role('view'), 'paid-search': ['paid.view'], 'emd-search': ['emd.view'], 'ticket-search': ['reissue.view'],
     'short-list': ['short.view'], 'short-export': ['short.export'], 'short-preview': ['short.load'], 'short-commit': ['short.load'], 'short-configure': ['short.view'],
     # a month

@@ -2,9 +2,11 @@
 import datetime
 import io
 from decimal import Decimal
+from unittest.mock import patch
 
 import engine as e
 import generation as g
+import inputs
 import pool
 import solutions
 from testkit import Home, MONTH
@@ -72,6 +74,32 @@ class Solutions(Home):
         self.assertEqual(a['fixes'], ['of-lines'])
         r = self.generate('of-lines'); self.tied(r)
         self.assertEqual([(x[3], x[4], x[11]) for x in r['detail']], [('Exch docs-IT', '0000000005', '-3.00')])
+
+    def invoices(self, *rows):
+        """PGE Invoice lines in two references, one of them with another line too, and a reference that does not agree with OF."""
+        self.table('OF', MONTH, [self.of('RAPID', '-3', feeder='0101092627'), self.of('RAPID', '12', feeder='0101102627'), self.of('RAPID', '-8', feeder='0101112627'), self.of('RAPID', '20', feeder='0101012627')])
+        self.table('SLP', MONTH, [self.slp('010109', '-3', source='PGE Invoice'), self.slp('010110', '9', source='PGE Invoice'), self.slp('010110', '5'), self.slp('010111', '-8', source='PGE Exchange Rate JV'), self.slp('010101', '26')])
+        self.exchange(rows=[(kind, doc, amount, '17029-164', datetime.date(2026, 9, 5)) for kind, doc, amount in rows])
+        return lambda r: [(x[2], x[3], *map(Decimal, x[6:9])) for x in r['differences']]
+
+    def test_the_exchange_file_is_the_breakup_of_the_pge_invoice_lines(self):
+        gaps = self.invoices(('R', '0000000005', 3), ('S', '0000000006', 7))
+        for route in ('sqlite', 'parquet'):
+            with self.subTest(route), patch.object(inputs, 'mode', lambda route=route: route):
+                r = self.generate(); self.bridge(r)
+                # No line for the exchange file and none for each reference it explains.
+                self.assertEqual(gaps(r), [('SLP reference in both', '010101/26-27', 20, 26, 6), ('SLP reference only in OF', '010111/26-27', -8, 0, 8)])
+                r = self.generate('of-lines'); self.tied(r)
+                self.assertEqual(sorted((x[3], x[4] or x[5], x[11]) for x in r['detail']), [('Exch docs-IT', '0000000005', '-3.00'), ('Exch docs-IT', '0000000006', '7.00'), ('SLP', '0000000001', '26.00'), ('SLP', '0000000001', '5.00'),
+                                                                                              ('SLP', '000111', '-6.00'), ('SLP', '000111', '-8.00')])
+
+    def test_an_exchange_file_that_does_not_agree(self):
+        gaps = self.invoices(('S', '0000000006', 9))
+        r = self.generate(); self.bridge(r)
+        self.assertIn(('Exchange IT file', 'PGE Invoice', 4, 9, 5), gaps(r))
+        r = self.generate('of-lines'); self.tied(r)
+        self.assertEqual([x for x in r['detail'] if x[3] == 'Exch docs-IT'], [])
+        self.assertIn('does not agree with what OF has for the PGE Invoice lines', str(r['issues']))
 
     def test_lines_without_a_document(self):
         self.table('OF', MONTH, [self.of('RAPID', '20', feeder='0101012627')]); self.exchange()

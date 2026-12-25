@@ -35,11 +35,21 @@ VERSIONS = {n: f'p17029-data-{n}' for n in (2, 3, 4, 5)}
 LATEST = max(VERSIONS)
 
 
+CALLED = {'Remarks': 'Final remarks', 'Changes of comments, remarks and notes': 'Changes of comments, final remarks and notes'}  # what has another name since
+
+
 def alike(value):
     """Without what versions 2 and 3 showed besides: every source column of a line, as JSON text."""
     if isinstance(value, list):
         return [alike(v) for v in value if not (isinstance(v, str) and v.startswith('{"'))]
     return value
+
+
+def named(value):
+    """With the names of today."""
+    if isinstance(value, dict):
+        return {k: named(v) for k, v in value.items()}
+    return [named(v) for v in value] if isinstance(value, list) else CALLED.get(value, value) if isinstance(value, str) else value
 
 
 def with_coupons(found, expected):
@@ -97,7 +107,7 @@ class Earlier(unittest.TestCase):
             if part == 'Offsets':  # later versions say when a case was reopened
                 self.assertEqual([r[:11] for r in found[part]], [r[:11] for r in rows], part)
             else:
-                self.assertEqual(found[part], alike(rows), part)
+                self.assertEqual(found[part], alike(named(rows)), part)
         self.assertGreaterEqual(min(len(found[k]) for k in ('LG', 'RAF', 'Reissue', 'Paid Seat', 'CCD')), 10)
 
 

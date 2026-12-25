@@ -345,6 +345,34 @@ class TwoPCs(unittest.TestCase):
         self.assertEqual((self.run_op(self.a, 'values-options', {})['unread'], values(self.a), values(self.b)), (0, want, want))
         self.assertEqual(fingerprints(self.a._data), fingerprints(self.b._data))
 
+    def test_file_review_and_its_comparisons_on_two_pcs(self):
+        """Files loaded on one PC are reviewed on the other, and what is changed on the comparisons is the same for both."""
+        p = '2026-09'
+        of = [{'Nominal': '17029', 'Sub Nominal': 'M692', 'Financial Period': p, 'Currency': 'AED', 'Batch Source': 'RAPID', 'Accounted Value': v, 'Entered Value': v} for v in ('20', '5.50')]
+        slp = [{'Account Code': '17029-692', 'JV Source': 'PAX Level2', 'Other Reference': '176-0000000001-', 'Currency Code': 'AED', 'Amount': '20', 'Amount in Default Currency': '20'}]
+        self.upload(self.a, 'OF', p, table('OF', of), 'OF_SEP26.tsv')
+        self.upload(self.a, 'SLP', p, table('SLP', slp), 'SLP_SEP26.txt', scope_mode='include', scope_subs='M692')
+        self.b._sharing.sync()
+        ids = {f['role']: str(f['id']) for f in self.run_op(self.b, 'input-review-files', {})}
+        ask = dict(sub='M692', period=p, of=ids['OF'], slp=ids['SLP'])
+        rapid = lambda b: next(tuple(x['amounts']) + (x['result'],) for x in self.run_op(b, 'input-review-run', ask)['results'] if x['key'] == 'rapid')
+        self.assertEqual(rapid(self.b), ('20.00', '25.50', '-5.50', 'Difference'))
+        self.assertEqual(list((self.root / 'objects').glob('*.copy')), [])
+        names = lambda b: [c['name'] for c in self.run_op(b, 'input-review-setup', {})['checks'] if c['active']]
+        first = names(self.a)
+        self.assertEqual((names(self.b), 'Exchange vs SLP' in first), (first, True))
+        self.run_op(self.a, 'input-review-save', dict(key='rapid', name='SLP vs OF RAPID', left='=SUM(SLP[Amount in Default Currency])', right='=SUMIFS(OF[Accounted Value], OF[Batch Source], "RAPID")', tolerance='6'))
+        # The other PC saves before it has seen that. It gets it first, so nothing is lost.
+        self.run_op(self.b, 'input-review-save', dict(name='SLP lines', left='=COUNTA(SLP[JV Source])'))
+        self.a._sharing.sync()
+        self.assertEqual((names(self.a), names(self.b)), ([*first, 'SLP lines'],) * 2)
+        self.assertEqual((rapid(self.a), rapid(self.b)), (('20.00', '25.50', '-5.50', 'Tied'),) * 2)
+        self.assertEqual(self.run_op(self.a, 'input-review-changes', {}), self.run_op(self.b, 'input-review-changes', {}))
+        self.run_op(self.b, 'input-review-change', dict(key='rapid', what='restore'))
+        self.a._sharing.sync()
+        self.assertEqual(rapid(self.a)[-1], 'Difference')
+        self.assertEqual(fingerprints(self.a._data)['inputs'], fingerprints(self.b._data)['inputs'])
+
     def test_a_register_file_removed_on_one_pc_leaves_the_other(self):
         base = Path(self.tmp.name)
 

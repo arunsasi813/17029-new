@@ -228,6 +228,17 @@ def slp_key(r):
     return r.get('Reference No',''),r.get('Fin. Year',''),r.get('Cost Centre',''),r.get('Currency Code',''),r.get('Reco. Code','')
 
 
+def invoice_references(c,home,sub,period,lines,used):
+    """The references of the SLP lines with JV Source PGE Invoice, which the Exchange IT file breaks up into documents."""
+    out=set()
+    try:
+        for f in required(c,'SLP',period,sub):
+            path=archive(home,f,used); feed=lines.slp_invoices(path,sub) if lines else None
+            out.update(slp_key(r) for _,r in (e.rows(path,'SLP') if feed is None else feed) if r['Account Code']=='17029-'+sub[1:] and r['JV Source']=='PGE Invoice')
+    except (ValueError,OSError): pass  # the draft says what is wrong with the file
+    return out
+
+
 def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None,ccd=None,fx=None,used=None,treat=(),bridge=lambda row: None):
     # treat: the TREATMENTS chosen. bridge: takes the BRIDGE rows of a scope that does not tie.
     # lines: an inputs.Lines for the Parquet route; None reads the OF and SLP originals. ccd: a CcdLines.
@@ -242,6 +253,9 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
     def problem(code,ref,description):
         nonlocal errors
         errors+=1;issue((sub,period,code,ref,description))
+    def unexplained(keys):
+        # What OF booked for these references and the SLP lines do not explain.
+        return sum(((booked[k][1] if k in booked else e.ZERO)-(covered[k][1] if k in covered else e.ZERO) for k in keys),e.ZERO)
     def row(branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f,line,gl_date='',billing_ccy='',rate=None,rate_source='',kind=''):
         nonlocal total,nout
         slp_fallback=branch=='SLP' and not doc and not ofdoc and allow_missing_slp_doc
@@ -293,7 +307,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
         for (inv,ccy,dt,source,cat,doc,seq,gl),(ev,av,n,first) in manual.items():
             row('Manual invoice','',doc,inv,source,ccy,ev,None,av,of,f'{first} (first of {n})' if n>1 else first,gl)
         c.execute('CREATE TEMP TABLE IF NOT EXISTS slp_seen(sig BLOB PRIMARY KEY, file INTEGER)');c.execute('DELETE FROM slp_seen')
-        jv=set(); held=[]  # with of-lines: references of the exchange rate JV, and the Exchange IT lines until they are checked against them
+        jv={'PGE Invoice':set(),'PGE Exchange Rate JV':set()}; held=[]  # with of-lines: the references of these lines, and the Exchange IT lines until they are checked against them
         def told(code,ref,text):
             if code=='INPUT' and zero: return  # a month without movement needs no other file
             if from_of: issue((sub,period,TAKEN_NOTE,ref,text+' The OF postings were used instead.'))
@@ -307,8 +321,8 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                         feed=lines.slp_rows(path,sub) if lines and not from_of else None
                         for n,r in e.rows(path,'SLP') if feed is None else feed:
                             if r['Account Code']!='17029-'+sub[1:]: continue
-                            if r['JV Source'] in ('PGE Invoice','PGE Exchange Rate JV'):
-                                if from_of and r['JV Source']=='PGE Exchange Rate JV': jv.add(slp_key(r))
+                            if r['JV Source'] in jv:
+                                if from_of: jv[r['JV Source']].add(slp_key(r))
                                 continue
                             if len(files)>1:  # a line may repeat one of another file
                                 sig=e.hashlib.sha256(e.record(r).encode()).digest()
@@ -337,10 +351,13 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             except (ValueError,OSError) as err: told('INPUT',role,str(err))
         if from_of:
             explained=set()
-            if held and sum((booked[k][1] for k in jv if k in booked),e.ZERO)==exchange:
-                explained=jv
-                for line in held: row(*line)
-            elif held: issue((sub,period,TAKEN_NOTE,'Exchange IT','The file does not agree with the exchange rate postings in OF, so those postings were used.')); exchange=e.ZERO
+            if held:  # the file is the breakup of the PGE Invoice lines
+                invoices,rate_jv=jv.values()
+                agreed=next((some for some in (invoices,rate_jv,invoices|rate_jv) if unexplained(some)==exchange),None)
+                if agreed is None: issue((sub,period,TAKEN_NOTE,'Exchange IT','The file does not agree with what OF has for the PGE Invoice lines of SLP, so the OF postings were used.')); exchange=e.ZERO
+                else:
+                    explained=agreed
+                    for line in held: row(*line)
             taken=[0,e.ZERO]
             for key in sorted(set(booked)|set(covered)):
                 if key in explained: continue
@@ -401,10 +418,12 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
     except (ValueError,OSError) as err: problem('SCOPE_INPUT',sub,str(err))
     delta=total-net if count or zero else None
     if delta:
-        for key in sorted(set(booked)|set(covered)):
+        invoices=invoice_references(c,home,sub,period,lines,used)
+        for key in sorted((set(booked)|set(covered))-invoices):
             b=booked.get(key); made=covered[key][1] if key in covered else e.ZERO; was=b[1] if b else e.ZERO
             if was!=made: bridge((sub,period,'SLP reference in both' if b and key in covered else 'SLP reference only in OF' if b else 'SLP reference only in SLP','/'.join(x for x in key[:2] if x),', '.join(b[3]) if b else '',key[3],was,made,made-was))
-        if exchange: bridge((sub,period,'Exchange IT file','','','AED',e.ZERO,exchange,exchange))
+        was=unexplained(invoices)
+        if was!=exchange: bridge((sub,period,'Exchange IT file','PGE Invoice' if invoices else '','','AED',was,exchange,exchange-was))
         if ccd_booked!=ccd_made: bridge((sub,period,'CCD invoices','','','',ccd_booked,ccd_made,ccd_made-ccd_booked))
         rest=delta-(sum((x[1] for x in covered.values()),e.ZERO)-sum((x[1] for x in booked.values()),e.ZERO)+exchange+ccd_made-ccd_booked)
         if rest: bridge((sub,period,'Other','','','',e.ZERO,rest,rest))

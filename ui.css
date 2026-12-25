@@ -305,6 +305,9 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border:2px s
 input[type=checkbox]:indeterminate{background:var(--accent);border-color:var(--accent)}
 input[type=checkbox]:indeterminate::after{content:"";width:9px;height:2px;border:0;border-radius:1px;background:var(--solid);rotate:none;translate:none}
 input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
+input[type=radio]{appearance:none;width:17px;height:17px;flex:none;padding:0;border-radius:50%;border:1.5px solid var(--faint);background:var(--solid);display:inline-grid;place-content:center;cursor:pointer}
+input[type=radio]:checked{border-color:var(--accent)}
+input[type=radio]:checked::after{content:"";width:9px;height:9px;border-radius:50%;background:var(--accent)}
 
 /* ---- 8. Status ------------------------------------------------------------------------------ */
 [id^=picked-],.status{font-weight:450;color:var(--sub);font-size:12.8px;overflow-wrap:anywhere}
@@ -420,6 +423,7 @@ dialog::backdrop{background:rgba(10,14,28,.46);backdrop-filter:var(--blur-back,n
 .files-list td>input+input{margin-top:6px}
 .files-list td>select,.files-list td>input:is([type=text],[type=month]){width:100%;max-width:none}
 .row-actions{white-space:nowrap}
+table.fit .row-actions button{white-space:nowrap}
 .row-actions button+button{margin-left:6px}
 th.amount{text-align:right}
 #register-dialog{width:460px}
@@ -507,8 +511,8 @@ html[data-density=compact] :is(.panel,.close-panel){padding:11px 13px;margin-blo
 html[data-density=compact] details.close-panel{padding:0}
 html[data-density=compact] details{margin-block:8px}
 html[data-density=compact] details>summary{padding:8px 12px}
-html[data-density=compact] :is(input:not([type=checkbox]),select){padding-block:5px;font-size:12.8px}
-html[data-density=compact] :is(input:not([type=checkbox]),select:not([multiple])){height:33px}
+html[data-density=compact] :is(input:not([type=checkbox],[type=radio]),select){padding-block:5px;font-size:12.8px}
+html[data-density=compact] :is(input:not([type=checkbox],[type=radio]),select:not([multiple])){height:33px}
 html[data-density=compact] .page button:not(.tile,.step,.line-link,.theme-card,.style-card){padding-block:5px;font-size:12.6px}
 html[data-density=compact] :is(th,td){padding:5px 9px;vertical-align:middle}
 html[data-density=compact] th{vertical-align:bottom}
@@ -633,6 +637,35 @@ html[data-density] :is(.wide :is(th,td),.sided :is(.more,thead>tr:nth-child(2)>t
 .sided[data-wait] td.more.starts::after{content:'…';color:var(--faint)}
 #registers-box>[role=status]:empty{display:none}
 .never{color:var(--faint);font-style:italic}
+/* Input File Review, review_ui.js */
+.review-files{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:12px;margin:14px 0 10px;align-items:start}
+.file-card{min-width:0;padding:11px 13px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--solid)}
+.file-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:6px}
+.file-head h3{margin:0;font-size:14px}
+.tally{font-size:12px;color:var(--sub);white-space:nowrap}
+.file-row{align-items:flex-start;padding:5px 0}
+.file-row>input{margin-top:2px}
+.file-row>span{min-width:0;overflow-wrap:anywhere;font-size:12.9px}
+.file-row small,small.block{display:block;font-weight:400;font-size:11.8px;color:var(--sub)}
+.file-card .chip-row{margin:8px 0 0}
+.file-card details{margin-top:6px}
+.review-sides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:14px;margin:12px 0}
+details>.review-sides{margin:12px 15px}
+.formula-box{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;align-content:start}
+textarea.formula{font:500 12.6px/1.6 var(--mono);width:100%;min-height:0;resize:vertical;overflow-wrap:anywhere}
+textarea.formula[aria-invalid]{border-color:var(--danger)}
+span.formula{font:500 11.8px/1.5 var(--mono);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.sum{font-weight:640;font-variant-numeric:tabular-nums}
+.sum.neg{color:var(--danger)}
+.worked{display:grid;gap:5px}
+.worked b{font-weight:620}
+.formula-tools{display:flex;flex-wrap:wrap;gap:8px}
+.formula-tools select{flex:1 1 150px;width:auto;padding-block:5px;font-size:12.6px}
+.formula-box .chip-row{margin:0}
+.wrong{margin:0;color:var(--danger);font-size:12.6px;cursor:pointer}
+.wrong:empty{display:none}
+.hidden-checks{flex:1 1 100%}
+
 /* The steps of an Excel list, listSteps() in cases_ui.js */
 .list-steps{list-style:none;counter-reset:step;margin:8px 0 14px;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:18px 26px}
 .list-steps>li{counter-increment:step;position:relative;padding-left:38px;min-width:0}

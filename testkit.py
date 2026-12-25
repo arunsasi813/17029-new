@@ -81,7 +81,7 @@ class Home(unittest.TestCase):
             ws.append(r)
         out = io.BytesIO()
         book.save(out)
-        self.put('Exchange IT', period, out.getvalue(), '.xlsx')
+        return self.put('Exchange IT', period, out.getvalue(), '.xlsx')
 
     def generate(self, *treat, subs='M164', period=MONTH):
         return g.batch(self.home, g.scopes(subs, period), uuid4().hex, treat=treat)
