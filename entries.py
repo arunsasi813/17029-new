@@ -6,7 +6,9 @@
      (Exchange) are added up over all documents.
   2. generate() saves exactly what was previewed under a new entry ID. The lines get the comment and
      remark chosen and stay in the Exception Pool; export() writes the Excel file as often as needed.
-  3. set_ref() keeps the document number OF gave the entry when it was posted.
+  3. The ID stands in the description of every line of the entry. When an OF file with that description is loaded, fetch()
+     takes the document number OF gave the entry from there (of_feed.py). set_ref() keeps a number somebody types, for a
+     posting without the ID.
   4. When a later month brings the postings of that OF document into the pool, clear() offsets each
      document of the entry against its posting, with a reconciliation ID like any other.
 
@@ -30,6 +32,7 @@ import accounts
 import closed
 import engine as e
 import offsets
+import of_feed
 import operations
 import people
 import pool
@@ -45,7 +48,6 @@ IN_HEAD = ('Entry', 'From', 'To', 'Month', 'Documents', 'Transfer AED', 'OF refe
 IN_DOC_HEAD = ('Document', 'Transfer AED', 'Open lines here', 'Open AED here', 'After the entry AED', 'Result')
 SHOW = 200
 REF = re.compile(r'[A-Z0-9][A-Z0-9/_.-]{0,39}')
-ID = re.compile(r'E[0-9]{6,9}')
 LISTED = 'id,sub,month,remark,comment,docs,lines,debit,ref,ref_by,ref_at,state,actor,at,closed_by,closed_at,closed_reason'
 
 
@@ -79,7 +81,7 @@ def _next_id(c):
     c.execute("INSERT OR IGNORE INTO id_registry VALUES('entry',0)")
     if c.execute("UPDATE id_registry SET last=last+1 WHERE kind='entry'").rowcount != 1:
         raise ValueError('The register of entry IDs is missing.')
-    return f"E{c.execute('SELECT last FROM id_registry WHERE kind=?', ('entry',)).fetchone()[0]:06d}"
+    return of_feed.code(c.execute('SELECT last FROM id_registry WHERE kind=?', ('entry',)).fetchone()[0])
 
 
 # ---- building the accounting -------------------------------------------------------------------------
@@ -136,7 +138,10 @@ def _day(at):
 def _side(a, values, aed):
     """One accounting row: [document, nominal, subnominal, cost centre, currency, AED, description, account, to subnominal, 1 for the 17029 side]."""
     get = lambda k: accounts.fill(a[k], values)
-    return [values.get('DOC', ''), get('nominal'), get('sub'), get('centre'), values.get('CUR', ''), str(aed), get('text')[:240], values.get('ACCOUNT', ''), values.get('TO', ''), int(a['kind'] == 'own')]
+    ident, text = values['ENTRY'], get('text')
+    if ident not in text[:240]:  # OF gives the entry its document number, and the ID in the description says which entry it is
+        text = f'{ident} {text}'.strip()
+    return [values.get('DOC', ''), get('nominal'), get('sub'), get('centre'), values.get('CUR', ''), str(aed), text[:240], values.get('ACCOUNT', ''), values.get('TO', ''), int(a['kind'] == 'own')]
 
 
 def _accounting(lines, want, known, ident):
@@ -303,7 +308,7 @@ def file_name(home, ident, allowed=None):
 
 def _entry(c, ident, allowed=None, whole=False):
     ident = str(ident or '').strip().upper()
-    r = c.execute(f'SELECT {LISTED}{",payload" if whole else ""} FROM entry WHERE id=?', (ident,)).fetchone() if ID.fullmatch(ident) else None
+    r = c.execute(f'SELECT {LISTED}{",payload" if whole else ""} FROM entry WHERE id=?', (ident,)).fetchone() if of_feed.is_code(ident) else None
     if not r:
         raise ValueError('The entry was not found.')
     if allowed is not None and r['sub'] not in allowed and not c.execute(f'SELECT 1 FROM entry_transfer WHERE entry=? AND sub IN ({",".join("?" * len(allowed))}) LIMIT 1', (ident, *allowed)).fetchone():
@@ -356,7 +361,7 @@ def _state(c, en, last):
         return 'cleared', 'Cleared'
     part = f'{cleared:,} of {total:,} lines cleared. ' if cleared else ''
     if not en['ref']:
-        return 'reference', part + 'OF reference missing'
+        return 'reference', part + 'Not seen in OF yet'
     if _found(c, en):
         if _match(c, en, operations.tolerance(c, None))[0]:
             return 'found', part + 'Posting found in OF'
@@ -467,14 +472,14 @@ def listed_refs(text, ident=''):
     lines = [line.replace('\t', ' ').split(None, 1) for line in str(text or '').splitlines() if line.strip()]
     given = [(x[0], x[1].strip()) for x in lines if len(x) == 2 and x[0].upper() != 'ENTRY']
     if not given:
-        raise ValueError('Write one entry on each line, with its OF document number after it: E000012 262512345.')
+        raise ValueError('Write one entry on each line, with its OF document number after it: E4K7P 262512345.')
     if len({g[0].upper() for g in given}) != len(given):
         raise ValueError('An entry is listed twice.')
     return given
 
 
 def set_ref(home, text, actor, allowed=None, ident=''):
-    """Keep the OF document number of an entry, or of several: 'E000012 262512345' on each line."""
+    """Keep the OF document number of an entry, or of several, typed by somebody: 'E4K7P 262512345' on each line."""
     given = listed_refs(text, ident)
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
@@ -488,8 +493,52 @@ def set_ref(home, text, actor, allowed=None, ident=''):
                 found += _found(c, en)
                 for (sub,) in c.execute('SELECT DISTINCT sub FROM entry_transfer WHERE entry=?', (en['id'],)).fetchall():
                     tell(c, sub, en['id'])
-    left = 0 if ident else sum(bool(ID.fullmatch(line.strip().upper())) for line in str(text or '').splitlines())
+    left = 0 if ident else sum(of_feed.is_code(line.strip().upper()) for line in str(text or '').splitlines())
     return dict(saved=len(given), left=left, found=found, subs=sorted({s for s in sub_of(home, [g[0] for g in given])}))
+
+
+BY_FILE = 'OF file '  # ref_by of a number that came from a file
+
+
+def fetch(home, say=lambda text: None):
+    """Give the entries the document numbers under which the loaded OF files have them: [[entry, numbers, file]] of those that got one.
+
+    A number somebody typed stays. An entry OF posted in several documents, or in several months, gets all of them."""
+    with closing(offsets.connect(home)) as c:
+        waiting = {r['id']: r for r in c.execute(f"SELECT {LISTED} FROM entry WHERE state='waiting' AND (ref='' OR ref_by LIKE ?)", (BY_FILE + '%',))}
+    if not waiting:
+        return []
+    with closing(e.db(home)) as i:
+        found = of_feed.postings(i, waiting)
+    say('Looking for the entries in OF')
+    given = []
+    for ident, files in found.items():
+        en, have = waiting[ident], refs_of(waiting[ident]['ref'])
+        refs, last = list(have), ''
+        for (_, name), rows in sorted(files.items()):
+            own = [r for r in rows if r[0] == en['sub']] or rows
+            fresh = [doc for doc in dict.fromkeys(r[1].upper() for r in own) if REF.fullmatch(doc) and doc not in refs]
+            if fresh:
+                refs, last = refs + fresh, name
+        if last and len(refs) <= 20:
+            given.append([ident, ', '.join(refs), last])
+    if given:
+        with closing(offsets.connect(home)) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            for ident, refs, name in given:
+                c.execute("UPDATE entry SET ref=?,ref_by=?,ref_at=CURRENT_TIMESTAMP WHERE id=? AND state='waiting' AND (ref='' OR ref_by LIKE ?)", (refs, (BY_FILE + name)[:200], ident, BY_FILE + '%'))
+                for (sub,) in c.execute('SELECT DISTINCT sub FROM entry_transfer WHERE entry=?', (ident,)).fetchall():
+                    tell(c, sub, ident)
+    return given
+
+
+def look(home, say=lambda text: None):
+    """fetch(), after reading the OF files that were loaded before their descriptions were looked at."""
+    read = of_feed.read(home, say)
+    given = fetch(home, say)
+    with closing(offsets.connect(home)) as c:
+        left = c.execute("SELECT count(*) FROM entry WHERE state='waiting' AND ref=''").fetchone()[0]
+    return dict(found=given, read=read, left=left)
 
 
 # ---- clearing when the postings arrive ---------------------------------------------------------------

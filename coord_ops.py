@@ -4,6 +4,7 @@ The scopes follow the multi-user architecture plan: one lock per subnominal for 
 subnominal, and a few global locks for workspace-wide inputs, configuration and settings.
 Viewing, reports, exports, draft generation and single-line comments take no lock.
 """
+import json
 from contextlib import closing
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import people
 
 # Operations that work on one subnominal named in the request.
 SUB = {
-    'pool-release': 'Monthly release', 'pool-opening': 'Opening register', 'opening-delete': 'Opening delete',
+    'pool-opening': 'Opening register', 'opening-delete': 'Opening delete',
     'next-tag': 'Next month tagging', 'ticket-recalculate': 'Reissue recalculation',
     'manual-preview': 'Manual reconciliation', 'manual-commit': 'Manual reconciliation',
     'manual-impact-post': 'Manual reco impact posting',
@@ -34,6 +35,7 @@ GLOBAL = {
     'originals-clear': ('inputs', 'Clearing uploaded originals'), 'archive-put': ('inputs', 'Archive'), 'archive-back': ('inputs', 'Archive'),
     'source-remove': ('inputs', 'Input removal'), 'files-load': ('inputs', 'Register upload'), 'ccd-diff-load': ('inputs', 'CCD difference'),
     'values-run': ('values', 'Computing registers'), 'emd-coupons': ('inputs', 'Coupons of EMD files'), 'register-month': ('inputs', 'Register month change'), 'register-remove': ('inputs', 'Register file removal'),
+    **dict.fromkeys(('balance-file', 'balance-paste', 'balance-save'), ('balances', 'OF balances')), 'entry-find': ('inputs', 'Entries in the OF files'),
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
@@ -70,9 +72,23 @@ def _proposal_subs(home, key):
         return [r[0] for r in c.execute(f'SELECT DISTINCT sub FROM offset_proposal WHERE id IN ({marks})', keys)]
 
 
+def scopes_of(q):
+    """[(subnominal, month)] a release is asked for: a list in scopes, or one in sub and period."""
+    try:
+        given = json.loads(q['scopes']) if q.get('scopes') else [[q.get('sub', ''), q.get('period', '')]]
+        found = [(engine.normalize_sub(s), engine.period_key(p)) for s, p in given]
+    except (TypeError, ValueError):
+        found = []
+    if not found or len(set(found)) != len(found) or len(found) > 500:
+        raise ValueError('Choose the subnominals and months to add to the pool.')
+    return found
+
+
 def plan(bridge, op, q):
     """(scopes, activity, group, hold) for op, or None when it takes no lock."""
     home = bridge._data
+    if op == 'pool-release':
+        return _subs({s for s, _ in scopes_of(q)}), 'Monthly release', None, False
     if op in SUB:
         return _subs([q.get('sub', '')]), SUB[op], HOLD.get(op) or GROUP.get(op), op in HOLD
     if op in GLOBAL:

@@ -124,8 +124,9 @@ def _schema(c):
  c.executescript('CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, role TEXT NOT NULL, coverage TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, sha TEXT NOT NULL, row_count INTEGER NOT NULL, uploaded TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(role,coverage,kind,sha));')
  linefiles.schema(c)
  c.execute('CREATE TABLE IF NOT EXISTS ccd_file_audit(file_id INTEGER PRIMARY KEY REFERENCES files(id), process_audit TEXT NOT NULL)')
- import intake
+ import intake,of_feed
  intake.prepare(c)
+ of_feed.prepare(c)
  return c
 
 # The CCD lines are in files (linefiles.py, table ccd): signed amounts, the charge and the payment identity generation
@@ -177,7 +178,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
  if role in AUX and Path(name).suffix.lower()!='.xlsx': raise ValueError('Select an .xlsx workbook.')
  if kind not in {'official','interim'} or (kind=='interim' and role not in {'CCD','SLP'}):
   raise ValueError('Interim uploads are supported for CCD and SLP only.')
- import intake,loaded,originals
+ import intake,loaded,of_feed,originals
  if kind=='interim' and role=='SLP' and options is None:raise ValueError('Register interim SLP for one specified subnominal.')
  spec=intake.config(role,coverage,options) if options is not None else None
  coverage=spec[0][0] if spec else period_key(coverage)
@@ -206,7 +207,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
     return dict(hit)|{'duplicate':False,'ccd_audit':None}
    if hit:
     if spec and (not prior_meta or (json.loads(prior_meta['months']),prior_meta['mode'],json.loads(prior_meta['subs']))!=spec):raise ValueError('Identical file with a different scope. Remove the unprocessed prior registration first.')
-    if not dst.exists(): raise ValueError('Archived original missing; restore the data folder before reusing this upload')
+    if not datastore.stored(home,'objects',sha).is_file(): raise ValueError('Archived original missing; restore the data folder before reusing this upload')
     audit=c.execute('SELECT process_audit FROM ccd_file_audit WHERE file_id=?',(hit['id'],)).fetchone() if role=='CCD' else None
     return dict(hit)|{'duplicate':True,'ccd_audit':json.loads(audit[0]) if audit else None}
    if role=='CCD' and kind=='official':
@@ -214,7 +215,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
     if prior: raise ValueError(f'Identical official CCD bytes already registered for {prior[0]}; do not assign to two lookup months.')
    ident=c.execute('INSERT INTO files(role,coverage,kind,name,sha,row_count) VALUES(?,?,?,?,?,0)',(role,coverage,kind,name,sha)).lastrowid
    count=0; of_in_coverage=False;observed=set();accounts=set()
-   dates=CcdAudit(coverage); audit=None
+   dates=CcdAudit(coverage); audit=None; feed=of_feed.Feed()
    def checked():
     nonlocal count,of_in_coverage
     for n,r in (excel_rows(temp,*AUX[role]) if role in AUX else rows(temp,role)):
@@ -223,7 +224,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
       if role=='CCD':
        proc,values=ccd_checked(r); dates.add(n,proc,r['Sale/Refund']); yield n,*values
       elif role=='OF':
-       money(r['Entered Value']); money(r['Accounted Value']); observed.add(period_key(r['Financial Period'])); of_in_coverage|=(coverage in observed)
+       money(r['Entered Value']); money(r['Accounted Value']); observed.add(period_key(r['Financial Period'])); of_in_coverage|=(coverage in observed); feed.add(r)
       elif role=='SLP': accounts.add(r['Account Code']);money(r['Amount']); money(r['Amount in Default Currency'])
      except (ValueError,IndexError) as exc: raise ValueError(f'{role} line {n}: {exc}') from exc
    if role=='CCD':
@@ -239,6 +240,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
    originals.keep(c,home,temp,role,ident,actor,name)  # before the next line, which moves the file
    if not dst.exists(): datastore.keep(temp,dst)
    c.execute('UPDATE files SET row_count=? WHERE id=?',(count,ident));loaded.note(c,ident,actor)
+   if role=='OF': feed.save(c,ident)
    if role=='CCD':
     audit=dates.result()
     c.execute('INSERT INTO ccd_file_audit VALUES(?,?)',(ident,json.dumps(audit)))

@@ -29,10 +29,10 @@ class Workspace(unittest.TestCase):
   self.assertIn('read-only',v.call('reco-generate',{})['error']);self.assertIn('administrator',b.call('settings-folder-open',{})['error'])
   self.assertIn('assigned',b.call('reco-generate',{'sub':'M692'})['error']);self.assertIn('assigned',b.call('ar-clear',{})['error'])
   self.assertIn('assigned',b.call('generate',dict(subs='M164,M692',periods='2026-09'))['error'])
-  self.assertIn('disabled',b.call('pool-release',{'sub':'M164'})['error']);self.assertIn('cannot upload',b.call('activate',{})['error'])
+  self.assertIn('disabled',b.call('pool-release',{'sub':'M164','period':'2026-09'})['error']);self.assertIn('cannot upload',b.call('activate',{})['error'])
   w.save_group(self.home,self.owner,dict(name='M164 group',level='operator',subs='M164',release='1'))
-  w.authorize(w.permissions(self.home,self.operator),'pool-release',{'sub':'M164'})
-  self.assertIn('assigned',b.call('pool-release',{'sub':'M692'})['error'])
+  w.authorize(w.permissions(self.home,self.operator),'pool-release',{'sub':'M164','period':'2026-09'})
+  self.assertIn('assigned',b.call('pool-release',{'sub':'M692','period':'2026-09'})['error'])
  def test_admin_protection_and_disable(self):
   with self.assertRaisesRegex(ValueError,'at least one'):w.save_user(self.home,self.owner,dict(account=self.owner,group_name='Administrators'))
   with self.assertRaisesRegex(ValueError,'at least one'):w.save_group(self.home,self.owner,dict(name='Administrators',level='viewer'))

@@ -295,7 +295,7 @@ def read_coupons(home, save=lambda label, fn: fn(), say=lambda text: None):
     done, lost = 0, []
     for i, (ident, name, sha) in enumerate(waiting, 1):
         say(f'Reading the coupons of {name}' + (f', EMD file {i} of {len(waiting)}' if len(waiting) > 1 else ''))
-        packed = datastore.area(home, 'objects') / (sha or 'none')
+        packed = datastore.stored(home, 'objects', sha or 'none')
 
         def read(has):
             with closing(e.db(home)) as c, c:

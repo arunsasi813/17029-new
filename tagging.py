@@ -104,7 +104,7 @@ def condition(remark='', account='', line='item.'):
     if account:
         one = {'ANY': '', 'NONE': '', 'ENTRY': " AND x.entry<>''"}.get(account)
         if one is None:
-            one = " AND x.entry=? AND x.entry<>''" if re.fullmatch(r'E[0-9]{6,9}', account) else ' AND x.account=?'
+            one = " AND x.entry=? AND x.entry<>''" if of_feed.is_code(account) else ' AND x.account=?'
             args.append(account)
         sql += f" AND {'NOT ' if account == 'NONE' else ''}EXISTS(SELECT 1 FROM item_account x WHERE x.line_uid={line}line_uid{one})"
     return sql, args

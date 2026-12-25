@@ -50,7 +50,7 @@ def holding(c, month):
 
 def rows(home, f):
     """(line number, values) of an archived CCD upload. A difference gives the numbers of the file it was taken from."""
-    for n, r in e.rows(datastore.area(home, 'objects') / f['sha'], 'CCD'):
+    for n, r in e.rows(datastore.stored(home, 'objects', f['sha']), 'CCD'):
         yield int(r.pop(LINE)) if f['kind'] == KIND else n, r
 
 

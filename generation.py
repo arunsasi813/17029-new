@@ -63,7 +63,7 @@ def month(x):
 
 
 def archive(home,f,used):
-    p=datastore.area(home,'objects')/f['sha']
+    p=datastore.stored(home,'objects', f['sha'])
     if not p.is_file(): raise ValueError(f"Archived original missing: {f['name']}")
     used.add(f['id'])
     return p
@@ -254,14 +254,15 @@ def invoice_references(c,home,sub,period,lines,used):
     return out
 
 
-def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None,ccd=None,fx=None,used=None,treat=(),bridge=lambda row: None):
+def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None,ccd=None,fx=None,used=None,treat=(),bridge=lambda row: None,credit=False):
     # treat: the TREATMENTS chosen. bridge: takes the BRIDGE rows of a scope that does not tie.
     # lines: an inputs.Lines for the Parquet route; None reads the OF and SLP originals. ccd: a CcdLines.
-    # fx: exchange rates by (currency, month). used: collects the ids of the files read.
+    # fx: exchange rates by (currency, month). used: collects the ids of the files read. credit: a credit subnominal
+    # (sides.py): OF has all of it, as Receivables and Spreadsheet postings, so no other file is needed or read.
     if used is None: used=set()
     if fx is None: fx=rates.current(c)
     if ccd is None:
-        with CcdLines(home) as ccd: return generate(c,home,sub,period,profile,emit,issue,claimed,unmatched,allow_missing_slp_doc,lines,ccd,fx,used,treat,bridge)
+        with CcdLines(home) as ccd: return generate(c,home,sub,period,profile,emit,issue,claimed,unmatched,allow_missing_slp_doc,lines,ccd,fx,used,treat,bridge,credit)
     count=0; net=e.ZERO; total=e.ZERO; nout=0; errors=0; zero=False
     allow_missing_slp_doc=allow_missing_slp_doc is True or 'placeholder' in treat; from_of='of-lines' in treat
     booked={}; covered=defaultdict(lambda:[e.ZERO,e.ZERO]); ccd_booked=ccd_made=exchange=e.ZERO; by_ref=defaultdict(lambda:e.ZERO)  # OF RAPID postings and SLP lines by reference
@@ -295,8 +296,11 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             av=e.money(r['Accounted Value']); ev=e.money(r['Entered Value']); count+=1;net+=av
             seq=r['Document Seq Name']; source=r['Batch Source']; doc=r['Document Number']; dt=r['Invoice Date']
             gl=r.get('GL Date','')
-            is_ccd=(source.casefold()=='receivables' and seq.upper().startswith('RAP')) or (source.casefold()!='receivables' and seq.upper() in ('RAPPSI','RAPPSC'))
+            is_ccd=not credit and ((source.casefold()=='receivables' and seq.upper().startswith('RAP')) or (source.casefold()!='receivables' and seq.upper() in ('RAPPSI','RAPPSC')))
             feeder=r.get('Feeder Ref No.','')
+            if credit and source=='RAPID':  # not usual there: each posting is a line, as OF has it
+                row('OF posting','',doc or feeder or f'OF line {n}',inv,'Others',ccy,ev,None,av,of,n,gl,kind='OF posting')
+                continue
             if source=='RAPID' and not is_ccd:
                 key=(feeder[:6],feeder[6:8]+'-'+feeder[8:],r['Cost Center'],ccy,r['Reconciliation Code']) if re.fullmatch(r'\d{10}',feeder) else (feeder,'',r['Cost Center'],ccy,r['Reconciliation Code'])
                 b=booked.setdefault(key,[e.ZERO,e.ZERO,[],[],[]]);b[0]+=ev;b[1]+=av;b[2].append(n)
@@ -327,7 +331,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             if code=='INPUT' and zero: return  # a month without movement needs no other file
             if from_of: issue((sub,period,TAKEN_NOTE,ref,text+' The OF postings were used instead.'))
             else: problem(code,ref,text)
-        for role in ('SLP','Exchange IT'):
+        for role in () if credit else ('SLP','Exchange IT'):
             try:
                 files=required(c,role,period,sub)
                 for f in files:
@@ -364,7 +368,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                             if from_of: held.append((ref_key(r[EXCHANGE_REF]),line))
                             else: row(*line)
             except (ValueError,OSError) as err: told('INPUT',role,str(err))
-        if from_of:
+        if from_of and not credit:
             explained=set()
             if held:  # the file is the breakup of the PGE Invoice lines
                 invoices,rate_jv=jv.values()
@@ -471,6 +475,12 @@ def activate(home,ident):
         return f"Using {f['name']} for {f['role']} / {f['coverage']}."
 
 
+def credit_subs(home):
+    """The credit subnominals of a workspace."""
+    import pool,sides
+    with closing(pool.db(home)) as c: return frozenset(sides.credits(c))
+
+
 def batch(home,selection,runid,allow_missing_slp_doc=False,treat=()):
     """Generate the scopes into exception-runs/<runid>. The workspace is only read, apart from noting
     which files the run used, in one short save at the end, so other PCs can keep saving meanwhile.
@@ -492,10 +502,10 @@ def batch(home,selection,runid,allow_missing_slp_doc=False,treat=()):
     out=lambda name: datastore.write_run(folder,name)
     with closing(e.db(home)) as c, CcdLines(home) as ccd, line_store.open_lines(home) or nullcontext() as lines, out('detail.jsonl') as d, out('issues.jsonl') as i, out('ccd-unmatched.jsonl') as u, out('differences.jsonl') as b:
         c.execute('BEGIN')  # one state of the inputs for the whole batch
-        fx=rates.current(c)
+        fx=rates.current(c); credits=credit_subs(home)
         for sub,period in selection:
             write,lack=sink(i,problems,200),sink(u,missing,200)
-            row=generate(c,home,sub,period,PROFILE,sink(d,samples,200),lambda r:(write(r),seen.issue(r)),claimed,lambda r:(lack(r),seen.unmatched(r)),allow_missing_slp_doc,lines,ccd,fx,used,treat,sink(b,bridged,200))
+            row=generate(c,home,sub,period,PROFILE,sink(d,samples,200),lambda r:(write(r),seen.issue(r)),claimed,lambda r:(lack(r),seen.unmatched(r)),allow_missing_slp_doc,lines,ccd,fx,used,treat,sink(b,bridged,200),sub in credits)
             summary.append([str(v) if isinstance(v,Decimal) else v for v in row])
         c.rollback()
     def remember():

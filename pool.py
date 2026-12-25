@@ -97,6 +97,7 @@ def _schema(c):
  from offsets import prepare as prepare_offsets
  from tickets import prepare as prepare_tickets
  from register_values import prepare as prepare_values
+ from balances import prepare as prepare_balances
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -109,6 +110,7 @@ def _schema(c):
  prepare_offsets(c)
  prepare_tickets(c)
  prepare_values(c)
+ prepare_balances(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)
  _index(c)
@@ -290,9 +292,14 @@ def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason=''):
   originals.keep(c,home,path,'Opening',sub)
  return f"{sub} opening {'replaced' if revision is not None else 'registered'} through {p}. {count} open item(s); AED {total}."
 
-def release(home,run,sub,p,control,mode='exact',reason=''):
+def release(home,run,sub,p,control=None,mode='exact',reason=''):
+ """Add a month to the pool. control: its independent OF balance, by default the one loaded under OF Balances (balances.py)."""
  if not re.fullmatch('[a-f0-9]{32}',run): raise ValueError('Invalid generation run.')
- sub=e.normalize_sub(sub);p=e.period_key(p);control=e.typed_money(control,'closing balance');folder=datastore.area(home,'exception-runs')/run
+ sub=e.normalize_sub(sub);p=e.period_key(p)
+ if control is None:
+  import balances
+  with closing(db(home)) as c:control=balances.needed(c,sub,p)
+ control=e.typed_money(control,'closing balance');folder=datastore.area(home,'exception-runs')/run
  if not (folder/'summary.json').is_file(): raise ValueError('Run not available.')
  rr=[r for r in json.loads((folder/'summary.json').read_text(encoding='utf-8')) if r[:2]==[sub,p]]
  if len(rr)!=1 or rr[0][9]!=g.PROFILE: raise ValueError('Regenerate this scope with the current rules before release.')
@@ -314,7 +321,7 @@ def release(home,run,sub,p,control,mode='exact',reason=''):
   if not scope: raise ValueError('Register the opening pool first.')
   if not scope['active']: raise ValueError('Inactive subnominal is read-only.')
   if p!=next_month(scope['last']): raise ValueError('Release only the next consecutive month: '+next_month(scope['last']))
-  if Decimal(scope['balance'])+net!=control: raise ValueError('Opening/previous pool plus monthly OF movement does not tie to the independent closing balance.')
+  if Decimal(scope['balance'])+net!=control: raise ValueError(f'{sub} / {p}: the balance before ({Decimal(scope["balance"]):,.2f}) plus the OF movement ({net:,.2f}) is {Decimal(scope["balance"])+net:,.2f}, and the OF balance loaded is {control:,.2f}. Opening/previous pool plus monthly OF movement does not tie to the independent closing balance.')
   head=json.dumps([sub,p],ensure_ascii=False)[:-1]+','  # how the lines of this scope begin: those of others are not read any further
   def lines(f):
    nonlocal total

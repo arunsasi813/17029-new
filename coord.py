@@ -33,9 +33,9 @@ SHARD = 1000             # lease numbers per folder
 GONE = 15 * 60.0         # presence files silent this long are tidied away
 UI_TIMEOUT = 60.0        # the heartbeat stops this long after the last screen poll when nothing is held
 
-LABELS = {'inputs': 'Inputs', 'config': 'Configuration', 'settings': 'Settings', 'short': 'Short / Over', 'ids': 'ID counters', 'values': 'Register values',
+LABELS = {'inputs': 'Inputs', 'config': 'Configuration', 'settings': 'Settings', 'short': 'Short / Over', 'ids': 'ID counters', 'values': 'Register values', 'balances': 'OF balances',
           'save': 'Saving shared data'}
-_SCOPE = re.compile(r'sub-M[0-9]{1,6}|inputs|config|settings|short|values|ids|save|test-[a-z0-9]{1,20}')
+_SCOPE = re.compile(r'sub-M[0-9]{1,6}|inputs|config|settings|short|values|balances|ids|save|test-[a-z0-9]{1,20}')
 _SESSION = re.compile(r'[0-9a-f]{16}')
 _NUMBER = re.compile(r'[0-9]{10}')
 

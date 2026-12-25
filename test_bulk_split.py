@@ -152,8 +152,8 @@ class Lists(Home):
 
     def test_a_line_in_an_entry(self):
         with closing(offsets.connect(self.home)) as c, c:
-            c.execute("INSERT INTO item_account(line_uid,account,to_sub,entry,actor) VALUES(?,'RAF','','E000001','x')", (self.usd,))
-        self.assertRegex(self.look((self.usd, 'a', '60'), (self.usd, 'b', '40'))['not_used'][0][2], 'in entry E000001. Cancel the entry first')
+            c.execute("INSERT INTO item_account(line_uid,account,to_sub,entry,actor) VALUES(?,'RAF','','E2A2A','x')", (self.usd,))
+        self.assertRegex(self.look((self.usd, 'a', '60'), (self.usd, 'b', '40'))['not_used'][0][2], 'in entry E2A2A. Cancel the entry first')
 
     def test_at_random(self):
         """Lists with mistakes among them: exactly the lines without one are split, and every balance stays."""

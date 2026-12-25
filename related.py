@@ -66,7 +66,7 @@ def tag(home, sub, month, actor):
         def tokens():
             for role, batch in feeds.items():
                 for ident, kind, digest in batch:
-                    path = datastore.area(home, 'objects') / digest
+                    path = datastore.stored(home, 'objects', digest)
                     if not path.is_file():
                         raise ValueError(f'Archived {role} file {ident} is missing.')
                     if role == 'CCD':

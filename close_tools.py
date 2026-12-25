@@ -43,6 +43,29 @@ def release_options(home,summary,allowed):
   if period==f'{n//12:04}-{n%12+1:02}':result.append([sub,period,state])
  return result
 
+def release_table(home,summary,allowed):
+ """What can be added to the pool from a draft, in the order it has to be: for each subnominal the next month, then the ones after it. Each with
+ the balance before, the movement in OF, what the balance should be, and the balance loaded under OF Balances."""
+ import balances,of_gap
+ with closing(pool.db(home)) as c:
+  scopes={r['sub']:r for r in c.execute('SELECT * FROM scope')};most=of_gap.limit(c);have=balances.held(c)
+ drafts={}
+ for r in summary:drafts.setdefault(r[0],{})[r[1]]=r
+ result=[]
+ for sub in sorted(drafts,key=lambda s:(len(s),s)):
+  scope=scopes.get(sub)
+  if allowed is not None and sub not in allowed or not scope or not scope['active']:continue
+  period,before=pool.next_month(scope['last']),Decimal(scope['balance'])
+  while (r:=drafts[sub].get(period)) is not None:
+   gap=Decimal(r[7]) if r[7] else 0;review=r[2]=='VARIANCE REVIEW' or r[2]=='BLOCKED' and len(r)>8 and r[8]==1 and 0<abs(gap)<=most
+   if r[2]!='TIED TO OF (draft)' and not review or r[5] is None:break
+   net=Decimal(r[5]);x=have.get((sub,period));expected=before+net;off=None if x is None else Decimal(x['aed'])-expected
+   result.append(dict(sub=sub,period=period,before=str(before),net=str(net),expected=str(expected),balance=None if x is None else x['aed'],off=None if off is None else str(off),variance=str(-gap) if review else '',
+                      state='balance' if x is None else 'differs' if off else 'variance' if review else 'ready'))
+   if off or x is None:break  # the months after it have to wait
+   before,period=expected,pool.next_month(period)
+ return result
+
 COMMON="coalesce((SELECT code FROM offset_batch_member WHERE child=item.reco_group),reco_group)"
 HEAD=o.ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Original Document','Actual offset date','Group ID')
 
@@ -175,7 +198,7 @@ def period_pack(home,period,dest):
     for row in intake.records(c,archives=True):
      months,mode,subs=intake.record(row)
      if period not in months:continue
-     obj=datastore.area(home,'objects')/row['sha'];name=re.sub(r'[^\w. -]','_',row['name'])[:150].strip(' .') or 'input'
+     obj=datastore.stored(home,'objects', row['sha']);name=re.sub(r'[^\w. -]','_',row['name'])[:150].strip(' .') or 'input'
      arc=f"inputs/{row['id']}-{name}";exists=obj.is_file()
      files.append(dict(id=row['id'],role=row['role'],name=row['name'],coverage=months,scope=mode,subnominals=subs,sha256=row['sha'],removed=bool(row['removed']),archived=bool(row['archived']),kind=row['kind'],archive=arc if exists else None))
      if exists:

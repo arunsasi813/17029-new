@@ -27,7 +27,7 @@ VARIABLES = {
     'TONO': 'the same without the letter, for example 164',
     'DOC': 'document',
     'ACCOUNT': 'name of the account, for example RAF',
-    'ENTRY': 'entry ID, for example E000012',
+    'ENTRY': 'entry ID, for example E4K7P',
     'MONTH': 'month of the entry, for example Dec 2026',
     'PERIOD': 'the same as 2026-12',
     'DATE': 'day the entry is generated',
@@ -425,7 +425,7 @@ def subs_from_of(home, actor, say=lambda text: None):
         files = {r['sha']: r['name'] for r in intake.records(c) if r['role'] == 'OF' and not r['removed']}
     for i, (sha, name) in enumerate(files.items(), 1):
         say(f'Reading OF file {i:,} of {len(files):,}: {name}')
-        path = datastore.area(home, 'objects') / sha
+        path = datastore.stored(home, 'objects', sha)
         if not path.is_file():
             continue
         with datastore.open_text(path) as f:

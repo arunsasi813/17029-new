@@ -145,6 +145,7 @@ class Bridge:
             'Short / Over':('CSV extracts (*.csv)',),
             **dict.fromkeys(('Notes list','Split list'),('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',)),
             'Manual month':('Filled template (*.xlsx)',),
+            'Balances':('OF balances (*.xlsx;*.xlsm;*.csv;*.txt)',),
             'Opening pool':('Opening pool files (*.xlsx;*.csv)',),
             'Receivables breakup':('Receivables workbook (*.xlsx)',),
             'CCD':('CCD4009 files (*.dlt)',),
@@ -441,6 +442,23 @@ class Bridge:
         dest=self._dialog(save=True,filename=name+'.xlsx')
         return self._start(view360.excel,view,self._xlsx_path(dest)) if dest else None
 
+    def _release_job(self,run,scopes,mode,reason):
+        """Add months of a draft to the pool one after another, each as a save of its own: what cannot be added does not hold up the others."""
+        save=self._sharing.run if self._sharing else (lambda label,fn:fn())
+        def work():
+            table={(r['sub'],r['period']):r for r in close_tools.release_table(self._data,json.loads((datastore.area(self._data,'exception-runs')/run/'summary.json').read_text(encoding='utf-8')),None)} if len(scopes)>1 else {}
+            done=[]
+            for n,(sub,period) in enumerate(scopes,1):
+                self._say(f'Adding {sub} / {period}, {n} of {len(scopes)}')
+                how=mode if len(scopes)==1 or table.get((sub,period),{}).get('variance') else 'exact'
+                try:done.append([sub,period,True,save('Monthly release',lambda:pool.release(self._data,run,sub,period,None,how,reason))])
+                except ValueError as exc:
+                    if len(scopes)==1:raise
+                    done.append([sub,period,False,str(exc)])
+            return done[0][3] if len(scopes)==1 else dict(released=done)
+        work.saves_itself=True
+        return work
+
     def _keep360(self,view):
         with self._lock:self._files['360']=view
         head,rows,money=view360.member_table(view)
@@ -460,6 +478,10 @@ class Bridge:
                 with path.open('rb') as f:
                     result.append(dict(engine.upload(self._data,q['role'],q['kind'],q['period'],path.name,f,os.fstat(f.fileno()).st_size,opts,self._actor),name=path.name))
             except (ValueError,OSError) as exc:result.append(dict(name=path.name,error=str(exc)))
+        if q['role']=='OF' and any('id' in r for r in result):
+            import entries
+            found=entries.fetch(self._data,self._say)
+            if found:result[-1]['entries']=found
         return result
 
 
@@ -803,7 +825,7 @@ class Bridge:
             return self._start(pool.clear,self._data,path,q.get('sub',''),q.get('period',''))
         if op=='pool-release':
             if q.get('confirmed')!='yes':raise ValueError('Confirm posting to the local Exception Pool.')
-            return self._start(pool.release,self._data,q['run'].strip(),q['sub'],q['period'],q['closing'],q.get('mode','exact'),q.get('reason',''))
+            return self._start(self._release_job(q['run'].strip(),coord_ops.scopes_of(q),q.get('mode','exact'),q.get('reason','')))
         if op=='names':return people.mine(self._data,self._actor)
         if op=='name-save':
             people.save(self._data,self._actor,q.get('name',''))
@@ -848,7 +870,7 @@ class Bridge:
             if not perms['release'] and perms['level']!='admin':return []
             path=datastore.area(self._data,'exception-runs')/run/'summary.json'
             if not path.is_file():raise ValueError('Generation run not found.')
-            return close_tools.release_options(self._data,json.loads(path.read_text(encoding='utf-8')),allowed)
+            return close_tools.release_table(self._data,json.loads(path.read_text(encoding='utf-8')),allowed)
         if op=='generate':
             periods=close_tools.period_range(q['from_period'],q['to_period']) if 'from_period' in q else q['periods']
             selection=gen.scopes(q['subs'],periods)

@@ -205,4 +205,9 @@ def load_all(home, items, actor, save=lambda label, fn: fn(), say=lambda text: N
             out.append(dict(name=name, period=period, ok=False, text=str(exc)))
         except OSError as exc:
             out.append(dict(name=name, period=period, ok=False, text=f'The file cannot be read ({exc.strerror or exc}).'))
-    return dict(files=out, loaded=sum(r['ok'] for r in out), failed=sum(not r['ok'] for r in out))
+    if any(r['ok'] and item['role'] == 'OF' for r, item in zip(out, items)):
+        import entries
+        found = save('Entries found in OF', lambda: entries.fetch(home, say))
+    else:
+        found = []
+    return dict(files=out, loaded=sum(r['ok'] for r in out), failed=sum(not r['ok'] for r in out), entries=found)

@@ -51,6 +51,7 @@ _counts_lock = threading.Lock()
 
 _fence = threading.local()
 _sharings = []  # replica.Sharing objects: the shared workspaces this process works on (tests use two)
+_earlier = {}  # workspace -> folders of the years before it, see follow()
 AREAS = ('objects', 'exception-runs', 'receivables-input', 'saved-reports', 'uploaded-files')
 
 
@@ -89,6 +90,31 @@ def area(home, name):
         raise ValueError(f'Unknown file area {name!r}.')
     s = sharing(home)
     return s.area(name) if s else Path(home) / name
+
+
+def follow(home, folders):
+    """The workspace at home goes on from earlier ones (years.py): what it names and does not hold itself is read in these folders,
+    the latest year first. Each has the file areas and lines/ as a workspace or a shared folder has them."""
+    _earlier[_key(home)] = [Path(f) for f in folders]
+
+
+def earlier(home):
+    """The folders of the earlier years of a workspace."""
+    return _earlier.get(_key(home), [])
+
+
+def _key(home):
+    return os.path.normcase(os.path.abspath(home))
+
+
+def stored(home, name, file):
+    """Where a file of an area is: of this workspace, or of an earlier year it goes on from. Its own place when it is nowhere."""
+    own = area(home, name) / file
+    if not own.is_file():
+        for folder in earlier(home):
+            if (folder / name / file).is_file():
+                return folder / name / file
+    return own
 
 
 def place(src, dst):

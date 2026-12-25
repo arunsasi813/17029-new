@@ -146,7 +146,7 @@ def _reread(home, c, role, removed, say):
     held = linefiles.counts(c, lines, archives=True)  # a later file in the archive stays there, with the lines it gets now
     for i, f in enumerate(later, 1):
         say(f'Reading a later file again, {i} of {len(later)}: {f["name"]}')
-        packed = datastore.area(home, 'objects') / f['sha']
+        packed = datastore.stored(home, 'objects', f['sha'])
         if not packed.is_file():
             raise ValueError(f'The stored original of {f["name"]} is missing, so the lines it shares with this file cannot be kept. Nothing was changed.')
         linefiles.drop(c, lines, f['id'])

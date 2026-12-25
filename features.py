@@ -38,6 +38,7 @@ FEATURES = (
     ('generate', 'Generate exceptions', 'From the files of a month to the Exception Pool', (
         ('draft', 'Generate drafts and export them', ''),
         ('manual', 'Upload the exceptions of a month from Excel', ''),
+        ('balances', 'Load the OF balances the months are released with', ''),
         ('release', 'Release a month into the Exception Pool', ''))),
     ('pool', 'Exception Pool', 'The open lines of the released months', (
         ('view', 'See the open lines', ''),
@@ -66,7 +67,7 @@ FEATURES = (
         ('accounts', 'Say which account open lines go to', 'pool.view'),
         ('view', 'See the entries', ''),
         ('generate', 'Preview and generate an entry', 'entries.view'),
-        ('reference', 'Enter OF references', 'entries.view'),
+        ('reference', 'Enter OF references by hand', 'entries.view'),
         ('clear', 'Clear an entry against its posting', 'entries.view'),
         ('cancel', 'Cancel an entry', 'entries.view'),
         ('incoming', 'Transfers from other subnominals', 'entries.view'),
@@ -136,7 +137,7 @@ TABLES = {'exception': ('pool.view',), 'opening_lines': ('pool.view',), 'all_ite
           'short_over': ('short.view',), 'emd': ('emd.view',), 'rates': ('rates.view',), **dict.fromkeys(('ccd', 'input'), ('inputs.view',)), 'opening_log': ('setup.opening',), 'scope': (), 'release': ()}
 
 # The parts a screen is for: it is offered while one of them is on. The other screens are for everybody, or for administrators.
-PAGES = {'dash': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release',
+PAGES = {'dash': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances',
          'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'pool-next': 'pool.next', 'pool-split': 'pool.split', 'pool-notes': 'pool.notes|pool.bulk',
          'pool-checks': 'pool.inter|pool.conjunction', 'pool-reissue': 'pool.reissue', 'pool-registers': 'pool.registers', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'offsets': 'offsets.view',
          'ar': 'ar.view', 'lg': 'lg.view', 'raf': 'raf.view', 'paid': 'paid.view', 'emd': 'emd.view', 'tickets': 'reissue.view', 'short': 'short.view', 'doc360': 'doc360.search',
@@ -213,6 +214,7 @@ OPS = {
     'short-list': ['short.view'], 'short-export': ['short.export'], 'short-preview': ['short.load'], 'short-commit': ['short.load'], 'short-configure': ['short.view'],
     # a month
     'generate': ['generate.draft'], 'export': ['generate.draft|generate.manual'], 'release-options': ['generate.release'], 'pool-release': ['generate.release'],
+    'balance-list': ['generate.balances'], 'balance-template': ['generate.balances'], 'balance-file': ['generate.balances'], 'balance-paste': ['generate.balances'], 'balance-save': ['generate.balances'],
     'manual-template': ['generate.manual'], 'manual-load': ['generate.manual'], 'manual-add': ['generate.manual'],
     # the open pool
     'pool-list': ['pool.view'], 'export-pool': ['pool.export'], 'annotation-read': ['pool.notes'], 'annotation-save': ['pool.notes'],
@@ -226,7 +228,7 @@ OPS = {
     'manual-search': ['manual.match'], 'manual-preview': ['manual.match'], 'manual-commit': ['manual.match'], 'manual-impact-list': ['manual.impact'], 'manual-impact-post': ['manual.impact'],
     # accounts and entries
     **dict.fromkeys(('tag-template', 'tag-file', 'tag-paste', 'tag-check', 'tag-apply', 'tag-give', 'tag-count', 'tag-read', 'tag-summary'), ['entries.accounts']),
-    'entry-list': ['entries.view'], 'entry-detail': ['entries.view'], 'entry-todo': ['entries.view'], 'entry-preview': ['entries.generate'], 'entry-generate': ['entries.generate'], 'entry-ref': ['entries.reference'],
+    'entry-list': ['entries.view'], 'entry-detail': ['entries.view'], 'entry-todo': ['entries.view'], 'entry-preview': ['entries.generate'], 'entry-generate': ['entries.generate'], 'entry-ref': ['entries.reference'], 'entry-find': ['entries.view'],
     'entry-clear': ['entries.clear'], 'entry-cancel': ['entries.cancel'], 'entry-incoming': ['entries.incoming'], 'entry-incoming-detail': ['entries.incoming'], 'entry-seen': ['entries.incoming'],
     'entry-export': ['entries.export'], 'entry-list-export': ['entries.export'],
     # offset lines and receivables

@@ -105,7 +105,7 @@ def find(home, q, off=()):
     if ROLES.get(row['kind'] if row else role, 'inputs') + '.view' in off:
         raise ValueError('This register is switched off for you.')
     if row is not None:
-        path = datastore.area(home, FOLDER) / row['path']
+        path = datastore.stored(home, FOLDER, row['path'])
         if path.is_file():
             return row['name'], path, row['sha'], False
         if key or row['kind'] not in OWN:
@@ -113,7 +113,7 @@ def find(home, q, off=()):
     table, column = OWN[role]
     with closing(datastore.connect(home, 'inputs', readonly=True)) as c:
         r = c.execute(f'SELECT name,sha FROM {table} WHERE id=?' + (' AND role=?' if column else ''), (int(ident), *([role] if column else []))).fetchone()
-    path = datastore.area(home, 'objects') / (r['sha'] if r and r['sha'] else 'none')
+    path = datastore.stored(home, 'objects', r['sha'] if r and r['sha'] else 'none')
     if not path.is_file():
         raise gone
     return r['name'], path, r['sha'], datastore.is_packed(path)

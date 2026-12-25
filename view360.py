@@ -527,7 +527,7 @@ def _file_status(home, archives=False):
     files, size = _file_list(home, archives), 0
     for r in files:
         try:
-            size += (datastore.area(home, 'objects') / r['sha']).stat().st_size if r['role'] != 'CCD' else 0
+            size += (datastore.stored(home, 'objects', r['sha'])).stat().st_size if r['role'] != 'CCD' else 0
         except OSError:
             pass
     return dict(count=len(files), bytes=size, shared=bool(datastore.sharing(home)))
@@ -639,7 +639,7 @@ def search_files(home, view, say=lambda text: None):
         rest = [f for f in files if f['role'] != 'CCD']
         for n, f in enumerate(rest, 1):
             say(f'Searching file {n} of {len(rest)}: {f["role"]} {f["coverage"]}')
-            path = datastore.area(home, 'objects') / f['sha']
+            path = datastore.stored(home, 'objects', f['sha'])
             try:
                 if f['role'] == 'Exchange IT':
                     if _in_workbook(path, terms):

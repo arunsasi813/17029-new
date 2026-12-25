@@ -7,6 +7,7 @@ import json
 from contextlib import closing
 
 import accounts
+import balances
 import datastore
 import dated
 import emd
@@ -220,7 +221,37 @@ def _coupons(b, q, perms, allowed):
     return b._start(work)
 
 
+def _balances(b, q, perms):
+    """(kind, the month they must be for, the subnominals this person works on in both tabs)."""
+    import workspace
+    return 'month', None, workspace.scope_set(perms)
+
+
+def _balance_template(b, q, perms, allowed):
+    dest = b._dialog(save=True, filename='17029_OF_Balances' + ('_' + q['month'].strip() if q.get('month', '').strip() else '') + '.xlsx')
+    return b._start(balances.template, b._data, b._xlsx_path(dest), q.get('month', ''), 'month', allowed) if dest else None
+
+
+def _balance_file(b, q, perms, allowed):
+    kind, only, mine = _balances(b, q, perms)
+    path = b._dialog(slot='Balances')
+    return b._start(balances.from_file, b._data, path, q.get('month', ''), b._actor, kind, mine, only) if path else None
+
+
+def _balance_paste(b, q, perms, allowed):
+    kind, only, mine = _balances(b, q, perms)
+    return b._start(balances.pasted, b._data, q.get('text', ''), q.get('month', ''), b._actor, kind, mine, only)
+
+
+def _balance_save(b, q, perms, allowed):
+    kind, only, mine = _balances(b, q, perms)
+    return b._start(balances.typed, b._data, _json(q, 'items', []), b._actor, kind, mine, only)
+
+
 OPS = {
+    'balance-list': lambda b, q, perms, allowed: balances.listing(b._data, allowed),
+    'balance-template': _balance_template, 'balance-file': _balance_file, 'balance-paste': _balance_paste, 'balance-save': _balance_save,
+    'entry-find': lambda b, q, perms, allowed: b._start(entries.look, b._data, b._say),
     'values-options': _values_options, 'values-run': _values_run, 'values-export': _values_export, 'emd-coupons': _coupons,
     'values-summary': lambda b, q, perms, allowed: register_values.summary(b._data, q, hidden(perms)),
     'values-list': lambda b, q, perms, allowed: register_values.rows(b._data, _numbers(q), hidden(perms)),

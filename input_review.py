@@ -143,7 +143,7 @@ def _chosen(home, q):
         months, mode, subs = intake.record(f)
         if f['role'] != 'CCD' and (month not in months or not intake.matches(mode, subs, sub)):
             raise ValueError(f"{f['role']} file #{f['id']} is not for {sub} in {month}.")
-        if not (datastore.area(home, 'objects') / f['sha']).is_file():
+        if not (datastore.stored(home, 'objects', f['sha'])).is_file():
             raise ValueError(f"The stored original of file #{f['id']}, {f['name']}, is missing.")
         out.append(dict(id=f['id'], role=f['role'], table=ROLES[f['role']], name=f['name'], sha=f['sha'], months=', '.join(months), kind=f['kind'], lines=f['row_count'],
                         status='Replaced' if f['removed'] else 'Processed' if f['id'] in used else 'Not processed yet'))
@@ -211,7 +211,7 @@ class Desk:
             return json.loads(told.read_text(encoding='utf-8')), path
         say(f"Reading {f['name']}")
         base.parent.mkdir(exist_ok=True)
-        source, made, copy = datastore.area(home, 'objects') / f['sha'], base.with_suffix('.tmp'), base.with_suffix('.copy')
+        source, made, copy = datastore.stored(home, 'objects', f['sha']), base.with_suffix('.tmp'), base.with_suffix('.copy')
         quick, heads = f['role'] in e.SPECS and f['kind'] != ccd_diff.KIND, None
         try:
             if quick and datastore.sharing(home):  # it is read more than once: over the network only one time
@@ -773,7 +773,7 @@ def _columns(home, newest, seen):
     for role, table in ROLES.items():
         names = [*sorted(e.SPECS[role][1])] if role in e.SPECS else []
         names += [n for n in USUAL[table] if n not in names]
-        path = datastore.area(home, 'objects') / newest[role] if role in newest else None
+        path = datastore.stored(home, 'objects', newest[role]) if role in newest else None
         names += [n for n, _, number in seen.get(table, ()) if not number and n not in names and n not in {m[0] for m in MORE[table]}]
         if path and path.is_file() and (role in e.SPECS or path.stat().st_size < 4 << 20):
             try:
