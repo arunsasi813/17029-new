@@ -14,6 +14,7 @@ from pathlib import Path
 
 import closed
 import compact
+import dashboard
 import datastore
 import linefiles
 import originals
@@ -90,6 +91,7 @@ def status(home, days=KEEP_DAYS):
         ('Computed register values', 'data folder', [linefiles.folder(home, register_values.TABLE)]),
         ('Closed lines of the Offset Pool', 'data folder', [linefiles.folder(home, closed.TABLE)]),
         ('Input line files', 'data folder', [home / 'inputs']),
+        ('Open lines kept for the Dashboard', 'data folder', [home / dashboard.FOLDER]),
         ('Backups made before upgrades and restores', 'data folder', [home / 'backups']),
     ):
         found = [_size(p) for p in paths]

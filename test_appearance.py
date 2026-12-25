@@ -91,5 +91,34 @@ class Look(unittest.TestCase):
             self.assertEqual(self.ok('overview')['ageing'][0], ['Earlier', 2, '12.55'])
 
 
+class Tabs(unittest.TestCase):
+    """Debit and Credit are the same page; the other one is opened anew, with the lines to show there."""
+    def test_the_page_says_which_tab_it_is(self):
+        look = desktop.read_preferences(Path('none'))
+        page = appearance.page()
+        self.assertIn('data-tab="dash" data-side="debit" data-go=""', appearance.dress(page, look))
+        self.assertIn('data-tab="credit" data-side="credit" data-go="{&quot;doc&quot;: &quot;&lt;b&gt;&quot;}"', appearance.dress(page, look, 'credit', {'doc': '<b>'}))
+
+    def test_open_tab(self):
+        import tempfile
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            b = desktop.Bridge(Path(tmp))
+            shown = []
+            b._window = type('Window', (), {'load_html': lambda self, html: shown.append(html)})()
+            try:
+                self.assertEqual(b.call('open-tab', dict(tab='credit', go='{"sub": "M900", "page": "pool"}')), {'ok': True, 'value': None})
+                for q in (dict(tab='dash'), dict(tab='credit', go='[1]'), dict(tab='credit', go='{"x": "1"}'), dict(tab='credit', go='{"sub": 1}')):
+                    self.assertIn('Choose Debit or Credit', b.call('open-tab', q)['error'])
+                for _ in range(100):
+                    if shown:
+                        break
+                    time.sleep(.02)
+                self.assertEqual(len(shown), 1)
+                self.assertIn('data-side="credit" data-go="{&quot;sub&quot;: &quot;M900&quot;', shown[0])
+            finally:
+                b._close()
+
+
 if __name__ == '__main__':
     unittest.main()

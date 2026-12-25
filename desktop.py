@@ -582,7 +582,7 @@ class Bridge:
             if tab not in ('debit','credit') or go is not None and (not isinstance(go,dict) or any(k not in ('page','sub','period','doc','remark') or not isinstance(v,str) or len(v)>500 for k,v in go.items())):
                 raise ValueError('Choose Debit or Credit.')
             html=appearance.dress(self._html or appearance.page(),self._prefs,tab,go)
-            Timer(.05,lambda:self._window.load_html(html)).start()  # after this answer has reached the page that asks
+            Timer(.15,lambda:self._window.load_html(html)).start()  # after this answer has reached the page that asks
             return None
         if op=='overview':return dict(hidden=True) if 'home.figures' in perms['off'] else features.trim_overview(overview.read(self._data,allowed),perms['off'])
         if op in ('period-transactions','reconciled-detail'):

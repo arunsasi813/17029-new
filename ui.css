@@ -194,6 +194,7 @@ main{min-width:0;width:100%;max-width:1560px;margin:0 auto;padding:14px clamp(14
 .jump.open>input{width:min(320px,42vw);margin-left:6px;padding:5px 11px!important;border-color:var(--line-strong);opacity:1}
 #jump-list{position:absolute;top:calc(100% + 8px);right:0;z-index:60;width:min(420px,calc(100vw - 24px));max-height:60vh;overflow:auto;padding:7px;display:grid;gap:1px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--solid);box-shadow:var(--sh-3)}
 #jump-list[hidden]{display:none}
+html.leaving :is(.shell,.top-tabs){opacity:.45;pointer-events:none;transition:opacity .12s}
 html[data-tab=dash] :is(aside,#nav-toggle,.crumbs,.view-options label){display:none}
 html[data-tab=dash] .shell,html[data-density=compact][data-tab=dash] .shell{grid-template-columns:minmax(0,1fr)}
 .view-options{display:flex;align-items:center;gap:10px}

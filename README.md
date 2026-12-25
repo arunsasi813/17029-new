@@ -1,3 +1,82 @@
+# Dashboard, Debit and Credit
+
+The bar at the top has three tabs. The app opens on the **Dashboard**.
+
+| Tab | What it is |
+|---|---|
+| **Dashboard** | Figures of debit and credit, without the menu |
+| **Debit** | The app as it was, for the debit subnominals. It opens on the Overview |
+| **Credit** | Input Centre, all of Pools & matching, Setup and the Admin panel, for the credit subnominals. **Work in progress**, see below |
+
+- The magnifier opens the search for screens and actions in the bar (also **Ctrl K**), the palette opens the themes. The app is always compact now.
+- Debit and Credit are the same screens for two sets of subnominals. Going from one to the other opens the page anew, so that nothing of the one can stand on a screen of the other. While a job runs, the app asks you to wait.
+
+## Dashboard
+
+| Choice | What it does |
+|---|---|
+| **Information** | Summary, by subnominal, by accounting month, ageing, final remarks, accounts, sources, largest open items, debit with credit, monthly close, reconciled by month |
+| **Style** | Chart, table, tiles, or chart and table. **Show the figures** below a chart opens its table |
+| **Values** | The amount in AED, or how many |
+| **Count by** | **Documents**: the lines of one document number in a subnominal count as one, with their net amount and the month of the oldest. **Lines**: every line by itself |
+| **Subnominals** | All, debit only, credit only, selected ones, or one selected **with its credit** |
+
+- A ticket is the same document with and without its airline code. A line without a document goes by its invoice.
+- Select a bar, a month or a tile to see its lines in the Exception Pool, in the tab of its side.
+- **Debit with credit** shows each debit subnominal beside its credit ones, both together, and the documents that are open on both sides with their net amount.
+- **Save to Excel** saves what is shown. The choices are kept for this PC, except the selected subnominals.
+- What is switched off for a person in the Admin panel (ageing, final remarks, accounts, pool and so on) is not offered. Without **Overview: figures** there is no Dashboard, and the app opens on Debit.
+- The first figures after a change of the pool take 1.7 seconds with 480,000 open lines and 3.7 seconds with 1.36 million. Every other choice then takes 0.1 to 0.3 seconds. For this the app keeps the open lines in a file of 5 to 11 MB on the PC and makes it again when the pool has changed.
+
+## Credit subnominals
+
+**Setup > Opening & Subnominals > Debit and credit subnominals**, in either tab:
+
+- Every subnominal is a debit one until it is declared as **Credit** here.
+- **Goes with debit subnominal** links it. Leave it empty when the debit subnominal is not there yet, and link it later with **Change**.
+- **Credit nominal** is the account number, for information.
+- The side and the link can be changed at any time, with a reason. **Latest changes** lists who changed what.
+- Several credit subnominals can go with one debit subnominal. A debit subnominal that others go with cannot be made a credit one before that is changed.
+
+What follows from it: every list, figure, report and Excel file that covers "all subnominals" holds those of its tab only. A subnominal of the other side is refused with the tab to use. **Document 360** and **Bulk Lookup** search both sides, because they look for a document wherever it is. A report saved as on a date holds both sides, and each tab shows its own part of it.
+
+Codes: a credit subnominal needs a code of its own (`M` and digits). The same code cannot be used for a debit and a credit subnominal.
+
+**Still to come for Credit:** loading the monthly files of the credit nominal, and generating its exceptions. Their layout is not known yet. Until then the lines of a credit subnominal come from its opening pool.
+
+# The uploaded files, untouched
+
+Every file that is uploaded and saved leaves a copy exactly as it came, with its own name: monthly files, registers, exchange rates, opening pools, Receivables breakups, the workbook of a month loaded by hand, and lists of comments, splits and accounts. The app keeps these copies for downloading and uses them for nothing else.
+
+- They are in the folder `uploaded-files` of the data folder (on a shared workspace, of the shared folder), one folder for each month of upload.
+- **Input Centre > Registered files > Download** gives back the file of a row. **Uploaded originals** below lists all of them by month of upload, with a search.
+- A download is checked against the upload. A copy that somebody changed in the folder is refused.
+- **Settings > Storage > Uploaded originals by month of upload** shows how many files each month has and their size, and clears a month (administrators). Registers, pools and generation are not affected.
+- Files loaded with an earlier version, or cleared since, can still be downloaded while the app has its own copy (OF, SLP, CCD, Exchange IT, LG, RAF, EMD, Paid Seat). It unpacks to the same bytes.
+- Downloading can be switched off in the Admin panel (**Input files: Download the files as they were uploaded**).
+
+# Backup and restore
+
+**Settings > Backup and restore** (administrators).
+
+- **Create workspace backup** saves everything in one ZIP file, with or without the uploaded originals.
+- **Restore from a backup** first checks the ZIP and shows, for each subnominal, the released month, open lines and AED now and in the backup. Nothing is changed until you enter a reason and type `RESTORE`.
+- The present state is saved before, as `backups\before-restore-….zip` in the data folder of this PC. Restoring that file brings it back. **Storage** removes these files when they are old.
+- The app stays open. On a shared workspace the restore is one save that every PC picks up.
+- Staff, groups and features stay as they are unless you tick them, and only if you are an administrator in the backup too.
+- Files of the backup that are missing are put back. No file is removed. Backups of all earlier versions can be restored.
+- With 526,000 lines a backup took 6 seconds and a restore 9.
+
+# Receivables split on the screen
+
+**Receivables Pending > Split** gives an invoice its documents without a workbook.
+
+- Enter the documents with their AED, paste them from Excel, or select **Fill in from the CCD files**.
+- **You need not know all of them.** What is not given to a document stays pending as the rest of the invoice. Split the rest later, on the screen, with a breakup workbook or from CCD. These two leave out what was split off before.
+- **Duplicates:** a document that is a receivable of the same sign already (open or reconciled, in any subnominal), or that is typed twice, is listed with where it is. Correct it, or enter a **reason to accept the duplicates**. The reason stays with the split and in the comment of the line.
+- **Undo the split before** takes back the last step while its lines are open.
+- An invoice in a foreign currency shares the entered value like the AED when you leave it empty.
+
 # Which files are there, who loaded them and when
 
 **Monthly close > Input Centre** shows two things below the buttons for loading.
@@ -41,6 +120,8 @@
 | CCD vs SLP FX JV | CCD at the rate OF used | SLP PGE Exchange Rate JV |
 | OF vs CCD invoices | OF Receivables | CCD at the rate OF used, invoice by invoice, in AED and in the currency of the invoice |
 | OF excluded and other | OF CCe, Spreadsheet and other | Nothing |
+
+**Exchange vs SLP goes reference by reference:** EXCFTNNUM of the Exchange IT file is the Reference No of SLP. Leading zeros do not matter (Excel shortens `010109` to `10109`). Totals can agree while references do not; the comparison then says how many differ. A file without EXCFTNNUM is compared by its totals only, and the result says so.
 
 **Lines** shows what is behind a comparison: what was matched, and the lines of each file with the amount they count with. **Save to Excel** writes all of it, with the formulas.
 
@@ -438,6 +519,8 @@ No solution changes an amount: what is missing comes from what OF booked, so the
 
 **Upload the exceptions of a month from Excel** is the way for every other case: a generation that stops with an error, a missing file, a difference with OF above the limit in the Admin panel, or lines entered by hand. Download the template, or select **Edit in Excel** on a draft to start from its lines. The upload is checked against OF and becomes a draft that you release as usual. If the OF file is not loaded, enter the net OF movement in the Setup sheet; the draft says that it was typed. For a month that is already released, lines are only accepted when they total 0.00, because the pool must keep agreeing with OF.
 
+When the Exchange IT file does not agree with OF, its lines are compared with SLP reference by reference (EXCFTNNUM is the Reference No). The list of differences names each reference, and **the difference taken from OF by SLP reference** keeps the lines of the file for every reference that agrees. Without EXCFTNNUM the file counts as a whole.
+
 ## Exception Pool and its options
 
 **Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Recalculate reissues**, **Compute registers**, **Accounts for entries**, **Next month tagging**, **Split lines**, **Comments and notes**, **Checks** and **Difference with OF**. Scrolled to the right, the list shows what LG, RAF, Short / Over, Paid Seat and EMD hold for each document. The screens start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
@@ -460,7 +543,7 @@ A ticket is found with and without its airline code. The Excel download of a scr
 
 ## Split an open line
 
-In **Exception Pool > Split lines**, enter the Line ID, or click a Line ID in the pool and select **Split this line…**. Enter the parts or paste them from Excel (document and AED, or more columns). The parts must total the line exactly; **Put the rest in the last part** does the arithmetic. Up to 500 parts, each with its own Line ID. While every part is still open, **Undo the split** brings the line back: enter the Line ID of the line or of any part. **Latest splits** lists the last ones.
+In **Exception Pool > Split lines**, enter the Line ID, or click a Line ID in the pool and select **Split this line…**. Enter the parts or paste them from Excel (document and AED, or more columns). The parts must total the line exactly; **Put the rest in the last part** does the arithmetic. Up to 2,000 parts, each with its own Line ID. While every part is still open, **Undo the split** brings the line back: enter the Line ID of the line or of any part. **Latest splits** lists the last ones.
 
 ### Many lines from Excel
 
@@ -511,11 +594,11 @@ Exports and screens have one AED column. It is the accounted AED with its sign, 
 
 ## Themes
 
-The button at the top right, or **Settings > Appearance**, changes the theme: Pearl, Midnight, Frosted Glass, Aurora Glass, Titanium, Graphite & Gold, Rose Copper, High contrast, or Follow Windows. The choice is saved for this PC only. On a slow or remote connection, untick **Glass blur, metal sheen and motion**.
+The palette at the top right, or **Settings > Appearance**, changes the theme: Pearl, Midnight, Frosted Glass, Aurora Glass, Titanium, Graphite & Gold, Rose Copper, High contrast, or Follow Windows. The choice is saved for this PC only. On a slow or remote connection, untick **Glass blur, metal sheen and motion**.
 
 In a window that is too narrow for a list, its less important columns move into **View details**, so that amounts and dates stay in one piece.
 
-The menu is grouped by task and can be reduced to icons. **Ctrl K** opens a box that goes to any screen or starts an upload.
+The menu is grouped by task and can be reduced to icons. The magnifier in the top bar, or **Ctrl K**, opens a search that goes to any screen or starts an upload.
 
 ## Overview
 
@@ -645,7 +728,7 @@ The same can be done in two steps from **Users & locks**: set the shared folder 
 - If the shared folder cannot be reached, the app opens this PC's copy and shows a notice. You can view everything, but changes are paused until the folder is back. The app reconnects by itself.
 - Every PC must run the same version of the app. The first start of a new version by an administrator marks the shared folder for it. A PC with an earlier version is then refused with a message, and an app that is still open there stops saving. An operator who starts the new version before that is asked to wait for an administrator.
 - Every 300 versions, a PC saves full copies to `snap` so new PCs download less. An administrator can also choose **Save full copies now**.
-- **Settings > Backup** includes the files from the shared folder. A restored backup is a plain local workspace.
+- **Settings > Backup and restore** includes the files from the shared folder. A backup can be restored on a shared or a local workspace.
 - To make a PC download its copy again, close the app and delete its folder under `%LOCALAPPDATA%\Project17029\shared`.
 - The PC that shared its data keeps its old local data folder unchanged, as it was at the moment of sharing. It is no longer used; once the shared data has worked for a few days you can archive or delete it.
 - **Test folder** (and saving a network folder in Settings > Data folder) waits up to 10 seconds for a test file that antivirus or backup software on the file server holds for a moment, as the app does in normal use. If a step stays refused, the message names the step and the Windows error, so IT can see exactly which right is missing.
@@ -683,6 +766,8 @@ It checks that the folder refuses to overwrite a file on rename, then lets each 
 2. rounds every stored amount (rates are untouched); recomputes each offset group's and batch's difference from its rounded lines, and sets each open Exchange Impact line to the difference it represents; supersedes pending automatic proposals (generate them again);
 3. writes `17029-two-decimals-<date-time>.txt` in the data folder, which lists what changed and each subnominal's open pool and unexplained difference before and after.
 A data folder with nothing to round is only marked as done. The rounding runs once per data folder; restore the backup only if the result is not acceptable.
+
+**Any number of lines.** A manual reconciliation has no limit of lines: **Select all … filtered lines** takes all that fit the filters. 100,000 lines are selected, checked and offset in about 4 seconds.
 
 **Manual Reco tolerance.** Manual Reco has a **Tolerance AED** box: the largest net difference allowed for the selection, at most 2 decimals. Blank means AED 0.01. The maximum a user can enter is set by an administrator in **Admin panel > Limits** (default AED 1.00). Each change is kept with the account and reason. The Reconciliation screen is unchanged.
 
@@ -850,7 +935,7 @@ Launch Run_From_Source.cmd from the extracted folder or rebuild and launch the W
 - **Opening & Subnominals:** a separate Home and sidebar module for opening template, registration, replacement, deletion, and Active/Inactive status. Existing dependency and role checks remain.
 - **Reports > Period transactions and files:** original accounting month, optional subnominal (blank = all), and current state. View or export all matching pool transactions. Actual offset date is separate. This is a current-state view, not a historical as-of snapshot or a complete raw GL extract. The administrator's Download all period files ZIP includes the transaction workbook, registered native source files for the declared coverage, retained versions, and selected-month generation outputs. The manifest lists scope, status and any missing archived objects. Original multi-period sources are not cut into smaller files. Treat them as confidential.
 - **Offset Pool > Document details by reconciliation code:** enter the six-character code or full legacy code from the Offset Pool. View or export member document lines plus reconciliation metadata. Pool workbooks and document detail include Original Document if resolvable via Original Tickets; the actual Document Number is not replaced.
-- **Settings > Appearance:** System, Light, Dark and High Contrast persist locally. **Settings > Backup:** the administrator can save a workspace ZIP outside the active data folder. Close other app instances and stop writes while backing up. The ZIP is not encrypted. To restore, close the app, extract into a new empty local directory and point Settings at it; never overwrite a live workspace.
+- **Settings > Appearance:** System, Light, Dark and High Contrast persist locally. **Settings > Backup:** the administrator can save a workspace ZIP outside the active data folder. The ZIP is not encrypted. To restore, see **Backup and restore** at the top.
 - **Short / Over Collection** joins RAF and LG as an icon-marked placeholder. No upload, processing, or accounting action is enabled there.
 
 # Project 17029: Scoped inputs, manual reconciliation and reports
@@ -920,7 +1005,7 @@ Filter released invoice-level lines by subnominal and period. The page shows the
 
 Use `.xlsx`, first row headers in `Sheet1`, or the active sheet if there is no `Sheet1`: `Invoice/Credit Note`, `Billing Currency`, `Document Number`, `Billed Amount` and, for non-AED invoices, `Accounted Value (AED)`. Use the exact invoice reference (case and surrounding spaces are ignored); preserve identifiers as text. Supply one row per document. Accepted document forms are 10 digits, 13 digits, or 3 digits followed by a hyphen and 10 digits; the pool uses the 10-digit ticket. For AED, signed billed amounts serve as AED when no separate amount is supplied. Do not assume that a grouped list of several documents against one amount is a usable breakup.
 
-An invoice must have one unambiguous pool posting and its signed billed and accounted totals must each match the original exactly. No partial split, guessed sign, assumed FX rate, or pro rata allocation. Unsplit invoices retain the whole original amount. On success the original is superseded (not deleted); the resulting open lines link back to it and to the archived workbook. This changes document detail only, not the pool balance. No offset, Exchange Impact or OF posting is created.
+An invoice must have one unambiguous pool posting and its signed billed and accounted totals must each match the original exactly. The workbook makes no partial split, guessed sign, assumed FX rate, or pro rata allocation; **Split** on the screen can give an invoice only some of its documents. Unsplit invoices retain the whole original amount. On success the original is superseded (not deleted); the resulting open lines link back to it and to the archived workbook. This changes document detail only, not the pool balance. No offset, Exchange Impact or OF posting is created.
 
 ## Verification and limits
 

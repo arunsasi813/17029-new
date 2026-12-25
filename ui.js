@@ -57,7 +57,8 @@
     if (tab === 'dash') return navigate('dash');
     if (tab === side) { if (go) window.openLines(go); else navigate(LAND[side]); return; }
     if (window.running) return window.toast?.('A job is still running here. Change between Debit and Credit when it has finished.');
-    try { await route('open-tab', { tab, go: go ? JSON.stringify(go) : '' }); } catch (e) { window.toast?.(e.message); }
+    root.classList.add('leaving');
+    try { await route('open-tab', { tab, go: go ? JSON.stringify(go) : '' }); } catch (e) { root.classList.remove('leaving'); window.toast?.(e.message); }
   };
   for (const b of document.querySelectorAll('.top-tabs [data-tab]')) b.onclick = () => window.openTab(b.dataset.tab);
   /* Open the Exception Pool with a filter: sub, period, doc, remark. */
