@@ -393,7 +393,8 @@ def in_groups(c,rows):
   found=held.get(r[0],[]);r[2]=', '.join(found[:3])+(', …' if len(found)>3 else '') if found else r[2]
 
 
-def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
+def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None):
+ # hide: for the pool, the registers left out of the columns that say what each register holds; None: without these columns.
  import tagging
  doc=wildcard.clean(doc);more,extra=tagging.condition(remark,account)
  if doc and kind=='pool':part,args=wildcard.pool(doc);more+=' AND '+part;extra+=args
@@ -415,8 +416,13 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
      if value:where+=f' AND {col}=?';params.append(value)
     c.create_function('original_of',1,tickets.among(x.lines,c.execute('SELECT count(*) '+where,params).fetchone()[0],(r[0] for r in c.execute('SELECT doc '+where,params))))
     c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
-    sheet('Exception Pool',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry'),lambda cells:cells.rows(c,
-     (*ITEM_KEYS,'reco_group','line_uid','comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''"))),where+pool.in_order(sub,period),params,whole=[0]))
+    beside=[]
+    if hide is not None:
+     import register_match
+     beside=register_match.beside(home,c,x.lines,'SELECT doc '+where,params,hide)
+    heads=ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry')
+    b.sheet('Exception Pool',heads+tuple(name for name,_ in beside),lambda cells:cells.rows(c,
+     (*ITEM_KEYS,'reco_group','line_uid','comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),*(sql for _,sql in beside)),where+pool.in_order(sub,period),params,whole=[0]),(*money['Exception Pool'],*range(len(heads),len(heads)+len(beside))))
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))

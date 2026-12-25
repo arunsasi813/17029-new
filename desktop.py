@@ -12,6 +12,7 @@ import short_over
 import split, reopen, notes, open_checks, manual_month, view360, people, solutions, wildcard
 import ccd_diff
 import entry_ops
+import register_match
 import generation as gen
 import pool
 import opening_workbook as ow
@@ -38,7 +39,7 @@ def valid_size(width,height):
 
 # How the app looks on this PC: preference -> (default, allowed values).
 LOOK={'theme':('system',{'system',*appearance.THEMES}),'density':('compact',{'compact','comfortable'}),'rail':('0',{'0','1'}),
-      'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
+      'effects':('on',{'on','off'}),'registers':('',{'','0','1'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
 
 def read_preferences(path):
@@ -424,7 +425,9 @@ class Bridge:
             pending=workspace.configured(self._profile) if admin and self._profile else None
             folder=str(self._data)
             if self._sharing: folder=f'{self._sharing.root} (shared workspace; this PC keeps its copy in {self._data})'
-            return dict(account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),off=perms['off'],pages=features.pages_off(perms['off']),token=features.token(perms),folder=folder if admin else '',pending=str(pending) if pending and pending!=self._data and not self._sharing else '',can_switch=bool(self._profile) and admin and not self._sharing)
+            # The registers beside the pool list: until this PC chooses, only where their files need not be fetched from a shared folder.
+            beside=self._prefs['registers'] or str(int(not self._sharing and register_match.anything(self._data)))
+            return dict(registers=beside=='1',account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),off=perms['off'],pages=features.pages_off(perms['off']),token=features.token(perms),folder=folder if admin else '',pending=str(pending) if pending and pending!=self._data and not self._sharing else '',can_switch=bool(self._profile) and admin and not self._sharing)
         if op=='settings-users':return workspace.access_list(self._data,self._actor)
         if op in ('settings-folder-pick','settings-folder-save') and self._sharing:
             raise ValueError(f'This PC works on the shared workspace in {self._sharing.root}. To use a local data folder again, '
@@ -601,7 +604,8 @@ class Bridge:
             if not dest:return None
             if not dest.suffix:dest=dest.with_suffix('.xlsx')
             if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
-            return self._start(offsets.export_data,self._data,kind,q.get('sub',''),q.get('period',''),dest,q.get('doc',''),q.get('remark',''),q.get('account',''))
+            hide=entry_ops.hidden(perms) if kind=='pool' and q.get('registers')=='yes' and 'pool.registers' not in perms['off'] else None
+            return self._start(offsets.export_data,self._data,kind,q.get('sub',''),q.get('period',''),dest,q.get('doc',''),q.get('remark',''),q.get('account',''),hide)
         if op=='opening-dashboard':return self._start(oc.dashboard,self._data)
         if op=='opening-amend-template':
             dest=self._dialog(save=True,filename='17029_Editable_Opening.xlsx')

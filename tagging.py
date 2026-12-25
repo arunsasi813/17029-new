@@ -142,9 +142,13 @@ def _where(sub, period, doc, remark, only, account):
 FROM = " FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE i.state IN ('open','pending') AND s.active=1"
 
 
-def template(home, dest, sub='', period='', doc='', remark='', only='all', chosen=None, account=''):
-    """The open lines as an Excel list with drop-downs; chosen: the accounts that get an amount column."""
+def template(home, dest, sub='', period='', doc='', remark='', only='all', chosen=None, account='', filled=None):
+    """The open lines as an Excel list with drop-downs; chosen: the accounts that get an amount column.
+
+    filled: a list of these lines only with their accounts in it, {line uid: (name of the account of the whole line, {name of an account: amount}, comment)}."""
     where, args = _where(sub, period, doc, remark, only, account)
+    if filled is not None:
+        where += ' AND i.line_uid IN (SELECT value FROM json_each(?))'; args.append(json.dumps(list(filled)))
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN')
         offered = accounts.offered(c)
@@ -154,6 +158,9 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
             if set(chosen) - {a['key'] for a in single}:
                 raise ValueError('Choose listed accounts for the amount columns.')
             single = [a for a in single if a['key'] in set(chosen)]
+        if filled is not None:
+            named_ = {name for _, amounts, _ in filled.values() for name in amounts}
+            single = [a for a in single if a['name'] in named_]
         transfer = next((a for a in offered if a['kind'] == 'transfer'), None)
         listed, subs = [r['text'] for r in accounts.remarks(c)], accounts.subnominals(c)
         count = c.execute('SELECT count(*)' + FROM + where, args).fetchone()[0]
@@ -165,9 +172,11 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
         headers = [*FIXED, 'Entry', *ask, *(['Transfer to', 'Transfer amount'] if transfer else []), 'Remarks', 'Comment', 'Notes']
 
         def rows():
-            blank = [None] * len(ask)
+            blank, nothing = [None] * len(ask), ('', {}, '')
             for r in c.execute('SELECT i.line_uid,i.annotation_version,i.sub,i.period,i.doc,i.inv,i.branch,i.tag,i.ccy,i.aed,i.remarks,i.comment,a.account,a.to_sub' + FROM + where + ' ORDER BY i.sub,i.doc,i.id', args):
-                yield [*tuple(r)[:9], Decimal(r['aed']), r['remarks'], r['comment'], names.get(r['account'], ''), *blank, *([r['to_sub'] or None, None] if transfer else []), None, None, None]
+                whole, amounts, comment = filled[r['line_uid']] if filled is not None else nothing
+                yield [*tuple(r)[:9], Decimal(r['aed']), r['remarks'], r['comment'], whole if filled is not None else names.get(r['account'], ''), *([Decimal(amounts[n]) if amounts.get(n) else None for n in ask] if amounts else blank),
+                       *([r['to_sub'] or None if filled is None else None, None] if transfer else []), None, comment or None, None]
         facts = [('Subnominal', sub.strip().upper() or 'All subnominals'), ('Period', period)]
         with report_style.Book(dest, 'Accounts for entries', facts, cover=False) as b:
             at = {h: i for i, h in enumerate(headers)}

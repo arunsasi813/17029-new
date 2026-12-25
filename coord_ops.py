@@ -38,13 +38,13 @@ GLOBAL = {
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
     'gap-limit-save': ('config', 'Largest monthly difference'),
-    **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and remarks')),
+    **dict.fromkeys(('account-save', 'account-remove', 'match-accounts', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and remarks')),
     **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),
     'settings-folder-save': ('settings', 'Data folder setting'),
     'storage-compact': ('settings', 'Storage clean-up'), 'storage-clean': ('settings', 'Storage clean-up'),
 }
 # Work on lines or entries named by their IDs: the subnominals are looked up (entry_ops.subs).
-ENTRIES = {'tag-apply': 'Accounts on open lines', 'tag-give': 'Accounts on open lines', 'entry-ref': 'Entry', 'entry-clear': 'Entry', 'entry-cancel': 'Entry', 'gap-back': 'Difference with OF'}
+ENTRIES = {'tag-apply': 'Accounts on open lines', 'match-give': 'Accounts on open lines', 'tag-give': 'Accounts on open lines', 'entry-ref': 'Entry', 'entry-clear': 'Entry', 'entry-cancel': 'Entry', 'gap-back': 'Difference with OF'}
 UI_FILE = 'coord_ui.js'
 
 

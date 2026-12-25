@@ -12,9 +12,12 @@ import datastore
 import desktop
 import engine as e
 import linefiles
+import pool
+import register_match
 import replica
 import shared_mode
 import workspace
+from test_register_match import slp_text
 from test_replica import fingerprints
 
 
@@ -278,6 +281,46 @@ class TwoPCs(unittest.TestCase):
         self.load(self.b, 'EMD', (put('late.csv', 'EMD Number,Associated Ticket,Currency,Amount\n176-8200000000,176-2400000000,EUR,10.5\n176-8200000009,,EUR,1\n'), '2026-11'))
         self.a._sharing.sync()
         self.assertEqual(self.run_op(self.a, 'emd-search', {})['total'], 3)
+
+    def test_accounts_from_the_registers_on_two_pcs(self):
+        """One PC loads LG and chooses the account of a register, the other compares and gives the accounts in several saves."""
+        docs, base = [f'28582000{i:02d}' for i in range(7)], Path(self.tmp.name)
+        (base / 'lg.txt').write_text(slp_text('LG', [(d, '-5.00') for d in docs]))
+
+        def lines():
+            with closing(pool.db(self.a._data)) as c, c:
+                c.execute("INSERT INTO scope(sub,last,active,balance) VALUES('M164','2026-09',1,'35')")
+                for d in docs:
+                    pool.insert(c, 'M164', '2026-09', 'SLP', d, '', '', 'AED', '5.00', '5.00', 'x', 1, 'open', gl_date='09/18/2026', tag='Sale')
+        self.a._sharing.run('Lines for the test', lines)
+        self.load(self.a, 'LG', (base / 'lg.txt', '2026-09'))
+        self.run_op(self.a, 'match-accounts', {'accounts': '{"paid":"REVENUE"}'})
+        self.b._sharing.sync()
+        self.assertEqual({x['key']: x['account'] for x in self.run_op(self.b, 'match-options', {})['registers']}, dict(lg='LG', raf='RAF', short='', emd='', paid='REVENUE'))
+        found = lambda b: self.run_op(b, 'match-page', {'docs': json.dumps(docs[:2])})['found']
+        self.assertEqual((found(self.b), found(self.a)), ({d: [['LG', '-5.00', 1, '2026-09', True]] for d in docs[:2]},) * 2)
+        self.assertEqual([(x['kind'], x['lines']) for x in self.run_op(self.b, 'match-run', {})['results']], [('clears', 7)])
+        self.run_op(self.a, 'match-run', {})
+        self.assertEqual([self.run_op(b, 'match-check', {})['lines'] for b in (self.a, self.b)], [7, 7])
+
+        def given(b):
+            with closing(pool.db(b._data)) as c:
+                return [tuple(r) for r in c.execute('SELECT i.doc,a.account,i.remarks FROM item_account a JOIN item i ON i.line_uid=a.line_uid ORDER BY 1')]
+        with mock.patch.object(register_match, 'PORTION', 2):
+            self.run_op(self.b, 'match-check', {})
+            self.assertEqual(self.run_op(self.b, 'match-give', {}), dict(lines=7, whole=7, split=0, parts=0, rest=0, stopped=''))
+        self.assertEqual((len(given(self.b)), given(self.a)), (7, []))
+        r = self.a.call('match-give', {})  # checked before the other PC saved
+        j = self.a.call('job', r['value']) if r['ok'] else r
+        for _ in range(600):
+            if not j['ok'] or j['value']['state'] != 'running':
+                break
+            time.sleep(.05); j = self.a.call('job', r['value'])
+        self.assertRegex(j.get('error', ''), 'again|changed')
+        self.a._sharing.sync()
+        self.assertEqual(given(self.a), [(d, 'LG', 'Reviewed entry to be generated') for d in docs])
+        self.assertEqual(self.run_op(self.a, 'match-run', {})['documents'], 0)
+        self.assertEqual(fingerprints(self.a._data), fingerprints(self.b._data))
 
     def test_a_register_file_removed_on_one_pc_leaves_the_other(self):
         base = Path(self.tmp.name)

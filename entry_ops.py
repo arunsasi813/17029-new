@@ -4,6 +4,7 @@ desktop.Bridge calls run() after it checked the permission of the operation (wor
 the locks of coord_ops.plan(). What the user picked or checked is kept in bridge._files.
 """
 import json
+import shutil
 from tempfile import TemporaryDirectory
 
 import accounts
@@ -12,10 +13,11 @@ import engine as e
 import entries
 import lookup
 import of_gap
+import register_match
 import tagging
 import workspace
 
-LIST, CHECK, CHANGES = 'accounts list', 'accounts check', 'report comparison'
+LIST, CHECK, CHANGES, COMPARED, PLANNED = 'accounts list', 'accounts check', 'report comparison', 'registers compared', 'registers planned'
 
 
 def _numbers(q):
@@ -169,7 +171,79 @@ def _changes_export(b, q, perms, allowed):
     return b._start(dated.export_changes, b._data, _temp(b), found, b._xlsx_path(dest)) if dest else None
 
 
+# ---- the open lines against the registers ------------------------------------------------------------
+
+def hidden(perms):
+    """The registers whose screen is switched off for this person."""
+    return {k for k, r in register_match.REGISTERS.items() if r[3] in perms['off']} | ({'reissue'} if 'reissue.view' in perms['off'] else set())
+
+
+def _match_run(b, q, perms, allowed):
+    def work():
+        with b._lock:
+            before = b._files.pop(COMPARED, None)
+            b._files.pop(PLANNED, None)
+        if before:
+            shutil.rmtree(before['place'], ignore_errors=True)
+        state = register_match.compute(b._data, q, _temp(b), hidden(perms), b._say)
+        with b._lock:
+            b._files[COMPARED] = state
+        return {k: v for k, v in state.items() if k not in ('place', 'names', 'stamp')}
+    return b._start(work)
+
+
+def _compared_with(b):
+    with b._lock:
+        state = b._files.get(COMPARED)
+    if not state:
+        raise ValueError('Compute the registers first.')
+    return state
+
+
+def _match_check(b, q, perms, allowed):
+    state = _compared_with(b)
+
+    def look():
+        found = register_match.check(b._data, state, q, allowed, b._say)
+        with b._lock:
+            b._files[PLANNED] = dict(q=q, proofs=found['proofs'], subs=found['subs'], place=state['place'])
+        return {k: v for k, v in found.items() if k != 'proofs'}
+    return b._start(look)
+
+
+def _match_give(b, q, perms, allowed):
+    state = _compared_with(b)
+    with b._lock:
+        plan = b._files.pop(PLANNED, None)
+    if not plan or plan['place'] != state['place']:
+        raise ValueError('Check the documents first.')
+    save = b._sharing.run if b._sharing else (lambda label, fn: fn())
+
+    def giving():
+        return register_match.give(b._data, state, plan['q'], plan['proofs'], b._actor, allowed, save, b._say)
+    giving.saves_itself = True  # a long list is several saves
+    return b._start(giving)
+
+
+def _match_export(b, q, perms, allowed):
+    state = _compared_with(b)
+    dest = b._dialog(save=True, filename='17029_Registers' + ('_' + state['sub'] if state['sub'] else '') + '.xlsx')
+    return b._start(register_match.export, b._data, state, q, b._xlsx_path(dest)) if dest else None
+
+
+def _match_list(b, q, perms, allowed):
+    state = _compared_with(b)
+    dest = b._dialog(save=True, filename='17029_Accounts_From_Registers.xlsx')
+    return b._start(register_match.proposal, b._data, state, q, b._xlsx_path(dest), allowed) if dest else None
+
+
 OPS = {
+    'match-options': lambda b, q, perms, allowed: register_match.options(b._data),
+    'match-accounts': lambda b, q, perms, allowed: register_match.save_accounts(b._data, _json(q, 'accounts', {}), b._actor),
+    'match-run': _match_run,
+    'match-list': lambda b, q, perms, allowed: register_match.rows(_compared_with(b), _numbers(q)),
+    'match-check': _match_check, 'match-give': _match_give, 'match-export': _match_export, 'match-accounts-export': _match_list,
+    'match-page': lambda b, q, perms, allowed: register_match.page(b._data, _json(q, 'docs', []), hidden(perms)),  # not a job, which would keep others waiting
     'accounts-lists': lambda b, q, perms, allowed: accounts.lists(b._data),
     'accounts-read': lambda b, q, perms, allowed: accounts.read(b._data),
     'account-save': _save(accounts.save_account, '*'),
@@ -227,6 +301,8 @@ def subs(bridge, op, q):
     home = bridge._data
     if op == 'tag-apply':
         return (bridge._files.get(CHECK) or {}).get('subs', ())
+    if op == 'match-give':
+        return (bridge._files.get(PLANNED) or {}).get('subs', ())
     if op == 'tag-give':
         given = str(_json(q, 'filter', {}).get('sub') or '').strip()
         return [e.normalize_sub(given)] if given else tagging.subs_of(home, uids(q))

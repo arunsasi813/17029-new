@@ -29,6 +29,7 @@ def schema(c):
         'CREATE TABLE IF NOT EXISTS soc_batch(id INTEGER PRIMARY KEY,n TEXT,s TEXT,day TEXT,name TEXT,sha TEXT,actor TEXT,reason TEXT,retained INTEGER,added INTEGER,absent INTEGER,unlinked INTEGER,prior INTEGER,at DEFAULT CURRENT_TIMESTAMP,UNIQUE(n,s,day),UNIQUE(n,s,sha))',
         'CREATE TABLE IF NOT EXISTS soc_line(batch INTEGER,ref TEXT,code TEXT,doc TEXT,aed TEXT,line INTEGER,PRIMARY KEY(batch,ref)) WITHOUT ROWID',
         'CREATE INDEX IF NOT EXISTS soc_doc ON soc_line(doc,batch)',
+        'CREATE INDEX IF NOT EXISTS soc_long ON soc_line(substr(doc,-10)) WHERE length(doc)=13',  # tickets with their airline code, by their number
         'CREATE TABLE IF NOT EXISTS soc_archive(batch INTEGER,old INTEGER,ref TEXT,PRIMARY KEY(batch,ref)) WITHOUT ROWID',
     ): c.execute(sql)
 

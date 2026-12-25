@@ -66,7 +66,7 @@
      A control names its parts in data-part, and is hidden when one of them is off. SHOWS: the controls that are in the page from the start. */
   const SHOWS = {
     'home.figures': '#home-tiles,#home-todo,#home-chart,#home-close,#home-registers,h2:has(+#home-registers)', 'inputs.load': '#upload-one', 'inputs.remove': '#source-remove,details:has(>#activate)',
-    'generate.draft': '#append', 'generate.manual': '#month-panel', 'generate.release': '#release-box', 'pool.export': '#pool-export', 'pool.split': '#line-split-open', 'pool.notes': '#page-pool-notes .panel:has(#annotation-lookup)', 'pool.bulk': '#page-pool-notes .panel:has(#notes-box)',
+    'generate.draft': '#append', 'generate.manual': '#month-panel', 'generate.release': '#release-box', 'pool.export': '#pool-export', 'pool.split': '#line-split-open', 'pool.registers': '#pool-filter label:has([name=registers])', 'pool.notes': '#page-pool-notes .panel:has(#annotation-lookup)', 'pool.bulk': '#page-pool-notes .panel:has(#notes-box)',
     'entries.accounts': '#pool-ticks,#line-account-open,#annotation-account,#pool-grid .pick', 'reco.approve': '#reco-review,#reco-select-all,#reco-grid .row-detail', 'manual.match': '#manual-find,#manual-selection-bar,#manual-grid,.pager:has(>#manual-prev),#manual-commit', 'manual.impact': '#manual-impact',
     'offsets.export': '#offset-export,#detail-xlsx', 'offsets.reopen': '#reopen-panel,#offsets-grid .pick', 'ar.breakup': '#ar-clear>.actions:has([data-slot]),#ar-clear>p:first-child', 'ar.ccd': '#ar-clear>.actions:has(#ar-ccd),#ar-clear>.actions+p',
     'short.load': '#page-short .panel:has(#so-preview)', 'short.export': '#so-export', 'doc360.files': '#d360-form label:has([name=files])', 'doc360.archive': '#d360-archive',
@@ -234,10 +234,10 @@
         node('tbody', {}, ...rows.map(r => {
           const [text, tone] = stand(r);
           return node('tr', {}, node('td', {}, node('button', { type: 'button', class: 'link-cell', text: r.sub, onclick: () => openPool(r.sub, '') })), node('td', {}, node('span', { class: 'stand', 'data-tone': tone || null, text })),
-            node('td', { text: month(r.last) }), number(r.open), node('td', { class: 'amount', text: amount(r.net) }), node('td', { text: month(r.oldest) || '–' }), number(r.pending), number(r.proposals), number(r.waiting),
+            node('td', { class: 'solid', text: month(r.last) }), number(r.open), node('td', { class: 'amount', text: amount(r.net) }), node('td', { class: 'solid', text: month(r.oldest) || '–' }), number(r.pending), number(r.proposals), number(r.waiting),
             node('td', { class: 'amount' }, Number(r.gap) ? node('button', { type: 'button', class: 'link-cell', text: amount(r.gap), title: 'See what the difference is made of', onclick: () => window.openGap(r.sub) }) : '–'));
         })))));
-    labelled(box.querySelector('table'));
+    labelled(box.querySelector('table')); fits(box.querySelector('.table-wrap'));
   }
   async function overview() {
     try {
@@ -498,6 +498,7 @@
             repeated ? node('td', { class: 'amount', text: count(f.repeated) }) : null, node('td', { text: person(f.by) }), node('td', { text: f.at }),
             mayChange ? node('td', { class: 'row-actions' }, ...f.archived ? [] : [f.period.includes(' to ') ? null : act(f, 'Month', 'register-month'), act(f, 'Remove', 'register-remove')].filter(Boolean)) : null)))))] : []),
           ...(r.changes.length ? [node('details', {}, node('summary', { text: 'Corrections made' }), table(['UTC', 'File', 'Change', 'Reason', 'By'], r.changes))] : []));
+        if (r.files.length) fits(grid.firstElementChild);
       } catch (e) { said.textContent = e.message; }
     }
     box.ontoggle = () => { if (box.open && !grid.children.length) show(); };

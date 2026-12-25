@@ -89,8 +89,9 @@
   }
   window.poolTable = (r, original) => {
     const shown = i => r.tags.some(t => t[i]), entry = shown(1), come = shown(2), end = poolHeaders.length;
-    const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come ? ['From other subnominals'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source'];
-    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...x.slice(end)]), next = headers.indexOf('Next month');
+    const beside = window.registersShown(); if (beside) queueMicrotask(() => window.fillRegisters(r.rows, (i, text) => { rows[i][headers.indexOf('Registers')] = text; }));
+    const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come ? ['From other subnominals'] : []), ...(beside ? ['Registers'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source'];
+    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...(beside ? [''] : []), ...x.slice(end)]), next = headers.indexOf('Next month');
     const inEntry = new Set(r.rows.filter((x, i) => r.tags[i][1]).map(x => x[ID]));
     const pick = row => {
       const uid = row[ID]; if (!writes() || inEntry.has(uid)) return '';
@@ -99,7 +100,8 @@
     };
     queueMicrotask(drawTicks);  // once the table is on the page
     return table(headers, rows, { onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry },
-      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', 'Original ticket', 'Remarks', 'Account', 'Entry', 'From other subnominals', ...(rows.some(x => x[next]) ? ['Next month'] : [])] });
+      give: ['Branch', 'Original ticket', 'Period', 'From other subnominals', 'Next month', 'Entry', 'Registers', 'Remarks'],
+      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', 'Registers', 'Original ticket', 'Remarks', 'Account', 'Entry', 'From other subnominals', ...(rows.some(x => x[next]) ? ['Next month'] : [])] });
   };
   /* The line form of Comments and notes: its Remarks list, and what the line is taken to. */
   window.lineShown = async d => {
@@ -564,5 +566,5 @@
     if (id === 'accounts') openAccounts();
     if (id === 'limits') window.gapLimit();
   };
-  Object.assign(window.kit, { ask, tabs, check, reason });  // for admin_ui.js
+  Object.assign(window.kit, { ask, tabs, check, reason, pager, openLines });  // for match_ui.js and admin_ui.js
 })();

@@ -12,7 +12,7 @@ class DisplayPreferences(unittest.TestCase):
    self.assertTrue(b.call('save-preferences',{'size':'50'})['ok'])
    b._window=SimpleNamespace(width=905,height=655); b._save_size_on_close()
    reopened=Bridge(p); self.addCleanup(reopened._pool.shutdown)
-   self.assertEqual(reopened.call('preferences',{})['value'],{'width':905,'height':655,'page_size':50,'theme':'system','density':'compact','rail':'0','effects':'on','report_style':'executive'})
+   self.assertEqual(reopened.call('preferences',{})['value'],{'width':905,'height':655,'page_size':50,'theme':'system','density':'compact','rail':'0','effects':'on','registers':'','report_style':'executive'})
    self.assertFalse(reopened.call('save-preferences',{'size':'500'})['ok'])
  def test_corrupt_defaults_and_removed_module(self):
   with TemporaryDirectory() as root:

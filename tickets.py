@@ -90,6 +90,17 @@ def climb(lines,either=False,exact=False):
  for name in ('seen','link','walk','more'):db.execute(f'DROP TABLE IF EXISTS {name}')
 
 
+def below(lines):
+ """After climb(): the table family(t,m) of lines.db, with every ticket m the register leads back to an original t of top, and t itself."""
+ db=lines.db;source=lines.source('ticket_link')
+ db.execute('CREATE OR REPLACE TABLE family AS SELECT DISTINCT t,t AS m FROM top')
+ db.execute('CREATE OR REPLACE TEMP TABLE step AS SELECT t,m FROM family')
+ while source and db.execute(f"""CREATE OR REPLACE TEMP TABLE step AS SELECT DISTINCT s.t,l.reissued AS m FROM step s JOIN (SELECT {_number('reissued')} AS reissued,{_number('original')} AS original FROM {source}
+   WHERE original_n IN (SELECT m%{TEN} FROM step)) l ON l.original=s.m WHERE NOT EXISTS(SELECT 1 FROM family f WHERE f.t=s.t AND f.m=l.reissued)""").fetchone()[0]:
+  db.execute('INSERT INTO family SELECT t,m FROM step')
+ db.execute('DROP TABLE step')
+
+
 def _key(sql):
  """SQL: the number the digits of a document make with a 1 before them, NULL when it is no ticket(). sql: the document."""
  text=f"CASE WHEN length({sql})<15 AND right({sql},1) BETWEEN '0' AND '9' AND left({sql},1) BETWEEN '0' AND '9' THEN {sql} ELSE trim({sql},'{_SPACE}') END"

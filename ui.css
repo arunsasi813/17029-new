@@ -327,6 +327,15 @@ table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:100%;ma
 th,td{overflow-wrap:anywhere;white-space:normal;text-align:left;vertical-align:top;padding:8px 11px;border-bottom:1px solid var(--line)}
 th{background:var(--head);color:var(--sub);font-size:11.9px;font-weight:660;line-height:1.3;border-bottom:1px solid var(--line-strong)}
 .table-wrap:not(.lookup-wrap)>table>thead>tr:first-child>th{position:sticky;top:var(--bar);z-index:2}
+/* fits() in index.html: first a look whether anything would break, then widths by content, at last sideways scrolling. */
+.ruler{height:0}
+table.probe :is(th,td:not(.long),.line-link){overflow-wrap:normal}
+html[data-density] table.probe :is(th,td){padding-right:0;border-right:12px solid transparent}
+table.fit{table-layout:auto}
+td.solid{white-space:nowrap!important}
+html[data-density] table.fit :is(th,td){padding-inline:7px}
+table.fit :is(th,td:not(.long),.line-link){overflow-wrap:break-word}
+.table-wrap.sideways{overflow-x:auto}
 dialog .table-wrap:not(.lookup-wrap)>table>thead>tr:first-child>th{top:0}
 tbody tr{transition:background var(--speed)}
 tbody tr:hover{background:var(--accent-06)}
@@ -354,7 +363,7 @@ td button:not(.line-link),html[data-density=compact] .page td button:not(.line-l
 .detail-field dt{font-size:11.4px;font-weight:600;color:var(--sub)}
 .detail-field dd{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .detail-section.detail-notes{grid-column:1/-1}
-.detail-toggle{white-space:normal;font-size:11.5px;padding:4px 9px}
+.detail-toggle{white-space:nowrap;font-size:11.5px;padding:4px 9px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow-y:auto;font:12px/1.55 var(--mono);background:var(--soft);color:var(--sub);border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;margin:8px 0 0}
 
 /* ---- 10. Panels ----------------------------------------------------------------------------- */
@@ -546,6 +555,8 @@ html[data-rail="1"] .coord-open{justify-content:center}
   .page table:not(.keep) td{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:9px;text-align:left}
   .page table:not(.keep) td::before{content:attr(data-label);font-weight:620;font-size:11.6px;color:var(--faint)}
   .page table:not(.keep) td>.chip{justify-self:start}
+  .page table:not(.keep) td:has(>.pick){display:flex;align-items:center;gap:0}
+  .page table:not(.keep) td:has(>.pick)::before{flex:0 0 calc((100% - 9px)/2.35);margin-right:9px}
   .page table:not(.keep) td.row-actions{display:flex;flex-wrap:wrap;gap:6px}
   .page table:not(.keep) td.row-actions::before{flex:1 0 100%}
   .page table:not(.keep) td.row-actions button{margin:0}
@@ -594,6 +605,10 @@ strong[data-tone=good]{color:var(--good)}
 #welcome-dialog{width:480px}
 #welcome-dialog .dialog-body{min-height:0}
 input.pick{margin:0 8px 0 0;vertical-align:middle}
+.chips{display:flex;flex-wrap:wrap;gap:3px 5px;align-items:start}
+.chips>.chip{font-variant-numeric:tabular-nums;white-space:nowrap}
+#registers-box td>.chip{white-space:normal}
+#registers-box>[role=status]:empty{display:none}
 .pager select{width:auto}
 .pager>input{flex:1 1 230px;width:auto;max-width:460px}
 #pool-filter .filters>label:not(.inline-switch){flex:1 1 170px;max-width:230px}
