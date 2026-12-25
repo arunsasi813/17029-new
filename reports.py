@@ -141,9 +141,14 @@ def snapshot(c,sub,today,detailed=False,next_status=False):
  return summary,ages
 
 
+def _today(c):
+ import years
+ return years.as_at(c)
+
+
 def summary(home,sub,detailed=False,next_status=False):
  with closing(offsets.connect(home)) as c,c:
-  c.execute('BEGIN');today=date.today();s,a=snapshot(c,clip(sub),today,detailed,next_status);m=remarks_month(c,clip(sub))
+  c.execute('BEGIN');today=_today(c);s,a=snapshot(c,clip(sub),today,detailed,next_status);m=remarks_month(c,clip(sub))
  return dict(monthly=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in m],day=today.isoformat(),summary=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in s],ageing=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in a])
 
 
@@ -189,7 +194,8 @@ def write_report(b,view,s,a,months,lines,detailed,basis,head=OPEN_HEAD):
 
 def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False,doc='',empty=False):
  doc=wildcard.clean(doc)
- sub=clip(sub);period=e.period_key(period) if period.strip() else '';today=date.today()
+ sub=clip(sub);period=e.period_key(period) if period.strip() else ''
+ with closing(offsets.connect(home)) as c:today=_today(c)
  titles=dict(template='Comments, final remarks and notes',report={'summary':'Reconciliation Summary','ageing':'Open-item Ageing','remarks':'Monthly by Final remarks'}.get(view,'Reconciliation & Ageing'))
  if kind not in titles:raise ValueError('Unknown export.')
  facts=[('Subnominal',sub or 'All subnominals'),('Period',period),('Ageing date',today.isoformat() if kind=='report' else '')]

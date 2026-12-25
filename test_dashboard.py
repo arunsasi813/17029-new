@@ -92,13 +92,67 @@ class Figures(App):
     def test_summary_and_largest(self):
         subs = self.CHOICES[0][1]
         docs = self.items(subs, True)
-        tiles = {t[1]: t[2] for t in self.read()['tiles']}
-        self.assertEqual((tiles['Open balance'], tiles['Open documents'], tiles['Documents that net to 0.00'], tiles['Oldest open month'], tiles['Receivables pending']),
-                         (str(sum(D(r['aed']) for r in self.lines)), len(docs), sum(not r['v'] for r in docs), min(r['period'] for r in self.lines), sum(r['state'] == 'pending' for r in self.lines)))
+        for by in ('doc', 'line'):
+            items = self.items(subs, by == 'doc')
+            cards = {x['name']: x for x in self.read(by=by)['cards']}
+            blank = [r for r in items if not r['remark']]
+            self.assertEqual([cards[k]['value'] for k in ('Open balance', 'Ready to be reconciled', 'Without a final remark', 'Receivables pending')],
+                             [str(sum(D(r['aed']) for r in self.lines)), sum(not r['v'] for r in docs), len(blank), sum(r['state'] == 'pending' for r in self.lines)])
+            self.assertEqual(cards['Open balance']['note'], f'{len(docs):,} documents, {len(self.lines):,} lines, from {min(r["period"] for r in self.lines)}')
+            self.assertIn(f'AED {sum(r["v"] for r in blank):,.2f}', cards['Without a final remark']['note'])
+            self.assertAlmostEqual(cards['Without a final remark']['share'], len(blank) / len(items))
+        # They are there for every kind of information.
+        for kind in dashboard.KINDS:
+            self.assertEqual(self.read(kind=kind)['cards'], self.read()['cards'])
         r = self.read(kind='largest', by='doc', pick='debit')
         want = sorted((abs(x['v']) for x in self.items({'M164', 'M205', 'M692'}, True)), reverse=True)[:25]
         self.assertEqual([abs(D(x[5])) for x in r['table']['rows']], want)
         self.assertEqual(self.op('pool-list', side='debit', sub=r['rows'][0][2]['sub'], doc=r['rows'][0][2]['doc'], size='25')['aed'], r['table']['rows'][0][5])
+
+    def test_ageing_by_final_remark_and_the_items_behind_a_figure(self):
+        today, short = date.today(), dashboard.SHORT
+        for q, subs in self.CHOICES[:4]:
+            items = self.items(subs, False)
+            for r in items:
+                r['age'], r['remark'] = short[reports.bucket(r['gl'], r['period'], today, True)[0]], r['remark'] or '(Blank)'
+            got = self.read(kind='remark_age', by='line', **q)['ages']
+            heads = [a for a, _ in got['ages']]
+            want = {}
+            for remark in {r['remark'] for r in items}:
+                own = [r for r in items if r['remark'] == remark]
+                cells = [[r['v'] for r in own if r['age'] == a] for a in heads]
+                want[remark] = [[[len(x), str(sum(x, D('0.00')))] for x in cells], [len(own), str(sum(r['v'] for r in own))], min(r['period'] for r in own)]
+            self.assertEqual({r[0]: r[1:4] for r in got['rows']}, want)
+            self.assertEqual(got['total'][1], [len(items), str(sum((r['v'] for r in items), D('0.00')))])
+            self.assertEqual([r[2][0] for r in got['rows']], sorted((r[2][0] for r in got['rows']), reverse=True))
+            for remark, age in [('', ''), ('RAF', ''), ('(Blank)', heads[3]), ("Bob's", heads[4]), ('', 'Older than 6 months'), ('LG', 'Over 1 year')]:
+                ages = {'Older than 6 months': ('6-12 months', 'Over 1 year')}.get(age, (age,) if age else heads)
+                own = [r for r in items if (not remark or r['remark'] == remark) and r['age'] in ages]
+                x = self.op('dashboard-items', by='line', remark=remark, age=age, **q)
+                self.assertEqual((x['total'], x['aed'], len(x['rows'])), (len(own), str(sum((r['v'] for r in own), D('0.00'))), min(200, len(own))))
+                self.assertEqual({(r[6], r[7]) for r in x['rows']} - {(r['remark'], r['age']) for r in own}, set())
+            # By document: the same amounts, and as many as the documents there are.
+            docs = self.read(kind='remark_age', by='doc', **q)['ages']
+            self.assertEqual(docs['total'][1], [len(self.items(subs, True)), got['total'][1][1]])
+            self.assertEqual(sum(self.op('dashboard-items', by='doc', age=a, **q)['total'] for a, _ in docs['ages']), docs['total'][1][0])
+        self.refused('one of the ages', 'dashboard-items', age='Old')
+
+    def test_many_final_remarks_are_put_together(self):
+        with closing(pool.db(self.home)) as c, c:
+            for n, (ident,) in enumerate(c.execute("SELECT id FROM item WHERE state='open' ORDER BY id LIMIT 60").fetchall()):
+                c.execute('UPDATE item SET remarks=? WHERE id=?', (f'Remark {n % 30}', ident))
+        got = self.read(kind='remark_age', by='line')['ages']
+        self.assertEqual((len(got['rows']), got['rows'][-1][0], got['rows'][-1][4]), (dashboard.REMARKS + 1, 'Others', None))
+        self.assertEqual(sum(r[2][0] for r in got['rows']), len(self.lines))
+        self.assertEqual(sum(D(r[2][1]) for r in got['rows']), sum(D(r['aed']) for r in self.lines))
+
+    def test_at_a_glance(self):
+        r = self.read(by='line')
+        self.assertEqual((r['kind'], sorted(r['panels'])), ('glance', ['ages', 'largest', 'months']))
+        self.assertEqual(r['panels']['ages'], self.read(kind='remark_age', by='line')['ages'])
+        self.assertEqual(r['rows'], self.read(kind='subs', by='line')['rows'])
+        self.assertEqual(sum(x[0] for m in r['panels']['months'] for x in m[1].values()), len(self.lines))
+        self.assertEqual(r['panels']['largest']['rows'], self.read(kind='largest', by='line')['table']['rows'][:8])
 
     def test_debit_with_credit(self):
         r = self.read(kind='pairs')
@@ -137,11 +191,17 @@ class Figures(App):
             self.picks(dest)
             self.op('dashboard-export', kind=kind)
             self.assertGreaterEqual(len(load_workbook(dest).sheetnames), 1)
+        dest = Path(self.home.parent) / f'{self.home.name}-items.xlsx'
+        self.addCleanup(dest.unlink, missing_ok=True)
+        self.picks(dest)
+        self.op('dashboard-export', by='line', items='1', remark='RAF')
+        self.assertEqual(sum(1 for row in load_workbook(dest)['Open items'].iter_rows(values_only=True) if 'RAF' in row), sum((r['remarks'] or '').strip() == 'RAF' for r in self.lines))
 
     def test_parts_switched_off(self):
         got = dashboard.read(self.home, {}, ('reports.ageing', 'pool.view', 'ar.view', 'pool.gap', 'entries.view'))
         self.assertFalse({'ageing', 'largest'} & {k for k, _ in got['kinds']})
-        self.assertFalse({'Receivables pending', 'Subnominals that differ from OF', 'Entries that wait for OF'} & {t[1] for t in got['tiles']})
+        self.assertFalse({'Receivables pending', 'Differ from OF', 'Entries waiting for OF', 'Older than 6 months'} & {x['name'] for x in got['cards']})
+        self.assertEqual(sorted(got['panels']), ['months'])
         with self.assertRaisesRegex(ValueError, 'listed kinds'):
             dashboard.read(self.home, dict(kind='ageing'), ('reports.ageing',))
 

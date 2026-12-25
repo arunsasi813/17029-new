@@ -76,7 +76,7 @@ class Grid(Home):
         self.assertEqual((g['subs'], g['months'][-1], cells[('2026-10', 'M164')]), (['M164'], '2026-10', 'full none none none'))
 
     def test_removed_files_do_not_count_and_nothing_loaded(self):
-        self.assertEqual(loaded.board(self.home, today=TODAY), dict(files=[], grid=dict(months=[], subs=[], registers=[], cells={}, shared={}), unknown=0))
+        self.assertEqual(loaded.board(self.home, today=TODAY), dict(files=[], grid=dict(months=[], subs=[], registers=[], cells={}, shared={}, sources=loaded.SOURCES), unknown=0))
         self.scope('M164', last='2026-10')
         up = self.source('OF', '2026-11')
         import intake

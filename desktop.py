@@ -636,6 +636,7 @@ class Bridge:
             if not changes or any(not isinstance(v,str) or v not in LOOK[k][1] for k,v in changes.items()):raise ValueError('Choose a listed option.')
             self._write_preferences(**changes); report_style.use(self._prefs['report_style']);return changes
         if op=='dashboard':return dashboard.read(self._data,q,perms['off'])
+        if op=='dashboard-items':return dashboard.items(self._data,q,perms['off'])
         if op=='dashboard-export':
             dest=self._dialog(save=True,filename='17029_Dashboard.xlsx')
             return self._start(dashboard.export,self._data,q,self._xlsx_path(dest),perms['off']) if dest else None

@@ -21,9 +21,7 @@ import json
 import os
 import re
 import shutil
-import sqlite3
 import tempfile
-import threading
 from collections import OrderedDict
 from contextlib import closing, nullcontext
 from datetime import date, datetime
@@ -182,6 +180,13 @@ def year_of(c):
     """The financial year of the workspace on connection c as an administrator set it, or None."""
     r = c.execute('SELECT year FROM main.fiscal').fetchone() if _has(c, 'fiscal') else None
     return r[0] if r else None
+
+
+def as_at(c):
+    """The day the open lines are looked at: today, in a closed year its last one, so that its ages stay as they were closed."""
+    if _has(c, CLOSED) and c.execute(f'SELECT 1 FROM main.{CLOSED} LIMIT 1').fetchone() and (year := year_of(c)) is not None:
+        return min(date.today(), date(year + 1, 3, 31))
+    return date.today()
 
 
 def carried(c):
@@ -544,7 +549,7 @@ def _prepare(home, work, year, chosen, reason, actor, say):
 
 def _same(home, work, year):
     """The new year has to open with exactly what the closed one ended with, line by line."""
-    said = f"SELECT sub,line_uid,period,doc,inv,ofdoc,ccy,fc,aed,state,comment,remarks,notes,tag FROM item WHERE state IN ('open','pending') ORDER BY id"
+    said = "SELECT sub,line_uid,period,doc,inv,ofdoc,ccy,fc,aed,state,comment,remarks,notes,tag FROM item WHERE state IN ('open','pending') ORDER BY id"
     with closing(datastore.connect(home, 'pool', readonly=True)) as a, closing(datastore.connect(work, 'pool', readonly=True)) as b:
         old, new = a.execute(said), b.execute(said)
         while True:

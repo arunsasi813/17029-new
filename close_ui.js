@@ -46,7 +46,7 @@
   /* In a closed year the controls that change something are grey, and a click on one says why. The app refuses them in any case. */
   const WRITES = ['#upload-one', '#activate', '[data-files]', '#append', '#month-panel', '#release-box form', '#notes-box', '#annotation-edit button', '#annotation-edit :is(input,textarea,select)', '#line-split-open', '#split-panel', '#split-lookup', '#split-many', '#next-tag', '#ticket-recalculate',
     '#registers-box form.panel', '#reco-form', '#reco-review', '#reco-select-all', '#manual-form button', '#manual-commit', '#manual-find', '#manual-grid input', '#manual-selection-bar', '.pick', '#pool-ticks', '#ar-clear', '#ar-ccd', '#ar-grid .row-actions button', '#reopen-panel', '#pool-opening', '#opening-manage', '#sub-state',
-    '#oc-form', '#tolerance-form', '#gap-limit-panel form', '#so-preview', '#so-commit', '[data-write]', '[data-part~="entries.generate"]', '[data-part~="entries.reference"]', '[data-part~="entries.clear"]', '[data-part~="entries.cancel"]'];
+    '#oc-upload', '#oc-apply', '#oc-reason', '#restore-pick', '#tolerance-form', '#gap-limit-panel form', '#so-preview', '#so-commit', '[data-write]', '[data-part~="entries.generate"]', '[data-part~="entries.reference"]', '[data-part~="entries.clear"]', '[data-part~="entries.cancel"]'];
   if (shown) {
     const all = WRITES.join(','), text = `FY ${shown} is closed: nothing can be changed in it.`;
     document.head.append(node('style', { text: `:is(${all}){opacity:.45;filter:grayscale(1);cursor:not-allowed}:is(${all}) *{cursor:not-allowed}:is(${all}) :is(${all}){opacity:1}` }));

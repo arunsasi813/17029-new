@@ -59,7 +59,7 @@ class Look(unittest.TestCase):
         path = self.home / 'p.json'
         path.write_text(json.dumps({'theme': 'neon', 'dash_kind': 3, 'density': 'comfortable', 'report_style': ['gold'], 'rail': '1'}))
         p = desktop.read_preferences(path)
-        self.assertEqual([p.get(k) for k in ('theme', 'dash_kind', 'density', 'report_style', 'rail')], ['system', 'summary', None, 'executive', '1'])
+        self.assertEqual([p.get(k) for k in ('theme', 'dash_kind', 'density', 'report_style', 'rail')], ['system', 'glance', None, 'executive', '1'])
 
     def test_overview_of_an_empty_and_a_used_folder(self):
         r = self.ok('overview')

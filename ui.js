@@ -444,6 +444,13 @@
     } catch (e) { if (files.open) status.textContent = e.message; else if (place) place.textContent = e.message; else alert(e.message); }
     finally { picking = false; }
   }
+  /* What an OF file says about the entries that wait for their document number. */
+  function foundEntries(found) {
+    if (!found?.length) return '';
+    document.dispatchEvent(new Event('entries-found'));
+    return ` ${some(found.length, 'entry was', 'entries were')} found in OF: ${found.slice(0, 4).map(x => `${x[0]} is ${x[1]}`).join(', ')}${found.length > 4 ? ' and others' : ''}.`;
+  }
+  window.foundEntries = foundEntries;
   again.onclick = () => pickFiles(role);
   start.onclick = async () => {
     const todo = rows.filter(ready); if (!todo.length) return;
@@ -459,7 +466,7 @@
         const r = todo[i]; r.state = x.ok ? 'done' : 'failed'; r.row.dataset.state = r.state; r.note.textContent = x.text;
         if (x.ok) { r.use.checked = false; for (const input of r.row.querySelectorAll('input,select')) input.disabled = true; r.row.querySelector('details')?.remove(); r.map = null; }
       });
-      status.textContent = `${done.loaded} loaded` + (done.failed ? `, ${done.failed} not loaded: see the reason under each file.` : '.');
+      status.textContent = `${done.loaded} loaded` + (done.failed ? `, ${done.failed} not loaded: see the reason under each file.` : '.') + foundEntries(done.entries);
       const loaded = new Set(items.filter((_, i) => done.files[i].ok).map(x => x.role));
       for (const one of loaded) document.dispatchEvent(new CustomEvent('files-loaded', { detail: one }));
       if (el('page-home').hidden === false) overview();

@@ -14,7 +14,7 @@
   const show = options(node('select', { name: 'show' }), [['aed', 'Amount (AED)'], ['n', 'How many']]), pick = options(node('select', { name: 'pick' }), PICKS);
   const said = line(), subs = node('div', { class: 'dash-subs', hidden: true }), out = node('div');
   let chosen = new Set(), data = null, turn = 0;
-  const wish = () => ({ kind: kind.value || 'summary', by: by.value, pick: pick.value, subs: [...chosen].join(',') });
+  const wish = () => ({ kind: kind.value || 'glance', by: by.value, pick: pick.value, subs: [...chosen].join(',') });
   const excel = button('Save to Excel', () => work(excel, said, 'dashboard-export', wish(), x => { said.textContent = `Saved ${x}.`; }), { 'data-part': 'files.save' });
   el('dash-box').append(node('div', { class: 'dash-asks' }, field('Information', kind), field('Style', style), field('Values', show), field('Count by', by), field('Subnominals', pick), node('div', { class: 'pager' }, excel, button('Refresh', () => load()))), subs, said, out);
   kind.parentElement.classList.add('wide');
@@ -43,7 +43,7 @@
     try {
       const r = await route('dashboard', wish()); if (mine !== turn) return;
       data = r; options(kind, r.kinds, r.kind); drawSubs(); draw(); said.textContent = '';
-    } catch (e) { if (mine === turn) { said.textContent = e.message; if (!data) options(kind, [['summary', 'Summary']], 'summary'); } } finally { clearTimeout(slow); }
+    } catch (e) { if (mine === turn) { said.textContent = e.message; if (!data) options(kind, [['glance', 'At a glance']], 'glance'); } } finally { clearTimeout(slow); }
   }
 
   /* ---- 2. how it is shown ---- */
@@ -62,22 +62,81 @@
   function draw() {
     if (!data) return;
     el('dash-note').textContent = `${data.subs.length ? some(data.subs.length, 'subnominal') : 'No subnominal'}${data.sides.length === 2 ? ', debit and credit' : data.sides.length ? ', ' + data.sides[0] : ''}. ${data.kind === 'matched' ? 'Reconciliations made in the app.' : `Open and pending lines${data.by === 'doc' ? ', counted by document number' : ''}.`}`;
-    const parts = [];
-    if (data.tiles) parts.push(node('div', { class: 'tiles dash-figures' }, ...data.tiles.map(([k, name, v, note, page]) => {
-      const text = k === 'aed' ? amount(v) : k === 'month' ? month(v) || '–' : count(v), props = { type: 'button', class: 'tile', onclick: () => go(page) };
-      return node('button', props, node('span', { text: name }), node('b', { text }), node('small', { text: note }));
-    })));
-    const missing = emptyNote();
-    if (missing) parts.push(missing); else {
-      const head = node('div', { class: 'dash-head' }, node('h2', { text: data.kind === 'summary' ? 'By subnominal' : data.title }), data.sides.length === 2 ? node('div', { class: 'legend' }, ...data.sides.map(s => node('span', {}, node('i', { 'data-side': s, 'aria-hidden': 'true' }), NAME[s]))) : null,
-        node('p', { text: `${data.note}. ${what().replace(/^./, x => x.toUpperCase())}.` }));
-      const s = style.value, body = [head];
-      if (s === 'chart' || s === 'both') body.push(['months', 'ageing', 'matched'].includes(data.kind) ? columns() : bars());
-      if (s === 'tiles') body.push(cards());
-      if (s === 'table' || s === 'both') body.push(figures()); else body.push(node('details', { class: 'month-figures' }, node('summary', { text: 'Show the figures' }), figures()));
+    style.parentElement.hidden = data.kind === 'glance';
+    const parts = [topCards()], missing = emptyNote();
+    if (missing) parts.push(missing); else if (data.kind === 'glance') parts.push(...glance()); else {
+      const s = style.value, ages = data.kind === 'remark_age', body = [headOf(data.title, `${data.note}. ${ages ? `${unitName()}, ages on ${dayOf(data.today)}` : what().replace(/^./, x => x.toUpperCase())}.`, !ages || s === 'tiles')];
+      if (ages && s !== 'tiles') {
+        body.push(ageStrip(data.ages)); if (s !== 'table') body.push(ageBars(data.ages));
+        body.push(s === 'chart' ? node('details', { class: 'month-figures' }, node('summary', { text: 'Show the figures' }), heat(data.ages)) : heat(data.ages));
+      } else {
+        if (s === 'chart' || s === 'both') body.push(['months', 'ageing', 'matched'].includes(data.kind) ? columns(data.rows) : bars(data.rows));
+        if (s === 'tiles') body.push(cards());
+        if (s === 'table' || s === 'both') body.push(figures()); else body.push(node('details', { class: 'month-figures' }, node('summary', { text: 'Show the figures' }), figures()));
+      }
       parts.push(node('section', { class: 'panel' }, ...body));
     }
     out.replaceChildren(...parts);
+  }
+  const headOf = (title, text, sides) => node('div', { class: 'dash-head' }, node('h2', { text: title }), sides && data.sides.length === 2 ? node('div', { class: 'legend' }, ...data.sides.map(s => node('span', {}, node('i', { 'data-side': s, 'aria-hidden': 'true' }), NAME[s]))) : null, node('p', { text }));
+  const unitName = () => show.value === 'n' ? data.unit.replace(/^./, x => x.toUpperCase()) : 'AED', dayOf = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  /* The cards at the top. The mark says how it stands: done, to be looked at, wrong. */
+  const TONE = { good: ['✓', 'Fine'], wait: ['!', 'To be looked at'], bad: ['✕', 'Differs'], info: ['→', 'Can be done'] };
+  function topCards() {
+    return node('div', { class: 'tiles dash-cards' }, ...data.cards.map(c => {
+      const to = c.items && c.value && window.may('pool.view') ? () => items(c.items) : window.pageOff(c.page) ? null : () => go(c.page), part = c.share == null ? null : Math.max(0, Math.min(1, c.share)), tone = TONE[c.tone];
+      return node(to ? 'button' : 'div', { ...(to ? { type: 'button', onclick: to } : {}), class: 'tile', 'data-tone': c.tone || null },
+        node('span', {}, c.name, tone ? node('i', { class: 'tone', title: tone[1], 'aria-label': tone[1], role: 'img', text: tone[0] }) : null), node('b', { text: c.kind === 'aed' ? amount(c.value) : count(c.value) }),
+        part == null ? null : node('div', { class: 'meter', title: `${(part * 100).toFixed(1)}% of all` }, node('div', {}, node('i', { style: `width:${(part * 100).toFixed(1)}%` })), node('small', { text: (part && part < 0.01 ? 'under 1' : Math.round(part * 100)) + '%' })), node('small', { text: c.note.replace(/\b\d{4}-\d{2}\b/g, month) }));
+    }));
+  }
+  /* At a glance: the ageing by final remark across, months and subnominals side by side, the largest items. */
+  function glance() {
+    const p = data.panels, words = what().replace(/^./, x => x.toUpperCase());
+    return [p.ages ? node('section', { class: 'panel' }, headOf('Ageing by final remarks', `${unitName()}, ages on ${dayOf(data.today)}. Select a figure to see its items.`), ageStrip(p.ages), heat(p.ages)) : null,
+      node('div', { class: 'dash-two' }, node('section', { class: 'panel' }, headOf('By accounting month', `${words}. The latest 12 months one by one.`, true), columns(p.months)), node('section', { class: 'panel' }, headOf('By subnominal', words + '.', true), bars(data.rows))),
+      p.largest?.rows.length ? node('section', { class: 'panel' }, headOf('Largest open items', 'The largest net amounts. Select a document to see everything about it.'), listing(p.largest)) : null].filter(Boolean);
+  }
+  const listing = (t, close) => table(t.headers, t.rows.map(r => r.map((v, i) => /month|Period|Released/.test(t.headers[i]) ? called(v) : v)), { onDoc: x => { close?.(); window.open360(x); } });
+  /* How many items are in each age, as one bar, with its legend. A darker step is older. */
+  const pct = (n, all) => { const p = n / (all || 1) * 100; return (p && p < 1 ? 'under 1' : Math.round(p)) + '%'; }, step = (a, i) => i < 6 ? String(i + 1) : 'off';
+  function ageStrip(t) {
+    const [cells, all] = t.total, see = i => () => items({ age: t.ages[i][0] }), can = window.may('pool.view');
+    return node('div', { class: 'age-all' }, node('div', { class: 'age-strip', 'aria-hidden': 'true' }, ...cells.map((x, i) => x[0] ? node('i', { 'data-step': step(t.ages[i], i), style: `flex-grow:${x[0]}`, title: `${t.ages[i][0]}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}` }) : null)),
+      node('div', { class: 'age-legend' }, ...cells.map((x, i) => node(x[0] && can ? 'button' : 'div', { ...(x[0] && can ? { type: 'button', onclick: see(i) } : {}), title: x[0] ? `AED ${amount(x[1])}` : null }, node('i', { 'data-step': step(t.ages[i], i), 'aria-hidden': 'true' }), node('span', { text: t.ages[i][0] }), node('b', { text: count(x[0]) }), node('small', { text: pct(x[0], all[0]) })))));
+  }
+  /* The same for each final remark: how long a bar is says how many items it has. */
+  function ageBars(t) {
+    const most = Math.max(...t.rows.map(r => r[2][0]), 1);
+    return node('div', { class: 'bars age-bars' }, ...t.rows.map(([name, cells, all]) => node('div', { class: 'bar-row', 'aria-label': `${name}: ` + cells.map((x, i) => x[0] ? `${t.ages[i][0]} ${count(x[0])}` : '').filter(Boolean).join(', '), tabindex: '0' }, node('span', { title: name, text: name === '(Blank)' ? 'No final remark' : name }),
+      node('div', { class: 'age-strip', style: `width:${Math.max(0.6, all[0] / most * 100).toFixed(2)}%` }, ...cells.map((x, i) => x[0] ? node('i', { 'data-step': step(t.ages[i], i), style: `flex-grow:${x[0]}`, title: `${name}, ${t.ages[i][0]}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}` }) : null)), node('em', {}, node('span', { text: `${count(all[0])} ${data.unit}` })))));
+  }
+  /* Final remarks down, ages across. A stronger ground is a larger figure. */
+  function heat(t) {
+    const size_ = x => Math.abs(value(x)), high = Math.max(...t.rows.flatMap(r => r[1].map(size_)), 0) || 1, can = window.may('pool.view'), all = t.total[1];
+    const cell = (x, of, age, name) => {
+      if (!x[0]) return node('td', { class: 'num none', text: '–' });
+      const words = `${name}, ${age}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}, ${pct(x[0], of[0])} of the row`, open = can && name !== 'Others';
+      return node('td', { class: 'num', style: `--heat:${(6 + 36 * Math.sqrt(size_(x) / high)).toFixed(1)}%` }, open ? node('button', { type: 'button', title: words, 'aria-label': words, onclick: () => items({ remark: name, age }), text: written(x) }) : node('span', { title: words, text: written(x) }));
+    };
+    const wrap = node('div', { class: 'table-wrap lookup-wrap heat-wrap', tabindex: '0', role: 'region', 'aria-label': 'Ageing by final remarks' }, node('table', { class: 'keep heat' }, node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: 'Final remarks' }), ...t.ages.map(([a, old]) => node('th', { scope: 'col', class: old ? 'num old' : 'num', title: old ? 'Older than 6 months' : null, text: a })), node('th', { scope: 'col', class: 'num', text: 'Total' }), node('th', { scope: 'col', text: 'Of all' }), node('th', { scope: 'col', text: 'Oldest' }))),
+      node('tbody', {}, ...t.rows.map(([name, cells, sum, oldest]) => node('tr', {}, node('th', { scope: 'row' }, can && name !== 'Others' ? node('button', { type: 'button', class: 'link-cell', onclick: () => items({ remark: name }), text: name === '(Blank)' ? 'No final remark' : name }) : name), ...cells.map((x, i) => cell(x, sum, t.ages[i][0], name)),
+        node('td', { class: 'num sum', text: written(sum) }), node('td', {}, node('div', { class: 'meter' }, node('div', {}, node('i', { style: `width:${(sum[0] / (all[0] || 1) * 100).toFixed(1)}%` })), node('small', { text: pct(sum[0], all[0]) }))), node('td', { text: month(oldest) || '–' })))),
+      node('tfoot', {}, node('tr', {}, node('th', { scope: 'row', text: 'Total' }), ...t.total[0].map(x => node('td', { class: 'num', text: x[0] ? written(x) : '–' })), node('td', { class: 'num sum', text: written(all) }), node('td', { text: some(all[0], data.unit.slice(0, -1), data.unit) }), node('td')))));
+    return wrap;
+  }
+  /* The items behind a figure, in a window of its own. ask_: remark and age, one of them or both. */
+  async function items(ask_) {
+    const text = line(), list = node('div'), q = { ...wish(), ...ask_ }, name = [ask_.remark === '(Blank)' ? 'No final remark' : ask_.remark, ask_.age].filter(Boolean).join(', '), note = node('p', { text: 'Looking for the items…' });
+    const shut = button('Close', () => d.close(), { class: 'primary' }), save = button('Save to Excel', () => work(save, text, 'dashboard-export', { ...q, items: '1' }, x => { text.textContent = `Saved ${x}.`; }), { 'data-part': 'files.save' });
+    const to = ask_.remark && !ask_.age ? lead([name, {}, { remark: ask_.remark }], data.sides.length === 1 ? data.sides[0] : root.dataset.side) : null, pool = to ? button('Open in the Exception Pool', () => { d.close(); to(); }) : null;
+    const d = node('dialog', { class: 'form-dialog wide-dialog', 'aria-label': name, onclose: () => d.remove() }, node('div', { class: 'dialog-head' }, node('div', {}, node('h2', { text: name }), note)), node('div', { class: 'dialog-body' }, list), node('div', { class: 'dialog-foot' }, text, pool, save, shut));
+    document.body.append(d); d.showModal(); shut.focus();
+    try {
+      const r = await route('dashboard-items', q); if (!d.isConnected) return;
+      note.textContent = `${count(r.total)} open ${r.unit}, AED ${amount(r.aed)}.${r.total > r.rows.length ? ` The ${count(r.rows.length)} largest are shown, the Excel file has all.` : ''}`;
+      list.replaceChildren(r.rows.length ? listing(r, () => d.close()) : node('p', { class: 'sub', text: 'Nothing is open there any more.' }));
+    } catch (e) { note.textContent = e.message; }
   }
   const go = page => { const side = data.sides.length === 1 ? data.sides[0] : root.dataset.side; side === root.dataset.side ? navigate(page) : window.openTab(side, { page }); };
   function emptyNote() {
@@ -96,27 +155,27 @@
   }
   const speak = row => `${called(row[0])}: ` + Object.entries(row[1]).map(([s, x]) => `${data.sides.length === 2 ? NAME[s] + ' ' : ''}${written(x)}`).join(', ');
   /* Months and ages, in their order: columns from one zero line. */
-  function columns() {
-    const values = data.rows.flatMap(r => Object.values(r[1]).map(value)), high = Math.max(...values, 0), low = Math.min(...values, 0), span = high - low || 1, unit = 10 ** Math.floor(Math.log10(span / 3));
+  function columns(rows) {
+    const values = rows.flatMap(r => Object.values(r[1]).map(value)), high = Math.max(...values, 0), low = Math.min(...values, 0), span = high - low || 1, unit = 10 ** Math.floor(Math.log10(span / 3));
     const whole = data.counts || show.value === 'n', step = Math.max(whole ? 1 : 0, [1, 2, whole ? 2 : 2.5, 5, 10].map(x => x * unit).find(x => x * 4 >= span)), first = Math.floor(low / step), last = Math.max(first + 1, Math.ceil(high / step));
     const ticks = Array.from({ length: last - first + 1 }, (_, i) => (first + i) * step), bottom = ticks[0], range = ticks[ticks.length - 1] - bottom;
     const part = v => (v / range * 100).toFixed(2) + '%', at = v => 'bottom:' + part(v - bottom), tip = node('div', { class: 'month-tip', hidden: true });
     const chart = node('div', { class: 'month-chart dash-chart' }), two = data.sides.length === 2;
-    const marks = data.rows.map(r => {
+    const marks = rows.map(r => {
       const to = lead(r), bar = node('button', { type: 'button', class: 'month-bar' + (two ? ' two' : ''), 'aria-label': speak(r) + (to ? '. Open these lines' : ''), onclick: to },
         ...Object.entries(r[1]).map(([s, x]) => { const v = value(x); return v ? node('b', { 'data-side': s, class: v < 0 ? 'below' : null, style: `${at(Math.min(v, 0))};height:${part(Math.abs(v))}` }) : null; }));
       hint(tip, chart, bar, r); return bar;
     });
     const label = n => /^\d{4}-\d{2}$/.test(n) ? new Date(n + '-15').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }) : n;
     chart.append(node('div', { class: 'month-axis', 'aria-hidden': 'true' }, ...ticks.map(v => node('span', { style: at(v), text: short(v) }))),
-      node('div', { class: 'month-plot' }, ...ticks.map(v => node('i', { class: v ? null : 'zero', style: at(v) })), ...marks), node('div', { class: 'month-names', 'aria-hidden': 'true' }, ...data.rows.map(r => node('span', { text: label(r[0]) }))), tip);
+      node('div', { class: 'month-plot' }, ...ticks.map(v => node('i', { class: v ? null : 'zero', style: at(v) })), ...marks), node('div', { class: 'month-names', 'aria-hidden': 'true' }, ...rows.map(r => node('span', { text: label(r[0]) }))), tip);
     return chart;
   }
   /* Names: one bar a line, from the zero line to the right or, below zero, to the left. */
-  function bars() {
-    const values = data.rows.flatMap(r => Object.values(r[1]).map(value)), high = Math.max(...values, 0), low = Math.min(...values, 0), span = high - low || 1, zero = -low / span * 100;
+  function bars(rows) {
+    const values = rows.flatMap(r => Object.values(r[1]).map(value)), high = Math.max(...values, 0), low = Math.min(...values, 0), span = high - low || 1, zero = -low / span * 100;
     const tip = node('div', { class: 'month-tip', hidden: true }), chart = node('div', { class: 'dash-chart' }), list = node('div', { class: 'bars', style: `--zero:${zero.toFixed(2)}%` });
-    for (const r of data.rows) {
+    for (const r of rows) {
       const to = lead(r, Object.keys(r[1])[0]), sides = Object.entries(r[1]);
       const row = node(to ? 'button' : 'div', { ...(to ? { type: 'button', onclick: to } : { tabindex: '0' }), class: 'bar-row', 'aria-label': speak(r) + (to ? '. Open these lines' : '') },
         node('span', { title: r[0] }, called(r[0]), r[3] ? node('small', { text: r[3] }) : null),
@@ -134,8 +193,8 @@
     }));
   }
   function figures() {
-    if (data.table) return table(data.table.headers, data.table.rows.map(r => r.map((v, i) => /month|Period|Released/.test(data.table.headers[i]) ? called(v) : v)), { onDoc: x => window.open360(x) });
-    const two = data.sides.length === 2, head = data.kind === 'months' ? 'Accounting month' : data.kind === 'subs' || data.kind === 'summary' ? 'Subnominal' : data.title;
+    if (data.table) return listing(data.table);
+    const two = data.sides.length === 2, head = data.kind === 'months' ? 'Accounting month' : data.kind === 'subs' ? 'Subnominal' : data.title;
     const cells = s => [`${two ? NAME[s] + ' ' : ''}${two ? data.unit : data.unit.replace(/^./, x => x.toUpperCase())}`, ...(data.counts ? [] : [`${two ? NAME[s] + ' ' : ''}AED`])];
     const rows = data.rows.map(r => [called(r[0]), ...data.sides.flatMap(s => { const x = r[1][s] || [0, '0.00']; return data.counts ? [count(x[0])] : [count(x[0]), x[1]]; })]);
     if (rows.length > 1 && !data.partly) rows.push(['Total', ...data.sides.flatMap(s => { const x = data.total[s]; return data.counts ? [count(x[0])] : [count(x[0]), x[1]]; })]);
