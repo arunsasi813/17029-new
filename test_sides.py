@@ -136,6 +136,11 @@ class Tabs(App):
             text = ' '.join(str(v) for ws in load_workbook(dest).worksheets for row in ws.iter_rows(values_only=True) for v in row if v is not None)
             self.assertEqual((DEBIT in text, CREDIT in text), (side != 'credit', side != 'debit'))
 
+    def test_the_subnominal_of_an_account_can_be_any(self):
+        for side in ('debit', 'credit'):
+            for sub in (DEBIT, CREDIT):
+                self.op('account-save', side=side, key='RAF', name='RAF', nominal='21150', sub=sub, text='<ENTRY> <DOC>', single='0', active='1')
+
     def test_the_other_tab_is_named(self):
         self.refused('M900 is a credit subnominal. Open it in the Credit tab', 'pool-list', side='debit', sub=CREDIT, size='25')
         self.refused('M164 is not a credit subnominal. Open it in the Debit tab', 'pool-list', side='credit', sub='m164', size='25')

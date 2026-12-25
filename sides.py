@@ -16,7 +16,7 @@ import engine as e
 import pool
 
 SIDES = ('debit', 'credit')
-FREE = ('side-save', 'side-list', 'sub-add', 'sub-remove', '360-search')  # requests whose sub may belong to the other tab
+FREE = ('side-save', 'side-list', 'sub-add', 'sub-remove', 'account-save', '360-search')  # requests whose sub may belong to the other tab
 _here = threading.local()
 
 

@@ -427,7 +427,7 @@ function mSummary(){
  el('manual-clear').disabled=!mselected.size&&!mbulk;
  const badge=el('manual-count');
  try{
-  const values=[...mselected.values()].map(r=>mDecimal(r[9]));const scale=Math.max(2,...values.map(x=>x[1]));
+  const values=[...mselected.values()].map(r=>mDecimal(r[9]));let scale=2;for(const x of values)if(x[1]>scale)scale=x[1];  // any number of lines: too many for the arguments of a function
   let pos=0n,neg=0n;
   for(const [u,s] of values){const v=u*10n**BigInt(scale-s);if(v>0n)pos+=v;else neg+=v;}
   badge.textContent=`${mselected.size.toLocaleString()} selected${mtotal===null?'':` of ${mtotal.toLocaleString()} matching`} | Positive AED ${mMoney(pos,scale)} | Negative AED ${mMoney(neg,scale)} | Net AED ${mMoney(pos+neg,scale)}`;

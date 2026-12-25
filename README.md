@@ -767,7 +767,7 @@ It checks that the folder refuses to overwrite a file on rename, then lets each 
 3. writes `17029-two-decimals-<date-time>.txt` in the data folder, which lists what changed and each subnominal's open pool and unexplained difference before and after.
 A data folder with nothing to round is only marked as done. The rounding runs once per data folder; restore the backup only if the result is not acceptable.
 
-**Any number of lines.** A manual reconciliation has no limit of lines: **Select all … filtered lines** takes all that fit the filters. 100,000 lines are selected, checked and offset in about 4 seconds.
+**Any number of lines.** A manual reconciliation has no limit of lines: **Select all … filtered lines** takes all that fit the filters. 300,000 lines are selected in 3 seconds, checked in 3 and offset in 13.
 
 **Manual Reco tolerance.** Manual Reco has a **Tolerance AED** box: the largest net difference allowed for the selection, at most 2 decimals. Blank means AED 0.01. The maximum a user can enter is set by an administrator in **Admin panel > Limits** (default AED 1.00). Each change is kept with the account and reason. The Reconciliation screen is unchanged.
 
