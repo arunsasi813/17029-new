@@ -1,3 +1,85 @@
+# Financial years
+
+**Update every PC of a shared workspace.** An administrator starts this version first. It marks the shared folder, and a PC with an earlier version is refused from then on: that version does not know the years.
+
+A financial year goes from April to March. Each year is a workspace of its own in a folder of its own, so the data of one year never makes the next one larger or slower:
+
+```
+17029data\                the first year, where it always was
+17029data\FY2027-28\      the next year: its databases, uploaded files, registers and reports
+17029data\17029-years.json   the list of the years
+```
+
+- The app always opens in the **current year**. **Year** in the bar at the top opens a closed one.
+- In a closed year everything can be looked at, searched and downloaded. What would change it (upload, generate, release, reconcile, split, comments and so on) is greyed out, and the databases themselves refuse a change, whichever PC or window tries.
+- Ages in a closed year are those of its last day, 31 March.
+
+## Set it up once
+
+**Admin panel > Financial Year > Which financial year is it?** Say which year the workspace is in. From then on a month after March can be loaded, but is released only when the year is closed.
+
+## Close a year
+
+1. **OF Balances > Closing of the year.** Load the closing balance of every subnominal: from a file, by pasting, or typed. These are the opening balances of the next year.
+2. Where the open lines differ from OF, list the missing exceptions under **Explain the differences**. **Download the list to fill in** starts with one row for each difference. The rows of a subnominal have to add up to it. They are added to the pool after you have seen a check and entered a reason.
+3. **Admin panel > Financial Year** (administrators) shows what still stops the closing, and which subnominals are not released up to March.
+4. Choose for each register (LG, RAF, Paid Seat, EMD, Reissue Pool, CCD4009) **how many months the new year uses**: none, 1 to 9 months, a year, 18 months, 2 or 3 years, or everything. This can go back over several closed years.
+5. Enter a reason, type `CLOSE 2026-27` and select **Close**.
+
+| Goes over into the new year | Stays in the closed year |
+|---|---|
+| Open lines and pending invoices, as they are, with comments, final remarks, notes, accounts, order codes and register values | The Offset Pool and everything that was reconciled |
+| Entries that wait for OF, with their lines that are still open | Entries that are cleared |
+| Balances as the opening of the new year | Generation runs, released months, uploaded originals |
+| Staff, groups, features, accounts, final remarks, tolerances, report layouts, debit and credit links | Reports saved as on a date |
+
+- The app compares both years line by line before the new one is used. If anything goes wrong, the old year stays open as it was.
+- **Register files are not copied.** The new year reads the chosen months in the folder of the closed year. The other months are in its archive.
+- Do not move or rename the folders of closed years.
+- Closing 150,000 open lines took 4 seconds and 115 MB of memory.
+
+**To correct a closed year,** delete the new one under **Financial Year > Close FY … again**: type `DELETE 2027-28`. The closed year is open again, with the staff as it is now. Correct it and close it once more. What was done in the new year is lost for the app; a ZIP file of it is kept in `backups`.
+
+**On a shared workspace** one PC closes the year and the others get a message to go on in the new one. A PC downloads a closed year only when somebody opens it or searches in it, and drops the copy after 14 days without use.
+
+## Registers of earlier years for one run
+
+**Recalculate reissues** and **Compute registers** use the files of the current year and the months chosen at the closing. The small calendar icon beside the button adds more months of earlier years for the next run only.
+
+**Document 360** has a button for each closed year, and **All**. It then also shows the Offset Pool, reconciliations, registers and files of these years, each marked with its year. **Look in the archive too** covers the months that are in the archive of the year shown.
+
+# OF Balances in one place
+
+**Monthly close > OF Balances** holds the balance of each subnominal as OF shows it, for debit and credit together.
+
+- **Download the list to fill in** has every subnominal with the month that comes next. **Load the filled list**, paste two or three columns, or type into the table. A list can have all subnominals or only some.
+- Beside each balance the screen shows what OF moved in the month, the balance expected from it, and the difference.
+- A later value replaces an earlier one. **What was loaded** keeps all of them with user and time.
+
+**A month goes into the Exception Pool only when its balance is here.** The app no longer asks for it at that moment. **Generate Exceptions > Add to Exception Pool** lists the months with their balance, ticks those that agree, and adds several at once. A month whose balance differs, or is missing, cannot be ticked.
+
+OF files loaded with an earlier version are read once with **Read them now**, so that their movements are known.
+
+# Credit subnominals from OF
+
+A credit subnominal is part of nominal 17029, with a code of its own. All its postings are receivables and spreadsheets, so **the OF file of the month is all it needs**:
+
+- Load OF in the **Credit** tab, or once for both sides when one file holds them. No SLP, CCD or Exchange IT is asked for.
+- **Generate Exceptions** turns the Receivables postings into pending invoices and the Spreadsheet postings into open lines. Other postings become a line as OF has them.
+- **Receivables Pending** gives the invoices their documents, as for debit.
+- Declare a subnominal as credit and link it with its debit one under **Setup > Opening & Subnominals > Debit and credit subnominals**. Every subnominal is a debit one until then. The link can be left open and set later, side and link can be changed with a reason, and several credit subnominals can go with one debit subnominal.
+
+Lists, figures and reports of "all subnominals" hold those of their tab only. A subnominal of the other side is refused with the tab to use. **Document 360** and **Bulk Lookup** search both sides.
+
+# Order code of receivables
+
+The Receivables breakup file can have one more column, **Order code**.
+
+- The file loads without it too. The app says how many documents have no code yet.
+- **Later:** fill the column and load the same file again. Documents that are broken up already get their code, nothing else changes.
+- A code can also be entered on a line (**View details**), in **Split**, in the bulk split list, and in the list for comments, final remarks and notes.
+- The Exception Pool and Receivables Pending have a filter for it. It is in their downloads, in custom reports, Bulk Lookup and Document 360, and stays with the line when it is split or goes into the next year.
+
 # Dashboard, Debit and Credit
 
 The bar at the top has three tabs. The app opens on the **Dashboard**.
@@ -5,44 +87,33 @@ The bar at the top has three tabs. The app opens on the **Dashboard**.
 | Tab | What it is |
 |---|---|
 | **Dashboard** | Figures of debit and credit, without the menu |
-| **Debit** | The app as it was, for the debit subnominals. It opens on the Overview |
-| **Credit** | Input Centre, all of Pools & matching, Setup and the Admin panel, for the credit subnominals. **Work in progress**, see below |
+| **Debit** | Everything for the debit subnominals. It opens on the Overview |
+| **Credit** | The same for the credit subnominals, without the screens they do not need |
 
-- The magnifier opens the search for screens and actions in the bar (also **Ctrl K**), the palette opens the themes. The app is always compact now.
-- Debit and Credit are the same screens for two sets of subnominals. Going from one to the other opens the page anew, so that nothing of the one can stand on a screen of the other. While a job runs, the app asks you to wait.
+- The magnifier opens the search for screens and actions in the bar (also **Ctrl K**), the palette opens the themes.
+- Going from one tab to the other opens the page anew, so that nothing of the one can stand on a screen of the other. While a job runs, the app asks you to wait.
 
 ## Dashboard
 
+**The cards at the top** are always there: open balance, items older than 6 months, items without a final remark, receivables pending, documents ready to be reconciled, subnominals that differ from OF, entries waiting for OF, and missing OF balances. A mark says whether something is to be done. Select a card to get to it.
+
+**At a glance** comes first. It shows the **ageing by final remarks**, the open balance by month and by subnominal, and the largest open items.
+
+**Ageing by final remarks:** one row for each final remark, one column for each age from 0-1 month to over 1 year. A stronger colour is a larger figure. Select a figure, a remark or an age to see its items, with a way to Document 360, to the Exception Pool and to Excel.
+
 | Choice | What it does |
 |---|---|
-| **Information** | Summary, by subnominal, by accounting month, ageing, final remarks, accounts, sources, largest open items, debit with credit, monthly close, reconciled by month |
+| **Information** | At a glance, ageing by final remarks, by subnominal, by accounting month, ageing, final remarks, accounts, sources, largest open items, debit with credit, monthly close, reconciled by month |
 | **Style** | Chart, table, tiles, or chart and table. **Show the figures** below a chart opens its table |
 | **Values** | The amount in AED, or how many |
 | **Count by** | **Documents**: the lines of one document number in a subnominal count as one, with their net amount and the month of the oldest. **Lines**: every line by itself |
 | **Subnominals** | All, debit only, credit only, selected ones, or one selected **with its credit** |
 
 - A ticket is the same document with and without its airline code. A line without a document goes by its invoice.
-- Select a bar, a month or a tile to see its lines in the Exception Pool, in the tab of its side.
 - **Debit with credit** shows each debit subnominal beside its credit ones, both together, and the documents that are open on both sides with their net amount.
 - **Save to Excel** saves what is shown. The choices are kept for this PC, except the selected subnominals.
-- What is switched off for a person in the Admin panel (ageing, final remarks, accounts, pool and so on) is not offered. Without **Overview: figures** there is no Dashboard, and the app opens on Debit.
-- The first figures after a change of the pool take 1.7 seconds with 480,000 open lines and 3.7 seconds with 1.36 million. Every other choice then takes 0.1 to 0.3 seconds. For this the app keeps the open lines in a file of 5 to 11 MB on the PC and makes it again when the pool has changed.
-
-## Credit subnominals
-
-**Setup > Opening & Subnominals > Debit and credit subnominals**, in either tab:
-
-- Every subnominal is a debit one until it is declared as **Credit** here.
-- **Goes with debit subnominal** links it. Leave it empty when the debit subnominal is not there yet, and link it later with **Change**.
-- **Credit nominal** is the account number, for information.
-- The side and the link can be changed at any time, with a reason. **Latest changes** lists who changed what.
-- Several credit subnominals can go with one debit subnominal. A debit subnominal that others go with cannot be made a credit one before that is changed.
-
-What follows from it: every list, figure, report and Excel file that covers "all subnominals" holds those of its tab only. A subnominal of the other side is refused with the tab to use. **Document 360** and **Bulk Lookup** search both sides, because they look for a document wherever it is. A report saved as on a date holds both sides, and each tab shows its own part of it.
-
-Codes: a credit subnominal needs a code of its own (`M` and digits). The same code cannot be used for a debit and a credit subnominal.
-
-**Still to come for Credit:** loading the monthly files of the credit nominal, and generating its exceptions. Their layout is not known yet. Until then the lines of a credit subnominal come from its opening pool.
+- What is switched off for a person in the Admin panel is not offered. Without **Overview: figures** there is no Dashboard, and the app opens on Debit.
+- With 150,000 open lines the first figures after a change of the pool take 0.7 seconds, and every other choice 0.1. For this the app keeps the open lines and documents in two small files on the PC and makes them again when the pool has changed.
 
 # The uploaded files, untouched
 
@@ -209,7 +280,7 @@ The version before worked them out for every page, 0.3 to 0.9 s, and needed 21 t
 
 # Admin panel: staff, features and the archive
 
-**Update every PC of a shared workspace.** An administrator starts this version first. It marks the shared folder, and a PC with an earlier version is refused from then on: that version does not know which features are switched off and which months are in the archive. Data of the previous version stays as it is. Older data is converted once, as described in the next section.
+**Update every PC of a shared workspace** when this part is new to you. A PC with an earlier version is refused: that version does not know which features are switched off and which months are in the archive. Data of the previous version stays as it is. Older data is converted once, as described in the next section.
 
 **Settings** now holds your name, appearance, connection, data folder, storage and backup. What administrators decide for others is in the **Admin panel**, a group of the menu that only administrators see: **Staff**, **Features**, **Archive** and **Limits** (the Manual Reco tolerance and the largest difference with OF).
 
@@ -396,7 +467,7 @@ Nothing is thrown away: a local folder keeps a compressed copy of its databases 
 How a reviewed line leaves 17029:
 
 1. Give the line an **account**, on the screen or in the Excel list. It gets the remark "Reviewed entry to be generated".
-2. **Entries > New entry:** preview the accounting of a subnominal and generate it. The entry gets an ID, for example `E000012`.
+2. **Entries > New entry:** preview the accounting of a subnominal and generate it. The entry gets a short ID, for example `E4K7P`.
 3. Post the Excel file in OF and enter the **OF document number** under the entry.
 4. The lines stay in the Exception Pool. When the posting comes in with a later month, the reconciliation clears both sides to the Offset Pool.
 
@@ -450,11 +521,15 @@ A line with several amounts is split into one line for each account. **What the 
 - A positive amount is a debit, as in OF. An open line of AED 100.00 is credited on 17029 and debited to its account.
 - **Save the entry to Excel** can be used as often as needed. The workbook has the entry, its totals and the lines behind it.
 
-**OF reference.** Enter the OF document number in the list, or several at once: one entry on each line, or two columns copied from Excel. **Save the list to Excel** gives the list with what is still open of each entry; fill its second column and paste both columns back. An entry posted as several documents takes all their numbers. If the postings are already in the pool, the app proposes the number.
+**The entry ID** has five characters, for example `E4K7P`, and is in every description of the entry. It has no letters or digits that are easily mixed up, and a check character, so that no other word is taken for one. Entries of earlier versions keep theirs (`E000012`).
+
+**OF document number.** You need not enter it. When an OF file is uploaded, the app looks for entry IDs in its descriptions and gives each entry the OF document number of its posting. The upload says which entries were found. **Look in the loaded OF files** does the same for files that were loaded before. OF needs to have the description in the file: columns such as Description, Narration, Particulars, Remarks or Comments are read first, otherwise all text columns.
+
+**By hand,** where OF does not show the ID: type the number in the list, or several at once under **Enter OF references by hand**. A number that was typed is not changed by a file. An entry posted as several documents takes all their numbers. If the postings are already in the pool, the app proposes the number.
 
 | State | Meaning |
 |---|---|
-| OF reference missing | Enter the number after posting |
+| Not seen in OF yet | No loaded OF file has the entry ID. It comes with the OF file of the posting |
 | Waiting for Dec 2026 | That month is not released yet |
 | Posting found in OF | It can be cleared: select **Clear**, or run the reconciliation |
 | Posted in OF with other amounts | **Compared with OF** shows each document beside its posting |
@@ -931,7 +1006,7 @@ Launch Run_From_Source.cmd from the extracted folder or rebuild and launch the W
 
 # Release, Reports and Workspace update
 
-- **Generate Exceptions:** choose inclusive From and To accounting months. For one month, use the same value in both. After generation, Add to Exception Pool lists the eligible next month for each authorised active subnominal. Choose one, enter the independent OF closing AED, select any allowable variance treatment, explicitly confirm and submit. Recheck each month independently. The existing release gates remain; this posts locally, not to OF.
+- **Generate Exceptions:** choose inclusive From and To accounting months. For one month, use the same value in both. After generation, Add to Exception Pool lists the months that can be added with their OF balance (see **OF Balances in one place**). Tick one or several, and select a treatment where a month has a variance within the limit. The existing release gates remain; this posts locally, not to OF.
 - **Opening & Subnominals:** a separate Home and sidebar module for opening template, registration, replacement, deletion, and Active/Inactive status. Existing dependency and role checks remain.
 - **Reports > Period transactions and files:** original accounting month, optional subnominal (blank = all), and current state. View or export all matching pool transactions. Actual offset date is separate. This is a current-state view, not a historical as-of snapshot or a complete raw GL extract. The administrator's Download all period files ZIP includes the transaction workbook, registered native source files for the declared coverage, retained versions, and selected-month generation outputs. The manifest lists scope, status and any missing archived objects. Original multi-period sources are not cut into smaller files. Treat them as confidential.
 - **Offset Pool > Document details by reconciliation code:** enter the six-character code or full legacy code from the Offset Pool. View or export member document lines plus reconciliation metadata. Pool workbooks and document detail include Original Document if resolvable via Original Tickets; the actual Document Number is not replaced.
@@ -997,13 +1072,13 @@ The legacy UTF-8 CSV is also accepted with manual setup entry and these exact he
 Document Number,Invoice Number,OF DOC,Currency,Entered Value,Accounted Value (AED),Branch
 ```
 
-Only a genuinely zero opening can use a header-only CSV. Opening invoice-level Receivables are marked with `Receivables` in Branch and a blank Document Number. To release, use the generated run ID (filled automatically after generation), subnominal and period, and the independent closing balance for that period. Only the next consecutive scope can release and the independent closing check still applies. Exact tie is the default. If the only issue is an OF variance up to the limit in **Admin panel > Limits** (AED 10.00 at the start), choose to accept with a signed balancing Exchange Impact line or without a line and enter a reason. Both decisions save the run, signed difference, treatment, reason, local account and timestamp. No-line acceptance retains the variance in the pool view; it is not an exact tie. No posting is made to OF. Draft Excel exports remain unchanged by release or splitting.
+Only a genuinely zero opening can use a header-only CSV. Opening invoice-level Receivables are marked with `Receivables` in Branch and a blank Document Number. To release, load the OF balance of the month under **OF Balances** and tick the month (see above). Only the next consecutive scope can release and the independent closing check still applies. Exact tie is the default. If the only issue is an OF variance up to the limit in **Admin panel > Limits** (AED 10.00 at the start), choose to accept with a signed balancing Exchange Impact line or without a line and enter a reason. Both decisions save the run, signed difference, treatment, reason, local account and timestamp. No-line acceptance retains the variance in the pool view; it is not an exact tie. No posting is made to OF. Draft Excel exports remain unchanged by release or splitting.
 
 ## Receivables Pending Clearing
 
 Filter released invoice-level lines by subnominal and period. The page shows the invoice/credit note, OF DOC, billing currency, entered and AED values, the source and why the posting remains pending. Choose the breakup workbook and click **Run Receivables Clearing**. Blank filters apply to all released pending lines. The app archives the selected file and attempts the split only when run explicitly.
 
-Use `.xlsx`, first row headers in `Sheet1`, or the active sheet if there is no `Sheet1`: `Invoice/Credit Note`, `Billing Currency`, `Document Number`, `Billed Amount` and, for non-AED invoices, `Accounted Value (AED)`. Use the exact invoice reference (case and surrounding spaces are ignored); preserve identifiers as text. Supply one row per document. Accepted document forms are 10 digits, 13 digits, or 3 digits followed by a hyphen and 10 digits; the pool uses the 10-digit ticket. For AED, signed billed amounts serve as AED when no separate amount is supplied. Do not assume that a grouped list of several documents against one amount is a usable breakup.
+Use `.xlsx`, first row headers in `Sheet1`, or the active sheet if there is no `Sheet1`: `Invoice/Credit Note`, `Billing Currency`, `Document Number`, `Billed Amount` and, for non-AED invoices, `Accounted Value (AED)`. Use the exact invoice reference (case and surrounding spaces are ignored); preserve identifiers as text. Supply one row per document. A column **Order code** is optional (see above). Accepted document forms are 10 digits, 13 digits, or 3 digits followed by a hyphen and 10 digits; the pool uses the 10-digit ticket. For AED, signed billed amounts serve as AED when no separate amount is supplied. Do not assume that a grouped list of several documents against one amount is a usable breakup.
 
 An invoice must have one unambiguous pool posting and its signed billed and accounted totals must each match the original exactly. The workbook makes no partial split, guessed sign, assumed FX rate, or pro rata allocation; **Split** on the screen can give an invoice only some of its documents. Unsplit invoices retain the whole original amount. On success the original is superseded (not deleted); the resulting open lines link back to it and to the archived workbook. This changes document detail only, not the pool balance. No offset, Exchange Impact or OF posting is created.
 

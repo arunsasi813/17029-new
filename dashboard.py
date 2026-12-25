@@ -87,43 +87,47 @@ def _texts(c):
         yield rows
 
 
+_DOCS = ('SELECT sub,k,min(period) AS period,arg_min(gl,period) AS gl,max(branch) AS branch,max(inv) AS inv,max(remark) AS remark,max(account) AS account,bool_or(pending) AS pending,'
+         'CAST(sum(v) AS BIGINT) AS v,count(*) AS n FROM read_parquet({}) GROUP BY sub,k')
+
+
 def _facts(home, c):
-    """The open lines in a file of a few MB on this PC, made again when the pool has changed: any question about them then takes a moment."""
+    """The open lines, and the open documents, each in a file of a few MB on this PC. They are made again when the pool has changed: any
+    question about them then takes a moment. Returns the folder with the two files, one name for each state of the pool."""
     s = replica.state(c)
     key = f'{s["shared"][:12]}-{s["version"]}' if s else datastore.version(home, 'pool')
     folder = Path(home) / FOLDER
-    path = folder / f'open-{key}.parquet'
+    names = lines, docs = folder / f'open-{key}.parquet', folder / f'docs-{key}.parquet'
     with _making:
-        if path.is_file():
-            return path
+        if docs.is_file() and lines.is_file():
+            return names
         folder.mkdir(parents=True, exist_ok=True)
         tmp = folder / f'.{uuid.uuid4().hex}.part'
+        save = lambda files, what: files.db.execute(f'COPY ({what}) TO {linefiles.lit(str(tmp))} (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 100000)')
         with linefiles.Lines(home, pool=c) as files:
             found = files.listed('d', _texts(c))
             source = f"(SELECT string_split(d,'{SEP}') AS p FROM {found})" if found else "(SELECT CAST([] AS VARCHAR[]) AS p WHERE false)"
             files.db.execute('SET threads=2')
             files.db.execute('SET preserve_insertion_order=false')  # nothing is kept to put the lines back in their order
-            files.db.execute(f"""COPY (SELECT p[1] AS sub,p[2] AS k,p[3] AS period,p[4] AS gl,p[5] AS branch,p[6] AS inv,p[7] AS remark,p[8] AS account,p[9]='1' AS pending,CAST(p[10] AS BIGINT) AS v
-                FROM {source}) TO {linefiles.lit(str(tmp))} (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 100000)""")
-        os.replace(tmp, path)
+            save(files, f"SELECT p[1] AS sub,p[2] AS k,p[3] AS period,p[4] AS gl,p[5] AS branch,p[6] AS inv,p[7] AS remark,p[8] AS account,p[9]='1' AS pending,CAST(p[10] AS BIGINT) AS v FROM {source}")
+            os.replace(tmp, lines)
+            save(files, _DOCS.format(linefiles.lit(str(lines))))
+            os.replace(tmp, docs)
         for old in folder.glob('*'):
-            if old != path:
+            if old not in names:
                 try:
                     old.unlink()
                 except OSError:  # another window reads it
                     pass
-    return path
+    return names
 
 
 class _Open:
-    """The open lines of some subnominals for the questions of one request."""
-    def __init__(self, path, subs):
+    """The open lines and documents of some subnominals for the questions of one request. files: from _facts()."""
+    def __init__(self, files, subs):
         self.db = datastore.duck()
         some = ','.join(map(_lit, subs)) or 'NULL'
-        self.lines = f'(SELECT * FROM read_parquet({linefiles.lit(str(path))}) WHERE sub IN ({some}))'
-        self.docs = 'docs'  # one row a document, worked out once for the request
-        self.db.execute(f'CREATE TEMP TABLE docs AS SELECT sub,k,min(period) AS period,arg_min(gl,period) AS gl,max(branch) AS branch,max(inv) AS inv,max(remark) AS remark,max(account) AS account,bool_or(pending) AS pending,'
-                        f'CAST(sum(v) AS BIGINT) AS v,count(*) AS n FROM {self.lines} GROUP BY sub,k')
+        self.lines, self.docs = (f'(SELECT * FROM read_parquet({linefiles.lit(str(p))}) WHERE sub IN ({some}))' for p in files)
 
     def __enter__(self):
         return self
@@ -321,7 +325,7 @@ def _cards(c, here, subs, off, by_doc, today):
     import balances
     some, unit = ','.join(map(_lit, subs)) or 'NULL', 'documents' if by_doc else 'lines'
     lines, aed, pending, held = here.db.execute(f'SELECT count(*),coalesce(sum(v),0),count(*) FILTER (pending),coalesce(sum(v) FILTER (pending),0) FROM {here.lines}').fetchone()
-    docs, zero, oldest = here.db.execute('SELECT count(*),count(*) FILTER (v=0),min(period) FROM docs').fetchone()
+    docs, zero, oldest = here.db.execute(f'SELECT count(*),count(*) FILTER (v=0),min(period) FROM {here.docs}').fetchone()
     count = docs if by_doc else lines
     money = lambda v: f'AED {e.from_cents(int(v)):,.2f}'
     out = []
@@ -408,7 +412,7 @@ def items(home, q, off=(), most=SHOWN):
                 tail, args = tail + ' AND remark=?', ['' if remark == BLANK else remark]
             if age:
                 tail, args = tail + ' AND period||chr(31)||gl IN (SELECT unnest(CAST(? AS VARCHAR[])))', [*args, [f'{p}\x1f{g}' for (p, g), a in named.items() if a in AGES[age]]]
-            source = 'docs' if by_doc else here.lines
+            source = here.docs if by_doc else here.lines
             total, aed = here.db.execute(f'SELECT count(*),coalesce(sum(v),0) FROM {source} {tail}', args).fetchone()
             rows = here.db.execute(f"SELECT k,sub,period,inv,{'n' if by_doc else '1'},v,remark,gl FROM {source} {tail} ORDER BY abs(v) DESC,sub,k LIMIT {int(most)}", args).fetchall()
     return dict(headers=ITEMS, rows=[[k, sub, period, inv, n, str(e.from_cents(v)), text or BLANK, SHORT[named[period, gl]]] for k, sub, period, inv, n, v, text, gl in rows], total=total, aed=str(e.from_cents(int(aed))),

@@ -170,13 +170,14 @@ class Figures(App):
     def test_a_save_is_seen_and_the_file_is_kept_until_then(self):
         folder = self.home / dashboard.FOLDER
         self.read()
-        first = list(folder.iterdir())
+        first = sorted(folder.iterdir())
+        self.assertEqual([p.name.split('-')[0] for p in first], ['docs', 'open'])
         self.read(kind='months'); self.op('pool-list', size='25')
-        self.assertEqual(list(folder.iterdir()), first)
+        self.assertEqual(sorted(folder.iterdir()), first)
         with closing(pool.db(self.home)) as c, c:
             c.execute("UPDATE item SET remarks='NEW ONE' WHERE id=(SELECT min(id) FROM item WHERE state='open')")
         self.assertIn('NEW ONE', [r[0] for r in self.read(kind='remarks', by='line')['rows']])
-        self.assertEqual(len(list(folder.iterdir())), 1)
+        self.assertEqual(len(list(folder.iterdir())), 2)
 
     def test_through_the_app(self):
         from openpyxl import load_workbook

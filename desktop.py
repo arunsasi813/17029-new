@@ -683,7 +683,7 @@ class Bridge:
             if hide is not None:result.update(groups=register_values.columns(hide,self._data),values=register_values.standing(self._data,q.get('sub',''),hide))  # their headings; the values follow (values-page)
             return result
         if op=='annotation-read':return reports.read_line(self._data,q['uid'])
-        if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in (*reports.META,'order') if k in q or k!='order'},allowed)
+        if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in (*reports.META,'order') if k in q},allowed)
         if op.startswith('notes-'):return self._notes(op,q,perms,allowed)
         if op in entry_ops.OPS:return entry_ops.run(self,op,q,perms,allowed)
         if op.startswith('ccd-diff-'):return self._ccd_diff(op,q)

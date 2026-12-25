@@ -667,6 +667,13 @@ def cancel(home, ident, reason, actor, allowed=None):
     return dict(id=en['id'], sub=en['sub'], lines=back, state=state)
 
 
+def _before(c, en):
+    """What a line of an entry is that is not in it: an entry that came over from a closed year has only its open lines here."""
+    import years
+    r = c.execute('SELECT at FROM fiscal').fetchone() if years.carried(c) else None
+    return 'Cleared or taken out in an earlier year' if r and en['at'] < r[0] else 'Not in the entry any more'
+
+
 def detail(home, q, allowed=None):
     """One entry: its facts, and a page of its accounting, its lines, or its documents against OF."""
     page, size = offsets.paging(q.get('page', 0), q.get('size', 25))
@@ -681,8 +688,8 @@ def detail(home, q, allowed=None):
             headers, rows = ROW_HEAD, _shown(data['rows'])
         elif view == 'lines':
             now = dict(c.execute('SELECT i.line_uid,i.state FROM item_account a JOIN item i ON i.line_uid=a.line_uid WHERE a.entry=? AND a.entry<>?', (en['id'], '')).fetchall())
-            words = {'offset': 'Cleared', 'open': 'Open', 'pending': 'Open'}
-            headers, rows = (*LINE_HEAD, 'State'), [[k[0], k[2], k[3], k[4], k[5], k[6], k[9], k[12], words.get(now.get(k[0]), 'Not in the entry any more')] for k in data['lines']]
+            words, gone = {'offset': 'Cleared', 'open': 'Open', 'pending': 'Open'}, _before(c, en)
+            headers, rows = (*LINE_HEAD, 'State'), [[k[0], k[2], k[3], k[4], k[5], k[6], k[9], k[12], words.get(now.get(k[0]), gone)] for k in data['lines']]
         elif view == 'check':
             groups, left, spare = _match(c, en, operations.tolerance(c, q.get('tolerance'))) if en['state'] == 'waiting' else ([], [], [])
             own = lambda rows: [r for r in rows if 'entry_ref' in r.keys()]

@@ -194,7 +194,8 @@
       if (r.set && !r.stuck) {
         parts.push(node('section', { class: 'panel' }, node('h2', { text: 'Before closing' }), node('ul', { class: 'result-list' },
           node('li', { 'data-tone': r.ready ? 'good' : 'wait', text: `${count(ready)} of ${some(r.subs, 'subnominal')} agree with the closing balance in OF.` }), ...(r.todo.balance.length ? [node('li', { 'data-tone': 'wait', text: `No closing balance yet: ${r.todo.balance.slice(0, 12).join(', ')}${r.todo.balance.length > 12 ? ` and ${r.todo.balance.length - 12} more` : ''}.` })] : []),
-          ...(r.todo.differs.length ? [node('li', { 'data-tone': 'bad', text: `The open lines differ from OF: ${r.todo.differs.slice(0, 12).join(', ')}${r.todo.differs.length > 12 ? ` and ${r.todo.differs.length - 12} more` : ''}.` })] : [])),
+          ...(r.todo.differs.length ? [node('li', { 'data-tone': 'bad', text: `The open lines differ from OF: ${r.todo.differs.slice(0, 12).join(', ')}${r.todo.differs.length > 12 ? ` and ${r.todo.differs.length - 12} more` : ''}.` })] : []),
+          ...(early.length ? [node('li', { 'data-tone': 'wait', text: `Not released up to ${r.end_text}: ${early.slice(0, 8).map(x => `${x.sub} (${month(x.last)})`).join(', ')}${early.length > 8 ? ` and ${early.length - 8} more` : ''}. What OF has after that can no longer be added to FY ${r.year} once it is closed.` })] : [])),
           node('div', { class: 'pager' }, button('Closing balances and differences', () => { mode = 'year'; navigate('balances'); }, { class: r.ready ? null : 'primary' }))));
         parts.push(closing(r));
       }
