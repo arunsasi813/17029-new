@@ -13,6 +13,7 @@ import desktop
 import engine as e
 import linefiles
 import pool
+import register_values
 import replica
 import shared_mode
 import workspace
@@ -297,8 +298,15 @@ class TwoPCs(unittest.TestCase):
         self.load(self.a, 'LG', (base / 'lg.txt', '2026-09')); self.load(self.a, 'EMD', (base / 'emd.csv', '2026-09')); self.load(self.a, 'Reissue', (base / 'reissue.csv', '2026-09'))
         self.b._sharing.sync()
         values = lambda b: self.run_op(b, 'values-page', {'lines': json.dumps([['M164', d, 'AED'] for d in (docs[0], docs[6])])})['rows']
+        # The columns start switched on where little has to come from the shared folder first.
+        starts = lambda b: self.run_op(b, 'settings-status', {})['registers']
+        with mock.patch.object(register_values, 'FETCH', 0):
+            self.assertEqual((starts(self.a), starts(self.b)), (True, False))
+        self.assertTrue(starts(self.b))
         want = [dict(lg='-5.00', c1='USD 10.00', c2='USD 20.00', emd='USD 30.00'), dict(lg_r='-5.00', c1_r='USD 10.00', c2_r='USD 20.00', emd_r='USD 30.00')]
         self.assertEqual((values(self.b), values(self.a)), (want, want))
+        with mock.patch.object(register_values, 'FETCH', 0):
+            self.assertTrue(starts(self.b))  # its files are here now
         before = fingerprints(self.a._data)
         self.assertEqual([(r['documents'], r['any'], [x['either'] for x in r['held']]) for r in (self.run_op(b, 'values-run', {}) for b in (self.a, self.b))], [(7, 4, [4, 2])] * 2)
         self.assertEqual((fingerprints(self.a._data), fingerprints(self.b._data)), (before, before))

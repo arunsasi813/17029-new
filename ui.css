@@ -266,7 +266,8 @@ form{gap:13px}
 label{font-weight:600;font-size:12.6px;color:var(--sub)}
 .filters{display:flex;flex-wrap:wrap;align-items:end;gap:10px}
 .filters>label:not(.inline-switch){flex:0 1 210px}
-.filters>.inline-switch{align-self:center;margin-left:4px}
+.filters>:is(.inline-switch,.switches){align-self:center;margin-left:4px}
+.switches{display:flex;flex-wrap:wrap;gap:6px 18px}
 .forms:has(>button){display:flex;flex-wrap:wrap}
 .forms:has(>button)>label{flex:1 1 180px;max-width:380px}
 .forms:has(>button)>label:has(>input[type=checkbox]){display:flex;flex:0 0 auto;align-items:center;gap:9px;align-self:center}

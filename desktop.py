@@ -425,8 +425,7 @@ class Bridge:
             pending=workspace.configured(self._profile) if admin and self._profile else None
             folder=str(self._data)
             if self._sharing: folder=f'{self._sharing.root} (shared workspace; this PC keeps its copy in {self._data})'
-            # The registers beside the pool list: until this PC chooses, only where their files need not be fetched from a shared folder.
-            beside=self._prefs['registers'] or str(int(not self._sharing and len(register_values.empty(self._data))<len(register_values.REGISTERS)))
+            beside=self._prefs['registers'] or str(int(register_values.at_hand(self._data)))
             return dict(registers=beside=='1',account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),off=perms['off'],pages=features.pages_off(perms['off']),token=features.token(perms),folder=folder if admin else '',pending=str(pending) if pending and pending!=self._data and not self._sharing else '',can_switch=bool(self._profile) and admin and not self._sharing)
         if op=='settings-users':return workspace.access_list(self._data,self._actor)
         if op in ('settings-folder-pick','settings-folder-save') and self._sharing:

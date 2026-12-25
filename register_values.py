@@ -45,6 +45,7 @@ FEW = 200         # tickets that are named one by one in a question
 PAGE = 200        # lines of a page at most
 CHUNK = 100_000   # open lines read at a time
 SLICE = 400_000   # documents put together at a time
+FETCH = 50 * 2**20  # bytes of register files that may come from a shared folder without anybody asking for them
 PLAIN = 'CAST(CAST(CAST({0} AS DECIMAL(20,2))/100 AS DECIMAL(18,2)) AS VARCHAR)'
 MONEY = "format('{{:,.2f}}',CAST({0} AS DOUBLE)/100)"
 TICKET = "regexp_full_match(trim({0}),'([0-9]{{3}}-?)?[0-9]{{10}}')"
@@ -103,6 +104,17 @@ def empty(home):
         there = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         counts = {t: linefiles.counts(c, t) for t in ('ref_line', 'emd_row', 'paid_row')} if linefiles.CATALOG in there else dict.fromkeys(('ref_line', 'emd_row', 'paid_row'), {})
         return {k for k in REGISTERS if not loaded(k)}
+
+
+def at_hand(home):
+    """Whether the columns start switched on beside the pool list, until this PC chooses: a register is loaded, and at most a little of the
+    files has to be copied from a shared folder first."""
+    keys = [k for k in REGISTERS if k not in empty(home)]
+    if not keys:
+        return False
+    with closing(e.db(home)) as c, closing(pool.db(home)) as p:
+        parts = [(c, *_in_use(c, k)) for k in keys if k != 'short'] + [(p, 'ticket_link', None)]
+        return sum(r[4] for c_, table, uploads in parts for r in linefiles.listed(c_, table, uploads) if not (linefiles.folder(home, table) / r[2]).is_file()) <= FETCH
 
 
 def note(home, hide=()):

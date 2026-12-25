@@ -10,7 +10,7 @@
 | EMD, related documents | Coupon 1, 2, 3, 4, Total | FC |
 | Conjunction ticket | Ticket, AED, FC | Both |
 
-- **Document** is the total of the ticket itself. **Related** is the total of its original and reissued tickets together, without the ticket itself. The Reissue Pool says which tickets belong together, always as it is now.
+- **Document** is the total of the ticket itself, over all months that are loaded. **Related** is the total of its original and reissued tickets together, without the ticket itself. The Reissue Pool says which tickets belong together, always as it is now.
 - The amounts have the sign they have in the register. An empty cell means that the register does not have the ticket; 0.00 that its lines net to zero. A document without its airline code also stays empty when the register has the same ten digits for two airlines: a click on it opens **Document 360**, which shows both.
 - FC is in the currency of the exception. An EMD in another currency shows it: USD 120.00. Two currencies are never added up: EUR 10.00 + USD 20.00. Paid Seat files do not say a currency.
 - An EMD row without a coupon, or with another one than 1 to 4, counts in the total only.
@@ -19,7 +19,7 @@
 
 The columns are in four places:
 
-1. **The Exception Pool list.** The subnominal and the document stay in view while the table scrolls. The choice is kept for this PC. On a shared workspace it is off at first, because the register files come from the network folder when they are needed for the first time.
+1. **The Exception Pool list.** The subnominal and the document stay in view while the table scrolls. The choice is kept for this PC. Until you choose, the columns are on once a register is loaded. On a shared workspace they start switched off while more than 50 MB of register files would have to come from the network folder first; tick **Show registers** to fetch them.
 2. **Download Exception Pool**, at the right end, when **Show registers** is ticked.
 3. **The Excel list of Accounts for entries**, with **What the registers hold** ticked: to see the amounts while you share a line out. These columns are not read when the list comes back.
 4. **Compute registers**, for all documents at once.
