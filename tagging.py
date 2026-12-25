@@ -23,7 +23,9 @@ from uuid import uuid4
 import accounts
 import engine as e
 import notes
+import of_feed
 import offsets
+import order_codes
 import originals
 import pool
 import report_style
@@ -72,7 +74,8 @@ def refuse(c, uids, doing):
 
 
 def inherit(c, parent, children):
-    """The parts of a split line keep its account."""
+    """The parts of a split line keep its account and its order code."""
+    order_codes.inherit(c, parent, children)
     r = c.execute('SELECT account,to_sub,entry FROM item_account WHERE line_uid=?', (parent,)).fetchone()
     if not r:
         return

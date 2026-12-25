@@ -13,6 +13,7 @@ from contextlib import closing
 
 import accounts
 import engine as e
+import order_codes
 import originals
 import pool
 import reports
@@ -28,7 +29,9 @@ FIELDS = {
     'comment': ('Comment', ('comment', 'comments')),
     'remarks': ('Final remarks', ('final remarks', 'final remark', 'remarks', 'remark')),
     'notes': ('Notes', ('notes', 'note', 'noted')),
+    'order': (order_codes.NAME, order_codes.HEADS),
 }
+TEXTS = (*reports.META, 'order')
 KEYS = ('uid', 'doc', 'inv', 'ofdoc')
 MODES = {'replace': 'Replace the text', 'append': 'Add after the text', 'fill': 'Only fill empty texts'}
 LIMIT = 100_000
@@ -68,7 +71,7 @@ def columns(headers, rows):
                 continue
             free.remove(i)
             break
-    if not any(k in out for k in reports.META):
+    if not any(k in out for k in TEXTS):
         names = headers and any(str(h).startswith('Column ') for h in headers)
         texts = [i for i in free if any(r[i] for r in rows[:200])]
         if names or len(texts) == 1:
@@ -132,11 +135,11 @@ def _plan(c, data, spot, mode, allowed):
         raise ValueError('Choose what happens to a text that is already there.')
     width = len(data['headers'])
     spot = {k: int(v) for k, v in spot.items() if k in FIELDS and str(v).isdigit() and int(v) < width}
-    texts = [k for k in reports.META if k in spot]
+    texts = [k for k in TEXTS if k in spot]
     if not any(k in spot for k in KEYS):
         raise ValueError('Choose the column with the Line ID, the document or the invoice.')
     if not texts:
-        raise ValueError('Choose the column with the comment, the final remarks or the notes.')
+        raise ValueError('Choose the column with the comment, the final remarks, the notes or the order code.')
     if len(set(spot.values())) != len(spot):
         raise ValueError('Each column can be used for one thing only.')
     if len(data['rows']) > LIMIT:
@@ -155,6 +158,8 @@ def _plan(c, data, spot, mode, allowed):
             if any(len(v) > 2000 for v in given.values()):
                 raise ValueError('A text is longer than 2,000 characters.')
             where, args, name = _where(row, spot)
+            if given.get('order', CLEAR) != CLEAR:
+                given['order'] = order_codes.clean(given['order'])
             text = given.get('remarks')
             if text and text != CLEAR:  # as the list of final remarks writes it
                 if text not in listed:
@@ -174,22 +179,23 @@ def _plan(c, data, spot, mode, allowed):
                 continue
             version = row[spot['version']].strip() if 'version' in spot else ''
             row_new = {}  # a row is used for all its lines or not at all
+            codes = order_codes.of(c, [r['line_uid'] for r in mine]) if 'order' in texts else {}
             for r in mine:
                 uid = r['line_uid']
                 if version and 'uid' in spot and version != str(r['annotation_version']):
                     raise ValueError('The line changed after the template was downloaded.')
-                held = row_new[uid] = dict(wanted.get(uid) or {k: r[k] for k in reports.META})
+                held = row_new[uid] = dict(wanted.get(uid) or {**{k: r[k] for k in reports.META}, 'order': codes.get(uid, '')})
                 for k, v in given.items():
                     if first.get((uid, k), v) != v and mode != 'append':
                         raise ValueError(f'An earlier row gives {uid} another {FIELDS[k][0].lower()}.')
-                    held[k] = _new(held[k], v, 'replace' if k == 'remarks' and mode == 'append' else mode)  # a remark is one of the list
+                    held[k] = _new(held[k], v, 'replace' if k in ('remarks', 'order') and mode == 'append' else mode)  # a remark is one of the list
                     if len(held[k]) > 2000:
                         raise ValueError('The text would be longer than 2,000 characters.')
             wanted.update(row_new)
             for r in mine:
                 uid = r['line_uid']
                 first.update({(uid, k): v for k, v in given.items()})
-                lines[uid] = r
+                lines[uid] = dict(r, order=codes.get(uid, ''))
                 if len(shown) < SHOW:
                     shown.append([n, name, uid, r['sub'], r['period'], r['doc'], r['aed'], None])
         except ValueError as exc:
@@ -231,7 +237,11 @@ def apply(home, data, spot, mode, proof, allowed=None):
         if not changes:
             raise ValueError('The list changes nothing.')
         for uid, version, fields, _ in changes:
-            reports.update(c, uid, version, fields, 'List: ' + data['name'][:120], allowed=allowed)
+            source = 'List: ' + data['name'][:120]
+            if 'order' in fields:
+                order_codes.put(c, {uid: fields.pop('order')}, source=source)
+            if fields:
+                reports.update(c, uid, version, fields, source, allowed=allowed)
         if data.get('path'):
             originals.keep(c, home, data['path'], 'List of comments and final remarks', name=data['name'])
     return dict(lines=len(changes), rows=count['rows'], missing=count['missing'], problems=count['problems'])

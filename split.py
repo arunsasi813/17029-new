@@ -20,6 +20,7 @@ import closed
 import engine as e
 import generation as g
 import offsets
+import order_codes
 import pool
 import sides
 
@@ -97,7 +98,7 @@ def check(r, parts, rest=False):
     for n, p in enumerate(parts, 1):
         if not isinstance(p, dict):
             raise ValueError('Enter the parts again.')
-        text = {k: str(p.get(k) or '').strip() for k in ('doc', 'inv', 'fc', 'aed', 'tag', 'comment')}
+        text = {k: str(p.get(k) or '').strip() for k in ('doc', 'inv', 'fc', 'aed', 'tag', 'comment', 'order')}
         if any(len(v) > 200 for k, v in text.items() if k != 'comment') or len(text['comment']) > 2000:
             raise ValueError(f'Part {n}: a text is too long.')
         if not text['aed']:
@@ -112,12 +113,12 @@ def check(r, parts, rest=False):
         if r['state'] == 'pending' and not doc:
             raise ValueError(f'Part {n}: enter the document. A Receivables line waits for its documents.')
         fc = _amount(text['fc'], 'entered value', n) if text['fc'] else None
-        out.append([doc, text['inv'].upper() or r['inv'] or '', fc, aed, tag, text['comment']])
+        out.append([doc, text['inv'].upper() or r['inv'] or '', fc, aed, tag, text['comment'], order_codes.clean(text['order'])])
     gap = total - sum((p[3] for p in out), e.ZERO)
     typed = [p[2] for p in out]
     if gap and rest:
         left = fc_line - sum(typed, e.ZERO) if fc_line is not None and all(x is not None for x in typed) else None
-        out.append(['', r['inv'] or '', left, gap, r['tag'] or '', ''])
+        out.append(['', r['inv'] or '', left, gap, r['tag'] or '', '', ''])
     elif gap:
         raise ValueError(f'The parts must total AED {total:,.2f}. {"Still to allot" if gap * total > 0 else "Allotted too much"}: {abs(gap):,.2f}.')
     given = [p[2] is not None for p in out]
@@ -143,11 +144,13 @@ def check(r, parts, rest=False):
 
 def _apply(c, r, parts, reason, actor, key):
     uids = []
-    for doc, inv, fc, aed, tag, comment in parts:
+    for doc, inv, fc, aed, tag, comment, *order in parts:
         waits = r['state'] == 'pending' and not doc  # the rest of an invoice (receivables.py)
         i = pool.insert(c, r['sub'], r['period'], r['branch'], doc, r['ofdoc'] or '', inv, r['ccy'] or '', fc, aed, r['filename'], r['line'], 'pending' if waits else 'open', REST if waits else 'Part of a split line', r['id'], key, r['gl_date'], tag)
         c.execute('UPDATE item SET comment=?,remarks=?,notes=? WHERE id=?', (comment or r['comment'], r['remarks'], r['notes'], i))
         uids.append(c.execute('SELECT line_uid FROM item WHERE id=?', (i,)).fetchone()[0])
+        if any(order):
+            order_codes.put(c, {uids[-1]: order[0]}, actor)
     c.execute("UPDATE item SET state='superseded',reason=?,split=CASE WHEN parent IS NULL THEN ? ELSE split END WHERE id=?", (f'Split into {len(parts)} parts', key, r['id']))
     c.execute('INSERT INTO item_split(id,line_uid,sub,parts,reason,actor) VALUES(?,?,?,?,?,?)', (key, r['line_uid'], r['sub'], json.dumps([[u, p[0], None if p[2] is None else str(p[2]), str(p[3])] for u, p in zip(uids, parts)]), reason, actor))
     c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (r['sub'],))
@@ -192,6 +195,7 @@ def rejoin(c, r, reason, actor):
     waits = parent['branch'] == 'Receivables' and not parent['doc']
     import tagging
     tagging.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
+    c.executemany('DELETE FROM order_code WHERE line_uid=?', [(p['line_uid'],) for p in parts])
     c.executemany('DELETE FROM item WHERE id=?', [(p['id'],) for p in parts])
     above = _split_of(c, parent)  # the line can itself be a part
     c.execute('UPDATE item SET state=?,reason=?,split=? WHERE id=?', ('pending' if waits else 'open', 'Awaiting breakup' if waits else '', above['id'] if above else None, parent['id']))

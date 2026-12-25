@@ -38,7 +38,7 @@ class RelatedTests(unittest.TestCase):
   self.assertNotIn('Next month',[r[1] for r in reports.summary(self.home,'M164')['ageing']])
   dest=self.home/'pool.xlsx';offsets.export_data(self.home,'pool','M164','2026-09',dest)
   w=load_workbook(dest,read_only=True);rows=list(w['Exception Pool'].values);w.close()
-  self.assertEqual(rows[0][-5:],('Next month','Next month coverage','Next month source','Account','Entry'));self.assertEqual(rows[1][-5:-2],('Yes','2026-10','CCD'))
+  self.assertEqual(rows[0][-6:],('Next month','Next month coverage','Next month source','Account','Entry','Order code'));self.assertEqual(rows[1][-6:-3],('Yes','2026-10','CCD'))
   dest=self.home/'ageing.xlsx';reports.export(self.home,'report','M164','',dest,view='ageing',next_status=True)
   w=load_workbook(dest,read_only=True);self.assertIn('Next month',[r[8] for r in w['Open Items'].values]);w.close()
   self.upload('CCD','official','2026-10',['0000000004'])

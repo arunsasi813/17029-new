@@ -20,16 +20,16 @@ class ReissueGroupTest(unittest.TestCase):
   return offsets.generate(self.home,'M164','0.01','exchange')['code']
  def test_batch_groups_and_export(self):
   code=self.offset();both=close_tools.transactions(self.home,'',key=code)
-  self.assertEqual(both['total'],4);self.assertEqual({r[-1] for r in both['rows']},{'G001','G002'})
+  self.assertEqual(both['total'],4);self.assertEqual({r[-2] for r in both['rows']},{'G001','G002'})
   selected=close_tools.transactions(self.home,'',key=code+'/G002')
   self.assertEqual(selected['total'],2);self.assertEqual({r[3] for r in selected['rows']},{'0000000002'})
   self.assertEqual(close_tools.transactions(self.home,'',key=code+'/G003')['total'],0)
   out=self.home/'detail.xlsx';close_tools.workbook(self.home,out,key=code+'/G002')
   with closing(load_workbook(out,read_only=True)) as w:
-   self.assertEqual([r[-1] for r in w['Reconciled lines'].values],['Group ID','G002','G002'])
+   self.assertEqual([r[-2] for r in w['Reconciled lines'].values],['Group ID','G002','G002'])
   out=self.home/'offset.xlsx';offsets.export_data(self.home,'offsets','','',out)
   with closing(load_workbook(out,read_only=True)) as w:
-   self.assertEqual({r[-2] for r in list(w['Offset Items'].values)[1:]},{'G001','G002'})
+   self.assertEqual({r[-3] for r in list(w['Offset Items'].values)[1:]},{'G001','G002'})
   with closing(pool.db(self.home)) as c:
    self.assertEqual([tuple(r) for r in c.execute("SELECT aed,reco_group FROM item WHERE branch='Exchange Impact'")],[('0.02',code)])
  def test_upgrade_numbering_is_stable(self):
@@ -37,7 +37,7 @@ class ReissueGroupTest(unittest.TestCase):
   with closing(offsets.connect(self.home)) as c,c:c.execute('DROP TABLE offset_group_number')
   first=close_tools.transactions(self.home,'',key=code)['rows']
   self.assertEqual(first,close_tools.transactions(self.home,'',key=code)['rows'])
-  self.assertEqual({r[-1] for r in first},{'G001','G002'})
+  self.assertEqual({r[-2] for r in first},{'G001','G002'})
  def test_reissue_search_refresh_scoped_and_idempotent(self):
   f=self.home/'links.csv';f.write_text('ORIGINAL TICKET,REISSUED TICKET\n0000000001,0000000002\n0000000002,0000000003\n')
   tickets.upload(self.home,f,'2026-09');self.assertEqual(tickets.search(self.home,'0000000003')['total'],2)

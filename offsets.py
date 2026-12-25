@@ -16,6 +16,7 @@ import re
 import archive
 import closed
 import engine as e
+import order_codes
 import datastore
 import linefiles
 import pool
@@ -419,9 +420,9 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
     c.create_function('original_of',1,tickets.among(x.lines,c.execute('SELECT count(*) '+where,params).fetchone()[0],(r[0] for r in c.execute('SELECT doc '+where,params))))
     c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
     beside=[] if hide is None else [name for _,some in register_values.columns(hide) for _,name,_ in some];order=pool.in_order(sub,period)
-    heads=ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry')
+    heads=ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry','Order code')
     b.sheet('Exception Pool',(*heads,*beside),lambda cells:cells.rows(c,
-     (*ITEM_KEYS,'reco_group','line_uid','comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''"))),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
+     (*ITEM_KEYS,'reco_group','line_uid','comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),order_codes.SQL.format('item.line_uid')),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))
@@ -451,6 +452,7 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
     count=c.execute(f"SELECT count(*) {lines} AND ? IN ('',i.sub)",(sub,)).fetchone()[0]+sum(n for _,n in codes);listed,given=linefiles.many(code for code,_ in codes)
     c.create_function('original_of',1,x.originals(count,(r[0] for r in c.execute(f"SELECT i.doc {lines} AND ? IN ('',i.sub)",(sub,))),f'g_code IN (SELECT {listed})'+theirs if codes else None,[given]))
     join,original=tickets.with_original('doc')
-    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Group ID','Original Document'),lambda cells:both(cells,(*('i.'+k for k in ITEM_KEYS),code,*('i.'+k for k in more),group_ref('i.reco_group'),'original_of(i.doc)'),lines,
-     (*("'offset'" if k=='state' else k for k in ITEM_KEYS),'g_code',*more,"printf('G%03d',g_n)",original),join+' WHERE true',(('i.sub',code,'coalesce(n.n,0)','i.id'),('sub','g_code','g_n','id')),whole=[0]))
+    if codes:order_codes.filed(c,x.lines)
+    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Group ID','Original Document','Order code'),lambda cells:both(cells,(*('i.'+k for k in ITEM_KEYS),code,*('i.'+k for k in more),group_ref('i.reco_group'),'original_of(i.doc)',order_codes.SQL.format('i.line_uid')),lines,
+     (*("'offset'" if k=='state' else k for k in ITEM_KEYS),'g_code',*more,"printf('G%03d',g_n)",original,order_codes.FILED.format('closed.line_uid')),join+' WHERE true',(('i.sub',code,'coalesce(n.n,0)','i.id'),('sub','g_code','g_n','id')),whole=[0]))
  return Path(dest).name

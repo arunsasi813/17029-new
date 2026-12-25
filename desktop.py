@@ -634,12 +634,12 @@ class Bridge:
             self._write_preferences(page_size=n)
             return {'page_size':n}
         if op in ('pool-list','ar-pending'):
-            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list',q.get('doc',''),q.get('remark',''),q.get('account',''))
+            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list',q.get('doc',''),q.get('remark',''),q.get('account',''),q.get('order',''))
             hide=entry_ops.beside(perms) if op=='pool-list' else None
             if hide is not None:result.update(groups=register_values.columns(hide,self._data),values=register_values.standing(self._data,q.get('sub',''),hide))  # their headings; the values follow (values-page)
             return result
         if op=='annotation-read':return reports.read_line(self._data,q['uid'])
-        if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in reports.META},allowed)
+        if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in (*reports.META,'order') if k in q or k!='order'},allowed)
         if op.startswith('notes-'):return self._notes(op,q,perms,allowed)
         if op in entry_ops.OPS:return entry_ops.run(self,op,q,perms,allowed)
         if op.startswith('ccd-diff-'):return self._ccd_diff(op,q)

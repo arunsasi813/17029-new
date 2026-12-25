@@ -9,6 +9,7 @@ from unittest import mock
 import accounts
 import desktop
 import entries
+import of_feed
 import pool
 import test_shared_app as shared
 from test_replica import fingerprints
@@ -103,7 +104,7 @@ class TwoPCs(unittest.TestCase):
         for t in threads:
             t.join()
         self.assertEqual(errors, [])
-        self.assertEqual(sorted(made), [f'E{n:06d}' for n in range(1, 9)])
+        self.assertEqual(sorted(made), sorted(of_feed.code(n) for n in range(1, 9)))
         self.both()
         with closing(pool.db(self.b._data)) as c:
             self.assertEqual(c.execute("SELECT count(*),count(DISTINCT entry) FROM item_account WHERE entry<>''").fetchone()[:], (24, 8))

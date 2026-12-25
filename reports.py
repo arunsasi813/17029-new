@@ -14,14 +14,15 @@ import accounts
 import closed
 import engine as e
 import offsets
+import order_codes
 import pool
 import report_style
 import wildcard
 
 META=('comment','remarks','notes')
-WRITE=('Comment','Final remarks','Notes')
-TEMPLATE=('Line ID','Revision','Subnominal','Period','Document','Invoice','Accounted AED','Current comment','Current final remarks','Current notes',*WRITE)
-HOW=(('Comment, Final remarks, Notes','Fill in the yellow cells you want to change. An empty cell leaves the text as it is, [CLEAR] removes it. Final remarks takes a text of its list.'),
+WRITE=('Comment','Final remarks','Notes','Order code')
+TEMPLATE=('Line ID','Revision','Subnominal','Period','Document','Invoice','Accounted AED','Current comment','Current final remarks','Current notes',*WRITE[:3],'Current order code',WRITE[3])
+HOW=(('Comment, Final remarks, Notes, Order code','Fill in the yellow cells you want to change. An empty cell leaves the text as it is, [CLEAR] removes it. Final remarks takes a text of its list.'),
  ('Line ID, Revision','Say which line it is. Do not change them: the revision prevents overwriting what somebody else entered meanwhile.'),
  ('The other columns','Show what the line is and what it holds now. They are not read.'),
  ('A list of your own','In place of the Line ID a Document, Invoice or OF DOC will do. The text then goes to every open line that has it; a Subnominal and a Period narrow it down.'),
@@ -42,7 +43,7 @@ def writable(c,uid):
 def read_line(home,uid):
  with closing(pool.db(home)) as c:
   r=writable(c,uid)
-  return {k:r[k] for k in ('line_uid','sub','doc','ccy','aed','annotation_version',*META)}
+  return {**{k:r[k] for k in ('line_uid','sub','doc','ccy','aed','annotation_version',*META)},'order':order_codes.of(c,[uid]).get(uid,'')}
 
 
 def update(c,uid,version,fields,source,apply=True,allowed=None):
@@ -61,7 +62,8 @@ def update(c,uid,version,fields,source,apply=True,allowed=None):
 
 def save_line(home,uid,version,fields,allowed=None):
  with closing(pool.db(home)) as c,c:
-  c.execute('BEGIN IMMEDIATE');update(c,uid,version,fields,'Individual',allowed=allowed)
+  c.execute('BEGIN IMMEDIATE');order=fields.pop('order',None);update(c,uid,version,fields,'Individual',allowed=allowed)
+  if order is not None:order_codes.put(c,{uid:order},source='Individual')
  return 'Line annotations saved.'
 
 
@@ -203,10 +205,10 @@ def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False
    if not n and not empty:raise ValueError('No open line fits this choice.')
    if n>1048575:raise ValueError('Filter by subnominal and period until the template fits one Excel sheet.')
    at={h:i for i,h in enumerate(TEMPLATE)};write=[at[h] for h in WRITE]
-   rows=((*tuple(r)[:6],Decimal(r['aed']),*tuple(r)[7:],None,None,None) for r in c.execute('SELECT line_uid,annotation_version,sub,period,doc,inv,aed,comment,remarks,notes '+f+' ORDER BY item.id',args))
-   b.sheet('Annotations',TEMPLATE,rows,widths={0:13,1:9,4:16,5:16,6:15,7:28,8:28,9:24,**dict(zip(write,(42,34,34)))},text=write,freeze=1)
+   rows=((*tuple(r)[:6],Decimal(r['aed']),*tuple(r)[7:10],None,None,None,r[10],None) for r in c.execute(f'SELECT line_uid,annotation_version,sub,period,doc,inv,aed,comment,remarks,notes,{order_codes.SQL.format("item.line_uid")} '+f+' ORDER BY item.id',args))
+   b.sheet('Annotations',TEMPLATE,rows,widths={0:13,1:9,4:16,5:16,6:15,7:28,8:28,9:24,13:18,**dict(zip(write,(42,34,34,22)))},text=write,freeze=1)
    ws=b.book.get_worksheet_by_name('Annotations')
-   for i,w in zip(write,(42,34,34)):ws.set_column(i,i,w,b.format(bg_color='#FFFBEA',border=1,border_color='#E7E0C8',num_format='@'))
+   for i,w in zip(write,(42,34,34,22)):ws.set_column(i,i,w,b.format(bg_color='#FFFBEA',border=1,border_color='#E7E0C8',num_format='@'))
    allowed=[r['text'] for r in accounts.remarks(c)]+['[CLEAR]'];i=at['Final remarks']
    ws.data_validation(1,i,n+1000,i,dict(validate='list',source=f'=Lists!$A$2:$A${len(allowed)+1}',error_title='Final remarks',error_message='Choose a listed final remark. An administrator can add one under Accounts & final remarks.'))
    b.sheet('How to fill',('Column','What to enter'),HOW,widths={0:30,1:112},listed=False)

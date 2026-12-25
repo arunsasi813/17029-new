@@ -11,6 +11,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 import archive
 import closed
 import engine as e
+import order_codes
 import intake
 import offsets as o
 import pool
@@ -67,7 +68,7 @@ def release_table(home,summary,allowed):
  return result
 
 COMMON="coalesce((SELECT code FROM offset_batch_member WHERE child=item.reco_group),reco_group)"
-HEAD=o.ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Original Document','Actual offset date','Group ID')
+HEAD=o.ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Original Document','Actual offset date','Group ID','Order code')
 
 
 def split_key(key):
@@ -114,9 +115,9 @@ LINE=(*('item.'+k for k in o.ITEM_KEYS),COMMON,'line_uid','comment','remarks','n
 
 def values(home,c,where,args,archives=False):
  """The lines that where holds for, as HEAD lists them, by ID. archives: with originals the archive has too."""
- rows=c.execute(f'SELECT {",".join(LINE)},{DAY},{o.group_ref("item.reco_group")} FROM item WHERE {where} ORDER BY item.id',args)
+ rows=c.execute(f'SELECT {",".join(LINE)},{order_codes.SQL.format("item.line_uid")},{DAY},{o.group_ref("item.reco_group")} FROM item WHERE {where} ORDER BY item.id',args)
  for r,original in tickets.originals(home,c,rows,archives=archives):
-  yield [*r[:-2],original,r[-2] or '',r[-1] or '']
+  yield [*r[:-3],original,r[-2] or '',r[-1] or '',r[-3]]
 
 
 def ready(c,x,cells,where,args,found,more):
@@ -124,8 +125,9 @@ def ready(c,x,cells,where,args,found,more):
  count=c.execute(f'SELECT count(*) FROM main.item AS item WHERE {where}',args).fetchone()[0];spans=list(x.spans(found,more)) if x.any and found is not None else []
  if spans:count+=x.ask(f'SELECT count(*) FROM closed WHERE {found}',more).fetchone()[0]
  c.create_function('original_of',1,x.originals(count,(r[0] for r in c.execute(f'SELECT item.doc FROM main.item AS item WHERE {where}',args)),found,more))
- mine=cells.rows(c,(*LINE,'original_of(item.doc)',DAY,o.group_ref('item.reco_group')),f'FROM main.item AS item WHERE {where} ORDER BY item.id',args,whole=[0],keys=['item.id'])
- join,original=tickets.with_original('doc');theirs=(*("'offset'" if k=='state' else k for k in o.ITEM_KEYS),'g_code','line_uid','comment','remarks','notes',original,'g_day',"printf('G%03d',g_n)")
+ mine=cells.rows(c,(*LINE,'original_of(item.doc)',DAY,o.group_ref('item.reco_group'),order_codes.SQL.format('item.line_uid')),f'FROM main.item AS item WHERE {where} ORDER BY item.id',args,whole=[0],keys=['item.id'])
+ join,original=tickets.with_original('doc');theirs=(*("'offset'" if k=='state' else k for k in o.ITEM_KEYS),'g_code','line_uid','comment','remarks','notes',original,'g_day',"printf('G%03d',g_n)",order_codes.FILED.format('closed.line_uid'))
+ if spans:order_codes.filed(c,x.lines)
  return report_style.merged(mine,(r for low,high in spans for r in cells.rows(x.lines,theirs,f'FROM closed {join} WHERE id BETWEEN ? AND ? AND ({found}) ORDER BY id',(low,high,*more),whole=[0],keys=['id'])))
 
 

@@ -32,7 +32,7 @@ class Reports(unittest.TestCase):
   data=r.summary(self.home,'M164')['summary'][0];self.assertEqual(data[2:6],[1,'9.00',2,1]);self.assertEqual(data[7:],['1.00','0.00','0.00'])
  def test_bulk_preview_apply_clear_and_stale(self):
   r.save_line(self.home,self.ids[0],0,{'comment':'Old','notes':'Retain'})
-  p=self.workbook();w=load_workbook(p);ws=w['Annotations'];self.assertEqual([c.value for c in ws[2]],[self.ids[0],1,'M164','2026-09','00001',None,11,'Old',None,'Retain',None,None,None]);ws['K2']='[CLEAR]';ws['L2']='Bulk remark';w.save(p);w.close()
+  p=self.workbook();w=load_workbook(p);ws=w['Annotations'];self.assertEqual([c.value for c in ws[2]],[self.ids[0],1,'M164','2026-09','00001',None,11,'Old',None,'Retain',None,None,None,None,None]);ws['K2']='[CLEAR]';ws['L2']='Bulk remark';w.save(p);w.close()
   data,spot=self.listed(p);self.assertIn('not in the list of final remarks',notes.check(self.home,data,spot,'replace')['not_used'][0][-1]);r.accounts.add_remarks(self.home,['Bulk remark'],'tester')
   preview=notes.check(self.home,data,spot,'replace');self.assertEqual(preview['lines'],1);self.assertEqual(r.read_line(self.home,self.ids[0])['comment'],'Old')
   notes.apply(self.home,data,spot,'replace',preview['proof']);saved=r.read_line(self.home,self.ids[0]);self.assertEqual((saved['comment'],saved['remarks'],saved['notes']),('','Bulk remark','Retain'))

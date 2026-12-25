@@ -98,6 +98,7 @@ def _schema(c):
  from tickets import prepare as prepare_tickets
  from register_values import prepare as prepare_values
  from balances import prepare as prepare_balances
+ from order_codes import prepare as prepare_orders
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -111,6 +112,7 @@ def _schema(c):
  prepare_tickets(c)
  prepare_values(c)
  prepare_balances(c)
+ prepare_orders(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)
  _index(c)
@@ -345,7 +347,8 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
   entries.tell(c,sub);manual_month.released(c,home,folder,sub,p)
  return f'{sub} / {p} released locally. {count} source rows.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
 
-def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account=''):
+def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account='',order=''):
+ import order_codes
  page=max(0,int(page));size=int(size)
  if size not in (10,25,50,100): raise ValueError('Invalid page size.')
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
@@ -354,7 +357,8 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
  if p: sql+=' AND period=?';args.append(p)
  doc=wildcard.clean(doc)
  if doc: more,extra=wildcard.pool(doc);sql+=' AND '+more;args+=extra
- searched=bool(doc or remark.strip() or account.strip());listed=sub or p
+ more,extra=order_codes.condition(order);sql+=more;args+=extra
+ searched=bool(doc or remark.strip() or account.strip() or more);listed=sub or p
  if remark.strip() or account.strip():
   import tagging
   more,extra=tagging.condition(remark,account);sql+=more;args+=extra
@@ -374,6 +378,8 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
    import entries
    said=entries.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]);out['tags']=[said[r['line_uid']] for r in rr]
   if pending:out['uids']=[r['line_uid'] for r in rr]
+  codes=order_codes.of(c,[r['line_uid'] for r in rr])
+  if codes:out['orders']=[codes.get(r['line_uid'],'') for r in rr]
   if searched: out['aed']=str(e.from_cents(net))
   elif not pending:  # differences of the whole subnominal, not of the documents searched
    q="SELECT residual FROM variance_release WHERE mode='no-line'"; bind=[]
@@ -386,6 +392,7 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
   return out
 
 def store(home,path):
+ import order_codes
  from openpyxl import load_workbook
  if path.suffix.lower()!='.xlsx': raise ValueError('Choose a Receivables .xlsx file.')
  if not 0<path.stat().st_size<=e.MAX_BYTES: raise ValueError('Receivables file exceeds the local file limit.')
@@ -401,10 +408,16 @@ def store(home,path):
     it=ws.iter_rows(values_only=True); head=[str(x or '').strip() for x in next(it,())]
     if any(head.count(k)!=1 for k in FIELDS) or head.count(AED)>1: raise ValueError('Expected one column for each of: '+', '.join(FIELDS))
     idx={k:head.index(k) for k in (*FIELDS,AED) if k in head};groups=defaultdict(list)
+    orders=[i for i,k in enumerate(head) if order_codes.is_head(k)]
+    if len(orders)>1:raise ValueError('The file has more than one column with an order code.')
+    if orders:idx[order_codes.NAME]=orders[0]
     for n,row in enumerate(it,2):
      if not any(v is not None for v in row):continue
      vs={k:row[j] for k,j in idx.items()};inv=str(vs[FIELDS[0]] or '').strip().upper()
      if not inv: raise ValueError(f'Invoice/Credit Note is missing on row {n}.')
+     if orders:
+      try:vs[order_codes.NAME]=order_codes.clean(vs[order_codes.NAME])
+      except ValueError as err:raise ValueError(f'Row {n}: {err}') from None
      groups[inv].append((n,vs))
    finally:b.close()
   sha=h.hexdigest();os.replace(temp,folder/(sha+'.xlsx'))
@@ -439,8 +452,9 @@ def breakup(parent,rows):
 
 def clear(home,path,sub='',p=''):
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
- import receivables,sides,tagging
- sha,groups=store(home,path); result={'split':0,'document_rows':0,'pending':0,'inactive':0}
+ import order_codes,receivables,sides,tagging
+ sha,groups=store(home,path); result={'split':0,'document_rows':0,'pending':0,'inactive':0,'orders':0}
+ code=lambda r:r.get(order_codes.NAME,'')
  with closing(db(home)) as c,c:
   c.execute('BEGIN IMMEDIATE');sql="SELECT i.*,s.active FROM item i JOIN scope s ON s.sub=i.sub WHERE i.state='pending' AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=i.line_uid AND a.entry<>'')";args=[]
   if sub:sql+=' AND i.sub=?';args.append(sub)
@@ -463,12 +477,19 @@ def clear(home,path,sub='',p=''):
      children=breakup(parent,rows)
      if any(c.execute('SELECT 1 FROM input_used WHERE sha=? AND line=?',(sha,n)).fetchone() for n,*_ in children):raise ValueError('Breakup source line already used')
     except ValueError as err:
-     c.execute('UPDATE item SET reason=? WHERE id=?',(str(err),id));result['pending']+=1;continue
+     c.execute('UPDATE item SET reason=? WHERE id=?',(str(err),id));result['pending']+=1
+     given={code(r) for _,r in rows}
+     if len(given)==1 and '' not in given:result['orders']+=order_codes.put(c,{parent['line_uid']:given.pop()},source='Receivables breakup')  # it waits on, and has its code already
+     continue
     key='AR-SPLIT-'+uuid4().hex;c.execute('INSERT INTO allocation(id,parent,sha,filename) VALUES(?,?,?,?)',(key,id,sha,path.name))
     for n,doc,fc,av in children:
      insert(c,parent['sub'],parent['period'],'Receivables',doc,parent['ofdoc'],parent['inv'],parent['ccy'],fc,av,path.name,n,'open',parent=id,split=key,gl_date=parent['gl_date'])
      c.execute('INSERT INTO input_used VALUES(?,?,?)',(sha,n,key))
     c.execute("UPDATE item SET state='superseded',reason='',split=? WHERE id=?",(key,id));result['split']+=1;result['document_rows']+=len(children)
-    tagging.inherit(c,parent['line_uid'],[u for (u,) in c.execute('SELECT line_uid FROM item WHERE split=? AND parent=?',(key,id)).fetchall()])
-  if result['split']:originals.keep(c,home,path,'Receivables breakup')
+    named={str(r[FIELDS[2]]).strip()[-10:]:code(r) for _,r in rows if code(r)};parts=c.execute('SELECT line_uid,doc FROM item WHERE split=? AND parent=?',(key,id)).fetchall()
+    result['orders']+=order_codes.put(c,{u:named[doc] for u,doc in parts if doc in named},source='Receivables breakup')
+    tagging.inherit(c,parent['line_uid'],[u for u,_ in parts])
+  known={inv:{str(r[FIELDS[2]] or '').strip()[-10:]:code(r) for _,r in some if code(r)} for inv,some in groups.items()}
+  result['later']=order_codes.later(home,c,{inv:x for inv,x in known.items() if x},sub,p)
+  if result['split'] or result['orders'] or result['later']:originals.keep(c,home,path,'Receivables breakup')
  return result

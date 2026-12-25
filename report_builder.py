@@ -18,6 +18,7 @@ import datastore
 import emd
 import intake
 import linefiles
+import order_codes
 import rates
 import report_style
 import sides as tabs
@@ -32,6 +33,7 @@ ACCOUNT_NAME="coalesce((SELECT name FROM account WHERE key=x.account),CASE x.acc
 ITEM_EXTRAS['account']=f"coalesce((SELECT {ACCOUNT_NAME} FROM item_account x WHERE x.line_uid=i.line_uid),'')"
 ITEM_EXTRAS['entry']="coalesce((SELECT x.entry FROM item_account x WHERE x.line_uid=i.line_uid),'')"
 ITEM_EXTRAS['entry_ref']="coalesce((SELECT n.ref FROM item_account x JOIN entry n ON n.id=x.entry WHERE x.line_uid=i.line_uid),'')"
+ITEM_EXTRAS['order_code']=order_codes.SQL.format('i.line_uid')
 # The month a subnominal was opened with, for lines i.
 OPENING_MONTH="(SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM release z WHERE z.sub=i.sub) THEN (SELECT last FROM scope WHERE sub=i.sub) ELSE (SELECT period FROM opening_history h WHERE h.sub=i.sub AND h.action IN ('register','replace-result','amend') ORDER BY id DESC LIMIT 1) END)"
 MODELS={
@@ -57,11 +59,11 @@ MODELS={
 LINES={'ccd':'ccd','reissue':'ticket_link','paid':'paid_row','emd':'emd_row'}  # models whose lines are in files (linefiles.py)
 # Closed lines of the Offset Pool are in files too, beside those of the database: for the models that can have some, the same
 # fields and condition on closed i (closed.py). None: the opening lines, see closed_side().
-_LINE={**ITEM_EXTRAS,'state':"'offset'",**dict.fromkeys(('account','entry','entry_ref'),"''")}
+_LINE={**ITEM_EXTRAS,'state':"'offset'",**dict.fromkeys(('account','entry','entry_ref'),"''"),'order_code':order_codes.FILED.format('i.line_uid')}
 CLOSED={'offset':('1=1',_LINE),'opening_lines':(None,_LINE),
  'offset_groups':('i.g_first=1',{**{k:'i.'+v for k,v in closed.GROUP.items()},'code':'i.g_code','group_id':"printf('G%03d',i.g_n)",'reversed':"''"})}
 DOCUMENTS={'doc','inv','ofdoc','original_ticket','ticket','reissued','original','emd','code'}  # Equals takes % and * in these
-LABEL={'account':'Account','comment':'Comment','remarks':'Final remarks','notes':'Notes','coupon':'Coupon','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
+LABEL={'account':'Account','order_code':'Order code','comment':'Comment','remarks':'Final remarks','notes':'Notes','coupon':'Coupon','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
 TRANSFORMS={'value':'value','trim':'TRIM(value)','upper_trim':'UPPER(TRIM(value))','ticket':'REPLACE(TRIM(value), "-", "")','suffix10':'RIGHT(REPLACE(TRIM(value), "-", ""),10)','month':'LEFT(TRIM(value),7)'}
 REL={
  'opening_scope':('opening_lines','scope','sub','sub'), 'open_scope':('exception','scope','sub','sub'),
@@ -182,7 +184,7 @@ def runner(home,c,base,key='',r=None,whole=False):
    lines.pull(c,LINES[other],f"SELECT {', '.join('i.'+n for n in linefiles.TABLES[LINES[other]].names)} FROM {target[1]} WHERE {quick}{right} IN (SELECT k FROM wanted)")
   out=[(c,*model)]
   if base in CLOSED and files.any:
-   files.make(numbers=True)
+   files.make(numbers=True);order_codes.filed(c,files.lines)
    if other=='reissue':files.lines.register(c,'ticket_link',numbers=True)
    elif other=='scope':files.lines.give(c,'scope','sub,last,active#,balance')
    source,where,fields=closed_side(c,base);mine=digits(base,r['left'],r['left_transform']) if theirs and not whole else ''

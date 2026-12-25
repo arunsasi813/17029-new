@@ -58,6 +58,8 @@ def with_coupons(found, expected):
     found['EMD'] = [r[:2] + r[3:] for r in found['EMD']]
     for view in found['360'].values():
         for s in view['sections']:
+            if s['headers'][-1:] == ['Order code']:  # there is one since version 8
+                s.update(headers=s['headers'][:-1], rows=[r[:-1] for r in s['rows']])
             if s['key'] == 'emd':
                 s.update(headers=s['headers'][:3] + s['headers'][4:], rows=[r[:3] + r[4:] for r in s['rows']], money=[k - 1 for k in s['money']])
     for view in (*found['360'].values(), *expected.get('360', {}).values()):
