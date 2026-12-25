@@ -7,7 +7,7 @@
   const poolForm = el('pool-filter').elements, gives = () => window.rights?.level !== 'viewer' && window.may('entries.accounts');
   const PARTS = { lg: 'lg.view', raf: 'raf.view', short: 'short.view', emd: 'emd.view', paid: 'paid.view' };
   let set = { registers: [], accounts: [] };  // the registers with their accounts, and the accounts to choose from
-  let state = null, shown = null;             // the last comparison, and its result that is listed
+  let state = null, shown = null, sought = ''; // the last comparison, its result that is listed, and the ticket it was searched for
   const picked = new Map();                   // number of a document -> [AED, lines]
   const chips = list => node('span', { class: 'chips' }, ...list);
 
@@ -33,18 +33,20 @@
     results.replaceChildren(node('section', { class: 'panel' }, node('h2', { text: 'Result' }),
       node('p', {}, node('strong', { text: `${some(r.documents, 'document')}, ${some(r.lines, 'open line')}, AED ${amount(r.aed)} at ${r.at}.` }), r.documents ? (held.length ? ` Documents found in ${held.join(', ')}.` : ' None of them is in these registers.') : ' There is nothing to compare.'),
       r.empty.length ? node('p', { class: 'sub', text: `Nothing is loaded for ${r.empty.join(', ')}.` }) : null,
+      r.turned.length ? node('p', { class: 'sub', text: `The amounts of ${r.turned.join(', ')} are turned round, as set below.` }) : null,
+      ...r.hints.map(([name, same, clears]) => node('p', { class: 'sign-hint' }, node('strong', { text: `Check the sign of ${name}. ` }), `${some(same, 'document has', 'documents have')} the same amount with the same sign there, ${clears ? `and only ${count(clears)} an opposite one` : 'and none an opposite one'}. If its files show the amounts the other way round, an administrator can set it under Account and sign of each register.`)),
       rows.length ? table(['Result', 'Registers', 'Documents', 'Lines', 'Open AED'], rows, { widths: { Documents: 94, Lines: 72, 'Open AED': 128 }, actionsWidth: 190, cells: { Result: (x, row) => node('span', { class: 'chip', 'data-tone': MEANS[by.get(row).kind] || null, text: x }) }, actions: row => { const x = by.get(row); return [
-        button('Show', () => { shown = x; doc.value = ''; picked.clear(); plan.replaceChildren(); listed(0, true); }, { 'aria-label': `Show ${x.name}${x.used ? ', ' + x.used : ''}` }),
-        WHOLE.includes(x.kind) && gives() ? button('Give accounts', () => { shown = x; doc.value = ''; picked.clear(); listed(0, true).then(() => giving(true)); }, { 'aria-label': `Give accounts: ${x.name}, ${x.used}` }) : null]; } }) : null,
+        button('Show', () => { shown = x; doc.value = sought = ''; picked.clear(); plan.replaceChildren(); listed(0, true); }, { 'aria-label': `Show ${x.name}${x.used ? ', ' + x.used : ''}` }),
+        WHOLE.includes(x.kind) && gives() ? button('Give accounts', () => { shown = x; doc.value = sought = ''; picked.clear(); listed(0, true).then(() => giving(true)); }, { 'aria-label': `Give accounts: ${x.name}, ${x.used}` }) : null]; } }) : null,
       rows.length ? node('details', {}, node('summary', { text: 'What the results mean' }), node('ul', { class: 'd360-facts' }, ...[...new Map(r.results.map(x => [x.kind, x])).values()].map(x => node('li', {}, node('strong', { text: x.name + ': ' }), x.text)))) : null));
     window.archiveNote(said, r.note);
   }
 
   /* ---- the documents of one result ---- */
   const doc = input('doc', { type: 'search', maxlength: '20', placeholder: 'Whole ticket number', 'aria-label': 'Ticket' }), listSaid = line(), listHead = node('h2'), grid = node('div'), bar = node('div', { class: 'tick-bar' }), turn = pager(p => listed(p));
-  const find = node('form', { class: 'tools', onsubmit: e => { e.preventDefault(); listed(0); } }, doc, node('button', { text: 'Find' }), button('All of this result', () => { doc.value = ''; listed(0); }), button('Save to Excel', e => work(e.currentTarget, listSaid, 'match-export', target(), saved(listSaid)), { 'data-part': 'files.save' }));
+  const find = node('form', { class: 'tools', onsubmit: e => { e.preventDefault(); sought = doc.value.trim(); listed(0); } }, doc, node('button', { text: 'Find' }), button('All of this result', () => { doc.value = sought = ''; listed(0); }), button('Save to Excel', e => work(e.currentTarget, listSaid, 'match-export', target(), saved(listSaid)), { 'data-part': 'files.save' }));
   list.append(node('section', { class: 'panel' }, listHead, find, listSaid, grid, turn.box, bar), plan);
-  const target = () => ({ kind: shown.kind, used: shown.used, doc: doc.value.trim() });
+  const target = () => ({ kind: shown.kind, used: shown.used, doc: sought });
   function hideList() { list.hidden = true; shown = null; }
   function listed(page, scroll) {
     list.hidden = false; listHead.textContent = shown.name + (shown.used ? ': ' + shown.used : '');
@@ -86,7 +88,7 @@
       const q = { ...(all ? target() : { cids: who }), account: account.value, rate: rate.value, note: note.querySelector('input').checked ? '1' : '0', accounts: JSON.stringify(Object.fromEntries(instead.map(([k, s]) => [k, account.value ? '' : s.value]))) };
       work([go_], status, 'match-check', q, r => drawPlan(r, result, q));
     } }, only, note, status);
-    plan.replaceChildren(node('section', { class: 'panel', id: 'registers-plan' }, node('h2', { text: `Give ${all ? (doc.value.trim() ? 'the documents found' : 'all documents of this result') : some(picked.size, 'ticked document')} an account` }),
+    plan.replaceChildren(node('section', { class: 'panel', id: 'registers-plan' }, node('h2', { text: `Give ${all ? (sought ? 'the documents found' : 'all documents of this result') : some(picked.size, 'ticked document')} an account` }),
       node('p', { class: 'sub', text: shown.kind === 'same' ? 'These amounts have the same sign in both places, so an entry would add them up and not clear them. Give the account only when you know that the register shows its amounts the other way round.'
         : shown.kind === 'shared' ? 'The ticket is open in more than one subnominal, and the register has the amount once. Give the account in one of them only.'
           : 'The lines stay in the pool with their account and the remark for the next entry. A line that goes to several accounts is split.' }), ask, result));
@@ -96,7 +98,7 @@
     const status = line(), save = button(r.lines ? `Save ${some(r.lines, 'line')}` : 'Nothing to save', () => { said.replaceChildren(); return work([save], status, 'match-give', {}, d => {
       const text = [`${some(d.lines, 'line')} saved.`, d.split ? `${some(d.split, 'line was', 'lines were')} split into ${count(d.parts)}.` : '', d.stopped ? `Then it stopped: ${d.stopped}` : ''].filter(Boolean).join(' '), kind = shown.kind, used = shown.used;
       plan.replaceChildren();
-      return compute(() => { shown = state.results.find(x => x.kind === kind && x.used === used); shown ? listed(0) : hideList(); said.prepend(node('strong', { text: text + ' ' }), button('Show lines with an account', () => openLines({ sub: sub.value.trim(), account: 'ANY' })), ' '); });
+      return compute(() => { doc.value = sought = ''; shown = state.results.find(x => x.kind === kind && x.used === used); shown ? listed(0) : hideList(); said.prepend(node('strong', { text: text + ' ' }), button('Show lines with an account', () => openLines({ sub: sub.value.trim(), account: 'ANY' })), ' '); });
     }); }, { class: 'primary' });
     save.disabled = !r.lines;
     const list = button('Save as an Excel list', () => work([list, save], status, 'match-accounts-export', q, x => { status.textContent = `Saved ${x.file} with ${some(x.lines, 'line')}. Change it in Excel and load it under Accounts for entries.`; }),
@@ -111,13 +113,15 @@
     at.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
-  /* ---- the account of each register ---- */
+  /* ---- the account and the sign of each register ---- */
   const setSaid = line(), setBox = node('div');
   function drawAccounts() {
-    const admin = window.rights?.level === 'admin' && window.may('setup.accounts'), selects = set.registers.map(x => { const s = options(node('select', { 'aria-label': `Account of ${x.name}` }), [['', 'None: ask each time'], ...set.accounts], x.account); s.disabled = !admin; return [x, s]; });
-    const save = button('Save the accounts', () => work(save, setSaid, 'match-accounts', { accounts: JSON.stringify(Object.fromEntries(selects.map(([x, s]) => [x.key, s.value]))) }, r => { set = r; drawAccounts(); setSaid.textContent = 'Saved. The next comparison uses them.'; }));
-    setBox.replaceChildren(node('details', { class: 'panel' }, node('summary', { text: 'The account of each register' }), node('p', { class: 'sub', text: 'The account an open line goes to when the register clears it. LG, RAF and Short / Over have balances with a sign; EMD and Paid Seat only explain an amount.' }),
-      node('div', { class: 'forms' }, ...selects.map(([x, s]) => field(x.name, s))), admin ? node('div', { class: 'pager' }, save) : node('p', { class: 'sub', text: 'An administrator can change them.' }), setSaid));
+    const admin = window.rights?.level === 'admin' && window.may('setup.accounts'), pick = (x, what, pairs, value) => { const s = options(node('select', { 'aria-label': `${what} of ${x.name}`, 'data-register': x.key }), pairs, value); s.disabled = !admin; return s; };
+    const rows = set.registers.map(x => [x.name, pick(x, 'Account', [['', 'None: ask each time'], ...set.accounts], x.account), x.signed ? pick(x, 'Sign', [['', 'A balance: the opposite amount clears'], ['1', 'Turned round: the same amount clears']], x.turned ? '1' : '') : null]);
+    const read = i => JSON.stringify(Object.fromEntries(rows.filter(r => r[i]).map(r => [r[i].dataset.register, i === 1 ? r[i].value : !!r[i].value])));
+    const save = button('Save', () => work(save, setSaid, 'match-accounts', { accounts: read(1), turned: read(2) }, r => { set = r; drawAccounts(); setSaid.textContent = 'Saved. The next comparison uses it.'; }));
+    setBox.replaceChildren(node('details', { class: 'panel', open: !!setBox.querySelector('details')?.open }, node('summary', { text: 'Account and sign of each register' }), node('p', { class: 'sub', text: 'The account an open line goes to when the register clears it, and how the files of the register show their amounts. EMD and Paid Seat have amounts without a sign.' }),
+      table(['Register', 'Account', 'Amounts in its files'], rows, { cells: { Account: x => x, 'Amounts in its files': x => x || 'Without a sign' }, widths: { Register: 130 } }), admin ? node('div', { class: 'pager' }, save) : node('p', { class: 'sub', text: 'An administrator can change them.' }), setSaid));
   }
   function drawTicks() {
     const was = ticks.childElementCount ? wanted() : null;

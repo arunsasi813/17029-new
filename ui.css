@@ -605,6 +605,7 @@ strong[data-tone=good]{color:var(--good)}
 #welcome-dialog{width:480px}
 #welcome-dialog .dialog-body{min-height:0}
 input.pick{margin:0 8px 0 0;vertical-align:middle}
+.sign-hint{padding:9px 13px;border-radius:var(--r-md);background:var(--warn-14);font-size:13px}
 .chips{display:flex;flex-wrap:wrap;gap:3px 5px;align-items:start}
 .chips>.chip{font-variant-numeric:tabular-nums;white-space:nowrap}
 #registers-box td>.chip{white-space:normal}

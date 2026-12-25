@@ -411,6 +411,23 @@ class Screen(Registers, App):
         self.op('account-save', key='REVENUE', active='0')
         self.assertEqual(self.op('match-options')['registers'][-1]['account'], '')  # an account no longer in use
 
+    def test_a_register_that_shows_its_amounts_the_other_way_round(self):
+        for i in range(6):
+            self.item(f'28582001{i:02d}', '-7.00'); self.item(f'28582002{i:02d}', '9.00', sub='M692')
+        self.short(*((f'28582001{i:02d}', '-7.00') for i in range(6)), ('2858200005', '45.00'), ('2858200200', '-9.00'))
+        r = self.op('match-run')
+        self.assertEqual((r['hints'], r['turned']), ([['Short / Over', 6, 1]], []))  # one more is the amount of a Paid Seat
+        self.assertEqual({x['key']: x['turned'] for x in self.op('match-accounts', turned='{"short":true}')['registers']}, dict(lg=False, raf=False, short=True, emd=False, paid=False))
+        self.refused('A register was changed', 'match-check')
+        r = self.op('match-run')
+        self.assertEqual((r['hints'], r['turned'], [(x['kind'], x['used'], x['documents']) for x in r['results'] if 'Short' in x['used']]), ([], ['Short / Over'], [('clears', 'Short / Over', 7), ('same', 'Short / Over', 1)]))
+        self.assertEqual(self.op('match-check', kind='clears', used='Short / Over', accounts='{"short":"REVENUE"}')['totals'], [['Revenue', 7, '3.00']])
+        self.assertEqual(self.op('match-page', docs='["2858200100"]')['found'], {'2858200100': [['Short / Over', '7.00', 1, '2026-09-30', True]]})
+        self.assertEqual(self.sql("SELECT detail FROM main.account_audit WHERE what='Register'"), [('Short / Over: its files show the amounts the other way round',)])
+        self.op('match-accounts', accounts='{"lg":"RAF"}')  # leaves the sign as it is
+        self.assertEqual([x['turned'] for x in self.op('match-options')['registers']], [False, False, True, False, False])
+        self.refused('listed register', 'match-accounts', turned='{"paid":true}')
+
     def sheet(self, path, name):
         book = load_workbook(path, read_only=True)
         self.addCleanup(book.close)
@@ -455,6 +472,19 @@ class Screen(Registers, App):
         self.assertEqual((got['2858200001'], got['176-2858200002'], got['2858200005'], got['INV 1']), ([-20, -90, None, None, None], [-100, None, None, None, None], [None, None, None, None, 45], [None] * 5))
         self.op('export-pool')
         self.assertNotIn('LG AED', self.sheet(path, 'Exception Pool')[0])
+
+    def test_whether_there_is_anything_to_show(self):
+        """The pool list starts with the column once a register is loaded, until this PC chooses for itself."""
+        self.assertTrue(self.op('settings-status')['registers'])
+        with tempfile.TemporaryDirectory() as tmp:
+            with closing(e.db(Path(tmp))):
+                pass
+            before = {f: f.stat().st_mtime_ns for f in Path(tmp).rglob('*') if f.is_file()}
+            self.assertFalse(rm.anything(Path(tmp)))
+            self.assertEqual({f: f.stat().st_mtime_ns for f in Path(tmp).rglob('*') if f.is_file() and not f.name.endswith(('-wal', '-shm'))}, {f: n for f, n in before.items() if not f.name.endswith(('-wal', '-shm'))})
+        self.op('save-appearance', registers='0')
+        self.assertFalse(self.op('settings-status')['registers'])
+        self.refused('listed option', 'save-appearance', registers='x')
 
     def test_months_in_the_archive_are_not_read(self):
         self.slp('LG', ('2858200002', '-1.00'), ('2858200005', '-45.00'), month='2025-06')
@@ -641,7 +671,10 @@ class AtRandom(Registers, Home):
             if rnd.random() < .2:
                 self.save("INSERT INTO item_account(line_uid,account,entry,actor) VALUES(?,?,?,'x')", uid, rnd.choice(('LG', 'RAF', 'REVENUE')), rnd.choice(('', 'E000001')))
         chosen = {**{k: r[2] for k, r in rm.REGISTERS.items()}, **({'paid': 'REVENUE'} if rnd.random() < .5 else {})}
-        rm.save_accounts(self.home, {'paid': chosen['paid']}, USER)
+        signs = {k: rnd.random() < .2 for k in SIGNED}  # files that show their amounts the other way round
+        rm.save_accounts(self.home, {'paid': chosen['paid']}, USER, signs)
+        turn = lambda v: None if v is None else -D(str(v))
+        held.update({k: [(t, turn(aed), turn(fc), ccy) for t, aed, fc, ccy in held[k]] for k in SIGNED if signs[k]})
         q = dict(chains=rnd.choice('0111'), lines=rnd.choice(('none', 'all')), tolerance=rnd.choice(('', '0.50')))
         want = slowly(self.home, held, q['chains'] == '1', q['lines'] == 'all', 50 if q['tolerance'] else 0, chosen)
         s = self.compute(**q)

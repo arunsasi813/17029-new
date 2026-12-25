@@ -1,3 +1,57 @@
+# Compute registers: open lines against LG, RAF, EMD, Paid Seat and Short / Over
+
+**Exception Pool > Compute registers** adds up what each register holds for the ticket of every open document, and says which account clears it. **Nothing changes until you give the accounts.** The version before can stay in use on other PCs of a shared workspace; it only lacks this screen.
+
+## What is compared
+
+- A **document** is all open lines of a subnominal with the same ticket. With **Also look under original and reissued tickets**, the tickets of one reissue chain count together.
+- LG, RAF and Short / Over hold balances with a sign. **The opposite amount clears an open line:** AED 100.00 open, AED -100.00 in LG.
+- EMD and Paid Seat hold amounts without a sign. They explain an open line of the same amount. Paid Seat has no AED, so it is compared with the entered value.
+- What lines were given to the account of a register before is taken off first.
+- Exchange Impact lines and lines in an entry are left out, and lines that have an account unless you choose **All**. Months in the archive are not read, and the screen names them.
+
+| Result | What it means |
+|---|---|
+| Clears | A register holds the opposite amount, or LG, RAF and Short / Over do together |
+| Clears in its currency | The entered values are opposite, and the AED differs by the rate. The difference goes to Exchange |
+| Amount of an EMD or Paid Seat | The open amount is one of these amounts, or what is left of it after LG, RAF and Short / Over |
+| Register holds more | The register covers the document and has something left |
+| Covers a part | The register holds less. The rest becomes a new open line |
+| Open in another subnominal too | The amount is there once, but the ticket is open twice or more. Decide document by document |
+| Same amount, same sign | The amounts add up instead of clearing each other. Check the posting first |
+| Taken before | Lines with the account have used up what the register holds |
+| Lines net to zero | Reconcile the lines instead |
+| Another amount, In no register | Nothing fits |
+
+**When the files of a register show their amounts the other way round**, what should clear is listed under **Same amount, same sign**, and the screen points it out. An administrator sets it once, at the bottom of the screen under **Account and sign of each register**. The amounts of that register are then shown turned round on this screen, in the pool list and in the downloads.
+
+## Give the accounts
+
+1. **Compute**, then **Show** a result. Tick documents, or take all of them.
+2. **Check** says how many lines go to one account, which are split, the total of each account, and the new open lines for what no register covers.
+3. **Save.** The lines get their account and the remark "Reviewed entry to be generated", and the next entry takes them. **Save as an Excel list** writes the list of **Accounts for entries** with the accounts and amounts filled in, for example RAF 30 and LG 20. Change it in Excel and load it there.
+
+- LG goes to the account LG and RAF to RAF. For the others the screen asks each time, until an administrator chooses their account under **Account and sign of each register**.
+- Operators give accounts in their assigned subnominals only.
+- When a register changes, compute again. A document whose lines changed after the comparison is left out, and the check says so.
+- **Save to Excel** holds the results, the documents and their lines.
+
+## In the pool list and its download
+
+**Show registers** puts what each register holds beside every line, green where the amount fits. **Download Exception Pool** then has a column for each register. The choice is kept for this PC. On a shared workspace it is off at first, because the register files come from the network folder when they are needed first.
+
+## Measured
+
+| | 480,000 open lines, 13 million register lines | 1.36 million open lines, 47 million register lines |
+|---|---|---|
+| Compute | 6 s, 590 MB of memory | 11 s, 1.1 GB |
+| Turn a page of the result | less than 0.1 s | less than 0.1 s |
+| Amounts beside a page of the pool list | 0.2 s | 0.4 s |
+| Check 207,000 lines, give them their accounts | 12 s, 37 s in saves of under 4 s | |
+| Download the whole pool with the registers | 14 s | |
+
+Nothing is stored for a comparison: its result lies in temporary files (50 MB for 480,000 lines) until the next one, or until the app closes.
+
 # Admin panel: staff, features and the archive
 
 **Update every PC of a shared workspace.** An administrator starts this version first. It marks the shared folder, and a PC with an earlier version is refused from then on: that version does not know which features are switched off and which months are in the archive. Data of the previous version stays as it is. Older data is converted once, as described in the next section.
@@ -22,7 +76,7 @@
 | Input files | See, load, take out or choose the version, CCD difference, Input File Review |
 | Exchange rates | See, load, correct, export |
 | Generate exceptions | Drafts, upload from Excel, release a month |
-| Exception Pool | See, download, comments of a line, comments of many lines, split, next month tagging, recalculate reissues, inter-subnominal check, conjunction check, see the difference with OF, add a line for it |
+| Exception Pool | See, download, comments of a line, comments of many lines, split, next month tagging, recalculate reissues, compute registers, inter-subnominal check, conjunction check, see the difference with OF, add a line for it |
 | Reconciliation | By document number, by original ticket, by conjunction tickets, approve proposals |
 | Manual Reco | Offset lines, post the waiting differences |
 | Entries | Accounts of open lines, see, generate, OF references, clear, cancel, transfers from other subnominals, download |
@@ -217,7 +271,7 @@ The Exchange account starts with the subnominal `Z<CUR>`, so a USD document goes
 
 **Exception Pool > Accounts for entries** says what each line is taken to. In the pool, the Account filter and column show it.
 
-**On the screen.** Tick lines in the pool and select **Give them an account**, take every line of the filter (up to 20,000), or enter Line IDs. For one line, **Share AED … over several accounts** takes an amount for each account.
+**On the screen.** Tick lines in the pool and select **Give them an account**, take every line of the filter (up to 20,000), or enter Line IDs. For one line, **Share AED … over several accounts** takes an amount for each account. **Compute registers** proposes the accounts from what the registers hold.
 
 **In Excel.** Under **Many lines by Excel**, choose the lines and tick the accounts that need an amount column, then **Download the Excel list** (up to 100,000 lines). In the list:
 
@@ -312,7 +366,7 @@ No solution changes an amount: what is missing comes from what OF booked, so the
 
 ## Exception Pool and its options
 
-**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Accounts for entries**, **Next month tagging**, **Split a line**, **Comments and notes**, **Checks**, **Difference with OF** and **Recalculate reissues**. They start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
+**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Compute registers**, **Accounts for entries**, **Next month tagging**, **Split a line**, **Comments and notes**, **Checks**, **Difference with OF** and **Recalculate reissues**. They start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
 
 ## Search with % and *
 
@@ -372,6 +426,8 @@ Exports and screens have one AED column. It is the accounted AED with its sign, 
 ## Themes
 
 The button at the top right, or **Settings > Appearance**, changes the theme: Pearl, Midnight, Frosted Glass, Aurora Glass, Titanium, Graphite & Gold, Rose Copper, High contrast, or Follow Windows. The choice is saved for this PC only. On a slow or remote connection, untick **Glass blur, metal sheen and motion**.
+
+In a window that is too narrow for a list, its less important columns move into **View details**, so that amounts and dates stay in one piece.
 
 The menu is grouped by task and can be reduced to icons. **Ctrl K** opens a box that goes to any screen or starts an upload.
 

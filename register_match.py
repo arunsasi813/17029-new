@@ -75,7 +75,7 @@ USUAL = ("(length({0}) IN (10,13) AND {0} NOT GLOB '*[^0-9]*' OR length({0})=14 
 
 
 def prepare(c):
-    c.execute('CREATE TABLE IF NOT EXISTS register_account(register TEXT PRIMARY KEY,account TEXT NOT NULL,actor TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP) WITHOUT ROWID')
+    c.execute('CREATE TABLE IF NOT EXISTS register_account(register TEXT PRIMARY KEY,account TEXT NOT NULL,turned INTEGER NOT NULL DEFAULT 0,actor TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP) WITHOUT ROWID')
 
 
 # ---- the account of each register --------------------------------------------------------------------
@@ -87,29 +87,42 @@ def given_to(c):
     return {k: v if v in known and known[v]['active'] and known[v]['kind'] == 'account' else '' for k, v in out.items()}
 
 
+def turned(c):
+    """The registers whose files show the amounts the other way round, as an administrator said: there the same sign clears."""
+    return {r[0] for r in c.execute('SELECT register FROM register_account WHERE turned=1')}
+
+
 def options(home):
     """What the screen starts with: the registers with their accounts, and the accounts to choose from."""
     with closing(pool.db(home)) as c:
-        chosen, known = given_to(c), accounts.by_key(c)
-        return dict(registers=[dict(key=k, name=r[0], signed=r[1], account=chosen[k]) for k, r in REGISTERS.items()], maximum=str(operations.maximum(c)),
+        chosen, known, other = given_to(c), accounts.by_key(c), turned(c)
+        return dict(registers=[dict(key=k, name=r[0], signed=r[1], account=chosen[k], turned=k in other) for k, r in REGISTERS.items()], maximum=str(operations.maximum(c)),
                     accounts=[[a['key'], a['name']] for a in sorted(known.values(), key=lambda a: a['place']) if a['kind'] == 'account' and a['active']])
 
 
-def save_accounts(home, chosen, actor):
-    """An administrator says which account takes what a register holds. chosen: {register: key or ''}."""
-    if not isinstance(chosen, dict) or not chosen or set(chosen) - set(REGISTERS):
+def save_accounts(home, chosen, actor, signs=None):
+    """An administrator says which account takes what a register holds, and which registers show their amounts the other way round.
+    chosen: {register: key or ''}. signs: {register: whether it is turned}; one that is not named stays as it is."""
+    signs = signs or {}
+    if not isinstance(chosen, dict) or not isinstance(signs, dict) or not (chosen or signs) or set(chosen) - set(REGISTERS) or set(signs) - set(SIGNED):
         raise ValueError('Choose a listed register.')
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        known, was = accounts.by_key(c), given_to(c)
-        for key, account in chosen.items():
-            account = str(account or '')
+        known, was, other = accounts.by_key(c), given_to(c), turned(c)
+        for key in REGISTERS:
+            if key not in chosen and key not in signs:
+                continue
+            account, turn = str(chosen.get(key, was[key]) or ''), bool(signs.get(key, key in other))
             if account and (account not in known or known[account]['kind'] != 'account' or not known[account]['active']):
                 raise ValueError('Choose a listed account.')
-            c.execute('INSERT INTO register_account(register,account,actor) VALUES(?,?,?) ON CONFLICT(register) DO UPDATE SET account=excluded.account,actor=excluded.actor,at=CURRENT_TIMESTAMP', (key, account, actor))
+            if account == was[key] and turn == (key in other):
+                continue
+            c.execute('INSERT INTO register_account(register,account,turned,actor) VALUES(?,?,?,?) ON CONFLICT(register) DO UPDATE SET account=excluded.account,turned=excluded.turned,actor=excluded.actor,at=CURRENT_TIMESTAMP', (key, account, int(turn), actor))
             if account != was[key]:
                 name = lambda k: known[k]['name'] if k else 'none'
                 accounts._note(c, 'Register', f'{REGISTERS[key][0]}: {name(was[key])} to {name(account)}', actor)
+            if turn != (key in other):
+                accounts._note(c, 'Register', f'{REGISTERS[key][0]}: its files show the amounts ' + ('the other way round' if turn else 'as a balance'), actor)
     return options(home)
 
 
@@ -130,9 +143,9 @@ def _in_use(c, key):
 
 
 def _stamp(c, p, keys, chains):
-    """A name for what the registers hold: another one once a file is loaded, taken out, put in the archive or brought back."""
+    """A name for what the registers hold: another one once a file is loaded, taken out, put in the archive or brought back, or its sign is turned."""
     held = [[tuple(r) for r in c.execute('SELECT n,s,latest FROM soc_account WHERE active=1 ORDER BY n,s')] if k == 'short' else linefiles.listed(c, *_in_use(c, k)) for k in keys]
-    return hashlib.sha256(repr([held, linefiles.listed(p, 'ticket_link') if chains else '']).encode()).hexdigest()
+    return hashlib.sha256(repr([held, sorted(turned(p) & set(keys)), linefiles.listed(p, 'ticket_link') if chains else '']).encode()).hexdigest()
 
 
 def _lines_of(files, c, key, wanted, few):
@@ -176,10 +189,10 @@ def _entered(db, among):
         GROUP BY cid HAVING count(fc)=count(*) AND min(ccy)=max(ccy) AND min(ccy)<>''""")
 
 
-def _gather(files, c, keys, fits=None, say=lambda text: None):
+def _gather(files, c, keys, other=(), fits=None, say=lambda text: None):
     """For the tickets in the table ask(cid,n,code,own) of files.db the tables r_<register>(cid,lines,aed,fc,ccy,last,via,fits): what each register holds
     for the document cid. via: a ticket that is not open itself and has lines. fits: SQL that says of a line p and its document (c, and x with
-    its entered value) whether their amounts agree, by register."""
+    its entered value) whether their amounts agree, by register. other: the registers whose amounts are turned round."""
     db = files.db
     _schemas(c)
     few = [r[0] for r in db.execute('SELECT DISTINCT n FROM ask LIMIT 201').fetchall()]
@@ -208,7 +221,8 @@ def _gather(files, c, keys, fits=None, say=lambda text: None):
         if key == 'emd' and found:  # a line that both its numbers find counts once
             some = 'cid,own,n,aed,fc,ccy,last,fits'
             joined = (f'SELECT {some} FROM ({joined}) WHERE NOT again UNION ALL SELECT cid,bool_or(own),min(n),any_value(aed),any_value(fc),any_value(ccy),any_value(last),bool_or(fits) FROM ({joined}) WHERE again GROUP BY cid,id')
-        db.execute(f"""CREATE OR REPLACE TABLE r_{key} AS SELECT cid,count(*) AS lines,CAST(sum(aed) AS BIGINT) AS aed,CAST(sum(fc) AS BIGINT) AS fc,CASE WHEN min(ccy)=max(ccy) AND count(ccy)=count(*) THEN min(ccy) END AS ccy,
+        way = '-' if key in other else ''
+        db.execute(f"""CREATE OR REPLACE TABLE r_{key} AS SELECT cid,count(*) AS lines,CAST({way}sum(aed) AS BIGINT) AS aed,CAST({way}sum(fc) AS BIGINT) AS fc,CASE WHEN min(ccy)=max(ccy) AND count(ccy)=count(*) THEN min(ccy) END AS ccy,
             max(last) AS last,min(CASE WHEN NOT own THEN n END) AS via,bool_or(coalesce(fits,false)) AS fits FROM ({joined}) GROUP BY cid""")
     for name in ('hit', 'unclear', 'number', 'short_open', 'pair'):
         db.execute(f'DROP TABLE IF EXISTS {name}')
@@ -278,8 +292,8 @@ def _given_before(files, p, chosen):
     for key in REGISTERS:
         if chosen[key]:
             of.setdefault(chosen[key], key)  # two registers with one account: the first takes it all
-    rows = p.execute(f"SELECT i.id||char(31)||replace(trim(i.doc),'-','')||char(31)||{e.cents('i.aed')}||char(31)||a.account FROM item_account a JOIN item i ON i.line_uid=a.line_uid "
-                     f"WHERE a.account IN ({','.join('?' * len(of))}) AND i.state IN ('open','pending','offset') AND {USUAL.format('trim(i.doc)')}", tuple(of)) if of else iter(())
+    rows = p.execute(f"SELECT i.id||char(31)||replace(trim(i.doc),'-','')||char(31)||{e.cents('i.aed')}||char(31)||a.account FROM item_account a CROSS JOIN item i ON i.line_uid=a.line_uid "
+                     f"WHERE a.account IN ({','.join('?' * len(of))}) AND +i.state IN ('open','pending','offset') AND {USUAL.format('trim(i.doc)')}", tuple(of)) if of else iter(())
     text = files.listed('d', (r[0] for r in rows))
     split = f"SELECT string_split(d,'{SEP}') AS p FROM {text}" if text else 'SELECT NULL::VARCHAR[] AS p WHERE false'
     db.execute(f"CREATE OR REPLACE TEMP TABLE had AS SELECT CAST(p[1] AS BIGINT) AS id,CAST('1'||p[2] AS BIGINT) AS k,CAST(p[3] AS BIGINT) AS aed,p[4] AS account FROM ({split})")
@@ -378,12 +392,12 @@ def compute(home, q, folder, hide=(), say=lambda text: None):
         with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files:
             p.execute('BEGIN')
             tolerance = int(operations.tolerance(p, wish['tolerance'] or '0') * 100)
-            chosen, known, db = given_to(p), accounts.by_key(p), files.db
+            chosen, other, known, db = given_to(p), turned(p), accounts.by_key(p), files.db
             _open_lines(files, p, wish['sub'], wish['period'], wish['every'], say)
             say('Looking up original and reissued tickets' if wish['chains'] else 'Reading the registers')
             _documents(files, wish['chains'] and 'reissue' not in hide)
             near = lambda a, b: f'abs(abs({a})-abs({b}))<={tolerance}'
-            _gather(files, c, keys, dict(emd=f"{near('p.aed', 'c.aed')} OR p.ccy=x.ccy AND p.fc<>0 AND abs(p.fc)=abs(x.fc)", paid='p.fc<>0 AND abs(p.fc)=abs(x.fc)'), say)
+            _gather(files, c, keys, other, dict(emd=f"{near('p.aed', 'c.aed')} OR p.ccy=x.ccy AND p.fc<>0 AND abs(p.fc)=abs(x.fc)", paid='p.fc<>0 AND abs(p.fc)=abs(x.fc)'), say)
             say('Comparing the amounts')
             _given_before(files, p, {k: v if k in keys else '' for k, v in chosen.items()})
             _known(db)
@@ -407,16 +421,28 @@ def compute(home, q, folder, hide=(), say=lambda text: None):
     order = list(RESULTS)
     groups.sort(key=lambda g: (order.index(g[0]), -g[2], g[1]))
     fils = lambda n: str(e.from_cents(n))
-    return dict(wish, place=str(place), stamp=stamp, at=datetime.now().strftime('%H:%M'), registers=keys, lines=int(sum(g[3] for g in groups)), documents=sum(g[2] for g in groups), aed=fils(sum(g[4] for g in groups)), accounts=chosen, note=note, empty=empty,
+    return dict(wish, place=str(place), stamp=stamp, turned=[REGISTERS[k][0] for k in keys if k in other], hints=_hints(groups, keys), at=datetime.now().strftime('%H:%M'), registers=keys, lines=int(sum(g[3] for g in groups)), documents=sum(g[2] for g in groups), aed=fils(sum(g[4] for g in groups)), accounts=chosen, note=note, empty=empty,
                 names={k: v['name'] for k, v in known.items()}, tolerance=fils(tolerance), held=[[REGISTERS[k][0], *held[k]] for k in keys],
                 results=[dict(kind=k, used=u, name=RESULTS[k][0], text=RESULTS[k][1], documents=n, lines=int(m), aed=fils(v), gives=k in GIVES) for k, u, n, m, v in groups])
 
 
+def _hints(groups, keys):
+    """[[register, documents with the same sign, documents it clears]] where the first are more: its files may show the amounts the other way round."""
+    out = []
+    for k in keys:
+        name = REGISTERS[k][0]
+        same, clears = (sum(g[2] for g in groups if g[0] in kinds and name in g[1].split(' + ')) for kinds in (('same',), ('clears', 'rate', 'more', 'part')))
+        if same >= 5 and same > clears:
+            out.append([name, same, clears])
+    return out
+
+
 def anything(home):
-    """Whether any of the registers has lines in use: without them the pool list needs no column for them."""
+    """Whether any of the registers has lines in use: without them the pool list needs no column for them. It is asked at each start, so it only reads."""
+    own = dict(lg='ref_upload', raf='ref_upload', short='soc_line', emd='emd_file', paid='paid_file')
     with closing(e.db(home)) as c:
-        _schemas(c)
-        return any(_loaded(c, k) for k in REGISTERS)
+        there = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        return any(own[k] in there and _loaded(c, k) for k in REGISTERS)
 
 
 def _loaded(c, key):
@@ -705,7 +731,7 @@ def export(home, state, q, dest):
     keys, cases = state['registers'], _files(state)[0]
     amounts = [_name(k) for k in keys]
     facts = [('Subnominal', state['sub'] or 'All subnominals'), ('Period', state['period'] or 'All periods'), ('Result', RESULTS[q['kind']][0] + (f": {q['used']}" if q.get('used') else '') if q.get('kind') in RESULTS else 'All results'),
-             ('Tolerance AED', state['tolerance']), ('Archive', state['note'])]
+             ('Tolerance AED', state['tolerance']), ('Amounts turned round', ', '.join(state['turned'])), ('Archive', state['note'])]
     title = 'CASE kind ' + ' '.join(f'WHEN {linefiles.lit(k)} THEN {linefiles.lit(v[0])}' for k, v in RESULTS.items()) + ' END'
     with report_style.Book(dest, 'Open lines and registers', facts) as b, closing(datastore.duck()) as db, closing(offsets.connect(home)) as p, p:
         _asked_for(db, state, q)
@@ -744,15 +770,17 @@ def page(home, docs, hide=()):
     {subnominal: AED of its open lines}})."""
     docs, keys, out, there = [str(d) for d in docs if tickets.ticket(d)][:200], [k for k in REGISTERS if k not in hide], {}, {}
     if docs and keys:
+        with closing(pool.db(home)) as p:
+            other = turned(p)
         with closing(e.db(home)) as c, linefiles.Lines(home, inputs=c) as files:
             _ask_for(files, files.listed('d', docs))
-            _gather(files, c, keys)
+            _gather(files, c, keys, other)
             for k in keys:
                 for d, aed, fc, n, last in files.db.execute(f'SELECT doc.d,r.aed,r.fc,r.lines,r.last FROM r_{k} r JOIN doc ON doc.cid=r.cid').fetchall():
                     out.setdefault(d, []).append([REGISTERS[k][0], str(e.from_cents(fc if aed is None else aed)), n, last or '', REGISTERS[k][1]])
     if out:
         with closing(pool.db(home)) as p:
-            for d, sub, n in p.execute(f"SELECT doc,sub,sum({e.cents('aed')}) FROM item WHERE doc IN ({','.join('?' * len(out))}) AND state IN ('open','pending') AND coalesce(branch,'')<>'Exchange Impact' GROUP BY doc,sub", list(out)):
+            for d, sub, n in p.execute(f"SELECT doc,sub,sum({e.cents('aed')}) FROM item WHERE doc IN ({','.join('?' * len(out))}) AND +state IN ('open','pending') AND coalesce(branch,'')<>'Exchange Impact' GROUP BY doc,sub", list(out)):
                 there.setdefault(d, {})[sub] = str(e.from_cents(n))
     return dict(found=out, open=there)
 
@@ -767,7 +795,7 @@ def beside(home, p, files, found, args, hide=()):
     if text and keys:
         with closing(e.db(home)) as c, linefiles.Lines(home, inputs=c) as own:
             _ask_for(own, text)
-            _gather(own, c, keys)
+            _gather(own, c, keys, turned(p))
             amount = lambda k: 'NULL' if k not in keys else AED.format('r_paid.fc' if k == 'paid' else f'coalesce(r_{k}.aed,r_{k}.fc)')
             cur = own.db.execute(f"SELECT doc.d,{','.join(map(amount, REGISTERS))} FROM doc {' '.join(f'LEFT JOIN r_{k} ON r_{k}.cid=doc.cid' for k in keys)} WHERE {' OR '.join(f'r_{k}.lines>0' for k in keys)}")
             while batch := cur.fetchmany(20000):

@@ -239,7 +239,7 @@ def _match_list(b, q, perms, allowed):
 
 OPS = {
     'match-options': lambda b, q, perms, allowed: register_match.options(b._data),
-    'match-accounts': lambda b, q, perms, allowed: register_match.save_accounts(b._data, _json(q, 'accounts', {}), b._actor),
+    'match-accounts': lambda b, q, perms, allowed: register_match.save_accounts(b._data, _json(q, 'accounts', {}), b._actor, _json(q, 'turned', {})),
     'match-run': _match_run,
     'match-list': lambda b, q, perms, allowed: register_match.rows(_compared_with(b), _numbers(q)),
     'match-check': _match_check, 'match-give': _match_give, 'match-export': _match_export, 'match-accounts-export': _match_list,
