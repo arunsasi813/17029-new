@@ -334,7 +334,8 @@ class Sources(Archive):
         self.assertIn('In the archive, not searched: 2026-05', str(r['unmatched']))
         self.assertTrue(any('The CCD of 2026-05 is in the archive and was not searched.' in s for a in r['advice'] for s in a['steps']), r['advice'])
         self.assertEqual(self.op('ccd-diff-list')['months'], ['2026-09'])
-        self.assertEqual(ccd_diff.holding(e.db(self.home), '2026-05'), None)
+        with closing(e.db(self.home)) as c:
+            self.assertIsNone(ccd_diff.holding(c, '2026-05'))
         self.assertEqual(e.ccd_lookup(self.home, '395099/26-27', 'USD', '2026-06', '-4')['attempts'][0]['candidates'], [])
         find = lambda: self.op('lookup-run', definition=json.dumps(dict(table='ccd', columns=['doc'], rules=[[dict(field='doc', how='ticket', input='Doc')]])))
         self.op('lookup-paste', text='Doc\n2858263648\n')
