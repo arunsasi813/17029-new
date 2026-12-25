@@ -38,6 +38,7 @@ from test_closed import TABLES, fill
 from testkit import App, Home
 
 HEAD = sorted(e.SPECS['SLP'][1] | {'Level2 JV Remark'})
+LOADER = 'corp\\loader'  # Windows takes accounts of this form only
 OLD, NEW = '2026-01', '2026-02'
 LIST = {'LG': ('ref-search', dict(role='LG')), 'RAF': ('ref-search', dict(role='RAF')), 'Paid Seat': ('paid-search', {}), 'EMD': ('emd-search', {}), 'Reissue': ('ticket-search', {})}
 
@@ -66,12 +67,12 @@ class Files:
     def load(self, kind, month, numbers):
         name = f'{kind} {month} {len(numbers)}-{numbers[0]}'
         if kind in ('LG', 'RAF'):
-            return ticket360.upload(self.home, kind, self.ref(name + '.txt', numbers, '41061' if kind == 'RAF' else '41008-135'), month, 'u')
+            return ticket360.upload(self.home, kind, self.ref(name + '.txt', numbers, '41061' if kind == 'RAF' else '41008-135'), month, LOADER)
         if kind == 'EMD':
-            return emd.upload(self.home, self.text(name + '.csv', 'EMD Number,Associated Ticket,Currency,Amount', [f'176-{n + 5000:010d},{n:010d},EUR,{n % 7}.5' for n in numbers]), month, 'u')
+            return emd.upload(self.home, self.text(name + '.csv', 'EMD Number,Associated Ticket,Currency,Amount', [f'176-{n + 5000:010d},{n:010d},EUR,{n % 7}.5' for n in numbers]), month, LOADER)
         if kind == 'Paid Seat':
-            return related.paid_upload(self.home, self.paid(name + '.xlsx', numbers), month, 'u')
-        return tickets.upload(self.home, self.text(name + '.csv', 'ORIGINAL TICKET,Document', [f'{n:010d},{n + 7000:010d}' for n in numbers]), month, 'u')
+            return related.paid_upload(self.home, self.paid(name + '.xlsx', numbers), month, LOADER)
+        return tickets.upload(self.home, self.text(name + '.csv', 'ORIGINAL TICKET,Document', [f'{n:010d},{n + 7000:010d}' for n in numbers]), month, LOADER)
 
 
 class Archive(Files, App):
@@ -81,7 +82,7 @@ class Archive(Files, App):
         self.bridge._close()
         self.bridge = desktop.Bridge(self.home)
         self.addCleanup(self.bridge._close)
-        workspace.save_user(self.home, self.bridge._actor, dict(account='u', group_name='Administrators', enabled='1'))
+        workspace.save_user(self.home, self.bridge._actor, dict(account=LOADER, group_name='Administrators', enabled='1'))
 
     def shelf(self, away=True, reason='Closed', **picks):
         r = self.op('archive-put' if away else 'archive-back', picks=json.dumps({k.replace('_', ' '): v for k, v in picks.items()}), reason=reason)
@@ -134,7 +135,7 @@ class Registers(Archive):
             self.assertEqual(self.look(kind)['total'], 4)
         with self.assertRaisesRegex(ValueError, 'already has a different original'):  # also against a link in the archive
             self.shelf(Reissue=[OLD])
-            tickets.upload(self.home, self.text('other.csv', 'ORIGINAL TICKET,Document', ['0000000999,0000007100']), NEW, 'u')
+            tickets.upload(self.home, self.text('other.csv', 'ORIGINAL TICKET,Document', ['0000000999,0000007100']), NEW, LOADER)
 
     def test_removing_a_file_gives_its_lines_to_a_later_one_in_the_archive(self):
         self.load('LG', NEW, [100, 101])
