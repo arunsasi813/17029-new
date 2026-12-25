@@ -49,7 +49,7 @@ MODELS={
  'ccd':('CCD indexed invoice lines','ccd i',intake.CCD_CURRENT.format(db='feeds.',t='i'),{k:'i.'+k for k in 'file_id line invoice currency amount carrier doc charge charge_ccy tag'.split()},'amount charge'),
  'reissue':('Reissue register','ticket_link i JOIN ticket_file t ON t.id=i.file','1=1',{'reissued':'i.reissued','original':'i.original','period':'t.period','source':'t.name','uploaded':'t.at'},''),
  'paid':('Paid Seat reference rows','paid_row i','1=1',{k:'i.'+k for k in 'file line ticket fc'.split()},'fc'),
- 'emd':('EMD register rows','emd_row i JOIN feeds.emd_file f ON f.id=i.file','1=1',{'emd':'i.emd','ticket':'i.ticket','period':'f.period','ccy':'i.ccy','fc':'i.fc','aed':'i.aed','source_file':'f.name','source_line':'i.line'},'fc aed'),
+ 'emd':('EMD register rows','emd_row i JOIN feeds.emd_file f ON f.id=i.file','1=1',{'emd':'i.emd','ticket':'i.ticket','coupon':emd.SAYS.format('i'),'period':'f.period','ccy':'i.ccy','fc':'i.fc','aed':'i.aed','source_file':'f.name','source_line':'i.line'},'fc aed'),
  'rates':('Exchange rates to AED','feeds.fx_rate i','i.file=(SELECT max(file) FROM feeds.fx_rate x WHERE x.ccy=i.ccy AND x.period=i.period)',{'ccy':'i.ccy','period':'i.period','rate':'i.rate'},''),
  'paid_files':('Paid Seat file register','feeds.paid_file i','1=1',{k:'i.'+k for k in 'id period name at'.split()},''),
 }
@@ -60,7 +60,7 @@ _LINE={**ITEM_EXTRAS,'state':"'offset'",**dict.fromkeys(('account','entry','entr
 CLOSED={'offset':('1=1',_LINE),'opening_lines':(None,_LINE),
  'offset_groups':('i.g_first=1',{**{k:'i.'+v for k,v in closed.GROUP.items()},'code':'i.g_code','group_id':"printf('G%03d',i.g_n)",'reversed':"''"})}
 DOCUMENTS={'doc','inv','ofdoc','original_ticket','ticket','reissued','original','emd','code'}  # Equals takes % and * in these
-LABEL={'account':'Account','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
+LABEL={'account':'Account','coupon':'Coupon','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
 TRANSFORMS={'value':'value','trim':'TRIM(value)','upper_trim':'UPPER(TRIM(value))','ticket':'REPLACE(TRIM(value), "-", "")','suffix10':'RIGHT(REPLACE(TRIM(value), "-", ""),10)','month':'LEFT(TRIM(value),7)'}
 REL={
  'opening_scope':('opening_lines','scope','sub','sub'), 'open_scope':('exception','scope','sub','sub'),

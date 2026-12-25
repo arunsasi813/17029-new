@@ -171,6 +171,8 @@ def remove(home, role, ident, reason, actor, say=lambda text: None):
             elif role == 'Reissue' and count:
                 more = ' If links from this file were used to refresh original tickets, use Recalculate reissues again for those subnominals.'
         c.execute(f'DELETE FROM {table} WHERE id=?', (row['id'],))
+        if role == 'EMD':
+            c.execute('DELETE FROM emd_coupon WHERE file=?', (row['id'],))
         _note(c, role, row, 'remove', f'Removed from {row.get("period") or "the register"}: {count:,} rows' + (f', {kept:,} kept by later files' if kept else ''), reason, actor)
     return f'{row["name"]} was removed with {count:,} rows.{more} The original file is kept.'
 
@@ -215,7 +217,7 @@ def export(home, role, q, dest):
         opened = lambda c: linefiles.search(home, c, 'ref_line', ('doc',), wildcard.clean(doc), uploads(c))
     elif role == 'EMD':
         tail, args = emd.matching(doc, month)
-        head, money, columns, order, alias = emd.HEAD, (4, 5), emd.SELECT.split(','), emd.ORDER, 'r'
+        head, money, columns, order, alias = emd.HEAD, (5, 6), emd.COLUMNS, emd.ORDER, 'r'
         uploads, opened = lambda c: emd.newest(c, month), lambda c: emd.opened(home, c, doc, month)
     elif role == 'Paid Seat':
         tail, args = related.paid_matching(doc, month)

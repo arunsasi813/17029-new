@@ -5,19 +5,22 @@ the locks of coord_ops.plan(). What the user picked or checked is kept in bridge
 """
 import json
 import shutil
+from contextlib import closing
 from tempfile import TemporaryDirectory
 
 import accounts
 import dated
+import emd
 import engine as e
 import entries
 import lookup
 import of_gap
-import register_match
+import pool
+import register_values
 import tagging
 import workspace
 
-LIST, CHECK, CHANGES, COMPARED, PLANNED = 'accounts list', 'accounts check', 'report comparison', 'registers compared', 'registers planned'
+LIST, CHECK, CHANGES, VALUES = 'accounts list', 'accounts check', 'report comparison', 'register values'
 
 
 def _numbers(q):
@@ -50,7 +53,7 @@ def _template(b, q, perms, allowed):
     if not dest:
         return None
     chosen = _json(q, 'chosen', []) if 'chosen' in q else None  # every account
-    return b._start(lambda: tagging.template(b._data, b._xlsx_path(dest), q.get('sub', ''), q.get('period', ''), q.get('doc', ''), q.get('remark', ''), q.get('only') or 'all', chosen, q.get('account', '')))
+    return b._start(lambda: tagging.template(b._data, b._xlsx_path(dest), q.get('sub', ''), q.get('period', ''), q.get('doc', ''), q.get('remark', ''), q.get('only') or 'all', chosen, q.get('account', ''), beside(b, q, perms)))
 
 
 def _keep(b, data, named=True):
@@ -171,79 +174,69 @@ def _changes_export(b, q, perms, allowed):
     return b._start(dated.export_changes, b._data, _temp(b), found, b._xlsx_path(dest)) if dest else None
 
 
-# ---- the open lines against the registers ------------------------------------------------------------
+# ---- what the registers hold for the open documents ---------------------------------------------------
 
 def hidden(perms):
-    """The registers whose screen is switched off for this person."""
-    return {k for k, r in register_match.REGISTERS.items() if r[3] in perms['off']} | ({'reissue'} if 'reissue.view' in perms['off'] else set())
+    """What is left out of the values because this person's screen or part of it is switched off."""
+    off = perms['off']
+    return {k for k, r in register_values.REGISTERS.items() if r[2] in off} | {k for k, part in (('reissue', 'reissue.view'), ('conjunction', 'pool.conjunction')) if part in off}
 
 
-def _match_run(b, q, perms, allowed):
+def beside(b, q, perms):
+    """What is left out of the values beside open lines, None when they are not asked for."""
+    return hidden(perms) if q.get('registers') == 'yes' and 'pool.registers' not in perms['off'] else None
+
+
+def _values_options(b, q, perms, allowed):
+    """What the screen starts with: the active subnominals whose reissues this person may recalculate, and the EMD files whose coupons are not read yet."""
+    with closing(pool.db(b._data)) as p, closing(e.db(b._data)) as c:
+        emd.schema(c)
+        subs = [r[0] for r in p.execute('SELECT sub FROM scope WHERE active=1 ORDER BY sub')]
+        return dict(subs=[s for s in subs if allowed is None or s in allowed], unread=len(emd.unread(c)))
+
+
+def _values_run(b, q, perms, allowed):
     def work():
         with b._lock:
-            before = b._files.pop(COMPARED, None)
-            b._files.pop(PLANNED, None)
+            before = b._files.pop(VALUES, None)
         if before:
             shutil.rmtree(before['place'], ignore_errors=True)
-        state = register_match.compute(b._data, q, _temp(b), hidden(perms), b._say)
+        state = register_values.compute(b._data, q, _temp(b), hidden(perms), b._say)
         with b._lock:
-            b._files[COMPARED] = state
-        return {k: v for k, v in state.items() if k not in ('place', 'names', 'stamp')}
+            b._files[VALUES] = state
+        return {k: v for k, v in state.items() if k not in ('place', 'hide')}
     return b._start(work)
 
 
-def _compared_with(b):
+def _computed(b):
     with b._lock:
-        state = b._files.get(COMPARED)
+        state = b._files.get(VALUES)
     if not state:
         raise ValueError('Compute the registers first.')
     return state
 
 
-def _match_check(b, q, perms, allowed):
-    state = _compared_with(b)
-
-    def look():
-        found = register_match.check(b._data, state, q, allowed, b._say)
-        with b._lock:
-            b._files[PLANNED] = dict(q=q, proofs=found['proofs'], subs=found['subs'], place=state['place'])
-        return {k: v for k, v in found.items() if k != 'proofs'}
-    return b._start(look)
-
-
-def _match_give(b, q, perms, allowed):
-    state = _compared_with(b)
-    with b._lock:
-        plan = b._files.pop(PLANNED, None)
-    if not plan or plan['place'] != state['place']:
-        raise ValueError('Check the documents first.')
-    save = b._sharing.run if b._sharing else (lambda label, fn: fn())
-
-    def giving():
-        return register_match.give(b._data, state, plan['q'], plan['proofs'], b._actor, allowed, save, b._say)
-    giving.saves_itself = True  # a long list is several saves
-    return b._start(giving)
-
-
-def _match_export(b, q, perms, allowed):
-    state = _compared_with(b)
+def _values_export(b, q, perms, allowed):
+    state = _computed(b)
     dest = b._dialog(save=True, filename='17029_Registers' + ('_' + state['sub'] if state['sub'] else '') + '.xlsx')
-    return b._start(register_match.export, b._data, state, q, b._xlsx_path(dest)) if dest else None
+    return b._start(register_values.export, b._data, state, q, b._xlsx_path(dest)) if dest else None
 
 
-def _match_accounts_export(b, q, perms, allowed):
-    state = _compared_with(b)
-    dest = b._dialog(save=True, filename='17029_Accounts_From_Registers.xlsx')
-    return b._start(register_match.proposal, b._data, state, q, b._xlsx_path(dest), allowed) if dest else None
+def _coupons(b, q, perms, allowed):
+    """The coupons of EMD files an earlier version loaded, read from their stored originals."""
+    save = (lambda label, fn: b._sharing.run(label, fn, long=True)) if b._sharing else (lambda label, fn: fn())
+
+    def work():
+        found, lost = emd.read_coupons(b._data, save, b._say)
+        return dict(files=found, lost=lost)
+    work.saves_itself = True  # a save for each file
+    return b._start(work)
 
 
 OPS = {
-    'match-options': lambda b, q, perms, allowed: register_match.options(b._data),
-    'match-accounts': lambda b, q, perms, allowed: register_match.save_accounts(b._data, _json(q, 'accounts', {}), b._actor, _json(q, 'turned', {})),
-    'match-run': _match_run,
-    'match-list': lambda b, q, perms, allowed: register_match.rows(_compared_with(b), _numbers(q)),
-    'match-check': _match_check, 'match-give': _match_give, 'match-export': _match_export, 'match-accounts-export': _match_accounts_export,
-    'match-page': lambda b, q, perms, allowed: register_match.page(b._data, _json(q, 'docs', []), hidden(perms)),  # not a job, which would keep others waiting
+    'values-options': _values_options, 'values-run': _values_run, 'values-export': _values_export, 'emd-coupons': _coupons,
+    'values-list': lambda b, q, perms, allowed: register_values.rows(_computed(b), _numbers(q)),
+    'values-page': lambda b, q, perms, allowed: dict(rows=register_values.page(b._data, _json(q, 'lines', []), hidden(perms)), note=register_values.note(b._data, hidden(perms))),  # not a job, which would keep others waiting
     'accounts-lists': lambda b, q, perms, allowed: accounts.lists(b._data),
     'accounts-read': lambda b, q, perms, allowed: accounts.read(b._data),
     'account-save': _save(accounts.save_account, '*'),
@@ -301,8 +294,6 @@ def subs(bridge, op, q):
     home = bridge._data
     if op == 'tag-apply':
         return (bridge._files.get(CHECK) or {}).get('subs', ())
-    if op == 'match-give':
-        return (bridge._files.get(PLANNED) or {}).get('subs', ())
     if op == 'tag-give':
         given = str(_json(q, 'filter', {}).get('sub') or '').strip()
         return [e.normalize_sub(given)] if given else tagging.subs_of(home, uids(q))

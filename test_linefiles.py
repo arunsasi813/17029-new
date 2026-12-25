@@ -70,7 +70,7 @@ class Written(Home):
     def test_every_register_can_be_longer_than_one_file(self):
         """The links have the reissued ticket as their key and not a line number."""
         ticket = lambda i: f'176{(i * 7919) % 10000:010d}'
-        given = {'emd_row': [(i, ticket(i), ticket(i + 1), 'AED', f'{i}.00', f'{i}.50', i) for i in range(1, 51)], 'paid_row': [(i, ticket(i), f'{i}.25') for i in range(1, 51)],
+        given = {'emd_row': [(i, ticket(i), ticket(i + 1), 'AED', f'{i}.00', f'{i}.50', *(f'{i}.00' if i % 5 == k else None for k in range(4)), i) for i in range(1, 51)], 'paid_row': [(i, ticket(i), f'{i}.25') for i in range(1, 51)],
                  'ccd': [(i, f'{i % 5}/26-27', 'AED', f'{i}.00', '176', ticket(i), f'{i}.00', 'AED', 'Sale', i) for i in range(1, 51)], 'ticket_link': [(ticket(i), ticket(i + 60)) for i in range(1, 51)]}
         for table, rows in given.items():
             spec = linefiles.TABLES[table]
@@ -79,7 +79,7 @@ class Written(Home):
                 with closing(datastore.connect(self.home, spec.dataset)) as c:
                     self.assertEqual([p[3] for p in linefiles.listed(c, table)], [7] * 7 + [1])
                 names = [n for n in spec.names if n != spec.upload]
-                self.assertEqual(sorted(held_lines(self.home, table, ','.join(names))), sorted(r[:len(names)] for r in rows))
+                self.assertEqual(sorted(held_lines(self.home, table, ','.join(names)), key=str), sorted((r[:len(names)] for r in rows), key=str))
 
     def test_an_amount_too_large_to_keep_stops_the_import_in_plain_words(self):
         with self.assertRaisesRegex(ValueError, 'more than 16 digits before its decimal point. Nothing was imported.'):

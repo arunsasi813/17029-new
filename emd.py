@@ -2,8 +2,13 @@
 
 There is no fixed layout for EMD files, so the columns are recognised by their headings, and any that
 are not can be chosen on the screen. A choice is remembered for files with the same headings. Only
-five columns are kept: EMD number, linked ticket, currency, amount FC and AED (linefiles.py, table
-emd_row). The file itself is archived, and a row repeated from an earlier upload is not added twice.
+these columns are kept: EMD number, linked ticket, currency, amount FC and AED, and the amount FC by
+coupon (linefiles.py, table emd_row). The file itself is archived, and a row repeated from an earlier
+upload is not added twice.
+
+A file says the coupon of a row in a column of its own, behind the number (176-8200000001-2), or has a
+column with the amount of each coupon. Files loaded before coupons were kept are read once more from
+their stored originals (read_coupons); emd_coupon names the uploads whose coupons were looked for.
 """
 import csv
 import json
@@ -20,7 +25,9 @@ import engine as e
 import linefiles
 import wildcard
 
-FIELDS = (('emd', 'EMD number'), ('ticket', 'Linked ticket'), ('ccy', 'Currency'), ('fc', 'Amount FC'), ('aed', 'Amount AED'))
+COUPONS = ('c1', 'c2', 'c3', 'c4')
+FIELDS = (('emd', 'EMD number'), ('ticket', 'Linked ticket'), ('ccy', 'Currency'), ('fc', 'Amount FC'), ('aed', 'Amount AED'), ('coupon', 'Coupon number'),
+          *((c, f'Coupon {i} FC') for i, c in enumerate(COUPONS, 1)))
 NAMES = {
     'emd': ('emd number', 'emd no', 'emd', 'emd document number', 'emd document no', 'emd document', 'emd ticket number', 'emd doc no',
             'document number', 'document no', 'doc no', 'document', 'other reference'),
@@ -29,10 +36,16 @@ NAMES = {
     'ccy': ('currency code', 'currency', 'ccy', 'curr', 'billing currency'),
     'fc': ('amount fc', 'fc amount', 'emd amount', 'emd fc', 'amount in fc', 'entered value', 'billed amount', 'amount', 'fc', 'value'),
     'aed': ('amount aed', 'aed amount', 'amount in default currency', 'amount in aed', 'accounted value aed', 'accounted value', 'base amount', 'aed'),
+    'coupon': tuple(f'{a}{b}{c}' for a in ('', 'emd ', 'ticket ', 'associated ', 'flight ') for b in ('coupon', 'cpn') for c in (' number', ' no', ' nbr', ' num', '', ' id')),
+    # A file with a column for each coupon: Coupon 1, CPN1 Amount, Amount Coupon 1, C1.
+    **{c: tuple(x for w in ('coupon ', 'coupon', 'cpn ', 'cpn', 'emd coupon ', 'emd cpn ', 'c') for x in (
+        *(f'{w}{i}{end}' for end in ('', ' amount', ' fc', ' value', ' amount fc', ' fc amount', ' amt', ' fare')), *(f'{start}{w}{i}' for start in ('amount ', 'fc ', 'value ', 'amt '))))
+       for i, c in enumerate(COUPONS, 1)},
 }
-HEAD = ('EMD number', 'Linked ticket', 'Period', 'Currency', 'Amount FC', 'Amount AED', 'Source file', 'Source line')
+HEAD = ('EMD number', 'Linked ticket', 'Coupon', 'Period', 'Currency', 'Amount FC', 'Amount AED', 'Source file', 'Source line')
 POOL = 'EMD'
-NUMBER = re.compile(r'(?:([0-9]{3})\s*-?\s*)?([0-9]{10})(?:\s*-\s*[0-9]*)?')
+NUMBER = re.compile(r'(?:([0-9]{3})\s*-?\s*)?([0-9]{10})(?:\s*-\s*([0-9]*))?')
+COUPON = re.compile(r'[^0-9]*0*([1-4])(?:\.0+)?[^0-9]*')
 
 
 def schema(c):
@@ -40,6 +53,7 @@ def schema(c):
               'accepted INTEGER,duplicates INTEGER,at TEXT DEFAULT CURRENT_TIMESTAMP)')
     linefiles.schema(c)
     c.execute('CREATE TABLE IF NOT EXISTS emd_layout(heads TEXT PRIMARY KEY,columns TEXT NOT NULL,actor TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP)')
+    c.execute('CREATE TABLE IF NOT EXISTS emd_coupon(file INTEGER PRIMARY KEY,known INTEGER NOT NULL)')
 
 
 def _plain(text):
@@ -152,13 +166,18 @@ def inspect(home, path):
         if len(sample) == 3:
             break
     rows.close()
-    columns = guess(heads)
     with closing(e.db(home)) as c:
         schema(c)
-        kept = c.execute('SELECT columns FROM emd_layout WHERE heads=?', (_key(heads),)).fetchone()
-    if kept:
-        columns = {k: v for k, v in json.loads(kept[0]).items() if v in heads}
+        columns = _columns(c, heads)
     return dict(headers=[h for h in heads if h], columns=columns, sample=sample, fields=[list(f) for f in FIELDS])
+
+
+def _columns(c, heads):
+    """Field -> heading: as chosen before for files with these headings, and by their names for a field that choice says nothing on."""
+    kept = c.execute('SELECT columns FROM emd_layout WHERE heads=?', (_key(heads),)).fetchone()
+    kept, named = json.loads(kept[0]) if kept else {}, guess(heads)
+    columns = {k: v for k, v in kept.items() if v in heads}
+    return {**columns, **{k: v for k, v in named.items() if k not in kept and v not in columns.values()}}
 
 
 def number(text):
@@ -184,7 +203,7 @@ def add_rows(home, c, ident, heads, rows, columns):
         nonlocal skipped
         places, head = [at.get(k) for k, _ in FIELDS], f'[{e.quoted(layout)}, ['
         for line, row in rows:
-            emd, ticket, ccy, fc, aed = ['' if i is None or i >= len(row) else row[i] for i in places]
+            emd, ticket, ccy, fc, aed, coupon, *by = ['' if i is None or i >= len(row) else row[i] for i in places]
             if not emd:
                 skipped += 1  # a total or a note below the table
                 continue
@@ -194,10 +213,23 @@ def add_rows(home, c, ident, heads, rows, columns):
             if ticket and not of:
                 raise ValueError(f'Row {line}: {ticket[:40]} is not a 10- or 13-digit ticket number. Nothing was imported from this file.')
             same = head + ', '.join(map(e.quoted, row)) + ']]'  # json.dumps([layout, row]), several times faster
-            yield line, this, of, ccy.upper()[:3], amount(fc, 'fc', line), amount(aed, 'aed', line), linefiles.signature(sha256(same.encode()).digest())
+            fc, by = amount(fc, 'fc', line), [amount(x, k, line) for x, k in zip(by, COUPONS)]
+            if any(x is not None for x in by):
+                fc = sum((x for x in by if x is not None), e.ZERO) if fc is None else fc
+            elif k := _coupon(coupon, emd, ticket):
+                by[k - 1] = fc
+            yield line, this, of, ccy.upper()[:3], fc, amount(aed, 'aed', line), *by, linefiles.signature(sha256(same.encode()).digest())
     with linefiles.Lines(home, inputs=c) as files:
-        found = files.write('emd_row', ident, parsed(), [x for x in uploads(c, archives=True) if x != ident])
+        found = files.write('emd_row', ident, parsed(), [x for x in uploads(c, archives=True) if x != ident], ' OR '.join(f'{k} IS NOT NULL' for k in COUPONS))
+    c.execute('INSERT OR REPLACE INTO emd_coupon VALUES(?,?)', (ident, int(found['tally'] > 0)))
     return found['rows'], found['repeated'], skipped
+
+
+def _coupon(coupon, emd, ticket):
+    """The coupon of a row, 1 to 4: from its own column, or what is behind the EMD number or the ticket. None when none of them says one."""
+    for text in (coupon, *(m[3] or '' for m in map(NUMBER.fullmatch, (emd, ticket)) if m)):
+        if m := COUPON.fullmatch(text):
+            return int(m[1])
 
 
 def uploads(c, period='', archives=False):
@@ -213,9 +245,65 @@ def reread(home, c, ident, name, packed):
             shutil.copyfileobj(a, b, 1024 * 1024)
         heads, rows = _table(copy)
         with closing(rows):
-            kept = c.execute('SELECT columns FROM emd_layout WHERE heads=?', (_key(heads),)).fetchone()
-            columns = {k: v for k, v in (json.loads(kept[0]) if kept else guess(heads)).items() if v in heads}
-            return add_rows(home, c, ident, heads, rows, columns)[0]
+            return add_rows(home, c, ident, heads, rows, _columns(c, heads))[0]
+
+
+def unread(c):
+    """The uploads in use that were loaded before coupons were kept, and not looked at since: [(id, name, sha)]."""
+    used = set(uploads(c))
+    return [tuple(r) for r in c.execute('SELECT id,name,sha FROM emd_file WHERE id NOT IN (SELECT file FROM emd_coupon) ORDER BY id') if r[0] in used]
+
+
+def _has_coupons(packed, name, c):
+    """Whether a stored original says the coupon of its rows, by its headings and its first rows."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / ('input' + Path(name).suffix.lower())
+        with datastore.read_original(packed) as a, open(copy, 'wb') as b:
+            shutil.copyfileobj(a, b, 1024 * 1024)
+        heads, rows = _table(copy)
+        with closing(rows):
+            columns = _columns(c, heads)
+            if 'coupon' in columns or columns.keys() & set(COUPONS):
+                return True
+            at = [heads.index(columns[k]) for k in ('emd', 'ticket') if k in columns]
+            return any(_coupon('', *[row[i] if i < len(row) else '' for i in (at * 2)[:2]]) for _, (_, row) in zip(range(500), rows))
+
+
+def read_coupons(home, save=lambda label, fn: fn(), say=lambda text: None):
+    """Read the coupons of files loaded before they were kept, one save for each file. Returns (files that have coupons, names of the files
+    that could not be read again: their rows stay as they are, without a coupon)."""
+    with closing(e.db(home)) as c:
+        schema(c)
+        waiting = unread(c)
+    done, lost = 0, []
+    for i, (ident, name, sha) in enumerate(waiting, 1):
+        say(f'Reading the coupons of {name}' + (f', EMD file {i} of {len(waiting)}' if len(waiting) > 1 else ''))
+        packed = datastore.area(home, 'objects') / (sha or 'none')
+
+        def read(has):
+            with closing(e.db(home)) as c, c:
+                if has:
+                    linefiles.ready(home, c, 'emd_sig')
+                c.execute('BEGIN IMMEDIATE')
+                if ident not in {r[0] for r in unread(c)}:  # another PC was quicker
+                    return
+                c.execute('INSERT INTO emd_coupon VALUES(?,0)', (ident,))
+                if has:
+                    count = linefiles.counts(c, 'emd_row').get(ident, 0)
+                    linefiles.drop(c, 'emd_row', ident)
+                    if reread(home, c, ident, name, packed) != count:
+                        raise ValueError('The file gives another number of rows than it did.')
+        try:
+            if not packed.is_file():
+                raise ValueError('The stored original is missing.')
+            with closing(e.db(home)) as c:
+                has = _has_coupons(packed, name, c)
+            save('Coupons of EMD files', lambda: read(has))
+            done += has
+        except (ValueError, OSError):
+            lost.append(name)
+            save('Coupons of EMD files', lambda: read(False))
+    return done, lost
 
 
 def upload(home, path, period, actor, columns=None):
@@ -254,14 +342,17 @@ def upload(home, path, period, actor, columns=None):
             if not accepted + duplicates:
                 raise ValueError('No EMD rows were found below the headings.')
             c.execute('UPDATE emd_file SET accepted=?,duplicates=? WHERE id=?', (accepted, duplicates, ident))
-            c.execute('INSERT OR REPLACE INTO emd_layout(heads,columns,actor) VALUES(?,?,?)', (_key(heads), json.dumps(columns), actor))
+            c.execute('INSERT OR REPLACE INTO emd_layout(heads,columns,actor) VALUES(?,?,?)', (_key(heads), json.dumps({k: columns.get(k, '') for k, _ in FIELDS}), actor))
             if not (objects / sha).exists():
                 datastore.keep(copy, objects / sha)
     return dict(inserted=accepted, duplicates=duplicates, skipped=skipped, month=period)
 
 
 FROM = ' FROM emd_row r JOIN emd_file f ON f.id=r.file'
-SELECT = 'r.emd,r.ticket,f.period,r.ccy,r.fc,r.aed,f.name,r.line'
+# The coupons a row has an amount for: '2', or '1, 2' of a file with a column for each.
+SAYS = "replace(trim(" + '||'.join(f"CASE WHEN {{0}}.{c} IS NULL THEN '' ELSE '{i} ' END" for i, c in enumerate(COUPONS, 1)) + "),' ',', ')"
+COLUMNS = ('r.emd', 'r.ticket', SAYS.format('r'), 'f.period', 'r.ccy', 'r.fc', 'r.aed', 'f.name', 'r.line')
+SELECT = ','.join(COLUMNS)
 
 
 def matched(c):

@@ -13,11 +13,10 @@ import desktop
 import engine as e
 import linefiles
 import pool
-import register_match
 import replica
 import shared_mode
 import workspace
-from test_register_match import slp_text
+from test_register_values import slp_text
 from test_replica import fingerprints
 
 
@@ -277,15 +276,17 @@ class TwoPCs(unittest.TestCase):
         self.b._sharing.sync()
         self.assertEqual(self.run_op(self.b, 'rates-search', {'ccy': 'EUR'})['rows'][0][:3], ['2026-09', 'EUR', '4.3'])
         found = self.run_op(self.b, 'emd-search', {'doc': '176-2400000001'})
-        self.assertEqual([r[:6] for r in found['rows']], [['1768200000001', '1762400000001', '2026-10', 'EUR', '11.50', None]])
+        self.assertEqual([r[:7] for r in found['rows']], [['1768200000001', '1762400000001', '', '2026-10', 'EUR', '11.50', None]])
         self.load(self.b, 'EMD', (put('late.csv', 'EMD Number,Associated Ticket,Currency,Amount\n176-8200000000,176-2400000000,EUR,10.5\n176-8200000009,,EUR,1\n'), '2026-11'))
         self.a._sharing.sync()
         self.assertEqual(self.run_op(self.a, 'emd-search', {})['total'], 3)
 
-    def test_accounts_from_the_registers_on_two_pcs(self):
-        """One PC loads LG and chooses the account of a register, the other compares and gives the accounts in several saves."""
+    def test_register_values_on_two_pcs(self):
+        """One PC loads the registers and the reissues, the other has the values beside its lines, with nothing saved for them."""
         docs, base = [f'28582000{i:02d}' for i in range(7)], Path(self.tmp.name)
-        (base / 'lg.txt').write_text(slp_text('LG', [(d, '-5.00') for d in docs]))
+        (base / 'lg.txt').write_text(slp_text('LG', [(d, '-5.00') for d in docs[:3]]))
+        (base / 'emd.csv').write_text('EMD Number,Coupon,Associated Ticket,Currency,Amount\n' + f'1768200000001,1,{docs[0]},USD,10\n1768200000001,2,{docs[0]},USD,20\n')
+        (base / 'reissue.csv').write_text(f'ORIGINAL TICKET,REISSUED TICKET\n{docs[0]},{docs[6]}\n')
 
         def lines():
             with closing(pool.db(self.a._data)) as c, c:
@@ -293,33 +294,24 @@ class TwoPCs(unittest.TestCase):
                 for d in docs:
                     pool.insert(c, 'M164', '2026-09', 'SLP', d, '', '', 'AED', '5.00', '5.00', 'x', 1, 'open', gl_date='09/18/2026', tag='Sale')
         self.a._sharing.run('Lines for the test', lines)
-        self.load(self.a, 'LG', (base / 'lg.txt', '2026-09'))
-        self.run_op(self.a, 'match-accounts', {'accounts': '{"paid":"REVENUE"}'})
+        self.load(self.a, 'LG', (base / 'lg.txt', '2026-09')); self.load(self.a, 'EMD', (base / 'emd.csv', '2026-09')); self.load(self.a, 'Reissue', (base / 'reissue.csv', '2026-09'))
         self.b._sharing.sync()
-        self.assertEqual({x['key']: x['account'] for x in self.run_op(self.b, 'match-options', {})['registers']}, dict(lg='LG', raf='RAF', short='', emd='', paid='REVENUE'))
-        found = lambda b: self.run_op(b, 'match-page', {'docs': json.dumps(docs[:2])})['found']
-        self.assertEqual((found(self.b), found(self.a)), ({d: [['LG', '-5.00', 1, '2026-09', True]] for d in docs[:2]},) * 2)
-        self.assertEqual([(x['kind'], x['lines']) for x in self.run_op(self.b, 'match-run', {})['results']], [('clears', 7)])
-        self.run_op(self.a, 'match-run', {})
-        self.assertEqual([self.run_op(b, 'match-check', {})['lines'] for b in (self.a, self.b)], [7, 7])
-
-        def given(b):
-            with closing(pool.db(b._data)) as c:
-                return [tuple(r) for r in c.execute('SELECT i.doc,a.account,i.remarks FROM item_account a JOIN item i ON i.line_uid=a.line_uid ORDER BY 1')]
-        with mock.patch.object(register_match, 'PORTION', 2):
-            self.run_op(self.b, 'match-check', {})
-            self.assertEqual(self.run_op(self.b, 'match-give', {}), dict(lines=7, whole=7, split=0, parts=0, rest=0, stopped=''))
-        self.assertEqual((len(given(self.b)), given(self.a)), (7, []))
-        r = self.a.call('match-give', {})  # checked before the other PC saved
-        j = self.a.call('job', r['value']) if r['ok'] else r
-        for _ in range(600):
-            if not j['ok'] or j['value']['state'] != 'running':
-                break
-            time.sleep(.05); j = self.a.call('job', r['value'])
-        self.assertRegex(j.get('error', ''), 'again|changed')
+        values = lambda b: self.run_op(b, 'values-page', {'lines': json.dumps([['M164', d, 'AED'] for d in (docs[0], docs[6])])})['rows']
+        want = [dict(lg='-5.00', c1='USD 10.00', c2='USD 20.00', emd='USD 30.00'), dict(lg_r='-5.00', c1_r='USD 10.00', c2_r='USD 20.00', emd_r='USD 30.00')]
+        self.assertEqual((values(self.b), values(self.a)), (want, want))
+        before = fingerprints(self.a._data)
+        self.assertEqual([(r['documents'], r['any'], [x['either'] for x in r['held']]) for r in (self.run_op(b, 'values-run', {}) for b in (self.a, self.b))], [(7, 4, [4, 2])] * 2)
+        self.assertEqual((fingerprints(self.a._data), fingerprints(self.b._data)), (before, before))
+        # Coupons of a file that an earlier version loaded: one PC reads them, the other has them with the next change.
+        def forget():
+            with closing(e.db(self.a._data)) as c, c:
+                c.execute('DELETE FROM emd_coupon')
+        self.a._sharing.run('For the test', forget)
+        self.b._sharing.sync()
+        self.assertEqual(self.run_op(self.b, 'values-options', {})['unread'], 1)
+        self.assertEqual(self.run_op(self.b, 'emd-coupons', {}), dict(files=1, lost=[]))
         self.a._sharing.sync()
-        self.assertEqual(given(self.a), [(d, 'LG', 'Reviewed entry to be generated') for d in docs])
-        self.assertEqual(self.run_op(self.a, 'match-run', {})['documents'], 0)
+        self.assertEqual((self.run_op(self.a, 'values-options', {})['unread'], values(self.a), values(self.b)), (0, want, want))
         self.assertEqual(fingerprints(self.a._data), fingerprints(self.b._data))
 
     def test_a_register_file_removed_on_one_pc_leaves_the_other(self):
@@ -331,7 +323,7 @@ class TwoPCs(unittest.TestCase):
 
         def seen(b):
             b._sharing.sync()
-            return sorted((r[0][3:].lstrip('0'), r[2], r[6]) for r in self.run_op(b, 'emd-search', {'size': 100})['rows'])
+            return sorted((r[0][3:].lstrip('0'), r[3], r[7]) for r in self.run_op(b, 'emd-search', {'size': 100})['rows'])
         self.load(self.a, 'EMD', (emds('one.csv', 1, 2, 3), '2026-08'), (emds('two.csv', 3, 4), '2026-09'), (emds('three.csv', 5), '2026-10'))
         first = [('1', '2026-08', 'one.csv'), ('2', '2026-08', 'one.csv'), ('3', '2026-08', 'one.csv'), ('4', '2026-09', 'two.csv'), ('5', '2026-10', 'three.csv')]
         self.assertEqual(seen(self.b), first)  # PC B now holds the lines of all three

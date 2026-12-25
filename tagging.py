@@ -142,13 +142,10 @@ def _where(sub, period, doc, remark, only, account):
 FROM = " FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE i.state IN ('open','pending') AND s.active=1"
 
 
-def template(home, dest, sub='', period='', doc='', remark='', only='all', chosen=None, account='', filled=None):
-    """The open lines as an Excel list with drop-downs; chosen: the accounts that get an amount column.
-
-    filled: a list of these lines only with their accounts in it, {line uid: (name of the account of the whole line, {name of an account: amount}, comment)}."""
+def template(home, dest, sub='', period='', doc='', remark='', only='all', chosen=None, account='', hide=None):
+    """The open lines as an Excel list with drop-downs; chosen: the accounts that get an amount column. hide: what is left out of the values of
+    the registers at its right end (register_values.columns), None: without them."""
     where, args = _where(sub, period, doc, remark, only, account)
-    if filled is not None:
-        where += ' AND i.line_uid IN (SELECT value FROM json_each(?))'; args.append(json.dumps(list(filled)))
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN')
         offered = accounts.offered(c)
@@ -158,9 +155,6 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
             if set(chosen) - {a['key'] for a in single}:
                 raise ValueError('Choose listed accounts for the amount columns.')
             single = [a for a in single if a['key'] in set(chosen)]
-        if filled is not None:
-            named_ = {name for _, amounts, _ in filled.values() for name in amounts}
-            single = [a for a in single if a['name'] in named_]
         transfer = next((a for a in offered if a['kind'] == 'transfer'), None)
         listed, subs = [r['text'] for r in accounts.remarks(c)], accounts.subnominals(c)
         count = c.execute('SELECT count(*)' + FROM + where, args).fetchone()[0]
@@ -169,19 +163,23 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
         if count > LIMIT:
             raise ValueError(f'{count:,} lines fit this choice. Narrow it to {LIMIT:,} or fewer: choose a subnominal and a period.')
         ask = [a['name'] for a in single]
-        headers = [*FIXED, 'Entry', *ask, *(['Transfer to', 'Transfer amount'] if transfer else []), 'Remarks', 'Comment', 'Notes']
+        headers, beside, joins = [*FIXED, 'Entry', *ask, *(['Transfer to', 'Transfer amount'] if transfer else []), 'Remarks', 'Comment', 'Notes'], [], ''
+        if hide is not None:
+            import register_values
+            beside, joins = register_values.beside(home, c, 'SELECT i.sub,i.doc' + FROM + where, args, hide, 'i')
+            beside.insert(0, ('Entered value', 'i.fc'))
+        info = range(len(headers), len(headers) + len(beside))
+        headers += [name for name, _ in beside]
 
         def rows():
-            blank, nothing = [None] * len(ask), ('', {}, '')
-            for r in c.execute('SELECT i.line_uid,i.annotation_version,i.sub,i.period,i.doc,i.inv,i.branch,i.tag,i.ccy,i.aed,i.remarks,i.comment,a.account,a.to_sub' + FROM + where + ' ORDER BY i.sub,i.doc,i.id', args):
-                whole, amounts, comment = filled[r['line_uid']] if filled is not None else nothing
-                yield [*tuple(r)[:9], Decimal(r['aed']), r['remarks'], r['comment'], whole if filled is not None else names.get(r['account'], ''), *([Decimal(amounts[n]) if amounts.get(n) else None for n in ask] if amounts else blank),
-                       *([r['to_sub'] or None if filled is None else None, None] if transfer else []), None, comment or None, None]
+            blank, more = [None] * len(ask), ''.join(',' + sql for _, sql in beside)
+            for r in c.execute(f'SELECT i.line_uid,i.annotation_version,i.sub,i.period,i.doc,i.inv,i.branch,i.tag,i.ccy,i.aed,i.remarks,i.comment,a.account,a.to_sub{more}' + FROM.replace(' WHERE', joins + ' WHERE', 1) + where + ' ORDER BY i.sub,i.doc,i.id', args):
+                yield [*tuple(r)[:9], Decimal(r['aed']), r['remarks'], r['comment'], names.get(r['account'], ''), *blank, *([r['to_sub'] or None, None] if transfer else []), None, None, None, *tuple(r)[14:]]
         facts = [('Subnominal', sub.strip().upper() or 'All subnominals'), ('Period', period)]
         with report_style.Book(dest, 'Accounts for entries', facts, cover=False) as b:
             at = {h: i for i, h in enumerate(headers)}
             wide = {0: 13, 4: 16, 5: 16, 9: 15, 10: 26, 11: 26, at['Entry']: 18, at['Remarks']: 32, at['Comment']: 36, at['Notes']: 26}
-            b.sheet(SHEET, headers, rows(), widths=wide, colors=lambda row: None, freeze=1)
+            b.sheet(SHEET, headers, rows(), [j for j in info if not headers[j].endswith('ticket')], widths=wide, colors=lambda row: None, freeze=1)
             ws, last = b.book.get_worksheet_by_name(SHEET), count + 500  # spare rows: a line may be repeated below
             typed = dict(bg_color='#FFFBEA', border=1, border_color='#E7E0C8')
             for h in ('Entry', 'Transfer to', 'Remarks', 'Comment', 'Notes'):
@@ -201,7 +199,7 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
                 cells = ','.join(f'${_col(j)}2' for j in amounts)
                 ws.conditional_format(1, 9, last, 9, dict(type='formula', criteria=f'=AND(COUNT({cells})>0,ROUND(ABS(SUM({cells}))-ABS($J2),2)<>0)', format=b.format(bg_color='#FFE2A8', bold=True)))
             b.sheet('Lists', ('Entry', 'Subnominal', 'Remarks', 'Subnominal name'), zip_longest(columns[0], columns[1], columns[2], [n for _, n, _ in subs]), listed=False)
-            b.sheet('How to fill', ('Column', 'What to enter'), _help(ask, bool(transfer), accounts.remark(c, 'READY')), widths={0: 24, 1: 110}, listed=False)
+            b.sheet('How to fill', ('Column', 'What to enter'), _help(ask, bool(transfer), accounts.remark(c, 'READY'), headers[info.start:]), widths={0: 24, 1: 110}, listed=False)
     return dict(file=Path(dest).name, lines=count)
 
 
@@ -210,7 +208,7 @@ def _col(j):
     return xl_col_to_name(j)
 
 
-def _help(ask, transfer, ready):
+def _help(ask, transfer, ready, info=()):
     out = [('Entry', 'Choose the account when the whole line goes to it, for example Exchange. ' + CLEAR + ' takes the account off the line.')]
     if ask:
         out.append((', '.join(ask), 'For a line that goes to several accounts, enter the AED amount under each of them. The line is split: one line for each account.'))
@@ -222,6 +220,8 @@ def _help(ask, transfer, ready):
             ('Remarks', f'Leave it empty: a line with an account gets "{ready}". Choose another remark only when that one does not fit.'),
             ('Comment, Notes', 'Empty cells leave the text as it is. ' + CLEAR + ' removes it. A comment can hold <MONTH>, <ENTRY> or another variable, for example "Reviewed and cleared in <MONTH>": the entry of the line fills them in.'),
             ('Line ID, Revision', 'Do not change them. The revision prevents overwriting what somebody else entered meanwhile.')]
+    if info:
+        out.append((f'{info[0]} to {info[-1]}', 'For information, not read when the list is loaded. doc: what the register holds for the document of the line. related: for its original and reissued tickets together, without the document itself.'))
     return out
 
 
@@ -273,7 +273,7 @@ def _spot(headers, known):
             out[field] = i
         elif name in by_name:
             amounts[by_name[name]['key']] = i
-        elif name not in accounts.RESERVED and not name.startswith('column '):
+        elif name not in accounts.RESERVED and not accounts.VALUES.fullmatch(name) and not name.startswith('column '):
             unused.append(h)
     return out, amounts, unused
 

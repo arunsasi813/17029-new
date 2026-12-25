@@ -67,7 +67,8 @@ REMARKS = (
 )
 LAYOUT = (('Entry ID', '<ENTRY>'), ('Line', '<LINE>'), ('Accounting Month', '<MONTH>'), ('Nominal', '<NOMINAL>'), ('Subnominal', '<SUBNOMINAL>'), ('Cost Centre', '<CENTRE>'),
           ('Currency', 'AED'), ('Debit', '<DEBIT>'), ('Credit', '<CREDIT>'), ('Reconciliation Code', '<DOC>'), ('Description', '<TEXT>'))
-# Headings of the Excel list of open lines: an account cannot have one of these names (tagging.py).
+# Headings of the Excel list of open lines: an account cannot have one of these names (tagging.py). VALUES: those of its columns with what the registers hold.
+VALUES = re.compile(r'(lg|raf|short / over|paid seat|emd) (doc|related) (coupon [1-4] |total )?(aed|fc)|conjunction (ticket|aed|fc)|entered value')
 RESERVED = {'line id', 'revision', 'subnominal', 'period', 'month', 'document', 'invoice', 'of doc', 'branch', 'sale / refund', 'currency', 'accounted aed', 'aed', 'current remarks',
             'current comment', 'entry', 'transfer to', 'transfer amount', 'remarks', 'remark', 'comment', 'comments', 'notes', 'note', 'left open'}
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9 .&/()_-]{0,29}')
@@ -244,7 +245,7 @@ def save_account(home, q, actor):
         name = ' '.join(str(q.get('name') or '').split())
         if not NAME.fullmatch(name):
             raise ValueError('Name: use 1 to 30 letters, digits, spaces and . & / ( ) - _, beginning with a letter or digit.')
-        if name.casefold() in RESERVED:
+        if name.casefold() in RESERVED or VALUES.fullmatch(name.casefold()):
             raise ValueError(f'"{name}" is a column of the Excel list already. Choose another name.')
         if any(k != key and a['name'].casefold() == name.casefold() for k, a in rows.items()):
             raise ValueError(f'There is already an account called {name}.')

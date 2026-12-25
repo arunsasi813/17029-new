@@ -403,7 +403,7 @@
     shown = r;
     const colour = shade(r), note = line(), main = r.members.find(m => m.relationship === 'Entered') || r.members[0];
     const xlsx = button('Excel report', () => work([xlsx, pdf], note, '360-export', { doc: r.searched }, saved(note)), { 'data-part': 'doc360.export files.save' }), pdf = button('PDF report', () => work([xlsx, pdf], note, '360-pdf', { doc: r.searched }, saved(note)), { class: 'primary', 'data-part': 'doc360.export files.save' });
-    const lines = s => some(s.count, 'line') + (s.aed == null || !s.count ? '' : `, AED ${amount(s.aed)}`) + (s.others ? ` · ${some(s.others, 'line')} of the previous and next numbers` : '');
+    const lines = s => some(s.count, 'line') + (!s.count ? '' : s.fc ? `, FC ${s.fc}` : s.aed == null ? '' : `, AED ${amount(s.aed)}`) + (s.others ? ` · ${some(s.others, 'line')} of the previous and next numbers` : '');
     const section = s => node('details', { class: 'd360-part', id: 'd360-' + s.key, open: s.rows.length <= 25 || s.key === 'open' }, node('summary', {}, node('strong', { text: s.title }), node('span', { text: lines(s) })),
       table(s.headers, s.rows, { ...doc360, onID: s.key === 'open' ? edit : null, widths: s.key === 'accounts' ? { State: 150 } : null, primary: COLUMNS[s.key] || MAIN, rowColor: colour && s.headers.includes('Subnominal') ? row => colour(row[s.headers.indexOf('Subnominal')]) : null }),
       s.count + s.others > s.rows.length ? node('p', { class: 'sub', text: `The first ${count(s.rows.length)} lines are shown. The Excel report holds more.` }) : null);

@@ -57,14 +57,29 @@ class Checks(Home):
         self.item('0000000021', '80'); self.item('0000000022', '80')  # same sign
         self.item('0000000031', '80'); self.item('0000000032', '-79.50', 'M692')
         got = self.rows('conjunction')
-        self.assertEqual([(r[0], r[1], r[2], r[6], r[7]) for r in got], [('1760000000001', '0000000002', 'M164', '0.00', 'Nets to zero'), ('0000000031', '0000000032', 'M164 and M692', '0.50', 'Within AED 1.00, different subnominals')])
+        self.assertEqual([(r[0], r[1], r[2], r[6], r[11]) for r in got], [('1760000000001', '0000000002', 'M164', '0.00', 'Nets to zero'), ('0000000031', '0000000032', 'M164 and M692', '0.50', 'Within AED 1.00, different subnominals')])
         self.item('0000000041', '7'); self.item('0000000042', '-7', tag='Refund')
-        self.assertEqual(self.rows('conjunction')[0][7], 'Nets to zero, a Sale with a Refund')
+        self.assertEqual(self.rows('conjunction')[0][11], 'Nets to zero, a Sale with a Refund')
         self.assertEqual(open_checks.run(self.home, 'conjunction', '', 0, 10)['ready'], 1)
         out = self.home / 'c.xlsx'; open_checks.export(self.home, '', out)
         w = load_workbook(out); self.assertEqual(w['Lines - conjunction'].max_row, 7); w.close()
         with self.assertRaisesRegex(ValueError, 'listed check'):
             open_checks.run(self.home, 'other')
+
+    def test_conjunction_pairs_with_their_fc(self):
+        self.item('0000000001', '367.25', ccy='USD', fc='100.00'); self.item('0000000002', '-300.00', ccy='USD', fc='-81.69'); self.item('0000000002', '-60.00', ccy='usd ', fc='-16.34')
+        self.item('0000000011', '400.00', ccy='EUR', fc='100.00'); self.item('0000000012', '-300.00', ccy='EUR', fc='-75.00'); self.item('0000000012', '-20.00', ccy='USD', fc='-5.45')
+        self.item('0000000021', '1500.00', ccy='EUR', fc='1375.00'); self.item('0000000022', '-1000.00', ccy='AED', fc='-1000.00')
+        self.item('0000000031', '5000.00', ccy='USD', fc=''); self.item('0000000032', '-1.00', ccy='USD', fc='-0.27')
+        money = lambda rows: [tuple(r[4:11]) for r in rows]
+        want = [('367.25', '-360.00', '7.25', 'USD', '100.00', '-98.03', '1.97'), ('400.00', '-320.00', '80.00', 'EUR, USD', 'EUR 100.00', 'EUR -75.00 + USD -5.45', ''),
+                ('1500.00', '-1000.00', '500.00', 'AED, EUR', 'EUR 1,375.00', 'AED -1,000.00', ''), ('5000.00', '-1.00', '4999.00', 'USD', '', '-0.27', '')]
+        self.assertEqual(money(self.rows('conjunction')), want)
+        out = self.home / 'c.xlsx'; open_checks.export(self.home, '', out, ('conjunction',))
+        w = load_workbook(out)
+        shown = [r[4:11] for r in w['Conjunction tickets'].iter_rows(min_row=2, max_row=5, values_only=True)]
+        self.assertEqual(shown[0], (367.25, -360, 7.25, 'USD', 100, -98.03, 1.97)); self.assertEqual(shown[1], (400, -320, 80, 'EUR, USD', 'EUR 100.00', 'EUR -75.00 + USD -5.45', None))
+        self.assertEqual([r[9:12] for r in w['Lines - conjunction'].iter_rows(min_row=1, max_row=3, values_only=True)], [('Currency', 'Entered value', 'Accounted AED'), ('USD', 100, 367.25), ('USD', -81.69, -300)]); w.close()
 
     def test_conjunction_proposals_are_approved_and_reopened(self):
         self.item('0000000001', '80'); self.item('0000000002', '-79.99', branch='CCD')

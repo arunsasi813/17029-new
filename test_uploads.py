@@ -6,14 +6,17 @@ import time
 import unittest
 from contextlib import closing
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
 from unittest import mock
 
 from openpyxl import Workbook, load_workbook
 
 import desktop
+import emd
 import view360
 import engine as e
+import linefiles
 import lookup
 import registers
 import storage
@@ -111,7 +114,7 @@ class Files(Home):
         done = self.op('files-load', role='EMD', items=json.dumps([dict(id=listed['id'], period='2026-09')]))
         self.assertEqual(done['files'][0]['text'], '2 rows added, 0 already registered, 1 without an EMD number left out.')
         found = self.op('emd-search', doc='8200000001')
-        self.assertEqual([r[:6] for r in found['rows']], [['1768200000001', '1762400000001', '2026-09', 'USD', '10.01', '36.74']])
+        self.assertEqual([r[:7] for r in found['rows']], [['1768200000001', '1762400000001', '', '2026-09', 'USD', '10.01', '36.74']])
         # Unknown headings: the user chooses, and the choice is offered for the next file like it.
         odd = self.put('odd.txt', 'Doc|Tkt|Val\n1768200000009|1762400000001|7\n')
         listed = self.pick('EMD', odd)[0]
@@ -127,10 +130,71 @@ class Files(Home):
         self.assertEqual([r[1] for s in view['sections'] if s['key'] == 'emd' for r in s['rows']], ['1768200000001', '1768200000009'])
         out = self.base / '360.xlsx'; view360.excel(view, out)
         with closing(load_workbook(out)) as w: self.assertEqual(w['EMD'].max_row, 3)
-        self.assertEqual(held_lines(self.home, 'emd_row', order='file,line')[0], (1, 3, '1768200000001', '1762400000001', 'USD', '10.01', '36.74'))
+        self.assertEqual(held_lines(self.home, 'emd_row', order='file,line')[0], (1, 3, '1768200000001', '1762400000001', 'USD', '10.01', '36.74', None, None, None, None))
         data = lookup.read_text('EMD number\n1768200000010\n1768200000099\n', True, 'auto')
         result = lookup.run(self.home, data, json.dumps(dict(table='emd', rules=[[dict(field='emd', how='ticket', input='EMD number')]], columns=['emd', 'fc', 'period'])))
         self.assertEqual([r[-3:] for r in result['rows']], [['1768200000010', '8.00', '2026-10'], ['', '', '']], result)
+
+    def emds(self, name, text, month='2026-09', **q):
+        listed = self.pick('EMD', self.put(name, text))[0]
+        done = self.op('files-load', role='EMD', items=json.dumps([dict(id=listed['id'], period=month, **q)]))
+        self.assertTrue(done['files'][0]['ok'], done)
+        return listed['columns']
+
+    def coupons(self, doc=''):
+        return [(r[0][-2:], r[2], r[5]) for r in self.op('emd-search', doc=doc, size='100')['rows']]
+
+    def test_emd_coupons_in_a_column_behind_the_number_or_in_a_column_each(self):
+        got = self.emds('one.csv', 'EMD Number,Cpn No.,Associated Ticket,Currency,Amount\n176-8200000001,1,176-2400000001,USD,10\n176-8200000001,02,176-2400000001,USD,20\n176-8200000002,CPN 4,,USD,30\n'
+                        '176-8200000003,5,,USD,40\n176-8200000003,,,USD,50\n176-8200000003,1/2,,USD,60\n')
+        self.assertEqual(got, dict(emd='EMD Number', ticket='Associated Ticket', ccy='Currency', fc='Amount', coupon='Cpn No.'))
+        self.assertEqual(self.coupons(), [('01', '1', '10.00'), ('01', '2', '20.00'), ('02', '4', '30.00'), ('03', '', '40.00'), ('03', '', '50.00'), ('03', '', '60.00')])
+        self.emds('two.csv', 'EMD Number,Associated Ticket,Currency,Amount\n176-8200000011-3,176-2400000001-1,USD,10\n176-8200000012,176-2400000001-2,USD,20\n', '2026-10')
+        self.assertEqual(self.coupons()[:2], [('11', '3', '10.00'), ('12', '2', '20.00')])  # that of the EMD goes before that of the ticket
+        got = self.emds('three.csv', 'EMD Number,Currency,Coupon 1,Coupon 2,CPN 3,Coupon-4 Amount\n176-8200000021,USD,10,20.5,,\n176-8200000022,USD,,,,7\n176-8200000023,USD,,,,\n', '2026-11')
+        self.assertEqual({k: v for k, v in got.items() if k[0] == 'c' and k != 'ccy'}, dict(c1='Coupon 1', c2='Coupon 2', c3='CPN 3', c4='Coupon-4 Amount'))
+        self.assertEqual(self.coupons()[:3], [('21', '1, 2', '30.50'), ('22', '4', '7.00'), ('23', '', None)])
+        self.assertEqual(held_lines(self.home, 'emd_row', 'emd,fc,c1,c2,c3,c4', "emd LIKE '%21' OR emd LIKE '%22'", 'emd'), [('1768200000021', '30.50', '10.00', '20.50', None, None), ('1768200000022', '7.00', None, None, None, '7.00')])
+        view = view360.collect(self.home, '1762400000001')
+        self.assertEqual([r[1:4] for s in view['sections'] if s['key'] == 'emd' for r in s['rows']], [['1768200000001', '1762400000001', '1'], ['1768200000001', '1762400000001', '2'], ['1768200000011', '1762400000001', '3'], ['1768200000012', '1762400000001', '2']])
+        out = self.base / 'emd.xlsx'; self.b._dialog = lambda *a, **k: out; self.op('register-export', role='EMD')
+        with closing(load_workbook(out)) as w: self.assertEqual([c.value for c in w.worksheets[-1][1]][:3], ['EMD number', 'Linked ticket', 'Coupon'])
+
+    def test_a_choice_against_the_coupon_is_kept(self):
+        text = 'EMD Number,Coupon,Currency,Amount\n176-820000000{},1,USD,10\n'
+        self.emds('one.csv', text.format(1), columns=dict(emd='EMD Number', ccy='Currency', fc='Amount', coupon=''))
+        self.assertNotIn('coupon', self.emds('two.csv', text.format(2)))
+        self.assertEqual({c for _, c, _ in self.coupons()}, {''})
+
+    def test_coupons_of_files_an_earlier_version_loaded(self):
+        """Their lines are in files without these columns; the stored originals say the coupons."""
+        def before(name, text, month):
+            self.emds(name, text, month)
+            with closing(e.db(self.home)) as c, c, linefiles.Lines(self.home, inputs=c) as files:
+                ident = c.execute('SELECT max(id) FROM emd_file').fetchone()[0]
+                made = self.base / 'old.parquet'
+                files.db.execute(f"COPY (SELECT * EXCLUDE (c1,c2,c3,c4) FROM {files.source('emd_row', [ident])}) TO {linefiles.lit(made)} (FORMAT PARQUET)")
+                name = sha256(made.read_bytes()).hexdigest() + '.parquet'
+                linefiles.place(made, linefiles.folder(self.home, 'emd_row') / name)
+                c.execute("UPDATE line_file SET name=? WHERE tbl='emd_row' AND file=?", (name, ident))
+                c.execute('DELETE FROM emd_coupon WHERE file=?', (ident,))
+                for heads, columns in c.execute('SELECT heads,columns FROM emd_layout').fetchall():
+                    c.execute('UPDATE emd_layout SET columns=? WHERE heads=?', (json.dumps({k: v for k, v in json.loads(columns).items() if v and k not in ('coupon', 'c1', 'c2', 'c3', 'c4')}), heads))
+        before('one.csv', 'EMD Number,Coupon,Currency,Amount\n176-8200000001,1,USD,10\n176-8200000001,2,USD,20\n', '2026-07')
+        before('two.csv', 'EMD Number,Currency,Amount\n176-8200000002,USD,30\n', '2026-08')
+        before('three.csv', 'EMD Number,Coupon,Currency,Amount\n176-8200000001,2,USD,20\n176-8200000003,3,USD,30\n', '2026-09')
+        self.assertEqual([x[1:] for x in self.coupons()], [('', '30.00'), ('', '30.00'), ('', '10.00'), ('', '20.00')])
+        self.emds('four.csv', 'EMD Number,Coupon,Currency,Amount\n176-8200000004,4,USD,40\n', '2026-10')
+        with closing(e.db(self.home)) as c, c:
+            c.execute('DELETE FROM emd_coupon WHERE file<4')
+            self.assertEqual([x[1] for x in emd.unread(c)], ['one.csv', 'two.csv', 'three.csv'])
+            c.execute("UPDATE emd_file SET sha='gone' WHERE id=2")
+        self.assertEqual(self.coupons()[0], ('04', '4', '40.00'))  # files with and without the columns are read together
+        self.assertEqual(emd.read_coupons(self.home), (2, ['two.csv']))
+        self.assertEqual(self.coupons(), [('04', '4', '40.00'), ('03', '3', '30.00'), ('02', '', '30.00'), ('01', '1', '10.00'), ('01', '2', '20.00')])
+        with closing(e.db(self.home)) as c:
+            self.assertEqual((emd.unread(c), [tuple(r) for r in c.execute('SELECT accepted,duplicates FROM emd_file')]), ([], [(2, 0), (1, 0), (1, 1), (1, 0)]))
+        self.assertEqual(emd.read_coupons(self.home), (0, []))
 
     def test_upload_right_is_needed(self):
         for op in ('files-pick', 'files-load'):

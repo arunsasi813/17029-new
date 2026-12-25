@@ -89,9 +89,8 @@
   }
   window.poolTable = (r, original) => {
     const shown = i => r.tags.some(t => t[i]), entry = shown(1), come = shown(2), end = poolHeaders.length;
-    const beside = window.registersShown(); if (beside) queueMicrotask(() => window.fillRegisters(r.rows, (i, text) => { rows[i][headers.indexOf('Registers')] = text; }));
-    const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come ? ['From other subnominals'] : []), ...(beside ? ['Registers'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source'];
-    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...(beside ? [''] : []), ...x.slice(end)]), next = headers.indexOf('Next month');
+    const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come ? ['From other subnominals'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source'];
+    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...x.slice(end)]), next = headers.indexOf('Next month');
     const inEntry = new Set(r.rows.filter((x, i) => r.tags[i][1]).map(x => x[ID]));
     const pick = row => {
       const uid = row[ID]; if (!writes() || inEntry.has(uid)) return '';
@@ -99,9 +98,11 @@
       box.checked = ticks.has(uid); return box;
     };
     queueMicrotask(drawTicks);  // once the table is on the page
-    return table(headers, rows, { onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry },
-      give: ['Branch', 'Original ticket', 'Period', 'From other subnominals', 'Next month', 'Entry', 'Registers', 'Remarks'],
-      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', 'Registers', 'Original ticket', 'Remarks', 'Account', 'Entry', 'From other subnominals', ...(rows.some(x => x[next]) ? ['Next month'] : [])] });
+    const options = { onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry } };
+    if (r.groups) return window.valuesTable(headers, rows, r.groups, options);  // with what the registers hold
+    window.archiveNote(el('pool-info').closest('.pager'), '');
+    return table(headers, rows, { ...options, give: ['Branch', 'Original ticket', 'Period', 'From other subnominals', 'Next month', 'Entry', 'Remarks'],
+      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', 'Original ticket', 'Remarks', 'Account', 'Entry', 'From other subnominals', ...(rows.some(x => x[next]) ? ['Next month'] : [])] });
   };
   /* The line form of Comments and notes: its Remarks list, and what the line is taken to. */
   window.lineShown = async d => {
@@ -179,8 +180,9 @@
 
   /* The Excel list: drop-downs for the whole line, a column of amounts for each account chosen here. */
   const listForm = node('form', {}), listSaid = line(), plan = node('div'), columns = node('div', { class: 'tick-list' }), pasted = node('textarea', { rows: '5', spellcheck: 'false', 'aria-label': 'Cells copied from Excel with their headings', placeholder: 'Line ID\tEntry\tRAF\tLG\tRemarks\tComment' });
-  const listRemark = node('select', { name: 'remark' }), only = options(node('select', { name: 'only' }), [['all', 'All open lines'], ['none', 'Lines without an account'], ['given', 'Lines with an account']]);
-  listForm.append(node('div', { class: 'forms' }, field('Subnominal', input('sub', { list: 'sub-codes', placeholder: 'All subnominals' })), field('Period', input('period', { type: 'month' })), field('Document or invoice', input('doc', { maxlength: '150', placeholder: 'Whole number, or part with %' })), field('Remarks', listRemark), field('Lines', only)));
+  const withValues = node('input', { type: 'checkbox', name: 'registers', value: 'yes' }), listRemark = node('select', { name: 'remark' }), only = options(node('select', { name: 'only' }), [['all', 'All open lines'], ['none', 'Lines without an account'], ['given', 'Lines with an account']]);
+  listForm.append(node('div', { class: 'forms' }, field('Subnominal', input('sub', { list: 'sub-codes', placeholder: 'All subnominals' })), field('Period', input('period', { type: 'month' })), field('Document or invoice', input('doc', { maxlength: '150', placeholder: 'Whole number, or part with %' })), field('Remarks', listRemark), field('Lines', only)),
+    node('label', { class: 'inline-switch', 'data-part': 'pool.registers' }, withValues, node('span', {}, 'What the registers hold', node('small', { text: 'Beside each line the values of LG, RAF, Short / Over, Paid Seat and EMD for the document and its related documents, for information' }))));
   const download = button('Download the Excel list', () => work([download, choose], listSaid, 'tag-template', { ...formValues(listForm), chosen: JSON.stringify([...columns.querySelectorAll('input:checked')].map(x => x.value)) }, r => { listSaid.textContent = `Saved ${r.file} with ${some(r.lines, 'line')}. Choose the Entry of each line, or enter amounts under the accounts, and load the file here.`; }), { class: 'primary', 'data-part': 'files.save' });
   const choose = button('Load the filled list', () => read('tag-file', {})), use = button('Use the pasted cells', () => read('tag-paste', { text: pasted.value }));
   const read = (op, q) => { plan.replaceChildren(); return work([choose, use, download], listSaid, op, q, () => work([choose, use, download], listSaid, 'tag-check', {}, drawPlan)); };
@@ -213,7 +215,7 @@
     try {
       await load(); options(whole, [['', 'Choose an account'], ...accountPairs(), [CLEAR, 'Take the account off']], whole.value); shape();
       remarkPick(tagRemark, tagRemark.value, lists.ready); remarkPick(listRemark, poolForm.remark.value, 'All remarks', [['(Blank)', 'Without a remark']]);
-      const f = listForm.elements; f.sub.value = poolForm.sub.value.trim().toUpperCase(); f.period.value = /^\d{4}-\d{2}$/.test(poolForm.period.value.trim()) ? poolForm.period.value.trim() : ''; f.doc.value = poolForm.doc.value;
+      const f = listForm.elements; f.sub.value = poolForm.sub.value.trim().toUpperCase(); f.period.value = /^\d{4}-\d{2}$/.test(poolForm.period.value.trim()) ? poolForm.period.value.trim() : ''; f.doc.value = poolForm.doc.value; withValues.checked = poolForm.registers.checked;
       const off = new Set([...columns.querySelectorAll('input:not(:checked)')].map(x => x.value));
       columns.replaceChildren(...lists.accounts.filter(a => a.kind === 'account').map(a => { const x = node('input', { type: 'checkbox', value: a.key }); x.checked = !off.has(a.key); return node('label', { class: 'inline-switch' }, x, a.name); }));
       for (const x of [tagSave, download, choose, use]) x.disabled = !writes(); tagNote.hidden = writes();
@@ -566,5 +568,5 @@
     if (id === 'accounts') openAccounts();
     if (id === 'limits') window.gapLimit();
   };
-  Object.assign(window.kit, { ask, tabs, check, reason, pager, openLines });  // for match_ui.js and admin_ui.js
+  Object.assign(window.kit, { ask, tabs, check, reason, pager, openLines });  // for values_ui.js and admin_ui.js
 })();

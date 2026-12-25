@@ -7,15 +7,17 @@ from contextlib import closing
 from decimal import Decimal
 from unittest.mock import patch
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 import accounts
 import desktop
+import emd
 import engine as e
 import entries
 import offsets
 import pdf
 import people
+import related
 import reopen
 import reports
 import split
@@ -88,6 +90,30 @@ class View360(Home):
         self.item('0000000040', '9'); self.item('0000000041', '-9')
         self.assertIn('Together they net to zero: probably conjunction tickets', ' '.join(self.look('0000000040')['facts']))
         self.assertIn('has the previous number', ' '.join(self.look('0000000041')['facts']))
+
+    def test_a_conjunction_pair_with_its_fc(self):
+        self.item('0000000050', '367.25', ccy='USD', fc='100.00'); self.item('0000000051', '-300.00', ccy='USD', fc='-81.69')
+        self.assertIn('0000000051 has the next number and 1 open line in M164, AED -300.00, FC USD -81.69. Together with this document AED 67.25, FC USD 18.31.', ' '.join(self.look('0000000050')['facts']))
+        self.item('0000000051', '-9.00', ccy='EUR', fc='-2.10')
+        self.assertIn('2 open lines in M164, AED -309.00, FC EUR -2.10 + USD -81.69. Together with this document AED 58.25.', ' '.join(self.look('0000000050')['facts']))
+
+    def test_emd_and_paid_seat_are_added_up_in_fc(self):
+        with closing(workspace.connect(self.home, 'corp\\loader')):
+            pass
+        path = self.home / 'emd.csv'
+        path.write_text(f'EMD Number,Coupon,Associated Ticket,Currency,Amount,Rate,Base Amount\n1768200000001,1,{A},USD,10,3.6725,36.73\n1768200000001,2,{A},USD,20,3.6725,73.45\n1768200000002,1,{B},EUR,5,4,20\n')
+        emd.upload(self.home, path, '2026-09', 'corp\\loader')
+        book = Workbook(); book.active.append(['Tickets', 'Paid Seat (FC)']); book.active.append([A, 45.5]); book.active.append([B, 4])
+        path = self.home / 'paid.xlsx'; book.save(path); related.paid_upload(self.home, path, '2026-09', 'corp\\loader')
+        v = self.look(A)
+        facts = ' '.join(v['facts'])
+        self.assertIn('EMD: 3 lines, FC EUR 5.00 + USD 30.00.', facts); self.assertIn('Paid Seat: 2 lines, FC 49.50.', facts)
+        head, rows, money = view360.member_table(v)
+        got = {r[0]: dict(zip(head, r)) for r in rows}
+        self.assertEqual([(got[t]['EMD FC'], got[t]['Paid Seat FC']) for t in (A, B)], [('USD 30.00', '45.50'), ('EUR 5.00', '4.00')])
+        self.assertEqual([view360.counted(s) for s in v['sections'] if s['key'] in ('emd', 'paid')], ['2 lines, FC 49.50', '3 lines, FC EUR 5.00 + USD 30.00'])
+        view360.excel(v, self.home / 'x.xlsx'); w = load_workbook(self.home / 'x.xlsx')
+        self.assertIn('USD 30.00', [c for sheet in w for r in sheet.iter_rows(values_only=True) for c in r]); w.close()
 
     def test_offsets_splits_and_notes(self):
         self.item(A[3:], '-100', branch='CCD')

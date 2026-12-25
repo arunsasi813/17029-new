@@ -243,7 +243,7 @@ def _load(p, c, files, shut, numbers, invoices):
 # ---- the sections ---------------------------------------------------------------------------------------
 
 def _sections(home, p, c, shut, invoices, also, variants, carriers, archives=False):
-    """(key, title, headings, rows, amount columns, (subnominal, AED) columns or None)."""
+    """(key, title, headings, rows, amount columns, (subnominal, AED) columns or None). EMD and Paid Seat are added up in FC, see IN_FC."""
     away = {r[0] for r in p.execute(f"SELECT line_uid FROM temp.{closed.TABLE} WHERE pack IN (SELECT file FROM main.{linefiles.ARCHIVE} WHERE tbl=?)", (closed.TABLE,))} if archives and shut.any else ()
 
     def finance(where, args=()):
@@ -282,7 +282,7 @@ def _sections(home, p, c, shut, invoices, also, variants, carriers, archives=Fal
         yield role.lower(), f'{role} pool', ('Ticket', 'Document', *ticket360.REF_HEAD[1:]), refs(), (7, 8), (None, 8)
     yield 'paid', 'Paid Seat', ('Ticket', 'Stored ticket', 'Month', 'Paid Seat FC', 'Source file', 'Source line'), (list(r) for r in c.execute(
         'SELECT k.ticket,r.ticket,f.period,r.fc,f.name,r.line FROM family_lookup k JOIN paid_row r ON r.ticket=k.raw JOIN paid_file f ON f.id=r.file ORDER BY r.file,r.line')), (3,), None
-    yield 'emd', 'EMD', ('Ticket', *emd.HEAD), emd.matched(c), (5, 6), (None, 6)
+    yield 'emd', 'EMD', ('Ticket', *emd.HEAD), emd.matched(c), (6, 7), None
     yield 'reissue', 'Reissue register', ('Ticket', 'Direct original', 'Month', 'Source file', 'Uploaded by', 'Uploaded'), (list(r) for r in p.execute(
         "SELECT l.reissued,l.original,t.period,t.name,t.actor,replace(substr(t.at,1,16),'T',' ') FROM ticket_link l JOIN ticket_file t ON t.id=l.file JOIN family_lookup f ON l.reissued=f.raw WHERE f.ticket=l.reissued ORDER BY l.original,l.reissued")), (), None
     yield 'short', 'Short / Over Collection', ('Ticket', *short_over.HEAD), (list(r) for r in short_over.matched(c)), (6,), (None, 6)
@@ -309,6 +309,7 @@ def _notes(p, uids, args):
     return [[*r[:4], text(r[4]), text(r[5])] for r in sorted(rows, key=order)]
 
 
+IN_FC = {'paid': (None, 3), 'emd': (5, 6)}  # section: the columns of its currency and its amount
 MATCH_HEAD = ('Document', 'Type', 'Found in', 'Open lines', 'Open AED')
 
 
@@ -364,6 +365,15 @@ def find(home, text, hide=(), archives=False):
     return dict(searched=text, headers=MATCH_HEAD, matches=rows[:MAX_MATCHES], total=len(rows), archives=archives, archive=_archive(home))
 
 
+def _ccy(row, columns):
+    return '' if columns[0] is None else row[columns[0]] or ''
+
+
+def _fc_text(fc):
+    """FC by currency as text: each amount with its currency."""
+    return ' + '.join(f'{ccy} {v:,.2f}'.strip() for ccy, v in sorted(fc.items()))
+
+
 def _archive(home):
     """What the archive holds, in words: 'LG of 2025-01 to 2025-06; RAF of 2025-01', or ''."""
     return '; '.join(f'{"reconciliations" if kind == archive.OFFSETS else archive.name(kind)} of {archive.spans(found)}' for kind, found in archive.months(home).items())
@@ -391,11 +401,12 @@ def collect(home, text, hide=(), archives=False):
         _tables(p, c, variants, airline)
         invoices = list(dict.fromkeys([*invoices]))
         sections, per = [], {t: {} for t in everyone}  # per: document -> section -> [lines, AED or None]
-        lines, found = defaultdict(lambda: [0, e.ZERO]), set(invoices)  # lines: (open/offset, document, subnominal) -> [lines, AED]
+        lines, found = defaultdict(lambda: [0, e.ZERO, {}]), set(invoices)  # lines: (open/offset, document, subnominal) -> [lines, AED, FC by currency]
         for key, title, head, rows, money, amount in _sections(home, p, c, shut, invoices, also, variants, set(everyone), archives):
             if key in hide:
                 continue
-            kept, own, others, total = [], 0, 0, e.ZERO
+            kept, own, others, total, money_of = [], 0, 0, e.ZERO, IN_FC.get(key)
+            in_fc = defaultdict(lambda: e.ZERO)  # by currency
             for r in rows:
                 if len(kept) < MAX_ROWS:
                     kept.append([str(v) if isinstance(v, Decimal) else v for v in r])
@@ -405,22 +416,28 @@ def collect(home, text, hide=(), archives=False):
                     cell[0] += 1
                     if amount:
                         cell[1] = (cell[1] or e.ZERO) + aed
+                    if money_of:
+                        cell[1] = cell[1] or defaultdict(lambda: e.ZERO)
+                        cell[1][_ccy(r, money_of)] += Decimal(r[money_of[1]] or 0)
                 if head[0] == 'Ticket' and r[0] in near:
                     others += 1
                 else:
                     own += 1
                     total += aed or e.ZERO
+                    if money_of:
+                        in_fc[_ccy(r, money_of)] += Decimal(r[money_of[1]] or 0)
                 if key in ('open', 'offset'):
                     at = lines[key, r[0], r[1]]
                     at[0] += 1
                     at[1] += aed
+                    at[2][r[8] or ''] = at[2].get(r[8] or '', e.ZERO) + Decimal(r[9] or 0)
                     found.add(r[7] or '')
             if own or others:
                 one = dict(key=key, title=title, headers=list(head), rows=kept, count=own, others=others, money=list(money))
-                sections.append(dict(one, aed=str(total)) if amount else one)
+                sections.append(dict(one, aed=str(total)) if amount else dict(one, fc=_fc_text(in_fc)) if money_of else one)
         found = sorted(found - {''})[:40]
     out = dict(searched=str(text).strip(), kind=kind, original=original, cut=cut,
-               members=[dict(ticket=t, relationship=rel, near=t in near, pools={k: [n, None if a is None else str(a)] for k, (n, a) in per.get(t, {}).items()}) for t, rel in everyone.items()],
+               members=[dict(ticket=t, relationship=rel, near=t in near, pools={k: [n, None if a is None else _fc_text(a) if k in IN_FC else str(a)] for k, (n, a) in per.get(t, {}).items()}) for t, rel in everyone.items()],
                sections=sections, invoices=found, searched_files=None,
                airlines=sorted({t[:3] for t, m in variants.items() if len(t) == 13 and typed and len(typed) == 10 and m == typed}))
     out['position'], out['facts'] = _position(out, lines, near, hide)
@@ -444,11 +461,14 @@ def _entered(rows, near):
 def _position(out, lines, near, hide=()):
     """(open and offset balance by subnominal, sentences that say where the document stands)."""
     by = defaultdict(lambda: [0, e.ZERO, 0, e.ZERO])
-    for (key, t, sub), (n, aed) in lines.items():
+    own = defaultdict(dict)  # FC of its open lines by subnominal and currency
+    for (key, t, sub), (n, aed, fc) in lines.items():
         if t not in near:
             at = 0 if key == 'open' else 2
             by[sub][at] += n
             by[sub][at + 1] += aed
+            for ccy, v in fc.items() if key == 'open' else ():
+                own[sub][ccy] = own[sub].get(ccy, e.ZERO) + v
     position = [[s, v[0], str(v[1]), v[2], str(v[3])] for s, v in sorted(by.items())]
     opened = {s: v[1] for s, v in by.items() if v[0]}
     say = []
@@ -464,21 +484,23 @@ def _position(out, lines, near, hide=()):
         total = sum(opened.values(), e.ZERO)
         say.append(f'Open in {len(opened)} subnominals ({", ".join(sorted(opened))}). ' + ('Together they net to zero: a transfer between the subnominals in OF would clear them.' if not total else f'Together AED {total:,.2f}. Check whether one side was booked to the wrong subnominal.'))
     apart = defaultdict(dict)
-    for (key, t, sub), (n, aed) in lines.items():
+    for (key, t, sub), (n, aed, fc) in lines.items():
         if key == 'open' and t in near:
-            apart[t][sub] = [n, aed]
+            apart[t][sub] = n, aed, fc
+    said = lambda fc: f', FC {_fc_text(fc)}' if set(fc) - {'', 'AED'} else ''  # in AED it is the same
     for t, subs in apart.items():
-        for sub, (n, aed) in sorted(subs.items()):
+        for sub, (n, aed, fc) in sorted(subs.items()):
             both = aed + opened[sub] if sub in opened else None
-            say.append(f'{t} has the {"next" if near[t].startswith("Next") else "previous"} number and {count(n, "open line")} in {sub}, AED {aed:,.2f}.'
-                       + ('' if both is None else ' Together they net to zero: probably conjunction tickets that share the exception.' if not both else f' Together with this document AED {both:,.2f}.'))
+            also = {ccy: v + own[sub][ccy] for ccy, v in fc.items()} if both is not None and len(fc) == 1 and set(fc) == set(own[sub]) else {}
+            say.append(f'{t} has the {"next" if near[t].startswith("Next") else "previous"} number and {count(n, "open line")} in {sub}, AED {aed:,.2f}{said(fc)}.'
+                       + ('' if both is None else ' Together they net to zero: probably conjunction tickets that share the exception.' if not both else f' Together with this document AED {both:,.2f}{said(also)}.'))
     for s in out['sections']:
         if s['key'] == 'accounts':
             say += _entered(s['rows'], near)
         if s['key'] == 'transfers':
             say += [f'{r[2]} took entry {r[1]} that moves AED {Decimal(r[5]):,.2f} to {r[3]}' + (f' (OF {r[6]}).' if r[6] else '. Its OF reference is not entered yet.') for r in s['rows'][:5] if r[7] != 'Cancelled' and r[0] not in near]
-        if s['key'] in ('lg', 'raf', 'emd', 'short') and 'aed' in s:
-            say.append(f'{s["title"]}: {count(s["count"], "line")}, AED {Decimal(s["aed"]):,.2f}.')
+        if s['key'] in ('lg', 'raf', 'short', *IN_FC) and s['count']:
+            say.append(f'{s["title"]}: {count(s["count"], "line")}, ' + (f'FC {s["fc"]}.' if 'fc' in s else f'AED {Decimal(s["aed"]):,.2f}.'))
     if len(out['airlines']) > 1:
         say.append(f'The number is stored with the airline codes {", ".join(out["airlines"])}: all are included. Enter the 13-digit ticket to see one of them.')
     if out['cut']:
@@ -669,7 +691,7 @@ def _signed(r):
 
 # ---- Excel and PDF ------------------------------------------------------------------------------------------
 
-POOL_COLUMNS = (('open', 'Open lines', 'Open AED'), ('offset', 'Offset lines', 'Offset AED'), ('lg', 'LG lines', 'LG AED'), ('raf', 'RAF lines', 'RAF AED'), ('emd', 'EMD rows', 'EMD AED'), ('paid', 'Paid Seat rows', None), ('short', 'Short / Over lines', 'Short / Over AED'))
+POOL_COLUMNS = (('open', 'Open lines', 'Open AED'), ('offset', 'Offset lines', 'Offset AED'), ('lg', 'LG lines', 'LG AED'), ('raf', 'RAF lines', 'RAF AED'), ('emd', 'EMD rows', 'EMD FC'), ('paid', 'Paid Seat rows', 'Paid Seat FC'), ('short', 'Short / Over lines', 'Short / Over AED'))
 
 
 def member_table(view):
@@ -694,8 +716,8 @@ def member_table(view):
 
 
 def counted(s):
-    """How many lines a section has and their AED; those of the neighbouring numbers are counted apart."""
-    text = f'{s["count"]:,} line{"" if s["count"] == 1 else "s"}' + (f', AED {Decimal(s["aed"]):,.2f}' if 'aed' in s else '')
+    """How many lines a section has and their amount; those of the neighbouring numbers are counted apart."""
+    text = f'{s["count"]:,} line{"" if s["count"] == 1 else "s"}' + (f', AED {Decimal(s["aed"]):,.2f}' if 'aed' in s else f', FC {s["fc"]}' if s.get('fc') else '')
     return text + (f'; {s["others"]:,} more of the next or previous number' if s['others'] else '')
 
 

@@ -95,7 +95,6 @@ def _schema(c):
  from dated import prepare as prepare_dated
  from offsets import prepare as prepare_offsets
  from tickets import prepare as prepare_tickets
- from register_match import prepare as prepare_registers
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -107,7 +106,7 @@ def _schema(c):
  prepare_dated(c)
  prepare_offsets(c)
  prepare_tickets(c)
- prepare_registers(c)
+ c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)
  _index(c)
  return c

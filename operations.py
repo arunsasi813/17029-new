@@ -37,7 +37,7 @@ def status(home,sub,active,reason):
  return f'{sub} saved as '+('Active' if active=='1' else 'Inactive')
 
 FIELDS=('period','doc','tag','branch','ofdoc','inv','ccy','remarks')
-HEAD=('Line ID','Period','Document','Sale / Refund','Branch','OF DOC','Invoice','Currency','Remarks','Accounted AED')
+HEAD=('Line ID','Period','Document','Sale / Refund','Branch','OF DOC','Invoice','Currency','Remarks','Accounted AED','Entered Value')
 LIMIT=Decimal('0.01')  # tolerance used when the user leaves it blank
 MAXIMUM=Decimal('1.00')  # maximum tolerance until an administrator sets one
 IMPACT_HEAD=('Reconciliation ID','Period','Date','Lines','Tolerance AED','Difference AED','Local account','Reason')
@@ -104,7 +104,7 @@ def search(home,q,allowed=None):
   c.execute('BEGIN');o.active(c,sub)
   total=c.execute('SELECT count(*) FROM item WHERE '+where,args).fetchone()[0]
   page=min(page,max(0,(total-1)//size))
-  select='SELECT line_uid,'+','.join(FIELDS)+',aed FROM item WHERE '+where+' ORDER BY id'
+  select='SELECT line_uid,'+','.join(FIELDS)+',aed,fc FROM item WHERE '+where+' ORDER BY id'
   if q.get('selection')=='all-filtered':
    if total>500:raise ValueError(f'{total:,} lines match. Narrow the filters to 500 or fewer; nothing was selected.')
    return dict(rows=[list(r) for r in c.execute(select,args)],total=total)

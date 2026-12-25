@@ -353,7 +353,7 @@
       s.value = f.columns[key] || ''; r.map[key] = s; box.append(node('label', {}, label, s));
     }
     const known = Object.values(f.columns).filter(Boolean).length;
-    return node('details', { open: !f.columns.emd || known < 3 }, node('summary', { text: f.columns.emd ? `Columns: ${known} of ${f.fields.length} recognised` : 'Choose the columns' }), box,
+    return node('details', { open: !f.columns.emd || known < 3 }, node('summary', { text: f.columns.emd ? `Columns: ${known} recognised` : 'Choose the columns' }), box,
       f.sample.length ? node('p', { class: 'files-sample', text: 'First row: ' + f.sample[0].filter(Boolean).join(' | ') }) : null);
   }
   function drawFiles(found) {

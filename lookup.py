@@ -51,7 +51,7 @@ LABELS = {
     'last': 'Latest released month', 'balance': 'Balance AED', 'net': 'Net AED', 'closing': 'Closing AED',
     'residual': 'Residual AED', 'impact': 'Exchange impact AED', 'unrepresented': 'Unrepresented AED',
     'tolerance': 'Tolerance AED', 'amount': 'Amount', 'currency': 'Currency', 'invoice': 'Invoice',
-    'row_count': 'Rows', 'coverage': 'Coverage', 'emd': 'EMD number', 'rate': 'Rate to AED', 'charge': 'Charge amount',
+    'row_count': 'Rows', 'coverage': 'Coverage', 'emd': 'EMD number', 'coupon': 'Coupon', 'rate': 'Rate to AED', 'charge': 'Charge amount',
     'charge_ccy': 'Charge currency', 'tag': 'Tag', 'uploaded': 'Uploaded UTC', 'entry_ref': 'OF reference', 'docs': 'Documents',
     'lines': 'Lines', 'debit': 'Debit AED', 'from_sub': 'From subnominal', 'to_sub': 'To subnominal', 'month': 'Accounting month',
 }

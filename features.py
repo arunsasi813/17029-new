@@ -45,7 +45,7 @@ FEATURES = (
         ('split', 'Split a line, or undo a split', 'pool.view'),
         ('next', 'Next month tagging', 'pool.view'),
         ('reissue', 'Recalculate reissues', 'pool.view'),
-        ('registers', 'Compute registers: LG, RAF, EMD, Paid Seat, Short / Over', 'pool.view'),
+        ('registers', 'Register values: LG, RAF, Short / Over, Paid Seat, EMD', 'pool.view'),
         ('inter', 'Check: tickets open in more than one subnominal', 'pool.view'),
         ('conjunction', 'Check: conjunction tickets', 'pool.view'),
         ('gap', 'Difference with OF: see it', 'pool.view'),
@@ -212,7 +212,7 @@ OPS = {
     'pool-list': ['pool.view'], 'export-pool': ['pool.export'], 'annotation-read': ['pool.notes'], 'annotation-save': ['pool.notes'],
     'notes-template': ['pool.bulk'], 'notes-file': ['pool.bulk'], 'notes-paste': ['pool.bulk'], 'notes-check': ['pool.bulk'], 'notes-apply': ['pool.bulk'],
     'split-read': ['pool.split'], 'split-list': ['pool.split'], 'line-split': ['pool.split'], 'line-join': ['pool.split'], 'next-tag': ['pool.next'], 'ticket-recalculate': ['pool.reissue'],
-    **dict.fromkeys(('match-options', 'match-run', 'match-list', 'match-export', 'match-page'), ['pool.registers']), **dict.fromkeys(('match-check', 'match-give', 'match-accounts-export'), ['pool.registers', 'entries.accounts']),
+    **dict.fromkeys(('values-options', 'values-run', 'values-list', 'values-export', 'values-page', 'emd-coupons'), ['pool.registers']),
     'open-check': _checked, 'open-check-export': ['pool.inter|pool.conjunction'], 'gap-list': ['pool.gap'], 'gap-read': ['pool.gap'], 'gap-post': ['pool.post'], 'gap-back': ['pool.post'],
     # matching
     'reco-generate': _basis, 'reco-detail': ['|'.join(MATCHES)], 'reco-proposals': ['|'.join(MATCHES)], 'reco-approve': ['reco.approve'], 'reco-all-preview': ['reco.approve'], 'reco-all-approve': ['reco.approve'],
@@ -237,7 +237,7 @@ OPS = {
     # setup
     'opening-dashboard': ['setup.opening'], 'opening-status': ['setup.opening'], 'accounts-read': ['setup.accounts'],
     **dict.fromkeys(('opening-amend-template', 'opening-amend-preview', 'opening-amend', 'opening-delete', 'opening-current', 'opening-template', 'opening-preview', 'pool-opening', 'subnominal-save'), ['setup.opening']),
-    **dict.fromkeys(('account-save', 'account-remove', 'match-accounts', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ['setup.accounts']),
+    **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ['setup.accounts']),
 }
 # The app itself, lists that several screens need, a person's own settings, and what only administrators have.
 ALWAYS = set('settings-status appearance save-appearance preferences save-preferences job names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '

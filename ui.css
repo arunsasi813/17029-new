@@ -326,7 +326,7 @@ input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
 table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:100%;max-width:100%;font-size:12.5px}
 th,td{overflow-wrap:anywhere;white-space:normal;text-align:left;vertical-align:top;padding:8px 11px;border-bottom:1px solid var(--line)}
 th{background:var(--head);color:var(--sub);font-size:11.9px;font-weight:660;line-height:1.3;border-bottom:1px solid var(--line-strong)}
-.table-wrap:not(.lookup-wrap)>table>thead>tr:first-child>th{position:sticky;top:var(--bar);z-index:2}
+.table-wrap:not(.lookup-wrap,.wide)>table>thead>tr:first-child>th{position:sticky;top:var(--bar);z-index:2}
 /* fits() in index.html: first a look whether anything would break, then widths by content, at last sideways scrolling. */
 .ruler{height:0}
 table.probe :is(th,td:not(.long),.line-link){overflow-wrap:normal}
@@ -605,10 +605,24 @@ strong[data-tone=good]{color:var(--good)}
 #welcome-dialog{width:480px}
 #welcome-dialog .dialog-body{min-height:0}
 input.pick{margin:0 8px 0 0;vertical-align:middle}
-.sign-hint{padding:9px 13px;border-radius:var(--r-md);background:var(--warn-14);font-size:13px}
-.chips{display:flex;flex-wrap:wrap;gap:3px 5px;align-items:start}
-.chips>.chip{font-variant-numeric:tabular-nums;white-space:nowrap}
-#registers-box td>.chip{white-space:normal}
+/* table({wide}) in index.html: every column, in a box that scrolls. The heading and the first columns stay in view. */
+.table-wrap.wide{overflow:auto}
+.wide>table{table-layout:auto;width:max-content;min-width:100%;max-width:none}
+.wide>table :is(th,td){white-space:nowrap!important;overflow-wrap:normal;vertical-align:middle}
+html[data-density] .wide :is(th,td){padding-inline:8px}
+.wide>table>thead>tr>th{position:sticky;top:0;z-index:2;vertical-align:bottom}
+.wide>table>thead>tr:first-child>th[scope=colgroup]{height:25px;padding-block:3px;text-align:center;border-bottom-color:var(--line)}
+/* The name above its columns stays in view while one of them does. */
+.wide th[scope=colgroup]>span{display:inline-block;position:sticky;left:262px;right:8px}
+.wide>table>thead>tr:nth-child(2)>th{top:25px;padding-block:4px;text-align:right}
+.wide .starts{border-left:1px solid var(--line-strong)}
+.wide td:not(.amount)>span{display:inline-block}
+.wide .held{position:sticky;left:0;z-index:1;width:118px;min-width:118px;max-width:118px;background:var(--solid)}
+.wide .held+.held{left:118px;width:136px;min-width:136px;max-width:136px;border-right:1px solid var(--line-strong)}
+.wide>table>thead>tr>.held{z-index:3;background:var(--head)}
+.wide tbody tr:hover>.held{background:linear-gradient(var(--accent-06),var(--accent-06)),var(--solid)}
+.wide :is(td[data-label=Remarks],td[data-label=Comment],td[data-label=Notes]){max-width:300px;overflow:hidden;text-overflow:ellipsis}
+.wide[data-wait] td.starts::after{content:'…';color:var(--faint)}
 #registers-box>[role=status]:empty{display:none}
 .pager select{width:auto}
 .pager>input{flex:1 1 230px;width:auto;max-width:460px}

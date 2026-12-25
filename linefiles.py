@@ -58,7 +58,7 @@ SPLIT = '\x1f'  # between the values of a list in one text
 class Table:
     """One kind of line: its columns as SQL sees them, how they are stored, and the temporary table fetch() fills."""
 
-    def __init__(self, dataset, upload, columns, order, key, indexes=(), signatures='', files=None, part=250_000):
+    def __init__(self, dataset, upload, columns, order, key, indexes=(), signatures='', files=None, part=250_000, added=()):
         self.dataset, self.upload, self.order, self.files = dataset, upload, order, files  # files: the table of the uploads, and its columns
         self.part = part  # lines in one file, about 3 MB: what is sorted in memory at a time, however long the upload is
         # (name, type, what it usually is). For an amount or a Line ID the column it is stored as a difference to; for a text the
@@ -66,6 +66,7 @@ class Table:
         self.columns = [(c + (None,))[:3] for c in columns]
         self.names = [c[0] for c in self.columns]
         self.key, self.indexes, self.signatures = key, indexes, signatures
+        self.added = added  # amounts that files of earlier versions do not have
 
     def stored(self):
         """SELECT list that turns the lines as they came into the stored columns."""
@@ -173,8 +174,9 @@ TABLES = {
     'ref_line': Table('inputs', 'file', (('file', I), ('line', I), ('doc', T), ('carrier', V), ('coupon', V), ('account', V), ('ccy', V), ('fc', M), ('aed', M, 'fc'),
                                          ('refno', V), ('jv', V), ('other', V)), ('doc', 'line'), ('file', 'line'), ('(doc,carrier)',), 'ref_sig',
                       ('ref_upload', 'id,role,period,name')),
-    'emd_row': Table('inputs', 'file', (('file', I), ('line', I), ('emd', T), ('ticket', T), ('ccy', V), ('fc', M), ('aed', M, 'fc')), ('emd', 'line'), ('file', 'line'), ('(emd)', '(ticket)'), 'emd_sig',
-                     ('emd_file', 'id,period,name')),
+    'emd_row': Table('inputs', 'file', (('file', I), ('line', I), ('emd', T), ('ticket', T), ('ccy', V), ('fc', M), ('aed', M, 'fc'),
+                                          ('c1', M, 'fc'), ('c2', M, 'fc'), ('c3', M, 'fc'), ('c4', M, 'fc')), ('emd', 'line'), ('file', 'line'), ('(emd)', '(ticket)'), 'emd_sig',
+                     ('emd_file', 'id,period,name'), added=('c1', 'c2', 'c3', 'c4')),  # c1 to c4: the FC by coupon
     'paid_row': Table('inputs', 'file', (('file', I), ('line', I), ('ticket', T), ('fc', M)), ('ticket', 'line'), ('file', 'line'), ('(ticket)',), files=('paid_file', 'id,period,name')),
     'ccd': Table('inputs', 'file_id', (('file_id', I), ('line', I), ('invoice', V), ('currency', V), ('amount', M), ('carrier', V), ('doc', T), ('charge', M, 'amount'), ('charge_ccy', V), ('tag', V),
                                        ('identity', 'BIGINT')), ('invoice', 'currency', 'line'), ('file_id', 'line'), ('(invoice,currency,file_id)',),
@@ -401,8 +403,13 @@ class Lines:
 
     def source(self, table, uploads=None):
         """The files of a table as a DuckDB relation, or '' when it has none."""
-        rows = self.files(table, uploads)
-        return 'read_parquet([' + ','.join(lit(folder(self.home, table) / r[2]) for r in rows) + '])' if rows else ''
+        rows, added = self.files(table, uploads), TABLES[table].added
+        if not rows:
+            return ''
+        files = '[' + ','.join(lit(folder(self.home, table) / r[2]) for r in rows) + ']'
+        if added:  # empty where a file does not have them
+            return f"(SELECT * FROM read_parquet({files}, union_by_name=true) UNION ALL BY NAME SELECT {', '.join(f'CAST(NULL AS {M}) AS {n}' for n in added)} WHERE false)"
+        return f'read_parquet({files})'
 
     def view(self, *tables, uploads=None, wanted=(), numbers=False, where='true'):
         """Give execute() these tables under their names, with every upload or only some, and only the lines that meet a condition.
@@ -784,7 +791,8 @@ def move_in(c, home, say=lambda text: None):
     """Within a transaction: write the lines of old database tables to files, upload by upload, and drop the tables."""
     for table in old_tables(c):
         spec = TABLES[table]
-        inner = [n for n in spec.names if n != spec.upload]
+        there = {r[1] for r in c.execute(f'PRAGMA main.table_info("{table}")')}
+        inner = [n if n in there else f'NULL AS {n}' for n in spec.names if n != spec.upload]
         uploads = [r[0] for r in c.execute(f'SELECT DISTINCT {spec.upload} FROM main.{table} ORDER BY 1')]
         with Lines(home, **{spec.dataset: c}) as files:
             for i, upload in enumerate(uploads, 1):

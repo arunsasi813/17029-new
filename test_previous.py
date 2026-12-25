@@ -42,6 +42,21 @@ def alike(value):
     return value
 
 
+def with_coupons(found, expected):
+    """Both answers without what changed for EMD and Paid Seat since: EMD has a column for the coupon, and both are added up in FC."""
+    found['EMD'] = [r[:2] + r[3:] for r in found['EMD']]
+    for view in found['360'].values():
+        for s in view['sections']:
+            if s['key'] == 'emd':
+                s.update(headers=s['headers'][:3] + s['headers'][4:], rows=[r[:3] + r[4:] for r in s['rows']], money=[k - 1 for k in s['money']])
+    for view in (*found['360'].values(), *expected.get('360', {}).values()):
+        for s in view['sections']:
+            if s['key'] in view360.IN_FC:
+                s.pop('aed', None), s.pop('fc', None)
+        for m in view['members']:
+            m['pools'].update({k: v[:1] for k, v in m['pools'].items() if k in view360.IN_FC})
+
+
 def shown(home):
     """What the screens show, in the form testdata/make.py keeps it."""
     def pages(search, *args):
@@ -76,7 +91,8 @@ class Earlier(unittest.TestCase):
         return base, expected
 
     def compare(self, home, expected):
-        found = shown(home)
+        found, expected = shown(home), json.loads(json.dumps(expected))
+        with_coupons(found, expected)
         for part, rows in expected.items():
             if part == 'Offsets':  # later versions say when a case was reopened
                 self.assertEqual([r[:11] for r in found[part]], [r[:11] for r in rows], part)
