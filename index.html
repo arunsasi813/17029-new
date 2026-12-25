@@ -89,8 +89,10 @@ const el=id=>document.getElementById(id);
 const make=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
 const bridgeUnavailable='Desktop connection unavailable. Close this window and run Run_From_Source.cmd from the extracted app folder, or start the rebuilt Project 17029 EXE. Do not open index.html directly.';
 function bridgeApi(){const api=window.pywebview?.api;return typeof api?.call==='function'&&typeof api?.pick==='function'?api:null;}
-function waitForBridge(timeout=8000){
- const api=bridgeApi();if(api)return Promise.resolve(api);
+/* The scripts after this one add their part to what the first answers are shown with, so nothing is asked before all of them are there. */
+const pageComplete=new Promise(done=>document.readyState==='loading'?document.addEventListener('DOMContentLoaded',()=>done(),{once:true}):done());
+async function waitForBridge(timeout=8000){
+ await pageComplete;const api=bridgeApi();if(api)return api;
  return new Promise((resolve,reject)=>{
   let timer,interval;
   function cleanup(){clearTimeout(timer);clearInterval(interval);window.removeEventListener('pywebviewready',check);}
