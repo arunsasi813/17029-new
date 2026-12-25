@@ -51,7 +51,7 @@
 
 ## Archive
 
-**Put old months away so that every search and report has less to read.** Tick the months in the table, or choose a month and **Tick them** for everything up to it, then **Put in the archive** with a reason.
+**Put old months away so that every search and report has less to read.** Tick the months in the table, or choose a month and **Tick them** for everything up to it, then **Put in the archive** with a reason. The month proposed there keeps the last twelve months in use.
 
 | Can be archived | By |
 |---|---|

@@ -170,6 +170,8 @@
         const x = tick(`${k.name} of ${month(m)}`, () => [`${k.key}|${m}`]), told = c.state === 'use' ? `${some(c.files, k.unit.slice(0, -1))}, ${size(c.bytes)}` : `${c.state === 'part' ? 'Partly in' : 'In'} the archive${c.at ? ` since ${c.at.slice(0, 10)}, by ${window.person(c.by)}: ${c.reason}` : ''}`;
         return node('td', { class: 'amount', 'data-state': c.state, title: told }, node('label', {}, x, node('span', {}, count(c.lines), c.state === 'use' ? null : node('small', { text: c.state === 'part' ? 'Partly archived' : 'Archived' }))));
       })))))));
+    /* A first proposal: everything older than the last twelve months that have lines. */
+    const [year, m] = (store.months[0] || '').split('-'), before = `${year - 1}-${m}`; if (!upTo.value && store.months.some(x => x <= before)) upTo.value = before;
     const had = kindPick.value; options(kindPick, [['registers', 'All five registers'], ['', 'Everything in the table'], ...kinds.map(k => [k.key, k.name])], had || 'registers'); if (!kindPick.value) kindPick.selectedIndex = 0;
     log.replaceChildren(node('h2', { text: 'What was archived and brought back' }), store.history.length ? table(store.headers, store.history, { widths: { 'When (UTC)': 164, Reason: 260 } }) : node('p', { text: 'Nothing yet.' }));
     drawTicks();

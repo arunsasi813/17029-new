@@ -430,6 +430,7 @@ call('manual-tolerance').then(t=>{el('manual-tolerance-max').textContent=amount(
 function setReleaseTarget(){const f=el('pool-release'),v=el('release-target').value;const [sub='',period='']=v.split('|');f.elements.sub.value=sub;f.elements.period.value=period;f.elements.closing.value='';f.elements.mode.value='exact';f.elements.reason.value='';f.elements.confirmed.checked=false;}
 el('release-target').onchange=setReleaseTarget;
 async function syncRelease(run,message=''){
+ if(window.may?.('generate.release')===false)return;
  const note=el('release-note'),box=el('release-box'),f=el('pool-release'),select=el('release-target'),label=el('release-select-label');
  box.hidden=false;f.hidden=true;label.hidden=true;call('gap-limit').then(r=>{el('release-limit').textContent=amount(r.maximum);}).catch(()=>{});
  try{const rows=await call('release-options?'+new URLSearchParams({run}));if(run!==latestRun)return;select.replaceChildren(...rows.map(([sub,p,state])=>new Option(`${sub} · ${p} · ${state}`,`${sub}|${p}`)));f.elements.run.value=run;setReleaseTarget();f.hidden=!rows.length;label.hidden=!rows.length;note.textContent=[message,rows.length?'Select a scope and confirm its independent closing balance.':'No eligible next month for this draft. Check the opening, sequence, blockers, and your release permission.'].filter(Boolean).join(' ');}catch(e){if(run===latestRun)note.textContent=[message,e.message].filter(Boolean).join(' ');}
