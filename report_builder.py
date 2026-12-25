@@ -35,11 +35,13 @@ ITEM_EXTRAS['entry']="coalesce((SELECT x.entry FROM item_account x WHERE x.line_
 ITEM_EXTRAS['entry_ref']="coalesce((SELECT n.ref FROM item_account x JOIN entry n ON n.id=x.entry WHERE x.line_uid=i.line_uid),'')"
 ITEM_EXTRAS['order_code']=order_codes.SQL.format('i.line_uid')
 # The month a subnominal was opened with, for lines i.
-OPENING_MONTH="(SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM release z WHERE z.sub=i.sub) THEN (SELECT last FROM scope WHERE sub=i.sub) ELSE (SELECT period FROM opening_history h WHERE h.sub=i.sub AND h.action IN ('register','replace-result','amend') ORDER BY id DESC LIMIT 1) END)"
+OPENING_MONTH="(SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM release z WHERE z.sub=i.sub) THEN (SELECT last FROM scope WHERE sub=i.sub) ELSE (SELECT period FROM opening_history h WHERE h.sub=i.sub AND h.action IN ('register','replace-result','amend','carried') ORDER BY id DESC LIMIT 1) END)"
+# A year that follows a closed one opens with lines of any month before it.
+CARRIED="EXISTS (SELECT 1 FROM opening_history h WHERE h.sub=i.sub AND h.action='carried')"
 MODELS={
  'exception':('Exception Pool','item i',OPEN_FILTER,ITEM_EXTRAS,'fc aed'),
  'offset':('Offset Pool','item i',"i.state='offset'",ITEM_EXTRAS,'fc aed'),
- 'opening_lines':('Opening breakup','item i',"i.parent IS NULL AND i.branch<>'Exchange Impact' AND i.state<>'opening-retired' AND i.period="+OPENING_MONTH,ITEM_EXTRAS,'fc aed'),
+ 'opening_lines':('Opening breakup','item i',"i.parent IS NULL AND i.branch<>'Exchange Impact' AND i.state<>'opening-retired' AND (i.period="+OPENING_MONTH+" OR i.period<"+OPENING_MONTH+" AND "+CARRIED+")",ITEM_EXTRAS,'fc aed'),
  'opening_log':('Opening controls and amendments','opening_history i','1=1',{k:'i.'+k for k in 'id sub period action balance reason actor at'.split()},'balance'),
  'offset_groups':('Reconciliation groups','offset_group i','1=1',{**{k:'i.'+k for k in 'id sub doc day mode residual impact unrepresented tolerance reason actor'.split()},'code':"coalesce((SELECT code FROM offset_batch_member WHERE child=i.id),i.id)",'group_id':offsets.group_ref('i.id'),'reversed':"CASE WHEN EXISTS (SELECT 1 FROM group_reversal WHERE child=i.id) THEN 'Yes' ELSE '' END"},'residual impact unrepresented tolerance'),
  'reversals':('Group reversals','group_reversal i','1=1',{k:'i.'+k for k in 'child code sub day actor reason impact line_uid member_count'.split()},'impact member_count'),
@@ -150,8 +152,8 @@ def closed_side(c,base):
  """(source, condition, fields) of a model on the closed lines in files."""
  where,fields=CLOSED[base]
  if where is None:
-  found=c.execute(f'SELECT i.sub,{OPENING_MONTH} FROM (SELECT DISTINCT sub FROM closed_sum) i').fetchall()
-  where=' OR '.join(f'i.sub={linefiles.lit(sub)} AND i.period={linefiles.lit(month)}' for sub,month in found if month) or 'false'
+  found=c.execute(f'SELECT i.sub,{OPENING_MONTH},{CARRIED} FROM (SELECT DISTINCT sub FROM closed_sum) i').fetchall()
+  where=' OR '.join(f"i.sub={linefiles.lit(sub)} AND i.period{'<=' if over else '='}{linefiles.lit(month)}" for sub,month,over in found if month) or 'false'
  return 'closed i',where,fields
 
 

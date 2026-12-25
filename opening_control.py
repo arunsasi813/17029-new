@@ -14,6 +14,8 @@ import originals
 import workspace
 
 
+CARRIED='The opening of this year is the closing of the year before. It changes only when that year is closed again.'
+
 def prepare(c):
  c.execute("CREATE TABLE IF NOT EXISTS group_reversal(child TEXT PRIMARY KEY,code TEXT,sub TEXT,day TEXT,actor TEXT,reason TEXT,impact TEXT,line_uid TEXT,member_count INTEGER)")
  c.execute("CREATE TABLE IF NOT EXISTS group_reversal_item(child TEXT NOT NULL REFERENCES group_reversal(child),line_uid TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(child,line_uid))")
@@ -23,14 +25,15 @@ def prepare(c):
 def info(c,sub,tokens=False):
  s=c.execute('SELECT * FROM scope WHERE sub=?',(sub,)).fetchone()
  if not s:raise ValueError('No opening registered for this subnominal.')
- h=c.execute("SELECT * FROM opening_history WHERE sub=? AND action IN ('register','replace-result','amend') ORDER BY id DESC LIMIT 1",(sub,)).fetchone()
+ h=c.execute("SELECT * FROM opening_history WHERE sub=? AND action IN ('register','replace-result','amend','carried') ORDER BY id DESC LIMIT 1",(sub,)).fetchone()
+ over=bool(h and h['action']=='carried')  # from the closing of the year before: its lines kept their months
  released=c.execute('SELECT count(*) FROM release WHERE sub=?',(sub,)).fetchone()[0]
  if h and not (released==0 and h['action']=='register'):period,control=h['period'],h['balance']
  elif not released:period,control=s['last'],s['balance']
  else:raise ValueError('Opening provenance is unavailable for this legacy release. Do not assume the latest closing is the opening.')
  roots=[];locked=0;protected=Decimal(0);actual=Decimal(0);digest=hashlib.sha256(str((sub,period,control,h['id'] if h else None,released,s['active'])).encode())
- where=" FROM item WHERE sub=? AND period=? AND parent IS NULL AND state<>'opening-retired' AND branch<>'Exchange Impact' AND coalesce(reco_group,'') NOT LIKE 'REV-%'"
- files,cases,fils=closed.month(c,sub,period);aed=e.cents('aed')  # closed lines in files: each is offset, and none is a part of another
+ at='period<=?' if over else 'period=?';where=f" FROM item WHERE sub=? AND {at} AND parent IS NULL AND state<>'opening-retired' AND branch<>'Exchange Impact' AND coalesce(reco_group,'') NOT LIKE 'REV-%'"
+ files,cases,fils=closed.month(c,sub,period,over);aed=e.cents('aed')  # closed lines in files: each is offset, and none is a part of another
  if not tokens:  # the list of openings needs the totals only
   free="state IN ('open','pending') AND NOT coalesce(split,0) AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')"
   total,locked,held=c.execute(f'SELECT sum({aed}),sum(NOT ({free})),sum(CASE WHEN {free} THEN 0 ELSE {aed} END)'+where,(sub,period)).fetchone()
@@ -44,10 +47,10 @@ def info(c,sub,tokens=False):
   digest.update(json.dumps(dict(r),sort_keys=True).encode())
   if not can:locked+=1;protected+=Decimal(r['aed'])
   else:roots.append(r)
- stats=c.execute("SELECT count(*),count(DISTINCT nullif(reco_group,'')) FROM item WHERE sub=? AND period=? AND state='offset' AND branch<>'Exchange Impact'",(sub,period)).fetchone()
- count=c.execute("SELECT count(*) FROM item WHERE sub=? AND period=? AND parent IS NULL AND state<>'opening-retired' AND branch<>'Exchange Impact'",(sub,period)).fetchone()[0]
+ stats=c.execute("SELECT count(*),count(DISTINCT nullif(reco_group,'')) FROM item WHERE sub=? AND "+at+" AND state='offset' AND branch<>'Exchange Impact'",(sub,period)).fetchone()
+ count=c.execute("SELECT count(*) FROM item WHERE sub=? AND "+at+" AND parent IS NULL AND state<>'opening-retired' AND branch<>'Exchange Impact'",(sub,period)).fetchone()[0]
  count+=files
- return dict(sub=sub,period=period,closing=control,rows=count,editable=count-locked,protected=locked,protected_aed=str(protected),cleared=stats[0]+files,cleared_cases=stats[1]+cases,difference=str(actual-Decimal(control)),released=released,active=bool(s['active']),revision=digest.hexdigest() if tokens else ''),roots
+ return dict(sub=sub,period=period,closing=control,rows=count,editable=0 if over else count-locked,carried=over,protected=locked,protected_aed=str(protected),cleared=stats[0]+files,cleared_cases=stats[1]+cases,difference=str(actual-Decimal(control)),released=released,active=bool(s['active']),revision=digest.hexdigest() if tokens else ''),roots
 
 
 def dashboard(home):
@@ -62,6 +65,7 @@ def dashboard(home):
 def template(home,sub,path):
  with closing(pool.db(home)) as c,c:
   c.execute('BEGIN');r,editable=info(c,e.normalize_sub(sub),True)
+  if r['carried']:raise ValueError(CARRIED)
   if not r['active']:raise ValueError('Inactive subnominal is read-only.')
   if len(editable)>1048575:raise ValueError('Editable opening exceeds one workbook.')
   keys=('doc','inv','ofdoc','ccy','fc','aed','branch','gl_date','tag','comment','remarks','notes','line_uid')
@@ -75,6 +79,7 @@ def amend(home,path,actor,apply=False,reason='',expected=None):
   c.execute('BEGIN IMMEDIATE' if apply else 'BEGIN')
   if apply:workspace.authorize(workspace.permissions(home,actor),'opening-amend',{})
   r,editable=info(c,q['sub'],True)
+  if r['carried']:raise ValueError(CARRIED)
   if not r['active'] or q.get('revision')!=r['revision'] or q['period']!=r['period']:raise ValueError('Opening changed, or its cutover was changed. Download a fresh amendment workbook.')
   old={row['line_uid']:row for row in editable};seen=set();total=Decimal(r['protected_aed']);loaded=[]
   for n,row in rows:

@@ -239,9 +239,13 @@ def backup_into(home,z,areas=datastore.AREAS):
     import replica
     with closing(datastore.scratch(copy)) as c:replica.detach(c);c.commit()
    z.write(copy,name)
+  import years
+  lent=dict(years.borrowed(home));aside=linefiles.set_aside(td) if datastore.earlier(home) else ()
   for table,name in sorted(linefiles.named(td)):
-   # On a shared workspace, those this PC does not hold are read from the shared folder.
-   s=datastore.sharing(home);z.write(s.line_file(table,name) if s else linefiles.folder(home,table)/name,f'{linefiles.FOLDER}/{table}/{name}',compress_type=ZIP_STORED)
+   # On a shared workspace, those this PC does not hold are read from the shared folder. Those of an earlier year are only in the backup of this one when it uses them.
+   s=datastore.sharing(home);arc=f'{linefiles.FOLDER}/{table}/{name}';path=s.line_file(table,name) if s else linefiles.folder(home,table)/name
+   if arc not in lent and ((table,name) not in aside or path.is_file()):z.write(path,arc,compress_type=ZIP_STORED)
+  for arc,path in lent.items():z.write(path,arc,compress_type=ZIP_STORED)
   for name in (*areas,'display-preferences.json','exception-profiles.json'):
    # On a shared workspace the file areas are in the shared folder.
    top=datastore.area(home,name) if name in datastore.AREAS else home/name;base=top.parent
@@ -249,4 +253,4 @@ def backup_into(home,z,areas=datastore.AREAS):
    for f in ([top] if top.is_file() else sorted(top.rglob('*'))):
     if f.is_symlink() or not f.resolve().is_relative_to(base.resolve()):raise ValueError('Linked workspace paths cannot be backed up.')
     if f.is_file() and not f.name.endswith('.part'):z.write(f,f.relative_to(base).as_posix())
-  z.writestr('BACKUP_INFO.json',json.dumps({'created_utc':datetime.now(timezone.utc).isoformat(),'areas':list(areas),'restore':'In the app: Settings > Backup and restore, as an administrator.'}))
+  z.writestr('BACKUP_INFO.json',json.dumps({'created_utc':datetime.now(timezone.utc).isoformat(),'areas':list(areas),'year':years.said(home),'restore':'In the app: Settings > Backup and restore, as an administrator.'}))

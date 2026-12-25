@@ -64,8 +64,9 @@ def aside(c, kind):
     """The months of a kind that are in the archive, in their order. c: a connection to the database that holds it."""
     if kind in REGISTERS:
         table, lines, where, _ = REGISTERS[kind]
-        sql, args = f'SELECT DISTINCT period FROM {table} WHERE {where} AND id IN (SELECT file FROM main.{linefiles.ARCHIVE} WHERE tbl=?)', (lines,)
-    elif kind == OFFSETS:
+        away = linefiles.archived(c, lines)  # without those that are read for this run (linefiles.choosing)
+        return sorted({r[1] for r in linefiles.rows_of(c, f'SELECT id,period FROM {table} WHERE {where}', ()) if r[0] in away}) if away else []
+    if kind == OFFSETS:
         sql, args = 'SELECT DISTINCT month FROM closed_shelf', ()
     else:
         sql, args = 'SELECT DISTINCT m.value FROM intake_archive a JOIN files f ON f.id=a.file LEFT JOIN intake i ON i.file=f.id JOIN json_each(coalesce(i.months,json_array(f.coverage))) m WHERE f.role=?', (kind,)

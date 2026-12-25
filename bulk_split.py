@@ -20,6 +20,7 @@ from uuid import uuid4
 import engine as e
 import notes
 import offsets
+import order_codes
 import originals
 import pool
 import report_style
@@ -29,17 +30,17 @@ import tagging
 
 SHEET = 'Split'
 LINE = ('Line ID', 'Subnominal', 'Period', 'Document', 'Invoice', 'Sale / Refund', 'Currency', 'Entered value', 'Accounted AED')
-PART = ('Part document', 'Part invoice', 'Part entered value', 'Part AED', 'Part Sale / Refund', 'Part comment')
+PART = ('Part document', 'Part invoice', 'Part entered value', 'Part AED', 'Part Sale / Refund', 'Part comment', 'Part order code')
 LEFT = 'Left to allot'
 FIELDS = {
     'uid': ('line id', 'lineid', 'line'), 'sub': ('subnominal', 'sub nominal', 'sub'), 'period': ('period', 'month', 'accounting period'),
     'doc': ('document', 'document number', 'doc', 'ticket', 'ticket number', 'ticket no', 'document no'), 'inv': ('invoice', 'invoice number', 'invoice no'),
     'whole': ('accounted aed',), 'p_doc': ('part document', 'new document'), 'p_inv': ('part invoice', 'new invoice'), 'p_fc': ('part entered value', 'part fc'),
-    'p_aed': ('part aed', 'part amount', 'split aed', 'split amount'), 'p_tag': ('part sale / refund',), 'p_comment': ('part comment',),
+    'p_aed': ('part aed', 'part amount', 'split aed', 'split amount'), 'p_tag': ('part sale / refund',), 'p_comment': ('part comment',), 'p_order': ('part order code',),
 }
 # In a list without the part columns of the template these are the parts, and the Line ID says which line is meant.
 PLAIN = {'p_aed': ('aed', 'amount', 'amount aed', 'accounted aed'), 'p_doc': FIELDS['doc'], 'p_inv': FIELDS['inv'], 'p_fc': ('entered value', 'fc', 'fc amount'), 'p_tag': ('sale / refund', 'sale/refund', 'tag'),
-         'p_comment': ('comment', 'comments')}
+         'p_comment': ('comment', 'comments'), 'p_order': order_codes.HEADS}
 PARTS = tuple(PLAIN)
 HEAD = ('Row', 'Line ID', 'Subnominal', 'Month', 'Document', 'AED', 'Parts')
 LIMIT = 50_000    # rows of a list, or lines and rows of a template
@@ -88,9 +89,9 @@ def template(home, dest, q):
                     line = [*tuple(r)[:7], None if r['fc'] in (None, '') else Decimal(r['fc']), Decimal(r['aed']), *repeat(None, len(PART)), *left]
                     yield from repeat(line, times)
             b.sheet(SHEET, headers, rows(), [at[h] for h in ('Entered value', 'Accounted AED', 'Part entered value', 'Part AED')], colors=lambda _: None, freeze=1,
-                    widths={0: 13, 3: 16, 4: 16, **{at[h]: w for h, w in zip(PART, (18, 16, 17, 16, 15, 36))}, **({at[LEFT]: 14} if left else {})})
+                    widths={0: 13, 3: 16, 4: 16, **{at[h]: w for h, w in zip(PART, (18, 16, 17, 16, 15, 36, 18))}, **({at[LEFT]: 14} if left else {})})
             ws, typed = b.book.get_worksheet_by_name(SHEET), dict(bg_color='#FFFBEA', border=1, border_color='#E7E0C8')
-            for h, width in zip(PART, (18, 16, 17, 16, 15, 36)):
+            for h, width in zip(PART, (18, 16, 17, 16, 15, 36, 18)):
                 ws.set_column(at[h], at[h], width, b.format(**typed, num_format=report_style.MONEY if h in ('Part entered value', 'Part AED') else '@' if h != 'Part comment' else 'General'))
             for h in ('Part entered value', 'Part AED'):
                 ws.data_validation(1, at[h], last, at[h], dict(validate='decimal', criteria='between', minimum=-1e13, maximum=1e13, ignore_blank=True, error_title='Amount', error_message='Enter an amount, or leave the cell empty.'))
@@ -108,7 +109,7 @@ HELP = (
     ('Part AED', 'The AED amount of the part. The parts have to total the Accounted AED of the line. The amount of one part can stay empty: it takes what the others leave over. On a negative line the amounts can be typed without the minus.'),
     ('Part document, Part invoice', 'Enter them where a part belongs to another document or invoice. Empty: as on the line.'),
     ('Part entered value', 'The amount in the currency of the line, for every part or for none. Empty: shared like the AED.'),
-    ('Part Sale / Refund, Part comment', 'Empty: as on the line.'),
+    ('Part Sale / Refund, Part comment, Part order code', 'Empty: as on the line.'),
     (LEFT, 'Counts what is still to be allotted to parts of the line. It has to be zero, or the check on the screen offers to keep what is left over as an open line of its own.'),
     ('A list of your own', 'It needs a Line ID and the AED of each part. In place of the Line ID a Document or Invoice (with Subnominal and Period) will do, together with a column Part AED, when only one open line has it.'),
     ('Example', 'Line L000000012 of AED 100.00 for two tickets: a row with Part document 2858212345 and Part AED 60.00, and a row with Part document 2858212346 and an empty Part AED, which takes 40.00.'),
@@ -244,7 +245,7 @@ def _proof(changes):
 
 def _said(x):
     r, out = x['line'], []
-    for doc, inv, fc, aed, tag, _ in x['parts']:
+    for doc, inv, fc, aed, tag, *_ in x['parts']:
         more = [doc if doc != (r['doc'] or '') else '', inv if inv != (r['inv'] or '') else '', tag if tag != (r['tag'] or '') else '']
         out.append(' '.join(filter(None, [*more, f'{aed:,.2f}'])))
     return ('; '.join(out)[:300] + (' (taken as negative, like the line)' if x['flipped'] else ''))

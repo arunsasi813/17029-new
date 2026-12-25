@@ -16,7 +16,7 @@ import io
 import json
 import re
 from collections import OrderedDict, defaultdict
-from contextlib import closing
+from contextlib import closing, contextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -38,6 +38,7 @@ import tagging
 import ticket360
 import tickets
 import wildcard
+import years
 
 MAX_TICKETS = 60   # documents one search is widened to
 MAX_ROWS = 2000    # rows kept of a section
@@ -224,11 +225,14 @@ UPLOADS = (('ref_upload', 'ref_line'), ('paid_file', 'paid_row'), ('emd_file', '
 
 
 def _marked(p, c):
-    """From now on SQL finds the name of an upload that is in the archive with a mark behind it."""
+    """From now on SQL finds the name of an upload that is in the archive with a mark behind it: the archive, or the financial year it is of."""
+    year = years.year_of(p) if years.carried(p) else None
+    of = ("' (FY '||printf('%04d-%02d',substr(period,1,4)-(substr(period,6,2)<'04'),(substr(period,1,4)+1-(substr(period,6,2)<'04'))%100)||')'", years.first(year)) if year else ('', '')
     for table, lines in UPLOADS:
         db = p if table == 'ticket_file' else c
         columns = [r[1] for r in db.execute(f'PRAGMA main.table_info({table})')]
-        named = f"name||CASE WHEN id IN (SELECT file FROM main.{linefiles.ARCHIVE} WHERE tbl='{lines}') THEN '{MARK}' ELSE '' END AS name"
+        mark = f"CASE WHEN period<'{of[1]}' THEN {of[0]} ELSE '{MARK}' END" if year else f"'{MARK}'"
+        named = f"name||CASE WHEN id IN (SELECT file FROM main.{linefiles.ARCHIVE} WHERE tbl='{lines}') THEN {mark} ELSE '' END AS name"
         db.execute(f"CREATE TEMP VIEW {table} AS SELECT {','.join(named if x == 'name' else x for x in columns)} FROM main.{table}")
 
 
@@ -313,9 +317,14 @@ IN_FC = {'paid': (None, 3), 'emd': (5, 6)}  # section: the columns of its curren
 MATCH_HEAD = ('Document', 'Type', 'Found in', 'Open lines', 'Open AED')
 
 
-def find(home, text, hide=(), archives=False):
+def find(home, text, hide=(), archives=False, older=None):
     """The documents that fit a search with * (wildcard.single), with where each is held and its open balance. hide: places that are not to be
-    shown. archives: look in the archive too."""
+    shown. archives: look in the archive too. older: earlier financial years to look in too, {year: its workspace}."""
+    with _reach(home, archives, older):
+        return _find(home, text, hide, archives, older)
+
+
+def _find(home, text, hide, archives, older):
     text = wildcard.clean(text)
     out = {}  # document as shown -> [type, places, open lines, open AED]
     coded = bool((wildcard.split(text) or ('',))[0])
@@ -361,6 +370,10 @@ def find(home, text, hide=(), archives=False):
             at, near = (c, '') if table == 'soc_line' else (files, 'near AND ')
             for (value,) in at.execute(f"SELECT DISTINCT {col} FROM {table} WHERE {near}{col}<>'' AND {sql}", args):
                 add(value, kind, place)
+    for fy, before in (older or {}).items():  # what was reconciled there; its open lines came over
+        for d, kind, at, _, _ in find(before, text, (*hide, *PLACES - {'Offset Pool', 'Earlier lines'}), True)['matches']:
+            one = out.setdefault(d, [kind, [], 0, e.from_cents(0)])
+            one[1] += [f'{place} FY {fy}' for place in at.split(', ')]
     rows = [[d, kind, ', '.join(sorted(at)), n, str(aed)] for d, (kind, at, n, aed) in sorted(out.items())]
     return dict(searched=text, headers=MATCH_HEAD, matches=rows[:MAX_MATCHES], total=len(rows), archives=archives, archive=_archive(home))
 
@@ -379,14 +392,67 @@ def _archive(home):
     return '; '.join(f'{"reconciliations" if kind == archive.OFFSETS else archive.name(kind)} of {archive.spans(found)}' for kind, found in archive.months(home).items())
 
 
-def collect(home, text, hide=(), archives=False):
+@contextmanager
+def _reach(home, archives, older):
+    """Within it, the registers are read in the archive when archives says so, and in the financial years older, and in no other."""
+    mine, before = set(), set()  # what is of an earlier year and in the archive: of those asked for, and all of it
+    for kind, months in years._away(home, years.TABLES).items():
+        for month, x in months.items():
+            some = {(table, i) for table in years.TABLES[kind] for i in x['out']}
+            before |= some
+            if years.label(years.of_month(month)) in (older or {}):
+                mine |= some
+    with linefiles.choosing(mine, before - mine):
+        yield
+
+
+def collect(home, text, hide=(), archives=False, older=None):
     """Everything the databases hold about a document, its originals, reissues and conjunction tickets. hide: keys of sections that are not
-    to be shown. archives: look in the archive too."""
+    to be shown. archives: look in the archive too. older: earlier financial years to look in too, {year: its workspace}: their registers, and what
+    was reconciled in them."""
+    with _reach(home, archives, older):
+        out = _collect(home, text, hide, archives, older)
+    for fy, before in (older or {}).items():
+        _earlier(out, home, fy, collect(before, text, (*hide, *REGISTER_KEYS), True))
+    return out
+
+
+REGISTER_KEYS = ('lg', 'raf', 'paid', 'emd', 'reissue')  # sections the year itself shows for the earlier ones too
+PLACES = {'Exception Pool', 'Earlier lines', 'Offset Pool', 'LG Pool', 'RAF Pool', 'Paid Seat', 'EMD register', 'Reissue Pool', 'Short / Over'}
+
+
+def _earlier(out, home, fy, found):
+    """Add what an earlier year has on the document, without what came over into this one."""
+    def fresh(s, there):
+        at = {h: i for i, h in enumerate(s['headers'])}
+        key = 'Line ID' if 'Line ID' in at else 'Entry' if 'Entry' in at else ''
+        return [r for r in s['rows'] if not key or r[at[key]] not in there]
+    uids = {str(r[s['headers'].index('Line ID')]) for s in found['sections'] if 'Line ID' in s['headers'] for r in s['rows']}
+    with closing(offsets.connect(home)) as p:
+        there = {r[0] for r in p.execute('SELECT line_uid FROM item WHERE line_uid IN (SELECT value FROM json_each(?))', (json.dumps(sorted(uids)),))} | {r[0] for r in p.execute('SELECT id FROM entry')}
+    said = []
+    for s in found['sections']:
+        rows = [] if s['key'] == 'open' else fresh(s, there)
+        if not rows:
+            continue
+        one = dict(s, key=f'{s["key"]}@{fy}', title=f'{s["title"]}, FY {fy}', rows=rows)
+        if len(rows) < len(s['rows']):
+            one.update(count=len(rows), others=0)
+            if 'aed' in one:
+                one['aed'] = str(sum((Decimal(str(r[s['headers'].index('Accounted AED')] or 0)) for r in rows), e.ZERO))
+        out['sections'].append(one)
+        said.append(f'{one["count"]:,} in {s["title"].split(" (")[0].lower() if s["key"] != "offset" else "the Offset Pool"}')
+        if s['key'] == 'offset':
+            out['invoices'] = sorted({*out['invoices'], *found['invoices']})[:40]
+    out['facts'].append(f'FY {fy}: ' + (', '.join(said) + '.' if said else 'nothing on this document.'))
+
+
+def _collect(home, text, hide, archives, older):
     with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p, archives=archives) as files, closed.Closed(home, p, archives) as shut:
         import related
         tickets.prepare(p); related.paid_schema(c); ticket360.schema(c); emd.schema(c); short_over.schema(c)
         p.execute('BEGIN'); c.execute('BEGIN')
-        if archives:
+        if archives or older:
             _marked(p, c)
         kind, docs, invoices, also = _identify(p, c, files, shut, text)
         files.links(p, docs[:MAX_TICKETS], whole=True)
@@ -444,7 +510,8 @@ def collect(home, text, hide=(), archives=False):
     out['archives'], out['archive'] = archives, _archive(home)
     if out['archive']:
         out['facts'].append(f'Searched too: the archive ({out["archive"]}). Its lines are marked{MARK}.' if archives else f'Not searched: the archive ({out["archive"]}).')
-    out['files'] = _file_status(home, archives)
+    out['files'] = _file_status(home, archives, older)
+    out['years'] = list(older or ())
     return out
 
 
@@ -512,9 +579,16 @@ def _position(out, lines, near, hide=()):
 
 # ---- the uploaded files -----------------------------------------------------------------------------------
 
-def _file_list(home, archives=False):
+def _file_list(home, archives=False, older=()):
+    since, rows = years.began(home), []
     with closing(e.db(home)) as c:
-        rows = [dict(r, name=r['name'] + (MARK if r['archived'] else '')) for r in intake.records(c, archives=archives) if r['role'] in FILE_ROLES and not r['removed']]
+        for r in intake.records(c, archives=bool(archives or older)):
+            if r['role'] not in FILE_ROLES or r['removed']:
+                continue
+            month = max(intake.record(r)[0])
+            fy = years.label(years.of_month(month)) if r['archived'] and month < since else ''
+            if not r['archived'] or (fy in older if fy else archives):
+                rows.append(dict(r, name=r['name'] + (f' (FY {fy})' if fy else MARK if r['archived'] else '')))
     seen, out = set(), []
     for r in rows:
         if r['sha'] not in seen:
@@ -523,8 +597,8 @@ def _file_list(home, archives=False):
     return sorted(out, key=lambda r: (r['coverage'], r['role']), reverse=True)
 
 
-def _file_status(home, archives=False):
-    files, size = _file_list(home, archives), 0
+def _file_status(home, archives=False, older=None):
+    files, size = _file_list(home, archives, tuple(older or ())), 0
     for r in files:
         try:
             size += (datastore.stored(home, 'objects', r['sha'])).stat().st_size if r['role'] != 'CCD' else 0
@@ -604,13 +678,18 @@ def _in_workbook(path, terms):
 
 def search_files(home, view, say=lambda text: None):
     """Add the lines of the uploaded OF, SLP, CCD and Exchange IT files to a result of collect()."""
+    with _reach(home, view.get('archives', False), dict.fromkeys(view.get('years') or ())):
+        return _search_files(home, view, say)
+
+
+def _search_files(home, view, say):
     own = [m['ticket'] for m in view['members']]
     names = {_short(t) if tickets.ticket(t) else t: t for t in own}
     terms = [t.encode() for t in dict.fromkeys([*names, *view['invoices']]) if len(t) >= 5]
     if view['kind'] == 'OF DOC':
         terms.append(view['searched'].encode())
     archives = view.get('archives', False)
-    files = _file_list(home, archives)
+    files = _file_list(home, archives, tuple(view.get('years') or ()))
     rows = {r: [] for r in FILE_ROLES}
     counts = {r: 0 for r in FILE_ROLES}
     totals = {'SLP': [8, e.ZERO], 'OF': [9, e.ZERO], 'Exchange IT': [5, e.ZERO]}  # role: its AED column, the sum

@@ -32,6 +32,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import threading
 import time
 import uuid
 from contextlib import closing, contextmanager
@@ -40,6 +41,7 @@ from pathlib import Path
 import datastore
 import wildcard
 
+_here = threading.local()  # what choosing() says
 FOLDER = 'lines'
 CATALOG = 'line_file'
 ARCHIVE = 'line_archive'
@@ -270,6 +272,16 @@ def folder(home, table=''):
     return Path(home) / FOLDER / table if table else Path(home) / FOLDER
 
 
+def where(home, table, name):
+    """Where a line file is: in this workspace, or in that of an earlier year which has it (datastore.follow). Its own place when it is nowhere."""
+    own = folder(home, table) / name
+    if not own.is_file():
+        for older in datastore.earlier(home):
+            if (older / FOLDER / table / name).is_file():
+                return older / FOLDER / table / name
+    return own
+
+
 def signature(digest):
     """The number a line is recognised by when another upload repeats it: from the SHA-256 of all its source columns."""
     return int.from_bytes(digest[:8], 'big', signed=True)
@@ -291,9 +303,26 @@ def rows_of(c, sql, args):
         raise
 
 
+@contextmanager
+def choosing(also=(), never=()):
+    """For one run on this thread. also: {(table, upload)} that are read although they are in the archive, such as months of an earlier
+    year (years.py). never: those that are left out even by who reads the archive."""
+    was = getattr(_here, 'chosen', None)
+    _here.chosen = (frozenset(also), frozenset(never))
+    try:
+        yield
+    finally:
+        _here.chosen = was
+
+
+def _chosen(table, which):
+    found = getattr(_here, 'chosen', None)
+    return {file for name, file in found[which] if name == table} if found else set()
+
+
 def archived(c, table):
     """The uploads of a table that are in the archive."""
-    return {r[0] for r in rows_of(c, f'SELECT file FROM main.{ARCHIVE} WHERE tbl=?', (table,))}
+    return {r[0] for r in rows_of(c, f'SELECT file FROM main.{ARCHIVE} WHERE tbl=?', (table,))} - _chosen(table, 0)
 
 
 def used(c, table, uploads):
@@ -304,7 +333,7 @@ def used(c, table, uploads):
 
 def listed(c, table, uploads=None, archives=False):
     """[(upload, part, name, lines, bytes)] of a table in its catalog on connection c, for some uploads or all. archives: also those in the archive."""
-    wanted, out = None if uploads is None else {int(u) for u in uploads}, set() if archives else archived(c, table)
+    wanted, out = None if uploads is None else {int(u) for u in uploads}, _chosen(table, 1) if archives else archived(c, table)
     return [tuple(r) for r in rows_of(c, f'SELECT file,part,name,rows,bytes FROM main.{CATALOG} WHERE tbl=? ORDER BY file,part', (table,))
             if (wanted is None or r[0] in wanted) and r[0] not in out]
 
@@ -399,7 +428,7 @@ class Lines:
             rows = []
         if rows:
             datastore.need_files(self.home, table, [r[2] for r in rows])
-            lost = [r for r in rows if not (folder(self.home, table) / r[2]).is_file()]
+            lost = [r for r in rows if not where(self.home, table, r[2]).is_file()]
             if lost:
                 raise ValueError(f'{len(lost)} of the files with {WORDS[table]} are missing from {folder(self.home, table)}, for example {lost[0][2]}. '
                                  + ('Compute them again.' if table == 'register_value' else 'Restore them from a backup of the workspace.'))
@@ -410,7 +439,7 @@ class Lines:
         rows, added = self.files(table, uploads), TABLES[table].added
         if not rows:
             return ''
-        files = '[' + ','.join(lit(folder(self.home, table) / r[2]) for r in rows) + ']'
+        files = '[' + ','.join(lit(where(self.home, table, r[2])) for r in rows) + ']'
         if added:  # empty where a file does not have them
             return f"(SELECT * FROM read_parquet({files}, union_by_name=true) UNION ALL BY NAME SELECT {', '.join(f'CAST(NULL AS {M}) AS {n}' for n in added)} WHERE false)"
         return f'read_parquet({files})'

@@ -38,32 +38,41 @@ def _last():
         return {}
 
 
-def remember(root, ident):
+def remember(root, ident, years=()):
     path = _last_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + '.tmp')
-    tmp.write_text(json.dumps(dict(root=str(root), id=ident)), encoding='utf-8')
+    tmp.write_text(json.dumps(dict(root=str(root), id=ident, years=list(years))), encoding='utf-8')
     os.replace(tmp, path)
 
 
 def detect(shared_dir):
     """What this launch opens when shared_dir (or None) is the shared folder.
 
-    None: this PC's own data folder. Otherwise a dict with root, id, home, online (the shared
-    folder answered), need_join (the private copy must be downloaded first) and notice.
+    None: this PC's own data folder. Otherwise a dict with top (the shared folder), root (that of the financial year that
+    is worked in, years.py), years, id, home, online (the shared folder answered), need_join (the private copy must be
+    downloaded first) and notice.
     """
+    import years
     if not shared_dir:
         return None
-    root = Path(shared_dir)
+    root = top = Path(shared_dir)
     last = _last()
     try:
         info = replica.marker(root)
         if info is None:
             os.stat(root)  # an unreachable \\server\share also reads as "not found": tell the two apart
+        found = years.read(top) if info else []
+        if found:
+            root = years.place(top, found[-1])
+            info = replica.marker(root)
+            if info is None:
+                raise replica.Unshared(f'The folder of FY {years.label(found[-1]["year"])}, {root}, is not there. Put it back, or ask IT to restore it.')
     except OSError:
         if last.get('root') == str(root) and replica.ready(replica.replica_home(base(), last.get('id', '')), last.get('id', '')):
             home = replica.replica_home(base(), last['id'])
-            return dict(root=root, id=last['id'], home=home, online=False, need_join=False,
+            known = last.get('years') or []
+            return dict(top=top, years=known, root=years.place(top, known[-1]) if known else root, id=last['id'], home=home, online=False, need_join=False,
                         notice=f'The shared folder {root} cannot be reached. You see this PC\'s copy of the shared data; '
                                'changes are paused until the folder is back. The app reconnects by itself.')
         return None
@@ -71,14 +80,16 @@ def detect(shared_dir):
         return None
     home = replica.replica_home(base(), info['id'])
     notice = ''
-    if last.get('id') != info['id']:
+    if last.get('id') != info['id'] and last.get('root') == str(top):
+        notice = f'This app works in FY {years.label(found[-1]["year"])} now: the year before it was closed.' if found else 'This app works in the financial year again that was closed before.'
+    elif last.get('id') != info['id']:
         notice = (f'This app now works on the shared workspace in {root}, set up by {info.get("account")} on {info.get("pc")}. '
                   'Everyone using this shared folder sees the same uploads, pool and reports. This PC\'s own data folder '
                   'is no longer used and was left unchanged.')
     if info.get('app') in replica.PREVIOUS_APPS:
         # Saved by an earlier version: converted when the app opens (convert()).
         new = uuid.uuid4().hex
-        return dict(root=root, id=new, old_id=info['id'], old_app=info['app'], home=replica.replica_home(base(), new), online=True, need_join=True,
+        return dict(top=top, years=[], root=root, id=new, old_id=info['id'], old_app=info['app'], home=replica.replica_home(base(), new), online=True, need_join=True,
                     convert=True, notice=f'The shared data in {root} was converted to the format of this version: files of at most '
                     f'{replica.PART // 1048576} MB, only the columns the app uses, and register lines in compact files. The previous '
                     'files were kept in a folder named .previous-version-... there; delete it once everything works. '
@@ -90,7 +101,7 @@ def detect(shared_dir):
     if mark:
         notice = (notice + ' ' if notice else '') + (f'The shared folder {root} is marked for this version now. Every PC needs it: an earlier version is refused there, '
                                                      'because it does not know which features are switched off and which months are in the archive.')
-    return dict(root=root, id=info['id'], home=home, online=True, need_join=not replica.ready(home, info['id']), mark=mark, notice=notice)
+    return dict(top=top, years=found, root=root, id=info['id'], home=home, online=True, need_join=not replica.ready(home, info['id']), mark=mark, notice=notice)
 
 
 def _others_active(root, account, wait=None):
@@ -216,8 +227,13 @@ def convert(plan, account, progress=None):
 
 def open_shared(plan, account=None, progress=None):
     """Download the private copy if needed, catch up, and route the app's saves through it."""
+    import year_ops
+    import years
+    top, known = plan.get('top', plan['root']), plan.get('years') or []
     if plan.get('convert'):
         convert(plan, account or getpass.getuser(), progress)
+    datastore.follow(plan['home'], years.before(top, known, known[-1]) if known else ())
+    datastore.staff_of(plan['home'], plan['home'])
     if plan['need_join']:
         replica.join(plan['root'], plan['home'], plan['id'], progress=progress)
     sharing = replica.Sharing(plan['root'], plan['home'], plan['id'], account=account)
@@ -242,8 +258,11 @@ def open_shared(plan, account=None, progress=None):
                                            'this version first; then start it again here. Until then the earlier version still works.')
                 replica.mark(plan['root'])
             replica.adopt(plan['home'])
-            remember(plan['root'], plan['id'])
-            tidy(plan['id'])
+            was = _last()
+            if was.get('root') == str(top) and was.get('id') not in (None, plan['id']):
+                year_ops._look_like(replica.replica_home(base(), was['id']), plan['home'])
+            remember(top, plan['id'], known)
+            tidy(plan['id'], year_ops.tidy(top, [plan['id']]) if known else ())
     datastore.share_with(sharing)
     return sharing
 
@@ -259,11 +278,12 @@ def local_size(home):
     return total
 
 
-def tidy(ident):
+def tidy(ident, beside=()):
     """Keep only what this PC needs locally: the working copy of the current shared workspace.
 
     Working copies of other shared workspaces (an earlier share or a test) and unfinished downloads
-    are caches that the shared folder can always rebuild, so they are removed. Returns MB freed.
+    are caches that the shared folder can always rebuild, so they are removed. beside: names of copies that
+    stay, of closed years. Returns MB freed.
     """
     import shutil
     freed = 0
@@ -274,7 +294,7 @@ def tidy(ident):
         return 0
     for entry in entries:
         try:
-            if entry.is_dir() and entry.name != keep and re.fullmatch(r'[0-9a-f]{12}', entry.name):
+            if entry.is_dir() and entry.name != keep and entry.name not in beside and re.fullmatch(r'[0-9a-f]{12}', entry.name):
                 size = local_size(entry)
                 shutil.rmtree(entry)
                 freed += size
@@ -293,7 +313,7 @@ def status(bridge, detail=False):
     s = datastore.sharing(bridge._data)
     if s:
         info = s.info()
-        out = dict(mode='offline' if info['error'] else 'shared', root=info['root'], id=info['id'], versions=info['versions'],
+        out = dict(mode='offline' if info['error'] else 'shared', root=str(getattr(bridge, '_top', None) or info['root']), id=info['id'], versions=info['versions'],
                    checked=info['checked'], error=info['error'], last_from=info['last_from'], checkpoint=info['checkpoint'])
         if detail:
             out.update(cache=str(s.home), cache_mb=round(local_size(s.home) / 1048576), lines=s.lines_info(),
@@ -328,6 +348,24 @@ def share_now(bridge):
             f'(about {size} MB). This PC\'s data folder {bridge._data} is left unchanged.')
 
 
+def _share_years(bridge, root):
+    """Share the workspace with all its financial years. Returns the ID of the one that is worked in."""
+    import years
+    found = years.read(bridge._top)
+    if not found:
+        return replica.share(bridge._home, root, replica_base=base(), account=bridge._actor)
+    made = {}
+    for entry in reversed(found):  # the first year last: its marker says that everything is there
+        target = years.place(root, entry)
+        target.mkdir(exist_ok=True)
+        if entry is found[0]:
+            made[entry['year']] = uuid.uuid4().hex
+            years.write(root, [dict(y, id=made[y['year']]) for y in found])
+        made[entry['year']] = replica.share(years.place(bridge._top, entry), target, replica_base=base() if entry is found[-1] else None, account=bridge._actor, ident=made.get(entry['year']),
+                                            earlier=years.before(bridge._top, found, entry), beside=(years.FILE, 'backups', *(y['folder'] for y in found if y['folder'])))
+    return made[found[-1]['year']]
+
+
 def _share_into(bridge, root):
     """Copy this PC's workspace into root as the shared workspace. Returns its size in MB."""
     co = bridge._coord
@@ -336,7 +374,7 @@ def _share_into(bridge, root):
     except OSError as exc:
         raise ValueError(f'The shared folder {root} cannot be reached ({exc}).') from exc
     try:
-        ident = replica.share(bridge._data, root, replica_base=base(), account=bridge._actor)
+        ident = _share_years(bridge, root)
     finally:
         co.finish(GLOBAL_SCOPES, False)
     size = sum(datastore.path(replica.replica_home(base(), ident), d).stat().st_size for d in replica.DATASETS)

@@ -1,4 +1,4 @@
-/* The Dashboard, the start of the Credit tab, and the panel in Opening & Subnominals that says which subnominals are credit ones.
+/* The Dashboard, and the panel in Opening & Subnominals that says which subnominals are credit ones.
    The figures come from dashboard.py, one kind of information at a time. appearance.py adds this file after files_ui.js. */
 (function () {
   'use strict';
@@ -142,55 +142,39 @@
     return table([head, ...data.sides.flatMap(cells)], rows);
   }
 
-  /* ---- 3. the start of the Credit tab ---- */
-  const credit = el('credit-box'), creditSaid = line();
-  async function creditStart() {
-    try {
-      const [list, r] = await Promise.all([route('side-list', {}), window.pageOff('dash') ? null : route('dashboard', { kind: 'pairs', pick: 'credit', by: 'doc' })]), own = list.rows.filter(x => x.side === 'credit');
-      const open = new Map((r?.table?.rows || []).map(x => [x[1], x]));
-      credit.replaceChildren(node('section', { class: 'panel wip' }, node('h2', { text: 'Work in progress' }),
-        node('p', { text: 'What works here: declaring credit subnominals, registering their opening, and all of Pools & matching for them. What comes later: loading the monthly files of the credit nominal and generating its exceptions. Their file layout is still to be agreed.' }),
-        node('ol', { class: 'credit-steps' }, node('li', { text: 'Declare the credit subnominals, with the debit subnominal each goes with. The link can also be made or changed later.' }), node('li', { text: 'Register the opening pool of each one.' }), node('li', { text: 'Reconcile, comment, split and take entries as on the debit side. The Dashboard shows both sides together.' })),
-        node('div', { class: 'pager' }, window.pageOff('admin') ? null : button('Opening & Subnominals', () => navigate('admin'), { class: 'primary' }), window.pageOff('pool') ? null : button('Exception Pool', () => navigate('pool')), button('Dashboard, debit with credit', () => { pick.value = 'all'; wanted = 'pairs'; navigate('dash'); }))),
-        node('section', { class: 'panel' }, node('h2', { text: 'Credit subnominals' }), own.length ? table(['Subnominal', 'Goes with', 'Credit nominal', 'Released to', 'Credit open AED', 'Debit open AED', 'Documents open on both sides'],
-          own.map(x => { const o = [...open.values()].find(v => v[1].split(', ').includes(x.sub)); return [x.sub, x.other.join(', ') || 'Not linked yet', x.nominal || '–', month(x.last) || 'No opening yet', o ? o[3] : '0.00', o ? o[2] : '0.00', o ? count(o[5]) : '0']; }))
-          : node('p', { class: 'sub', text: 'None is declared yet.' })), creditSaid);
-    } catch (e) { creditSaid.textContent = e.message; credit.append(creditSaid); }
-  }
-  let wanted = '', ready = false;  // ready: the choices of the last time are there
+  let ready = false;  // ready: the choices of the last time are there
 
   /* ---- 4. Opening & Subnominals: debit or credit ---- */
   const sideForm = node('form', {}), sideSaid = line(), sideList = node('div'), other = input('debit', { list: 'debit-subs', placeholder: 'Link later' });
-  const sub = input('sub', { list: 'side-subs', required: true, placeholder: 'e.g. M900' }), to = options(node('select', { name: 'to' }), [['credit', 'Credit'], ['debit', 'Debit']]), nominal = input('nominal', { inputmode: 'numeric', maxlength: '10', placeholder: 'Optional' }), why = input('reason', { required: true, maxlength: '500' });
+  const sub = input('sub', { list: 'side-subs', required: true, placeholder: 'e.g. M900' }), to = options(node('select', { name: 'to' }), [['credit', 'Credit'], ['debit', 'Debit']]), why = input('reason', { required: true, maxlength: '500' });
   const saveSide = node('button', { class: 'primary', text: 'Save' });
-  sideForm.append(node('div', { class: 'forms' }, field('Subnominal', sub), field('It is a', to), field('Goes with debit subnominal', other), field('Credit nominal', nominal), field('Reason', why)), node('div', { class: 'pager' }, saveSide), sideSaid,
+  sideForm.append(node('div', { class: 'forms' }, field('Subnominal', sub), field('It is a', to), field('Goes with debit subnominal', other), field('Reason', why)), node('div', { class: 'pager' }, saveSide), sideSaid,
     node('datalist', { id: 'side-subs' }), node('datalist', { id: 'debit-subs' }));
-  to.onchange = () => { other.disabled = nominal.disabled = to.value === 'debit'; if (other.disabled) other.value = nominal.value = ''; };
+  to.onchange = () => { other.disabled = to.value === 'debit'; if (other.disabled) other.value = ''; };
   let known = [];
-  sub.onchange = () => { const x = known.find(k => k.sub === sub.value.trim().toUpperCase()); if (x?.side === 'credit') { to.value = 'credit'; to.onchange(); other.value = x.other[0] || ''; nominal.value = x.nominal; } };
+  sub.onchange = () => { const x = known.find(k => k.sub === sub.value.trim().toUpperCase()); if (x?.side === 'credit') { to.value = 'credit'; to.onchange(); other.value = x.other[0] || ''; } };
   sideForm.onsubmit = e => {
     e.preventDefault(); if (!sideForm.reportValidity()) return;
-    work(saveSide, sideSaid, 'side-save', { sub: sub.value, to: to.value, debit: other.value, nominal: nominal.value, reason: why.value }, async text => { sideForm.reset(); to.onchange(); await sidePanel(); sideSaid.textContent = text; void loadSubCodes(); });
+    work(saveSide, sideSaid, 'side-save', { sub: sub.value, to: to.value, debit: other.value, reason: why.value }, async text => { sideForm.reset(); to.onchange(); await sidePanel(); sideSaid.textContent = text; void loadSubCodes(); });
   };
   const sideBox = node('section', { class: 'close-panel', 'data-part': 'setup.opening' }, node('h2', { text: 'Debit and credit subnominals' }),
-    node('p', { text: 'Every subnominal is a debit one until it is declared as credit here, with or without the debit subnominal it goes with. The Debit tab shows the debit ones, the Credit tab the credit ones, the Dashboard both.' }), sideForm, sideList);
+    node('p', { text: 'Every subnominal of nominal 17029 is a debit one until it is declared as credit here, with or without the debit subnominal it goes with. The Debit tab shows the debit ones, the Credit tab the credit ones, the Dashboard both.' }), sideForm, sideList);
   el('page-admin').querySelector('.intro').after(sideBox);
   async function sidePanel() {
     try {
       const r = await route('side-list', {}); known = r.rows;
       sideForm.querySelector('#side-subs').replaceChildren(...known.map(x => new Option(x.sub))); sideForm.querySelector('#debit-subs').replaceChildren(...known.filter(x => x.side === 'debit').map(x => new Option(x.sub)));
-      const rows = known.map(x => [x.sub, NAME[x.side], x.other.join(', ') || (x.side === 'credit' ? 'Not linked yet' : '–'), x.nominal || '–', month(x.last) || 'No opening yet', x.active ? 'Active' : 'Inactive', x.actor ? window.person(x.actor) : '–', when(x.at) || '–']), of = new Map(rows.map((row, i) => [row, known[i]]));
-      const change = row => { const x = of.get(row); sub.value = x.sub; to.value = 'credit'; to.onchange(); other.value = x.side === 'credit' ? x.other[0] || '' : ''; nominal.value = x.nominal; why.value = ''; sideForm.scrollIntoView({ block: 'center' }); (x.side === 'credit' ? other : to).focus(); };
+      const rows = known.map(x => [x.sub, NAME[x.side], x.other.join(', ') || (x.side === 'credit' ? 'Not linked yet' : '–'), month(x.last) || 'No opening yet', x.active ? 'Active' : 'Inactive', x.actor ? window.person(x.actor) : '–', when(x.at) || '–']), of = new Map(rows.map((row, i) => [row, known[i]]));
+      const change = row => { const x = of.get(row); sub.value = x.sub; to.value = 'credit'; to.onchange(); other.value = x.side === 'credit' ? x.other[0] || '' : ''; why.value = ''; sideForm.scrollIntoView({ block: 'center' }); (x.side === 'credit' ? other : to).focus(); };
       sideList.replaceChildren(rows.length ? table(r.headers, rows, { ...(window.rights?.level === 'viewer' ? {} : { actionsWidth: 96, actions: row => [button('Change', () => change(row))] }) }) : node('p', { class: 'sub', text: 'No subnominal is registered yet.' }),
         ...(r.log.length ? [node('details', {}, node('summary', { text: 'Latest changes' }), table(r.log_headers, r.log.map(x => [when(x[0]), x[1], x[2], x[3], window.person(x[4])])))] : []));
     } catch (e) { sideSaid.textContent = e.message; }
   }
 
-  /* ---- 5. the Input Centre of the Credit tab ---- */
+  /* ---- 5. the Input Centre of the Credit tab: OF is all it needs ---- */
   if (root.dataset.side === 'credit') {
-    el('page-inputs').querySelector('.intro').after(node('section', { class: 'panel wip' }, node('h2', { text: 'Work in progress' }),
-      node('p', { text: 'The monthly files of the credit nominal cannot be loaded yet: their layout is still to be agreed. Below are the files and registers of the workspace, which both sides use. They are loaded in the Debit tab.' })));
-    document.head.append(node('style', { text: '#page-inputs .intro-actions,#page-inputs [data-files],#page-inputs #upload-one,#files>section:first-child,#page-inputs details:has(>#activate){display:none!important}' }));
+    el('page-inputs').querySelector('.intro').after(node('p', { class: 'lead', text: 'A credit subnominal is made of the Receivables and Spreadsheet postings in OF, so the OF file of the month is all it needs. When one OF file holds the debit and the credit subnominals, load it once: both tabs use it. The documents of a receivable come with the clearing file, under Receivables Pending.' }));
+    const role = el('upload-one').querySelector('[name=role]'); if (role) for (const o of [...role.options]) if (o.value !== 'OF') o.remove();
   }
 
   /* Once the last choices and the rights of this person are known. */
@@ -199,8 +183,7 @@
   const shell = window.shellOpen;
   window.shellOpen = id => {
     shell(id);
-    if (id === 'dash') { if (wanted) { options(kind, [[wanted, '']], wanted); wanted = ''; } start(); }
-    if (id === 'credit') void creditStart();
+    if (id === 'dash') start();
     if (id === 'admin') void sidePanel();
   };
   const prefs = window.shellPreferences;

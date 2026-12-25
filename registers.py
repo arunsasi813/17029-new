@@ -67,11 +67,18 @@ def _rows(c, role):
     return [dict(id=r[0], archived=r[0] in away, period=r[1] or '', name=r[2], rows=r[3] or 0, repeated=r[4], by=r[5] or '', at=(r[6] or '')[:16].replace('T', ' ')) for r in rows]
 
 
+def _today(home, rows):
+    """Without the files of earlier years that this one does not use: they are listed there."""
+    import years
+    since = years.began(home)
+    return [r for r in rows if not (r['archived'] and r['period'][:7] < since)] if since else rows
+
+
 def files(home, role):
     """The files loaded into a register, latest first, each with its ID and whether it is in the archive, and the latest changes to that list."""
     _tables(role)
     with closing(_open(home, role)) as c:
-        rows = _rows(c, role)
+        rows = _today(home, _rows(c, role))
         changes = [list(r) for r in c.execute('SELECT at,name,detail,reason,actor FROM register_audit WHERE role=? ORDER BY id DESC LIMIT 20', (role,))]
     return dict(files=rows, changes=changes)
 
@@ -84,7 +91,7 @@ def every(home, roles):
             with closing(datastore.connect(home, dataset, readonly=True)) as c:
                 there = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 out.update({r: _rows(c, r) for r in mine if {_tables(r)[0], 'line_file', 'line_archive'} <= there})
-    return {r: out[r] for r in roles if r in out}
+    return {r: _today(home, out[r]) for r in roles if r in out}
 
 
 def _reason(text):

@@ -1,4 +1,4 @@
-import argparse, json, logging, os, re, shutil, sys
+import argparse, json, logging, os, re, shutil, sqlite3, sys, time
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +31,7 @@ import originals, restore, sides, dashboard
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
+import year_ops, years
 from contextlib import closing
 
 def valid_size(width,height):
@@ -40,7 +41,7 @@ def valid_size(width,height):
 
 
 # How the app looks on this PC: preference -> (default, allowed values).
-LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('summary',set(dashboard.KINDS)),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
+LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',set(dashboard.KINDS)),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
       'dash_show':('aed',{'aed','n'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
@@ -66,18 +67,40 @@ class Bridge:
     REST=4  # seconds
     _html=''  # the page, once it was put together (main())
 
-    def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None, defer=False):
+    def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None, defer=False, top=None):
+        # data: the folder of this workspace, or on a shared one this PC's copy of the year that is worked in. top: then the shared folder with its years.
         self._actor=workspace.account();self._profile=profile;self._selected_folder=None
         data.mkdir(parents=True,exist_ok=True)
-        self._data=data; self._window=None; self._files={}; self._jobs={}; self._steps={}; self._sharing=None; self._resting=None; self._engines=datastore.engines()
+        self._tl=local(); self._top=Path(top or data); self._sharing_now=None; self._years_kept=[]; self._years_seen=0
+        self._home=data if top else years.current(data)
+        self._window=None; self._files={}; self._jobs={}; self._steps={}; self._resting=None; self._engines=datastore.engines(); self._lock=Lock()
+        if not top: year_ops.link(self)
         if not defer: self._open()
         self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
         self._prefs=read_preferences(self._prefs_path); report_style.use(self._prefs['report_style'])
-        self._lock=Lock(); self._pool=ThreadPoolExecutor(max_workers=1)
+        self._pool=ThreadPoolExecutor(max_workers=1)
         # Write locks and presence heartbeat; see coord.py and coord_ops.py.
         root=Path(lock_folder) if lock_folder else data/'coord'
-        self._coord=coord.Coordinator(root,self._actor); self._tl=local(); self._shared_profile=shared_profile
+        self._coord=coord.Coordinator(root,self._actor); self._shared_profile=shared_profile
         self._coord_where=dict(path=str(root),source=lock_source,network=shared_root.is_network(root))
+
+    @property
+    def _data(self):
+        """The folder of the year this request is about: the one that is worked in, or a closed one the page shows (year_ops.py)."""
+        return getattr(self._tl,'home',None) or self._home
+
+    @property
+    def _sharing(self):
+        home=getattr(self._tl,'home',None)
+        return datastore.sharing(home) if home else self._sharing_now
+
+    def _known_years(self):
+        """The list of the years, read again after some seconds: another PC may close one."""
+        if time.monotonic()-self._years_seen>=year_ops.WATCH or not self._years_seen:
+            try:self._years_kept=years.read(self._top)
+            except OSError:pass  # the shared folder is away: what was known stays
+            self._years_seen=time.monotonic()
+        return self._years_kept
 
     def _open(self):
         """Open (and on first use set up) the workspace's access list. Deferred while a shared copy downloads."""
@@ -86,12 +109,12 @@ class Bridge:
 
     def _share(self, sharing):
         """Work on a shared workspace: saves go through sharing (replica.Sharing), which also catches up in the background."""
-        self._sharing=sharing; sharing.coordinator=self._coord; sharing.start()
+        self._sharing_now=sharing; sharing.coordinator=self._coord; self._years_seen=0; year_ops.link(self); sharing.start()
 
     def _shrink(self):
         """While the window is open: give back what the closed lines of a month took in the databases. Not worth a message when it cannot."""
         import compact
-        try: compact.shrink(self._data)
+        try: compact.shrink(self._home)
         except Exception: logging.info('The databases were not compacted; next time.',exc_info=True)
 
     def _rest(self, much=False):
@@ -108,7 +131,7 @@ class Bridge:
 
     def _close(self):
         if self._resting: self._resting.cancel()
-        if self._sharing: self._sharing.stop()
+        if self._sharing_now: self._sharing_now.stop()
         self._coord.stop(); self._pool.shutdown(cancel_futures=True)
 
     def _write_preferences(self, **changes):
@@ -135,6 +158,9 @@ class Bridge:
     def _guard(self, fn, *args):
         try: return {'ok':True,'value':fn(*args)}
         except (ValueError, UnicodeError) as e: return {'ok':False,'error':str(e)}
+        except sqlite3.IntegrityError as e:
+            if ' is closed. Nothing can be changed' in str(e): return {'ok':False,'error':str(e)}  # the triggers of a closed year (years.guard)
+            logging.exception('Desktop operation failed'); return {'ok':False,'error':'Could not complete this operation. Check the files and desktop.log.'}
         except Exception:
             logging.exception('Desktop operation failed')
             return {'ok':False,'error':'Could not complete this operation. Check the files and desktop.log.'}
@@ -146,6 +172,7 @@ class Bridge:
             **dict.fromkeys(('Notes list','Split list'),('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',)),
             'Manual month':('Filled template (*.xlsx)',),
             'Balances':('OF balances (*.xlsx;*.xlsm;*.csv;*.txt)',),
+            'Closing lines':('Filled template (*.xlsx)',),
             'Opening pool':('Opening pool files (*.xlsx;*.csv)',),
             'Receivables breakup':('Receivables workbook (*.xlsx)',),
             'CCD':('CCD4009 files (*.dlt)',),
@@ -183,11 +210,11 @@ class Bridge:
             if self._sharing and not getattr(fn,'saves_itself',False):
                 # A background job runs on the latest shared data and keeps other PCs' saves back once it saves.
                 fn=self._shared_job(fn,getattr(self._tl,'op','') or 'job')
-            ident=uuid4().hex; bound=coord_ops.bind(self,fn); side=sides.now()
+            ident=uuid4().hex; bound=coord_ops.bind(self,fn); side=sides.now(); home=getattr(self._tl,'home',None)
             def job(*args):
-                self._tl.job=ident; sides.use(side)
+                self._tl.job=ident; self._tl.home=home; sides.use(side)
                 try: return bound(*args)
-                finally: self._tl.job=None; self._steps.pop(ident,None); self._rest(True)
+                finally: self._tl.job=None; self._tl.home=None; self._steps.pop(ident,None); self._rest(True)
             self._jobs[ident]=self._pool.submit(job,*args)
         return {'id':ident}
 
@@ -417,15 +444,16 @@ class Bridge:
 
     def _view360(self,op,q,perms):
         if op=='360-search':
-            unknown=wildcard.single(q.get('doc',''));away=q.get('archives')=='1'
+            unknown=wildcard.single(q.get('doc',''));away=q.get('archives')=='1';asked=[x for x in str(q.get('years') or '').split(',') if x]
+            shown=years.parse(q['shows']) if q.get('shows') else None
             sections={k for k,part in features.SECTIONS.items() if part in perms['off']};places={k for k,part in features.PLACES.items() if part in perms['off']}
             def look():
-                doc=q.get('doc','')
+                doc=q.get('doc','');older=year_ops.older(self,asked,shown)
                 if unknown:
-                    found=view360.find(self._data,doc,places,away)
+                    found=view360.find(self._data,doc,places,away,older)
                     if found['total']!=1:return found
                     doc=found['matches'][0][0]
-                found=view360.collect(self._data,doc,sections,away)
+                found=view360.collect(self._data,doc,sections,away,older)
                 if q.get('files')=='1':found=view360.search_files(self._data,found,self._say)
                 return self._keep360(found)
             return self._start(look)
@@ -458,6 +486,13 @@ class Bridge:
             return done[0][3] if len(scopes)==1 else dict(released=done)
         work.saves_itself=True
         return work
+
+    def _page(self,tab,go=None,year=''):
+        """Load the page anew: for a tab, for the lines to open there, for a closed year."""
+        if tab not in ('dash','debit','credit'):raise ValueError('Choose Debit or Credit.')
+        html=appearance.dress(self._html or appearance.page(),self._prefs,tab,go,year)
+        Timer(.15,lambda:self._window.load_html(html)).start()  # after this answer has reached the page that asks
+        return None
 
     def _keep360(self,view):
         with self._lock:self._files['360']=view
@@ -512,9 +547,14 @@ class Bridge:
 
     def _call(self, op, q):
         side=str((q or {}).get('side') or '')  # the tab of the page: debit, credit, or '' for both (sides.py)
+        fy=str((q or {}).get('fy') or '')  # the financial year it shows, '' for the one that is worked in (year_ops.py)
         sides.use(side)
-        try: return self._asked(op,{k:v for k,v in (q or {}).items() if k!='side'})
-        finally: sides.use('')
+        try:
+            if fy and not year_ops.everywhere(op):
+                self._tl.home=year_ops.home_of(self,fy)
+                if self._tl.home: year_ops.allowed(op,years.parse(fy))
+            return self._asked(op,{**{k:v for k,v in (q or {}).items() if k not in ('side','fy')},**({'shows':fy} if fy and op in ('360-search','year-list') else {})})
+        finally: sides.use(''); self._tl.home=None
 
     def _asked(self, op, q):
         perms=workspace.permissions(self._data,self._actor)
@@ -535,15 +575,16 @@ class Bridge:
         finally: self._tl.op=None
 
     def _dispatch(self, op, q, perms, allowed):
+        if op.startswith('year-'):return year_ops.run(self,op,q,perms,lambda fy:self._page(q.get('tab') or 'debit',{'page':q['page']} if q.get('page') in ('year','balances') else None,fy))
         if op=='settings-status':
             admin=perms['level']=='admin'
             pending=workspace.configured(self._profile) if admin and self._profile else None
             folder=str(self._data)
-            if self._sharing: folder=f'{self._sharing.root} (shared workspace; this PC keeps its copy in {self._data})'
+            if self._sharing: folder=f'{self._top} (shared workspace; this PC keeps its copy in {self._data})'
             return dict(account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),off=perms['off'],pages=features.pages_off(perms['off']),token=features.token(perms),folder=folder if admin else '',pending=str(pending) if pending and pending!=self._data and not self._sharing else '',can_switch=bool(self._profile) and admin and not self._sharing)
         if op=='settings-users':return workspace.access_list(self._data,self._actor)
         if op in ('settings-folder-pick','settings-folder-save') and self._sharing:
-            raise ValueError(f'This PC works on the shared workspace in {self._sharing.root}. To use a local data folder again, '
+            raise ValueError(f'This PC works on the shared workspace in {self._top}. To use a local data folder again, '
                              'choose Use the data folder under Users & locks > Shared folder, then reopen the app.')
         if op=='settings-folder-save' and self._selected_folder and str(self._selected_folder)==q.get('folder') and shared_root.is_network(self._selected_folder):
             # A network folder: the databases stay local; join the shared workspace there, or share this PC's data in it.
@@ -603,9 +644,7 @@ class Bridge:
             tab,go=q.get('tab'),json.loads(q.get('go') or 'null')
             if tab not in ('debit','credit') or go is not None and (not isinstance(go,dict) or any(k not in ('page','sub','period','doc','remark') or not isinstance(v,str) or len(v)>500 for k,v in go.items())):
                 raise ValueError('Choose Debit or Credit.')
-            html=appearance.dress(self._html or appearance.page(),self._prefs,tab,go)
-            Timer(.15,lambda:self._window.load_html(html)).start()  # after this answer has reached the page that asks
-            return None
+            return self._page(tab,go,q.get('year') or '')
         if op=='overview':return dict(hidden=True) if 'home.figures' in perms['off'] else features.trim_overview(overview.read(self._data,allowed),perms['off'])
         if op in ('period-transactions','reconciled-detail'):
             return close_tools.transactions(self._data,q.get('period',''),q.get('sub',''),q.get('state','all'),q.get('page',0),q.get('size',25),q['key'] if op=='reconciled-detail' else '')
@@ -748,7 +787,7 @@ class Bridge:
         if op.startswith('manual-') and op in ('manual-template','manual-load','manual-add'):return self._manual_month(op,q,perms)
         if op=='paid-search':return related.paid_search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='ticket-search':return tickets.search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
-        if op=='ticket-recalculate':return self._start(tickets.recalculate,self._data,q['sub'],q.get('period',''),allowed,self._actor)
+        if op=='ticket-recalculate':return self._start(tickets.recalculate,self._data,q['sub'],q.get('period',''),allowed,self._actor,q.get('years',''))
         if op=='reco-generate':return self._start(offsets.generate,self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'))
         if op=='reco-approve':return self._start(offsets.approve,self._data,q['key'].split(',') if isinstance(q['key'],str) and ',' in q['key'] else q['key'],q['mode'],q['reason'],allowed)
         if op=='reco-all-preview':return self._start(offsets.preview_all,self._data,q['sub'],allowed)
@@ -960,7 +999,7 @@ def main():
             if b.call('ar-pending',{}) != {'ok':True,'value':{'rows':[], 'total':0,'page':0, 'uids':[]}}: raise RuntimeError('Pending pool bridge failure')
             for by in ('doc','line'):
                 r=b.call('dashboard',{'by':by,'side':'debit'})
-                if not r['ok'] or r['value']['rows'] or not r['value']['tiles']: raise RuntimeError('Dashboard failure')
+                if not r['ok'] or r['value']['rows'] or not r['value']['cards']: raise RuntimeError('Dashboard failure')
             st=b.call('coord-status',{'page':'page-home'})
             if not st['ok'] or not st['value']['sessions'] or not st['value']['sessions'][0]['me']: raise RuntimeError('Lock status failure')
             b._close()
@@ -1022,7 +1061,7 @@ def main():
     if folder_warning: logging.warning(folder_warning)
     sharing=None; shared_notice=(plan or {}).get('notice','')
     if plan:
-        lock_folder,lock_source=plan['root']/'coord','the shared workspace'
+        lock_folder,lock_source=plan['top']/'coord','the shared workspace'
         if not plan['need_join']:
             try: sharing=shared_mode.open_shared(plan,account=workspace.account()); shared_notice=plan['notice']
             except shared_mode.replica.Unshared as exc: return refused(exc)
@@ -1033,9 +1072,10 @@ def main():
             logging.warning('%s Locks stay in the data folder.',exc); lock_folder,lock_source=path/'coord','data folder (shared folder setting unreadable)'
     import amounts, compact
     joining=bool(plan and plan['need_join'])
+    home=path if plan else years.current(path)  # the financial year that is worked in
     # Data folders of older versions are brought to this version's rules once, after a backup.
-    upgrading=not joining and (amounts.needed(path) or compact.needed(path))
-    b=Bridge(path,profile,lock_folder,lock_source,shared_root.profile_file(),defer=joining)
+    upgrading=not joining and (amounts.needed(home) or compact.needed(home))
+    b=Bridge(path,profile,lock_folder,lock_source,shared_root.profile_file(),defer=joining,top=plan and plan['top'])
     if sharing: b._share(sharing)
     def notices():
         if folder_warning: b._coord._notify('warning',folder_warning)
@@ -1054,15 +1094,15 @@ def main():
                 window.load_html(message_page('The shared workspace could not be opened',reason+' Start the app again to retry.'))
                 return
         messages=[]
-        if upgrading or (joining and amounts.needed(path)):
+        if upgrading or (joining and amounts.needed(home)):
             try:
                 step('Checking stored amounts')
-                messages.append(('notice',amounts.migrate(path)))
+                messages.append(('notice',amounts.migrate(home)))
             except Exception as exc:
                 logging.exception('Rounding stored amounts failed')
                 messages.append(('lost',f'Stored amounts could not be rounded to 2 decimals ({exc}). Nothing was changed; new amounts are still rounded. Contact support with desktop.log.'))
         if upgrading:
-            try: messages.append(('notice',compact.migrate(path,step)))
+            try: messages.append(('notice',compact.migrate(home,step)))
             except Exception as exc:
                 logging.exception('The storage upgrade failed')
                 window.load_html(message_page('This data folder could not be prepared for this version',f'{exc} Your data was not changed. Close any other window of the app, check the free space on the drive, and start the app again. Details are in desktop.log.'))

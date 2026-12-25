@@ -94,11 +94,13 @@ def plan(bridge, op, q):
     if op in GLOBAL:
         scope, activity = GLOBAL[op]
         return [scope], activity, None, False
-    if op == 'restore-apply':
+    if op in ('restore-apply', 'year-close', 'year-delete', 'year-mend', 'year-setup'):
         import pool
         with closing(pool.db(home)) as c:
             subs = [r[0] for r in c.execute('SELECT sub FROM scope')]
-        return sorted({scope for scope, _ in GLOBAL.values()}) + _subs(subs), 'Restoring a backup', None, False
+        return sorted({scope for scope, _ in GLOBAL.values()}) + _subs(subs), 'Restoring a backup' if op == 'restore-apply' else 'Financial year', None, False
+    if op == 'year-lines-add':
+        return _subs((bridge._files.get('closing lines') or {}).get('subs', ())), 'Exceptions at the closing', None, False
     if op == 'ar-clear':
         subs = [q['sub']] if str(q.get('sub', '')).strip() else _pending_subs(home)
         return _subs(subs), 'Receivables breakup clearing', None, False
@@ -192,6 +194,8 @@ def panel(bridge, op, q, perms):
         result = c.status(q.get('page', ''), q.get('idle', 0))
         result.update(admin=admin, level=perms['level'], rights=features.token(perms), names=people.load(bridge._data), folder=getattr(bridge, '_coord_where', None))
         import shared_mode
+        import year_ops
+        result['year'] = [year_ops.mine(bridge), year_ops.mark(bridge)]  # the one this app works in, and the latest: another PC may have closed one
         result['data'] = shared_mode.status(bridge, detail=admin and q.get('data') == '1')
         if admin and q.get('events') == '1':
             result['events'] = c.events(40)

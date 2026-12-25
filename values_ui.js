@@ -82,6 +82,7 @@
   const computes = () => window.rights?.level !== 'viewer' && window.may('pool.compute'), recalculates = () => computes() && window.may('pool.reissue');
   const shape = () => { for (const x of [go, whichField]) x.hidden = !computes(); first.hidden = !recalculates(); };
   async function compute() {
+    const reissues = () => { const all = JSON.parse(window.yearsFor?.('registers') || '{}'); return all.Reissue ? JSON.stringify({ Reissue: all.Reissue }) : ''; };
     const lack = [], step = text => ({ set textContent(t) { said.textContent = `${text}: ${t}`; } });
     go.disabled = true;
     try {
@@ -92,9 +93,9 @@
       const mine = sub.value.trim().toUpperCase(), subs = !recalculates() || !first.querySelector('input').checked ? [] : mine ? [mine] : set.subs;
       for (const [i, s] of subs.entries()) {
         const text = `Recalculating the reissues of ${s}${subs.length > 1 ? ` (${i + 1} of ${subs.length})` : ''}`; said.textContent = text;
-        try { await poll((await route('ticket-recalculate', { sub: s, period: period.value })).id, step(text)); } catch (e) { lack.push(`The reissues of ${s} were not recalculated. ${e.message}`); }
+        try { await poll((await route('ticket-recalculate', { sub: s, period: period.value, years: reissues() })).id, step(text)); } catch (e) { lack.push(`The reissues of ${s} were not recalculated. ${e.message}`); }
       }
-      const r = await poll((await route('values-run', { sub: sub.value, period: period.value, new: which.value })).id, said);
+      const r = await poll((await route('values-run', { sub: sub.value, period: period.value, new: which.value, years: window.yearsFor?.('registers') || '' })).id, said);
       said.textContent = (r.documents || !which.value ? `The values of ${some(r.documents, 'document')} are computed and kept.` : 'Every open document has values already.')
         + (r.others ? ` ${some(r.others, 'open line has', 'open lines have')} no ticket number and ${r.others === 1 ? 'is' : 'are'} not here.` : '') + (r.empty.length ? ` Nothing is loaded for ${r.empty.join(', ')}.` : '');
       doc.value = sought = ''; await show(lack);

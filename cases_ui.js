@@ -180,7 +180,7 @@
     const total = cents(r.aed), entered = cents(r.fc), foreign = entered !== null && !(r.ccy === 'AED' && entered === total);  // an AED line has one amount
     const rows = node('tbody'), status = line(), left = node('strong');
     const reason = input('reason', { maxlength: '500', 'aria-label': 'Reason for the split' }), go = button('Split line', save, { class: 'primary' }), last = button(at.rest ? 'Give the rest to the last document' : 'Put the rest in the last part', rest);
-    const COLS = [['doc', 'Document', r.doc], ['inv', 'Invoice', r.inv], ['fc', 'Entered value ' + (r.ccy || ''), ''], ['aed', 'AED', ''], ['tag', 'Sale / Refund', r.tag], ['comment', 'Comment', '']].filter(c => c[0] === 'fc' ? foreign : c[0] !== 'inv' || !at.rest);
+    const COLS = [['doc', 'Document', r.doc], ['inv', 'Invoice', r.inv], ['fc', 'Entered value ' + (r.ccy || ''), ''], ['aed', 'AED', ''], ['tag', 'Sale / Refund', r.tag], ['comment', 'Comment', ''], ['order', 'Order code', '']].filter(c => c[0] === 'fc' ? foreign : c[0] !== 'inv' || !at.rest);
     const twice = node('div', { class: 'confirm', hidden: true }), accept = input('accept', { maxlength: '500' });  // documents that are there already
     function add(v = {}) {
       const cells = COLS.map(([k, label, hint]) => {
@@ -470,9 +470,10 @@
   }
   const AR_MAIN = ['Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', 'Currency', 'Entered value', 'Accounted AED', 'Pending reason'];
   window.arTable = (headers, r) => {
-    const uid = new Map(r.rows.map((x, i) => [x, r.uids[i]])), opts = { ...doc360, primary: AR_MAIN };
+    const rows = r.orders ? r.rows.map((x, i) => [...x, r.orders[i]]) : r.rows; if (r.orders) headers = [...headers, 'Order code'];
+    const uid = new Map(rows.map((x, i) => [x, r.uids[i]])), opts = { ...doc360, primary: r.orders ? [...AR_MAIN, 'Order code'] : AR_MAIN, give: ['Pending reason', 'Order code'] };
     if (window.may('ar.split') && window.rights?.level !== 'viewer') Object.assign(opts, { actionsWidth: 80, actions: row => [button('Split', e => splitAr(e.currentTarget, uid.get(row)))] });
-    return table(headers, r.rows, opts);
+    return table(headers, rows, opts);
   };
 
   /* ---- Document 360 ---- */
@@ -527,7 +528,7 @@
     const doc = ask.elements.doc.value.trim(), mine = ++turn; if (!doc) return;
     view.hidden = true; view.replaceChildren(); shown = null; fromList = list; viewSaid.textContent = 'Searching…';
     try {
-      const r = await poll((await route('360-search', { doc, ...(archives.checked ? { archives: '1' } : {}) })).id, viewSaid); if (mine !== turn) return;
+      const r = await poll((await route('360-search', { doc, ...(archives.checked ? { archives: '1' } : {}), ...(window.years360?.() ? { years: window.years360() } : {}) })).id, viewSaid); if (mine !== turn) return;
       if (r.matches) { viewSaid.textContent = r.total ? '' : `No document in the pools and registers fits ${r.searched}.` + (r.archive && !r.archives ? ` The archive was not searched (${r.archive}).` : ''); if (r.total) matches(r); return; }
       if (doc.includes('*')) ask.elements.doc.value = r.searched;  // the only one that fits
       if (!chosen) files.checked = !r.files.shared;  // on a shared workspace the files may have to come over the network

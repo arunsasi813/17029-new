@@ -7,8 +7,8 @@ import branding
 import coord_ops
 
 FOLDER = Path(__file__).parent
-PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, REVIEW, ADMIN = 'index.html', 'ui.css', 'ui.js', 'cases_ui.js', 'entry_ui.js', 'values_ui.js', 'files_ui.js', 'dash_ui.js', 'review_ui.js', 'admin_ui.js'
-FILES = (PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, REVIEW, ADMIN, coord_ops.UI_FILE)  # bundled in the EXE by build_windows.py
+PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, CLOSE, REVIEW, ADMIN = 'index.html', 'ui.css', 'ui.js', 'cases_ui.js', 'entry_ui.js', 'values_ui.js', 'files_ui.js', 'dash_ui.js', 'close_ui.js', 'review_ui.js', 'admin_ui.js'
+FILES = (PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, CLOSE, REVIEW, ADMIN, coord_ops.UI_FILE)  # bundled in the EXE by build_windows.py
 SLOT = '<style id="ui-css"></style>'
 ROOT = '<html lang="en" data-theme="light" data-density="compact">'
 
@@ -28,20 +28,20 @@ THEMES = {
 def page(folder=FOLDER, logo=branding.LOGO):
     """index.html with the stylesheet, the scripts, the Users & locks panel and the logo in it."""
     folder = Path(folder)
-    html, css, js, cases, entries, values, loaded, dash, review, admin = ((folder / n).read_text(encoding='utf-8') for n in (PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, REVIEW, ADMIN))
-    if html.count(SLOT) != 1 or html.count(ROOT) != 1 or '</style' in css.lower() or '</script' in (js + cases + entries + values + loaded + dash + review + admin).lower():
+    html, css, js, cases, entries, values, loaded, dash, close, review, admin = ((folder / n).read_text(encoding='utf-8') for n in (PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, CLOSE, REVIEW, ADMIN))
+    if html.count(SLOT) != 1 or html.count(ROOT) != 1 or '</style' in css.lower() or '</script' in (js + cases + entries + values + loaded + dash + close + review + admin).lower():
         raise RuntimeError('The page files do not fit together.')
     html = html.replace(SLOT, '<style id="ui-css">' + css + '</style>')
     at = html.lower().rindex('</body>')
-    scripts = ''.join(f'<script id="{name}">{text}</script>' for name, text in (('ui-shell', js), ('ui-cases', cases), ('ui-entries', entries), ('ui-values', values), ('ui-files', loaded), ('ui-dash', dash), ('ui-review', review), ('ui-admin', admin)))
+    scripts = ''.join(f'<script id="{name}">{text}</script>' for name, text in (('ui-shell', js), ('ui-cases', cases), ('ui-entries', entries), ('ui-values', values), ('ui-files', loaded), ('ui-dash', dash), ('ui-close', close), ('ui-review', review), ('ui-admin', admin)))
     html = html[:at] + scripts + html[at:]
     return branding.apply(coord_ops.inject(html, folder), logo)
 
 
-def dress(html, prefs, tab='dash', go=None):
+def dress(html, prefs, tab='dash', go=None, year=''):
     """The page in this PC's saved look, so it does not open in one theme and change to another. tab: the one it opens with (dash, debit or
-    credit); go: the lines to open there, a dict(page, sub, period, doc, remark)."""
+    credit); go: the lines to open there, a dict(page, sub, period, doc, remark). year: the closed financial year it shows, '' for the current one."""
     theme = prefs['theme']
     return html.replace(ROOT, f'<html lang="en" data-wanted="{theme}" data-theme="{"light" if theme == "system" else theme}" data-density="compact" '
                               f'data-rail="{prefs["rail"]}" data-effects="{prefs["effects"]}" '
-                              f'data-tab="{tab}" data-side="{"credit" if tab == "credit" else "debit"}" data-go="{escape(json.dumps(go)) if go else ""}">', 1)
+                              f'data-tab="{tab}" data-side="{"credit" if tab == "credit" else "debit"}" data-go="{escape(json.dumps(go)) if go else ""}" data-year="{escape(year)}">', 1)

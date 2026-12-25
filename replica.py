@@ -67,10 +67,11 @@ import people
 import segments
 
 FORMAT = 1
-APP = 'p17029-data-7'  # data rules of this app version: copies made by another version do not mix
+APP = 'p17029-data-8'  # data rules of this app version: copies made by another version do not mix
 # Versions that keep their data as this one does, so that nothing is converted. They do not know what is switched off for somebody and what
-# is in the archive (features.py, archive.py): the first administrator who starts this version marks the shared folder (mark()), and they are refused there.
-SAME_APPS = ('p17029-data-6',)
+# is in the archive (features.py, archive.py), or, for version 7, of financial years, order codes and the short entry IDs: the first administrator who starts this version
+# marks the shared folder (mark()), and they are refused there.
+SAME_APPS = ('p17029-data-6', 'p17029-data-7')
 # Earlier versions, brought to this one by shared_mode.convert(). 2: whole files, lines inside the databases; 3: files in parts, but
 # the tables of before compact.py; 4 and 5: lines in the databases of each PC (segments.py). Those two used each other's files.
 PREVIOUS_APPS = ('p17029-data-2', 'p17029-data-3', 'p17029-data-4', 'p17029-data-5')
@@ -541,6 +542,13 @@ class Sharing:
     def area(self, name):
         return self.root / name
 
+    def _shared_line(self, table, name):
+        """Where the shared folder has a line file: with this workspace, or with an earlier year it goes on from."""
+        for root in (self.root, *datastore.earlier(self.home)):
+            if _exists(_lines(root, table) / name):
+                return _lines(root, table) / name
+        return _lines(self.root, table) / name
+
     def version_path(self, dataset, n):
         return self.root / 'log' / dataset / f'{n // SHARD:07d}' / f'{n:010d}.chg.gz'
 
@@ -623,7 +631,8 @@ class Sharing:
         else:
             rows = ()
         for kind, name in rows:
-            put_file(_lines(self.root, kind) / name, linefiles.folder(self.home, kind) / name)
+            if (linefiles.folder(self.home, kind) / name).is_file() or not _exists(self._shared_line(kind, name)):  # else it is one of an earlier year
+                put_file(_lines(self.root, kind) / name, linefiles.folder(self.home, kind) / name)
 
     def _before_publish(self, op):
         """Respect the 'save' lock: wait while another PC holds it; take it for long jobs."""
@@ -858,7 +867,7 @@ class Sharing:
                 if (folder / name).is_file():
                     continue  # another screen copied it meanwhile
                 try:
-                    tmp = _get(_lines(self.root, table) / name, folder, 'get', name.split('.')[0])
+                    tmp = _get(self._shared_line(table, name), folder, 'get', name.split('.')[0])
                 except (OSError, Unshared) as exc:
                     raise Unshared(f'Lines needed here cannot be read from the shared folder {self.root} ({getattr(exc, "strerror", None) or exc}). '
                                    'Try again when the folder can be reached.') from exc
@@ -878,7 +887,7 @@ class Sharing:
             total = sum(f[2] for f in files)
             for table, path, size, used in files:
                 keep = used >= now_ - LINE_IDLE and total <= LINE_CACHE and (table, path.name) not in aside
-                if used > now_ - LINE_IN_USE or keep or not _exists(_lines(self.root, table) / path.name):
+                if used > now_ - LINE_IN_USE or keep or not _exists(self._shared_line(table, path.name)):
                     continue
                 try:
                     path.unlink()
@@ -897,7 +906,7 @@ class Sharing:
     def line_file(self, table, name):
         """Where a line file can be read without loading it here, for a backup."""
         path = linefiles.folder(self.home, table) / name
-        return path if path.is_file() else _lines(self.root, table) / name
+        return path if path.is_file() else self._shared_line(table, name)
 
     # ---- running operations --------------------------------------------------------------------
     def run(self, label, fn, *, long=False):
@@ -1177,14 +1186,15 @@ def ready(home, ident, app=None):
     return True
 
 
-def share(home, root, *, replica_base=None, account=None, pc=None, progress=None, ident=None):
+def share(home, root, *, replica_base=None, account=None, pc=None, progress=None, ident=None, earlier=(), beside=()):
     """Make the local workspace at home the shared workspace in root (an empty folder, or one used only for locks).
 
     The local workspace is not changed: its databases are copied, prepared for sharing and saved
     to root as version 0 with the uploaded originals, generation runs and receivables files. When
     replica_base is given, the same copies become this PC's replica, so it need not download
     them again. The marker file is written last, so a half-prepared folder is never joined.
-    Returns the shared workspace's id.
+    Returns the shared workspace's id. earlier: folders of earlier years, whose line files are read there and not copied.
+    beside: names that may be in root already.
     """
     home, root = Path(home), Path(root)
     account = account or getpass.getuser()
@@ -1194,7 +1204,7 @@ def share(home, root, *, replica_base=None, account=None, pc=None, progress=None
         raise Unshared(f'{root} does not exist or cannot be reached.')
     if marker(root) is not None:
         raise Unshared(f'{root} already holds a shared workspace.')
-    left = [p.name for p in root.iterdir() if p.name not in ('coord', 'log', 'snap', 'lines', *AREAS) and not p.name.startswith('.')]
+    left = [p.name for p in root.iterdir() if p.name not in ('coord', 'log', 'snap', 'lines', *AREAS, *beside) and not p.name.startswith('.')]
     if left:
         raise Unshared(f'{root} holds other files ({", ".join(sorted(left)[:3])}). Choose an empty folder, or one used only for locks.')
     for name in ('log', 'snap'):
@@ -1216,7 +1226,8 @@ def share(home, root, *, replica_base=None, account=None, pc=None, progress=None
                 strip(c, dataset)
                 if c.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
                     raise Unshared(f'The copy of the {dataset} data failed its check. Nothing was shared.')
-                files = [(t, x[2]) for t in linefiles.TABLES for x in linefiles.listed(c, t, archives=True)]
+                files = [(t, x[2]) for t in linefiles.TABLES for x in linefiles.listed(c, t, archives=True)
+                         if (linefiles.folder(home, t) / x[2]).is_file() or not any((Path(f) / linefiles.FOLDER / t / x[2]).is_file() for f in earlier)]
             for i, (table, name) in enumerate(files, 1):
                 say(f'Saving the register lines to the shared folder, file {i} of {len(files)}')
                 put_file(_lines(root, table) / name, linefiles.folder(home, table) / name)

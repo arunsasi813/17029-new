@@ -51,6 +51,7 @@ _counts_lock = threading.Lock()
 
 _fence = threading.local()
 _sharings = []  # replica.Sharing objects: the shared workspaces this process works on (tests use two)
+_staff = {}  # workspace of a closed year -> that of the current one, see staff_of()
 _earlier = {}  # workspace -> folders of the years before it, see follow()
 AREAS = ('objects', 'exception-runs', 'receivables-input', 'saved-reports', 'uploaded-files')
 
@@ -96,6 +97,14 @@ def follow(home, folders):
     """The workspace at home goes on from earlier ones (years.py): what it names and does not hold itself is read in these folders,
     the latest year first. Each has the file areas and lines/ as a workspace or a shared folder has them."""
     _earlier[_key(home)] = [Path(f) for f in folders]
+
+
+def staff_of(home, now):
+    """Who may do what in the workspace at home is what the workspace of the current year, now, says."""
+    if _key(home) == _key(now):
+        _staff.pop(_key(home), None)
+    else:
+        _staff[_key(home)] = Path(now)
 
 
 def earlier(home):
@@ -397,6 +406,8 @@ def connect(home, name, *, readonly=False, publish=True):
     first (publish=False is only for applying other PCs' changes, in replica.py).
     """
     file, timeout, wal = _spec(name)
+    if name == 'access' and publish:  # sharing itself (publish=False) always means the copy it looks after
+        home = _staff.get(_key(home), home)
     target = Path(home) / file
     if readonly:
         if not target.is_file():

@@ -22,7 +22,7 @@ import pool
 import register_values
 
 RUN = re.compile(r'[0-9a-f]{32}')
-BACKUP = re.compile(r'before-(?:2-decimals|compact|restore)-([0-9]{8}-[0-9]{6})(?:\.zip)?')  # made by amounts.py, compact.py and restore.py
+BACKUP = re.compile(r'before-(?:2-decimals|compact|restore|delete-FY[0-9]{4}-[0-9]{2})-([0-9]{8}-[0-9]{6})(?:\.zip)?')  # made by amounts.py, compact.py and restore.py
 KEEP_DAYS = 30
 
 

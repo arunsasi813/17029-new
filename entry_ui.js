@@ -89,8 +89,8 @@
   }
   window.poolTable = (r, original) => {
     const shown = i => r.tags.some(t => t[i]), entry = shown(1), come = shown(2), end = poolHeaders.length;
-    const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come ? ['From other subnominals'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source'];
-    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...x.slice(end)]), next = headers.indexOf('Next month');
+    const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come ? ['From other subnominals'] : []), ...(r.orders ? ['Order code'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source'];
+    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...(r.orders ? [r.orders[i]] : []), ...x.slice(end)]), next = headers.indexOf('Next month');
     const inEntry = new Set(r.rows.filter((x, i) => r.tags[i][1]).map(x => x[ID]));
     const pick = row => {
       const uid = row[ID]; if (!writes() || inEntry.has(uid)) return '';
@@ -101,8 +101,8 @@
     const more = r.groups && window.registersBeside(r, { sub: 1, doc: 4, ccy: 7, fc: 8 });  // what the registers held, to the right of these columns
     const host = table([...headers, ...(more ? more.headers : [])], more ? rows.map(x => [...x, ...more.start(x)]) : rows, {
       onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry }, ...(more ? { beside: more.beside, cells: more.cells } : {}),
-      give: ['Branch', 'Original ticket', 'Period', 'From other subnominals', 'Next month', 'Entry', 'Final remarks'],
-      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', 'Original ticket', 'Final remarks', 'Account', 'Entry', 'From other subnominals', ...(rows.some(x => x[next]) ? ['Next month'] : [])] });
+      give: ['Branch', 'Order code', 'Original ticket', 'Period', 'From other subnominals', 'Next month', 'Entry', 'Final remarks'],
+      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', 'Original ticket', 'Final remarks', 'Account', 'Entry', 'From other subnominals', ...(r.orders ? ['Order code'] : []), ...(rows.some(x => x[next]) ? ['Next month'] : [])] });
     more ? more.follow(host) : el('pool-values').replaceChildren();
     return host;
   };

@@ -104,10 +104,9 @@ def was(c, uid):
     return not re.fullmatch('L[0-9A-Z]{9}', uid) or int(uid[1:], 36) <= last
 
 
-def month(c, sub, period):
-    """(lines, cases, AED in fils) of a subnominal and month in files."""
-    r = c.execute('SELECT lines,cases,cents FROM closed_sum WHERE sub=? AND period=?', (sub, period)).fetchone()
-    return tuple(r) if r else (0, 0, 0)
+def month(c, sub, period, before=False):
+    """(lines, cases, AED in fils) of a subnominal and month in files. before: and of every month before it."""
+    return tuple(c.execute(f"SELECT coalesce(sum(lines),0),coalesce(sum(cases),0),coalesce(sum(cents),0) FROM closed_sum WHERE sub=? AND period{'<=' if before else '='}?", (sub, period)).fetchone())
 
 
 # A reconciliation of which every line is in the archive. {0}: its code.

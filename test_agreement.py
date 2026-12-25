@@ -53,7 +53,7 @@ class Agreement(Home):
         return self.one("SELECT i.line_uid,i.aed FROM item i LEFT JOIN item_account a USING(line_uid) WHERE i.sub='M692' AND i.state='open' AND coalesce(a.entry,'')='' ORDER BY i.id")
 
     def waiting(self):
-        return self.one("SELECT id FROM entry WHERE state='waiting' ORDER BY id")[0]
+        return self.one("SELECT id FROM entry WHERE state='waiting' ORDER BY rowid")[0]
 
     # ---- the steps
     def do_arrive(self):
@@ -81,7 +81,7 @@ class Agreement(Home):
     def do_posting(self):
         """The entry comes back from OF next month, now and then with a document missing."""
         ident = self.waiting()
-        ref = str(262500000 + int(ident[1:]))
+        ref = str(262500000 + self.sql('SELECT rowid FROM entry WHERE id=?', ident)[0][0])
         entries.set_ref(self.home, ref, 'me', ident=ident)
         if not self.sql('SELECT 1 FROM item WHERE ofdoc=?', ref):
             for r in self.stored(ident)['rows']:

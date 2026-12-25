@@ -23,9 +23,10 @@ import originals
 import pool
 import replica
 import workspace
+import years
 
 FOLDER = 'backups'
-KEPT = (originals.TABLE, 'access_audit')  # only added to: what they tell stays true
+KEPT = (originals.TABLE, 'access_audit', 'fiscal', 'fiscal_log')  # only added to: what they tell stays true
 NAMES = {'inputs': 'the uploaded files and registers', 'pool': 'the pools', 'access': 'staff, groups and features'}
 
 
@@ -120,7 +121,10 @@ def check(home, path, work, actor, say=lambda text: None):
             fine = False
         if not fine:
             raise ValueError(f'The backup is damaged: {NAMES[name]} did not pass the check. Nothing was changed.')
-    if any(not (linefiles.folder(work, table) / file).is_file() for table, file in linefiles.named(work)):
+    now, then = years.said(home), years.said(work)
+    if then != now and (then or years.began(home)):
+        raise ValueError(f'The backup is one of FY {then or "an earlier year"}, and this workspace is in {"FY " + now if now else "no financial year yet"}. Nothing was changed.')
+    if any(not (linefiles.folder(work, table) / file).is_file() for table, file in linefiles.named(work) - linefiles.set_aside(work)):
         raise ValueError('The backup is not complete: lines of a register or of the Offset Pool are missing in it. Nothing was changed.')
     now, then = state(home), state(work)
     blank = ['', 0, '0.00']
@@ -196,7 +200,7 @@ def _files(home, path, work, say):
     done = 0
     for table, name in sorted(linefiles.named(work)):
         target = linefiles.folder(home, table) / name
-        if not target.is_file():
+        if not linefiles.where(home, table, name).is_file() and (linefiles.folder(work, table) / name).is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name(f'.{name}.part')
             shutil.copyfile(linefiles.folder(work, table) / name, tmp)
@@ -209,7 +213,7 @@ def _files(home, path, work, say):
             target = datastore.area(home, area) / rest
             if i % 25 == 1:
                 say(f'Putting back missing files, {i:,} of {len(names):,}')
-            if not target.exists() and not target.with_name(target.name + '.gz').exists():
+            if not datastore.stored(home, area, rest).exists() and not target.with_name(target.name + '.gz').exists():
                 tmp = work / 'file.part'
                 _unpack(z, x, tmp)
                 datastore.place(tmp, target)

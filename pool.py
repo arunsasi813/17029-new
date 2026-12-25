@@ -99,6 +99,7 @@ def _schema(c):
  from register_values import prepare as prepare_values
  from balances import prepare as prepare_balances
  from order_codes import prepare as prepare_orders
+ from years import prepare as prepare_years
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -113,6 +114,7 @@ def _schema(c):
  prepare_values(c)
  prepare_balances(c)
  prepare_orders(c)
+ prepare_years(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)
  _index(c)
@@ -203,7 +205,8 @@ def opening_management(c,sub):
  if not scope:raise ValueError('No opening pool registered for this subnominal.')
  latest=c.execute('SELECT max(id) FROM opening_history WHERE sub=?',(sub,)).fetchone()[0]
  reason=''
- if not scope['active']:reason='Inactive subnominal is read-only.'
+ if c.execute("SELECT 1 FROM opening_history WHERE sub=? AND action='carried'",(sub,)).fetchone():reason='It is the closing of the year before. It changes only when that year is closed again.'
+ elif not scope['active']:reason='Inactive subnominal is read-only.'
  elif c.execute('SELECT 1 FROM release WHERE sub=? UNION ALL SELECT 1 FROM variance_release WHERE sub=? LIMIT 1',(sub,sub)).fetchone():reason='A monthly release already depends on this opening pool.'
  elif c.execute("""SELECT 1 FROM item i WHERE i.sub=? AND (i.period IS NOT ? OR i.state IS NULL OR i.state NOT IN ('open','pending') OR i.parent IS NOT NULL OR i.split IS NOT NULL OR EXISTS(SELECT 1 FROM allocation a WHERE a.parent=i.id)) LIMIT 1""",(sub,scope['last'])).fetchone() or closed.by_sub(c,sub):reason='Reconciliation activity already depends on this opening pool.'
  if not reason and c.execute("SELECT 1 FROM item i JOIN item_account a USING(line_uid) WHERE i.sub=? AND a.entry<>'' LIMIT 1",(sub,)).fetchone():reason='An accounting entry already depends on this opening pool.'
@@ -266,12 +269,13 @@ def export_opening(home,sub,revision,path):
 
 
 def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason=''):
+ import years
  sub=e.normalize_sub(sub);p=e.period_key(p);control=ow.opening_amount(control);total=e.ZERO;count=0
  with closing(db(home)) as c,c,opening_source(path) as (q,rows):
   if path.suffix.lower()=='.xlsx' and not expected_sha:raise ValueError('Preview the opening workbook before registering it.')
   if expected_sha and ow.digest(path)!=expected_sha:raise ValueError('The opening file changed. Choose and preview it again.')
   if q and (q['sub']!=sub or q['period']!=p or ow.opening_amount(q['closing'])!=control):raise ValueError('Setup no longer matches the selected workbook. Edit the workbook and choose it again.')
-  c.execute('BEGIN IMMEDIATE')
+  c.execute('BEGIN IMMEDIATE');years.within(c,p,'Open it')
   if revision is not None:
    opening_change(c,sub,revision,reason,'replace')
    c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
@@ -296,6 +300,7 @@ def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason=''):
 
 def release(home,run,sub,p,control=None,mode='exact',reason=''):
  """Add a month to the pool. control: its independent OF balance, by default the one loaded under OF Balances (balances.py)."""
+ import years
  if not re.fullmatch('[a-f0-9]{32}',run): raise ValueError('Invalid generation run.')
  sub=e.normalize_sub(sub);p=e.period_key(p)
  if control is None:
@@ -322,6 +327,7 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
   c.execute('BEGIN IMMEDIATE'); scope=c.execute('SELECT * FROM scope WHERE sub=?',(sub,)).fetchone()
   if not scope: raise ValueError('Register the opening pool first.')
   if not scope['active']: raise ValueError('Inactive subnominal is read-only.')
+  years.within(c,p,'Release it')
   if p!=next_month(scope['last']): raise ValueError('Release only the next consecutive month: '+next_month(scope['last']))
   if Decimal(scope['balance'])+net!=control: raise ValueError(f'{sub} / {p}: the balance before ({Decimal(scope["balance"]):,.2f}) plus the OF movement ({net:,.2f}) is {Decimal(scope["balance"])+net:,.2f}, and the OF balance loaded is {control:,.2f}. Opening/previous pool plus monthly OF movement does not tie to the independent closing balance.')
   head=json.dumps([sub,p],ensure_ascii=False)[:-1]+','  # how the lines of this scope begin: those of others are not read any further
@@ -345,7 +351,7 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
   c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
   import entries,manual_month
   entries.tell(c,sub);manual_month.released(c,home,folder,sub,p)
- return f'{sub} / {p} released locally. {count} source rows.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
+ return f'{sub} / {p}: {count:,} line{"" if count==1 else "s"} added to the Exception Pool.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
 
 def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account='',order=''):
  import order_codes
@@ -470,7 +476,7 @@ def clear(home,path,sub='',p=''):
     id=parent['id']
     if not parent['active']:result['inactive']+=1;continue
     rows=groups.get(parent['inv'],[])
-    if parent['parent'] and (done:=receivables.given(c,parent)):  # the rest of an invoice: without the documents split off on the screen
+    if done:=receivables.given(c,parent):  # the rest of an invoice: without the documents split off on the screen
      rows=receivables.without(rows,done,lambda x:(receivables.key(x[1][FIELDS[2]]),billed(x[1][FIELDS[3]])))
     try:
      if rows and c.execute("SELECT COUNT(*) FROM item i WHERE i.inv=? AND (i.state='pending' OR i.state='superseded' AND EXISTS(SELECT 1 FROM allocation a WHERE a.parent=i.id))",(parent['inv'],)).fetchone()[0]!=1:raise ValueError('Invoice belongs to multiple pool postings; allocation is ambiguous')

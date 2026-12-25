@@ -48,11 +48,12 @@ def top(c, r):
 
 def given(c, r):
     """Counter of (document, entered value) that were split off the invoice of the pending line r before."""
+    before = Counter({(key(x[0]), Decimal(x[1])): x[2] for x in c.execute('SELECT doc,fc,n FROM ar_given WHERE line_uid IN (?,?)', (r['line_uid'], top(c, r)['line_uid']))})  # in an earlier year
     if not r['parent']:
-        return Counter()
+        return before
     rows = c.execute('WITH RECURSIVE b(id) AS (VALUES(?) UNION SELECT i.id FROM b CROSS JOIN item i ON i.sub=? AND i.period=? AND i.parent=b.id) '
                      "SELECT i.doc,i.fc FROM b CROSS JOIN item i ON i.id=b.id WHERE i.doc<>'' AND i.state<>'superseded'", (top(c, r)['id'], r['sub'], r['period']))
-    return Counter((key(doc), Decimal(fc)) for doc, fc in rows if fc not in (None, ''))
+    return before + Counter((key(doc), Decimal(fc)) for doc, fc in rows if fc not in (None, ''))
 
 
 def without(rows, done, name):

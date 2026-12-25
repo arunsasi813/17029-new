@@ -34,13 +34,13 @@
     /* How many files that is: an SLP file is for one subnominal, each of the others for all of them. */
     const files = (cells, state) => { const hit = cells.filter(c => c[2][0] === state); return hit.filter(c => c[1] === 'SLP').length + new Set(hit.filter(c => c[1] !== 'SLP').map(c => c[1])).size; };
     const rows = months.map(m => {
-      const cells = [...subs.flatMap(s => g.cells[m][s].map((c, i) => [s, SOURCES[i], c, !i])), ...regs.map((r, i) => ['', r, g.shared[m][g.registers.indexOf(r)], !i])], gone = files(cells, 'none'), half = files(cells, 'interim');
+      const cells = [...subs.flatMap(s => g.cells[m][s].map((c, i) => [s, g.sources[i], c, !i])), ...regs.map((r, i) => ['', r, g.shared[m][g.registers.indexOf(r)], !i])], gone = files(cells, 'none'), half = files(cells, 'interim');
       missing += files(cells, 'none'); interim += files(cells, 'interim');
       return node('tr', {}, node('th', { scope: 'row' }, month(m), node('small', { class: gone ? 'bad' : half ? 'wait' : null, text: gone ? `${count(gone)} missing` : half ? `${count(half)} interim` : 'complete' })), ...cells.map(c => mark(m, ...c)));
     });
     const group = (name, roles, title) => [node('th', { scope: 'colgroup', colspan: roles.length, class: 'first', title: title || null, text: name })], sub_ = roles => roles.map((r, i) => node('th', { scope: 'col', class: i ? null : 'first', title: called(r), text: SHORT[r] || r }));
-    wrap.replaceChildren(node('table', { class: 'keep board' }, node('thead', {}, node('tr', {}, node('th', { rowspan: '2', scope: 'col', text: 'Month' }), ...subs.flatMap(s => group(s, SOURCES)), ...(regs.length ? group('Registers', regs, 'The same for all subnominals') : [])),
-      node('tr', {}, ...subs.flatMap(() => sub_(SOURCES)), ...(regs.length ? sub_(regs) : []))), node('tbody', {}, ...rows)));
+    wrap.replaceChildren(node('table', { class: 'keep board' }, node('thead', {}, node('tr', {}, node('th', { rowspan: '2', scope: 'col', text: 'Month' }), ...subs.flatMap(s => group(s, g.sources)), ...(regs.length ? group('Registers', regs, 'The same for all subnominals') : [])),
+      node('tr', {}, ...subs.flatMap(() => sub_(g.sources)), ...(regs.length ? sub_(regs) : []))), node('tbody', {}, ...rows)));
     wrap.querySelector('tbody button')?.setAttribute('tabindex', '0');
     tally.textContent = missing || interim ? [missing ? some(missing, 'file is missing', 'files are missing') : '', interim ? `${some(interim, 'file is', 'files are')} there as interim only` : ''].filter(Boolean).join(', ') + '.' : 'Every month shown is complete.';
   }

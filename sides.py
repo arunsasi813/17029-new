@@ -1,7 +1,8 @@
 """Debit and credit subnominals.
 
-A subnominal belongs to the debit nominal 17029 unless it is declared here as one of the credit nominal, with the debit subnominal it
-goes with or without one yet. The Debit tab of the app shows the debit subnominals, the Credit tab the credit ones, and the Dashboard
+Every debit subnominal of nominal 17029 has a credit subnominal for its exceptions in the same nominal. A subnominal is a debit one unless it is
+declared here as credit, with the debit subnominal it goes with or without one yet. A credit subnominal consists of Receivables and
+Spreadsheet postings only, so its months are generated from OF alone (generation.generate). The Debit tab of the app shows the debit subnominals, the Credit tab the credit ones, and the Dashboard
 either or both (dashboard.py).
 
 The page says with every request which tab it is on, and the bridge keeps that for the thread (use()). A list that is asked for all
@@ -112,7 +113,7 @@ def check(home, sub):
 
 # ---- declaring them ----------------------------------------------------------------------------------
 
-HEAD = ('Subnominal', 'Side', 'Goes with', 'Credit nominal', 'Released to', 'State', 'Set by', 'Set on')
+HEAD = ('Subnominal', 'Side', 'Goes with', 'Released to', 'State', 'Set by', 'Set on')
 LOG = ('Changed', 'Subnominal', 'Change', 'Reason', 'By')
 
 

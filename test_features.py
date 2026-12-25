@@ -29,7 +29,7 @@ class Catalogue(unittest.TestCase):
         self.assertEqual(f.OPS.keys() & f.ALWAYS, set())
 
     def test_parts_exist_and_every_part_does_something(self):
-        q = dict(role='LG', basis='original', kind='inter', files='1', archives='1', view='summary', items=json.dumps([dict(role='EMD'), dict(role='SLP')]),
+        q = dict(role='LG', basis='original', kind='inter', files='1', archives='1', years='all', view='summary', items=json.dumps([dict(role='EMD'), dict(role='SLP')]),
                  definition=json.dumps(dict(table='all_items', model='offset', relationship='offset_reissue')))
         used = {'home.figures', *f.SECTIONS.values(), *f.PLACES.values(), *(x for v in f.TABLES.values() for x in v), *(x for v in f.PAGES.values() for x in v.split('|')), *filter(None, f.NEEDS.values())}
         self.assertLessEqual(used, f.NAMES.keys())

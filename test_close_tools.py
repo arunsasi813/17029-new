@@ -39,7 +39,7 @@ class CloseToolsTest(unittest.TestCase):
         self.assertEqual(close.transactions(self.home,'2026-09','M692')['total'],1)
         detail=close.transactions(self.home,'',key=code)
         self.assertEqual(detail['total'],2)
-        self.assertTrue(all(r[detail['headers'].index('Original Document')]=='1760000000001' and r[detail['headers'].index('Actual offset date')] and r[-1]=='G001' for r in detail['rows']))
+        self.assertTrue(all(r[detail['headers'].index('Original Document')]=='1760000000001' and r[detail['headers'].index('Actual offset date')] and r[-2]=='G001' for r in detail['rows']))
         target=self.root/'detail.xlsx'
         close.workbook(self.home,target,key=code)
         w=load_workbook(target,read_only=True)

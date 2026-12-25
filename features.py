@@ -51,6 +51,7 @@ FEATURES = (
         ('reissue', 'Recalculate reissues', 'pool.view'),
         ('registers', 'Register values: see LG, RAF, Short / Over, Paid Seat, EMD', 'pool.view'),
         ('compute', 'Register values: compute them', 'pool.registers'),
+        ('years', 'Read earlier financial years for one run of reissues or registers', 'pool.view'),
         ('inter', 'Check: tickets open in more than one subnominal', 'pool.view'),
         ('conjunction', 'Check: conjunction tickets', 'pool.view'),
         ('gap', 'Difference with OF: see it', 'pool.view'),
@@ -96,6 +97,7 @@ FEATURES = (
         ('search', 'Search a document', ''),
         ('files', 'Look inside the uploaded files', 'doc360.search'),
         ('archive', 'Look in the archive', 'doc360.search'),
+        ('years', 'Look in earlier financial years', 'doc360.search'),
         ('export', 'Save the PDF or Excel report', 'doc360.search'))),
     ('reports', 'Reports', 'Balances, ageing and reports of your own', (
         ('summary', 'Reconciliation summary', ''),
@@ -113,6 +115,9 @@ FEATURES = (
     ('setup', 'Setup', 'What the workspace is set up with', (
         ('opening', 'Opening & Subnominals', ''),
         ('accounts', 'Accounts & final remarks', ''))),
+    ('years', 'Financial years', 'Closed years, and what is needed to close one', (
+        ('open', 'Open a closed year to look at', ''),
+        ('balances', 'Load the closing balances and the exceptions behind a difference', ''))),
     ('files', 'Downloads', 'Every Excel, PDF and ZIP file the app can save, on any screen', (
         ('save', 'Save files', ''),)),
 )
@@ -137,7 +142,7 @@ TABLES = {'exception': ('pool.view',), 'opening_lines': ('pool.view',), 'all_ite
           'short_over': ('short.view',), 'emd': ('emd.view',), 'rates': ('rates.view',), **dict.fromkeys(('ccd', 'input'), ('inputs.view',)), 'opening_log': ('setup.opening',), 'scope': (), 'release': ()}
 
 # The parts a screen is for: it is offered while one of them is on. The other screens are for everybody, or for administrators.
-PAGES = {'dash': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances',
+PAGES = {'dash': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances|years.balances',
          'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'pool-next': 'pool.next', 'pool-split': 'pool.split', 'pool-notes': 'pool.notes|pool.bulk',
          'pool-checks': 'pool.inter|pool.conjunction', 'pool-reissue': 'pool.reissue', 'pool-registers': 'pool.registers', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'offsets': 'offsets.view',
          'ar': 'ar.view', 'lg': 'lg.view', 'raf': 'raf.view', 'paid': 'paid.view', 'emd': 'emd.view', 'tickets': 'reissue.view', 'short': 'short.view', 'doc360': 'doc360.search',
@@ -183,6 +188,15 @@ def _report(q):
     return ['reports.export', *([VIEWS[q['view']]] if q.get('view') in VIEWS else VIEWS.values())]
 
 
+def _more(part):
+    """A run that can read months of earlier years."""
+    return lambda q: [part, *(['pool.years'] if q.get('years') else [])]
+
+
+def _balance(q):
+    return ['years.balances' if q.get('kind') == 'year' else 'generate.balances']
+
+
 def _table(key):
     return list(TABLES.get(key, ()))
 
@@ -199,7 +213,7 @@ def _custom(q):
 
 
 def _document(q):
-    return ['doc360.search', *(['doc360.files'] if q.get('files') == '1' else []), *(['doc360.archive'] if q.get('archives') == '1' else [])]
+    return ['doc360.search', *(['doc360.files'] if q.get('files') == '1' else []), *(['doc360.archive'] if q.get('archives') == '1' else []), *(['doc360.years'] if q.get('years') else [])]
 
 
 # What an operation needs: parts that must all be on; with | between them, one of them is enough. A function works it out from the request.
@@ -214,14 +228,15 @@ OPS = {
     'short-list': ['short.view'], 'short-export': ['short.export'], 'short-preview': ['short.load'], 'short-commit': ['short.load'], 'short-configure': ['short.view'],
     # a month
     'generate': ['generate.draft'], 'export': ['generate.draft|generate.manual'], 'release-options': ['generate.release'], 'pool-release': ['generate.release'],
-    'balance-list': ['generate.balances'], 'balance-template': ['generate.balances'], 'balance-file': ['generate.balances'], 'balance-paste': ['generate.balances'], 'balance-save': ['generate.balances'],
+    **dict.fromkeys(('balance-list', 'balance-template', 'balance-file', 'balance-paste', 'balance-save'), _balance), 'year-status': ['years.balances'], 'year-open': ['years.open'], 'year-lines-template': ['years.balances'],
+    'year-lines-file': ['years.balances'], 'year-lines-add': ['years.balances'], 'year-periods': ['pool.years'],
     'manual-template': ['generate.manual'], 'manual-load': ['generate.manual'], 'manual-add': ['generate.manual'],
     # the open pool
     'pool-list': ['pool.view'], 'export-pool': ['pool.export'], 'annotation-read': ['pool.notes'], 'annotation-save': ['pool.notes'],
     'notes-template': ['pool.bulk'], 'notes-file': ['pool.bulk'], 'notes-paste': ['pool.bulk'], 'notes-check': ['pool.bulk'], 'notes-apply': ['pool.bulk'],
     **dict.fromkeys(('split-template', 'split-file', 'split-paste', 'split-check', 'split-apply', 'split-back'), ['pool.splits']),
-    'split-read': ['pool.split'], 'split-list': ['pool.split'], 'line-split': ['pool.split'], 'line-join': ['pool.split|ar.split'], **dict.fromkeys(('ar-read', 'ar-suggest', 'ar-split'), ['ar.split']), 'next-tag': ['pool.next'], 'ticket-recalculate': ['pool.reissue'],
-    **dict.fromkeys(('values-options', 'values-summary', 'values-list', 'values-export', 'values-page'), ['pool.registers']), 'values-run': ['pool.compute'], 'emd-coupons': ['pool.compute'],
+    'split-read': ['pool.split'], 'split-list': ['pool.split'], 'line-split': ['pool.split'], 'line-join': ['pool.split|ar.split'], **dict.fromkeys(('ar-read', 'ar-suggest', 'ar-split'), ['ar.split']), 'next-tag': ['pool.next'], 'ticket-recalculate': _more('pool.reissue'),
+    **dict.fromkeys(('values-options', 'values-summary', 'values-list', 'values-export', 'values-page'), ['pool.registers']), 'values-run': _more('pool.compute'), 'emd-coupons': ['pool.compute'],
     'open-check': _checked, 'open-check-export': ['pool.inter|pool.conjunction'], 'gap-list': ['pool.gap'], 'gap-read': ['pool.gap'], 'gap-post': ['pool.post'], 'gap-back': ['pool.post'],
     # matching
     'reco-generate': _basis, 'reco-detail': ['|'.join(MATCHES)], 'reco-proposals': ['|'.join(MATCHES)], 'reco-approve': ['reco.approve'], 'reco-all-preview': ['reco.approve'], 'reco-all-approve': ['reco.approve'],
@@ -249,7 +264,7 @@ OPS = {
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ['setup.accounts']),
 }
 # The app itself, lists that several screens need, a person's own settings, and what only administrators have.
-ALWAYS = set('open-tab side-list settings-status appearance save-appearance preferences save-preferences job names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
+ALWAYS = set('open-tab year-list year-follow year-setup year-close year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
              'coord-status coord-leave coord-request coord-reply coord-force coord-data-share coord-data-copy coord-shared-test coord-shared-save coord-shared-clear '
              'settings-users settings-group-save settings-group-remove settings-user-save settings-user-remove settings-staff-add settings-folder-pick settings-folder-save settings-folder-open settings-history '
              'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean originals-clear restore-pick restore-apply'.split())
@@ -337,7 +352,9 @@ def _all_parts(op):
         return {f'{r}.{x}' for r in ROLES.values() for x in (['view'] if op in ('register-files', 'ref-codes', 'ref-search', 'ref-configure') else ['export'] if op == 'register-export' else ['correct'])} & set(NAMES)
     if op.startswith('files-'):
         return set(LOADS.split('|'))
-    return {'reco-generate': set(MATCHES[:3]), 'open-check': {'pool.inter', 'pool.conjunction'}, 'report-export': {'pool.bulk', 'reports.export', *VIEWS.values()}, '360-search': {'doc360.search', 'doc360.files', 'doc360.archive'},
+    return {'reco-generate': set(MATCHES[:3]), 'open-check': {'pool.inter', 'pool.conjunction'}, 'report-export': {'pool.bulk', 'reports.export', *VIEWS.values()}, '360-search': {'doc360.search', 'doc360.files', 'doc360.archive', 'doc360.years'},
+            **dict.fromkeys(('balance-list', 'balance-template', 'balance-file', 'balance-paste', 'balance-save'), {'years.balances', 'generate.balances'}),
+            'ticket-recalculate': {'pool.reissue', 'pool.years'}, 'values-run': {'pool.compute', 'pool.years'},
             'lookup-run': {'lookup.run'}, 'lookup-export': {'lookup.run', 'lookup.export'}, 'custom-run': {'reports.custom'}, 'custom-export': {'reports.custom', 'reports.export'}}[op]
 
 

@@ -50,15 +50,15 @@
   /* ---- the three tabs ----
      Debit and Credit are the same screens for two sets of subnominals. The page works for one of them: going from one to the other
      opens it anew, so that nothing of the one can stand on a screen of the other. The Dashboard shows both, without the menu. */
-  const side = root.dataset.side === 'credit' ? 'credit' : 'debit', LAND = { debit: 'home', credit: 'credit' };
-  const CREDIT = new Set(['credit', 'inputs', 'pool', 'reco', 'manual', 'entries', 'offsets', 'ar', 'admin', 'accounts', 'settings', 'staff', 'features', 'archive', 'limits', 'dash']);
-  const elsewhere = id => { const p = el('page-' + id)?.dataset.parent || id; return side === 'credit' ? !CREDIT.has(p) : p === 'credit'; };
+  const side = root.dataset.side === 'credit' ? 'credit' : 'debit', LAND = 'home';
+  const DEBIT = new Set(['input-review', 'ccd-diff', 'rates', 'lg', 'raf', 'paid', 'emd', 'tickets', 'short']);  // OF alone has a credit subnominal
+  const elsewhere = id => side === 'credit' && DEBIT.has(id);
   window.openTab = async (tab, go) => {
     if (tab === 'dash') return navigate('dash');
-    if (tab === side) { if (go) window.openLines(go); else navigate(LAND[side]); return; }
+    if (tab === side) { if (go) window.openLines(go); else navigate(LAND); return; }
     if (window.running) return window.toast?.('A job is still running here. Change between Debit and Credit when it has finished.');
     root.classList.add('leaving');
-    try { await route('open-tab', { tab, go: go ? JSON.stringify(go) : '' }); } catch (e) { root.classList.remove('leaving'); window.toast?.(e.message); }
+    try { await route('open-tab', { tab, go: go ? JSON.stringify(go) : '', year: root.dataset.year || '' }); } catch (e) { root.classList.remove('leaving'); window.toast?.(e.message); }
   };
   for (const b of document.querySelectorAll('.top-tabs [data-tab]')) b.onclick = () => window.openTab(b.dataset.tab);
   /* Open the Exception Pool with a filter: sub, period, doc, remark. */
@@ -71,7 +71,7 @@
     if (begun || document.readyState === 'loading') return; begun = true;  // once all scripts are there
     let go = null; try { go = JSON.parse(root.dataset.go || 'null'); } catch (e) { /* the start of the tab then */ }
     if (go) return window.openLines(go);
-    navigate(root.dataset.tab === 'dash' && !window.pageOff('dash') ? 'dash' : LAND[side]);
+    navigate(root.dataset.tab === 'dash' && !window.pageOff('dash') ? 'dash' : LAND);
   }
 
   window.shellOpen = id => {
@@ -110,7 +110,7 @@
   document.head.append(hiding);
   const may = window.may = part => !(part in off);
   const mayLoad = role => role === 'Any' ? LOADS.some(may) : may(FEATURE[role] + '.load');
-  window.pageOff = id => elsewhere(id) || closed.has(id) || denied && id !== 'settings' || ['staff', 'features', 'archive', 'limits'].includes(id) && window.rights?.level !== 'admin';
+  window.pageOff = id => elsewhere(id) || closed.has(id) || denied && id !== 'settings' || ['staff', 'features', 'archive', 'limits', 'year'].includes(id) && window.rights?.level !== 'admin';
   /* Choices of a drop-down that are switched off go; the first of the others is chosen then. */
   function choices(select, part) {
     const all = select.all = select.all || [...select.options], left = all.filter(o => may(part + o.value));
@@ -131,7 +131,7 @@
     const kinds = el('checks-box').querySelector('select'); if (kinds && (Object.keys(off).length || kinds.all)) choices(kinds, 'pool.');
     const steps = document.querySelector('#page-home .steps'); steps.previousElementSibling.hidden = [...steps.querySelectorAll('[data-open]')].every(b => window.pageOff(b.dataset.open));  // its heading
     const page = document.querySelector('.page:not([hidden])').id.slice(5);
-    if (!begun && !denied) begin(); else if (window.pageOff(page)) navigate(denied ? 'settings' : LAND[side]);
+    if (!begun && !denied) begin(); else if (window.pageOff(page)) navigate(denied ? 'settings' : LAND);
     document.dispatchEvent(new CustomEvent('rights', { detail: d }));
   };
   /* The panel of users and locks asks every few seconds: an administrator may have changed what this person can do. */

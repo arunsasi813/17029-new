@@ -18,6 +18,7 @@ import of_gap
 import pool
 import register_values
 import tagging
+import years
 import workspace
 
 LIST, CHECK, CHANGES = 'accounts list', 'accounts check', 'report comparison'
@@ -224,23 +225,30 @@ def _coupons(b, q, perms, allowed):
 def _balances(b, q, perms):
     """(kind, the month they must be for, the subnominals this person works on in both tabs)."""
     import workspace
-    return 'month', None, workspace.scope_set(perms)
+    mine = workspace.scope_set(perms)
+    if q.get('kind') != 'year':
+        return 'month', None, mine
+    with closing(pool.db(b._data)) as c:  # the closing balances of the year
+        year = years.year_of(c)
+        return 'year', years.last(year if year is not None else years.guess(c)), mine
 
 
 def _balance_template(b, q, perms, allowed):
-    dest = b._dialog(save=True, filename='17029_OF_Balances' + ('_' + q['month'].strip() if q.get('month', '').strip() else '') + '.xlsx')
-    return b._start(balances.template, b._data, b._xlsx_path(dest), q.get('month', ''), 'month', allowed) if dest else None
+    kind, only, mine = _balances(b, q, perms)
+    month = only or q.get('month', '').strip()
+    dest = b._dialog(save=True, filename=('17029_Closing_Balances' if only else '17029_OF_Balances') + ('_' + month if month else '') + '.xlsx')
+    return b._start(balances.template, b._data, b._xlsx_path(dest), month, kind, allowed, 'FY ' + years.label(years.of_month(only)) if only else '') if dest else None
 
 
 def _balance_file(b, q, perms, allowed):
     kind, only, mine = _balances(b, q, perms)
     path = b._dialog(slot='Balances')
-    return b._start(balances.from_file, b._data, path, q.get('month', ''), b._actor, kind, mine, only) if path else None
+    return b._start(balances.from_file, b._data, path, only or q.get('month', ''), b._actor, kind, mine, only) if path else None
 
 
 def _balance_paste(b, q, perms, allowed):
     kind, only, mine = _balances(b, q, perms)
-    return b._start(balances.pasted, b._data, q.get('text', ''), q.get('month', ''), b._actor, kind, mine, only)
+    return b._start(balances.pasted, b._data, q.get('text', ''), only or q.get('month', ''), b._actor, kind, mine, only)
 
 
 def _balance_save(b, q, perms, allowed):

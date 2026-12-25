@@ -430,7 +430,7 @@ def listing(home, q, allowed=None):
         total = c.execute('SELECT count(*) FROM entry' + where, args).fetchone()[0]
         page = min(page, max(0, (total - 1) // size))
         rows, states = [], []
-        for en in c.execute(f'SELECT {LISTED} FROM entry{where} ORDER BY at DESC,id DESC LIMIT ? OFFSET ?', (*args, size, page * size)).fetchall():
+        for en in c.execute(f'SELECT {LISTED} FROM entry{where} ORDER BY at DESC,rowid DESC LIMIT ? OFFSET ?', (*args, size, page * size)).fetchall():
             key, cells = _listed(c, en, last)
             rows.append(cells)
             states.append(dict(id=en['id'], key=key, suggest=_suggest(c, en) if key == 'reference' else ''))
@@ -449,7 +449,7 @@ def export_list(home, q, dest, allowed=None):
         c.execute('BEGIN')
         last = dict(c.execute('SELECT sub,last FROM scope').fetchall())
         rows, moves = [], []
-        for en in c.execute(f'SELECT {LISTED} FROM entry{where} ORDER BY at DESC,id DESC', args).fetchall():
+        for en in c.execute(f'SELECT {LISTED} FROM entry{where} ORDER BY at DESC,rowid DESC', args).fetchall():
             _, (ident, sub, month, day, actor, docs, lines, debit, ref, words) = _listed(c, en, last)
             left, cents = c.execute(f"SELECT count(*),coalesce(sum({e.cents('i.aed')}),0) FROM item_account a JOIN item i ON i.line_uid=a.line_uid WHERE a.entry=? AND a.entry<>'' AND i.state IN ('open','pending')", (ident,)).fetchone()
             rows.append([ident, ref, sub, month, words, docs, lines, Decimal(debit), left, e.from_cents(cents), day, people.show(actor), en['remark'], _said(en, en['comment'], ident, en['at']),
@@ -598,7 +598,7 @@ def _offset(c, en, period, tol):
 def clear_all(c, sub, period, tol):
     """Within a save: clear every entry of a subnominal whose postings are in the pool (first step of Reconciliation)."""
     out = dict(entries=0, docs=0, lines=0, difference=e.ZERO, codes=[])
-    for en in c.execute(f"SELECT {LISTED} FROM entry WHERE sub=? AND state='waiting' AND ref<>'' ORDER BY at,id", (sub,)).fetchall():
+    for en in c.execute(f"SELECT {LISTED} FROM entry WHERE sub=? AND state='waiting' AND ref<>'' ORDER BY at,rowid", (sub,)).fetchall():
         if not _found(c, en):
             continue
         docs, lines, net, _, code = _offset(c, en, period, tol)

@@ -189,6 +189,13 @@ main{min-width:0;width:100%;max-width:1560px;margin:0 auto;padding:14px clamp(14
 .crumbs span{font-size:12.3px;color:var(--faint)}
 .crumbs span:not(:empty)::after{content:"/";margin-left:8px;color:var(--line-strong)}
 .crumbs strong{font-family:var(--display);font-size:13.6px;color:var(--ink-strong);overflow:hidden;text-overflow:ellipsis}
+.year-pick{display:flex;align-items:center;gap:7px;margin:0 0 0 4px;font-size:12.2px;font-weight:600;color:var(--sub);white-space:nowrap}
+.year-pick[hidden]{display:none}
+.year-pick select{width:auto;max-width:190px;padding:5px 26px 5px 10px;font-size:12.6px;font-weight:600}
+.year-pick select:disabled{opacity:1;color:var(--ink);cursor:default}
+html:not([data-year=""]) .year-pick select{border-color:var(--warn);color:var(--warn)}
+.year-note{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:0 0 14px;padding:10px 16px;border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);border-radius:var(--r-lg);background:var(--warn-14);color:var(--ink-strong);font-size:13.2px}
+.year-note[hidden]{display:none}
 .jump{position:relative;display:flex;align-items:center;margin-left:auto;flex:none}
 .jump>input{width:0;height:34px;min-width:0;padding:0!important;border-color:transparent;opacity:0;box-shadow:none;transition:width var(--speed),opacity var(--speed)}
 .jump.open>input{width:min(320px,42vw);margin-left:6px;padding:5px 11px!important;border-color:var(--line-strong);opacity:1}
@@ -308,7 +315,6 @@ html[data-density] .dash-asks .pager button{height:33px}
 .dash-tiles .tile[data-side=credit]{border-left-color:var(--credit)}
 .dash-tiles .tile[data-side=both]{border-left-color:var(--line-strong)}
 .dash-tiles .tile b{font-size:20px}
-.credit-steps{margin:10px 0 0;padding-left:20px;line-height:1.7}
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:12px}
 .step{grid-template-columns:auto minmax(0,1fr);column-gap:11px;align-items:center}
 .step b{grid-row:1/span 2;display:grid;place-items:center;width:31px;height:31px;border-radius:50%;font:680 13.5px/1 var(--display);background:var(--btn);color:var(--btn-ink);border:1px solid var(--btn-line)}
@@ -871,3 +877,40 @@ form.tools>label{flex:0 1 240px;margin:0}
 #archive-box .tile{cursor:default}
 #archive-box .tile:hover{transform:none}
 #connection[data-tone=bad]{border-left:3px solid var(--danger)}
+
+/* ---- 14. Balances and years ------------------------------------------------------------------- */
+.lead{max-width:92ch;margin:0 0 14px;color:var(--sub);font-size:13.4px}
+.seg button{border-radius:var(--r-md);padding:7px 15px;font-weight:600}
+:is(.seg,.chips,.years-dialog) button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink);box-shadow:none}
+.chips{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:10px 0 2px}
+.chips[hidden]{display:none}
+.chips>span{font-size:13px;color:var(--ink);margin-right:3px}
+.chips button,.years-dialog .chip-row button{padding:4px 12px;border-radius:var(--r-pill);font-size:12.4px}
+.form-table{min-width:900px}
+.form-table td{vertical-align:middle}
+.form-table td>small{display:block;margin-top:2px;color:var(--faint);font-size:11.3px}
+.form-table td>strong+small{display:inline;margin-left:7px}
+.form-table .amount-field{width:142px;padding:6px 9px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
+.form-table .quiet-cell{color:var(--sub);font-size:12.2px}
+.form-table input[type=checkbox]{width:17px;height:17px}
+.result-list,.plain-list{margin:8px 0 12px;padding:0;list-style:none;display:grid;gap:6px;font-size:13.2px}
+.result-list li{padding:7px 12px;border-left:3px solid var(--line-strong);background:var(--soft);border-radius:0 var(--r-sm) var(--r-sm) 0}
+.result-list li[data-tone=good]{border-color:var(--good)}
+.result-list li[data-tone=wait]{border-color:var(--warn)}
+.result-list li[data-tone=bad]{border-color:var(--danger)}
+.plain-list li{position:relative;padding-left:16px;max-width:96ch;color:var(--ink)}
+.plain-list li::before{content:"";position:absolute;left:2px;top:.62em;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.with-years{display:inline-flex;align-items:center;gap:7px;align-self:end}
+.years-button{position:relative}
+.years-button[hidden]{display:none}
+.years-button .icon{display:grid}
+.years-button b{position:absolute;top:-7px;right:-7px;min-width:18px;padding:1px 5px;border-radius:9px;background:var(--accent);color:var(--on-accent,#fff);font-size:10.5px;line-height:1.5}
+.years-button b[hidden]{display:none}
+.years-dialog{width:min(720px,calc(100vw - 30px))}
+.years-dialog fieldset{margin:0 0 12px;padding:10px 14px 4px;border:1px solid var(--line);border-radius:var(--r-md)}
+.years-dialog legend{padding:0 6px;font-weight:650;font-size:13px}
+.years-dialog .whole{font-weight:650}
+html[data-side=credit] .debit-only,html:not([data-side=credit]) .credit-only{display:none!important}
+.month-for{white-space:nowrap;margin-left:6px}
+.month-for input{width:170px}
+.form-wrap{max-height:none;overflow-x:auto;overflow-y:hidden}

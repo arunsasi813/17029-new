@@ -17,6 +17,7 @@ import intake
 import originals
 import registers
 import sides
+import years
 from ccd_diff import KIND as DIFFERENCE
 
 SOURCES = ('OF', 'SLP', 'CCD', 'Exchange IT')
@@ -53,9 +54,12 @@ def files(home, off=()):
             log.setdefault(r['file'], []).append(r)
         when = came(c)
         chosen = {(r['role'], r['period']): r['file'] for r in c.execute('SELECT role,period,file FROM active_generation_input')}
+    since = years.began(home)
     for f in e.inventory(home):
         rows = log.get(f['id'], [])
         months, mode, subs = intake.record(f)
+        if since and f['archived'] and max(months) < since:
+            continue  # it is listed in the year it belongs to
         other = not f['months'] and f['role'] != 'SLP' and chosen.get((f['role'], f['coverage']), f['id']) != f['id']
         out.append(dict(role=f['role'], id=f['id'], kind=f['kind'], name=f['name'], months=months, mode=mode, subs=subs, lines=f['row_count'], audit=f['ccd_audit'],
                         at=when[f['id']][0], by=when[f['id']][1],
@@ -120,8 +124,9 @@ def grid(home, every, today=None):
             starts[s] = min(m for f in sources if s in f['subs'] and f['mode'] == 'include' for m in f['months'])
     firsts = [*starts.values(), *(f['months'][0] for f in sources if f['role'] != 'CCD')] or [f['months'][0] for f in here]
     if not firsts:
-        return dict(months=[], subs=[], registers=[], cells={}, shared={})
-    months = _months(min(firsts), max([_next(now, -1), min(firsts), *(f['months'][-1] for f in here)]))
+        return dict(months=[], subs=[], registers=[], cells={}, shared={}, sources=SOURCES)
+    begin = max(min(firsts), years.began(home))  # a year after another one starts with its first month
+    months = _months(begin, max([_next(now, -1), begin, *(f['months'][-1] for f in here)]))
     by = {}
     for f in here:
         for m in f['months']:
@@ -134,17 +139,18 @@ def grid(home, every, today=None):
                 return [name, some]
         return ['none' if wanted else 'off', []]
 
-    cells, shared, begun = {}, {}, {r: min(f['months'][0] for f in kept if f['role'] == r) for r in MONTHLY if any(f['role'] == r for f in kept)}
+    wanted_ = ('OF',) if sides.now() == 'credit' else SOURCES  # OF alone has a credit subnominal
+    cells, shared, begun = {}, {}, {} if sides.now() == 'credit' else {r: min(f['months'][0] for f in kept if f['role'] == r) for r in MONTHLY if any(f['role'] == r for f in kept)}
     for m in months:
         for s, first in starts.items():
             row = cells.setdefault(m, {})[s] = []
-            for role in SOURCES:
+            for role in wanted_:
                 there = by.get((role, m), [])
                 mine = [f for f in there if intake.matches(f['mode'], f['subs'], s)]
                 aside = role == 'Exchange IT' and any(f['kind'] == 'official' for f in there) and not mine
                 row.append(state(mine, first <= m < now and not aside))
         shared[m] = [state(by.get((r, m), []), first <= m < now) for r, first in begun.items()]
-    return dict(months=months[::-1], subs=sorted(starts, key=lambda s: (len(s), s)), registers=list(begun), cells=cells, shared=shared)
+    return dict(months=months[::-1], subs=sorted(starts, key=lambda s: (len(s), s)), registers=list(begun), cells=cells, shared=shared, sources=wanted_)
 
 
 def board(home, off=(), today=None):

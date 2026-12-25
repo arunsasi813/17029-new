@@ -327,16 +327,24 @@ def _packs(p, subs=None):
 def compute(home, q, actor, allowed=None, save=lambda label, fn: fn(), say=lambda text: None):
     """Work out the values of the open documents of a subnominal or month, or of all (q: sub, period), and keep them. q['new']='1': only of
     documents without values. allowed: the subnominals of this person, None for all. save(label, fn) runs the save, which takes a moment.
-    Returns the figures of what was computed."""
+    Returns the figures of what was computed. q['years']: months of earlier financial years to read as well, as years.also() has them."""
+    import years
+    with years.reading(home, q.get('years')) as more:
+        return _compute(home, q, actor, allowed, save, say, more)
+
+
+def _compute(home, q, actor, allowed, save, say, more):
     sub, period = _asked(q)
     if sub and allowed is not None and sub not in allowed:
         raise ValueError('Choose a subnominal assigned to your user group for this action.')
     subs = {sub} if sub else allowed
-    new, without = str(q.get('new') or '') == '1', note(home)
+    new, without = str(q.get('new') or '') == '1', ' '.join(filter(None, (more, note(home))))
     keys = [k for k in REGISTERS if k not in empty(home)]
     with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files:
         p.execute('BEGIN')
-        db, was, uses = files.db, _packs(p, subs), _tokens(c, p)
+        db, was = files.db, _packs(p, subs)
+        with linefiles.choosing():  # what the registers have for every run
+            uses = _tokens(c, p)
         run, last = p.execute('SELECT (SELECT coalesce(max(id),0)+1 FROM value_run),(SELECT coalesce(max(id),0) FROM item)').fetchone()
         ours, theirs = '' if subs is None else f"sub IN ({','.join(map(linefiles.lit, sorted(subs))) or 'NULL'})", [period] if period else []
         asked = ' AND '.join(filter(None, [ours and 'i.' + ours, period and 'i.period=?']))
@@ -382,7 +390,7 @@ def compute(home, q, actor, allowed=None, save=lambda label, fn: fn(), say=lambd
                 select += f" UNION ALL SELECT {','.join(names)} FROM {old} o WHERE o.sub={this} AND EXISTS(SELECT 1 FROM doc d WHERE d.sub={this} AND d.k=o.k AND NOT d.now)"
             if not files.write(TABLE, pack, select, to=listed)['rows']:
                 continue
-            made = '[' + ','.join(linefiles.lit(linefiles.folder(home, TABLE) / x[3]) for x in listed if x[1] == pack) + ']'
+            made = '[' + ','.join(linefiles.lit(linefiles.where(home, TABLE, x[3])) for x in listed if x[1] == pack) + ']'
             total, first, *held = db.execute(f"SELECT count(*),min(run),{','.join(f'bool_or({_has(k)})' for k in REGISTERS)} FROM read_parquet({made})").fetchone()
             before = json.loads(p.execute('SELECT uses FROM value_set WHERE sub=?', (s,)).fetchone()[0]) if stay else {}
             sets.append((s, pack, run, first, last, total, lacks, ','.join(k for k, x in zip(REGISTERS, held) if x), json.dumps({**uses, **before})))

@@ -327,7 +327,15 @@ def search(home,doc='',period='',page=0,size=25):
   return dict(headers=REISSUE_HEAD,total=total,page=page,rows=list(links(home,c,found,(size,page*size))),original=key,note=note)
 
 
-def recalculate(home,sub,period,allowed,actor):
+def recalculate(home,sub,period,allowed,actor,more=''):
+ """more: months of earlier financial years to read as well, as years.also() has them."""
+ import years
+ with years.reading(home,more) as said:
+  done=_recalculate(home,sub,period,allowed,actor)
+ return dict(done,note=' '.join(filter(None,(said,done['note']))))
+
+
+def _recalculate(home,sub,period,allowed,actor):
  import engine, offsets
  sub=engine.normalize_sub(sub);period=engine.period_key(period) if period.strip() else ''
  if allowed is not None and sub not in allowed:raise ValueError('This subnominal is outside your write scope.')
