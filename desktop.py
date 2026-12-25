@@ -1,4 +1,4 @@
-import argparse, json, logging, os, shutil, sys
+import argparse, json, logging, os, re, shutil, sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from concurrent.futures import ThreadPoolExecutor
@@ -27,7 +27,7 @@ import lookup
 import intake, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
-import originals, restore, sides
+import originals, restore, sides, dashboard
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
@@ -40,7 +40,8 @@ def valid_size(width,height):
 
 
 # How the app looks on this PC: preference -> (default, allowed values).
-LOOK={'theme':('system',{'system',*appearance.THEMES}),'density':('compact',{'compact','comfortable'}),'rail':('0',{'0','1'}),
+LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('summary',set(dashboard.KINDS)),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
+      'dash_show':('aed',{'aed','n'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
 
@@ -63,6 +64,8 @@ def _save_types(name):
 
 class Bridge:
     REST=4  # seconds
+    _html=''  # the page, once it was put together (main())
+
     def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None, defer=False):
         self._actor=workspace.account();self._profile=profile;self._selected_folder=None
         data.mkdir(parents=True,exist_ok=True)
@@ -496,7 +499,8 @@ class Bridge:
         workspace.authorize(perms,op,q)
         allowed=workspace.scope_set(perms)
         if sides.now() and op not in ('job','preferences') and not op.startswith(('coord-','settings-')):
-            if op not in sides.FREE:sides.check(self._data,q.get('sub'))
+            if op not in sides.FREE:
+                for sub in [q.get('sub'),*(re.split(r'[\s,;]+',str(q.get('subs') or '')) if op=='generate' else ())]:sides.check(self._data,sub)
             allowed=sides.allowed(self._data,allowed)
         if op.startswith('coord-'):return coord_ops.panel(self,op,q,perms)
         if op not in ('job','preferences'):self._coord.touch()
@@ -568,6 +572,18 @@ class Bridge:
             changes={k:q[k] for k in LOOK if k in q}
             if not changes or any(not isinstance(v,str) or v not in LOOK[k][1] for k,v in changes.items()):raise ValueError('Choose a listed option.')
             self._write_preferences(**changes); report_style.use(self._prefs['report_style']);return changes
+        if op=='dashboard':return dashboard.read(self._data,q,perms['off'])
+        if op=='dashboard-export':
+            dest=self._dialog(save=True,filename='17029_Dashboard.xlsx')
+            return self._start(dashboard.export,self._data,q,self._xlsx_path(dest),perms['off']) if dest else None
+        if op=='open-tab':
+            # Debit and Credit are the same page for two sets of subnominals: it opens anew, so that nothing of the one stays on the other.
+            tab,go=q.get('tab'),json.loads(q.get('go') or 'null')
+            if tab not in ('debit','credit') or go is not None and (not isinstance(go,dict) or any(k not in ('page','sub','period','doc','remark') or not isinstance(v,str) or len(v)>500 for k,v in go.items())):
+                raise ValueError('Choose Debit or Credit.')
+            html=appearance.dress(self._html or appearance.page(),self._prefs,tab,go)
+            Timer(.05,lambda:self._window.load_html(html)).start()  # after this answer has reached the page that asks
+            return None
         if op=='overview':return dict(hidden=True) if 'home.figures' in perms['off'] else features.trim_overview(overview.read(self._data,allowed),perms['off'])
         if op in ('period-transactions','reconciled-detail'):
             return close_tools.transactions(self._data,q.get('period',''),q.get('sub',''),q.get('state','all'),q.get('page',0),q.get('size',25),q['key'] if op=='reconciled-detail' else '')
@@ -911,6 +927,7 @@ def main():
         import share_test
         return share_test.cli(args.share_test,min(args.clients,8),args.seconds)
     html=appearance.page()
+    Bridge._html=html
     if args.self_test:
         if 'function waitForBridge' not in html or 'Generate Exceptions' not in html or 'id="coord-ui"' not in html: raise RuntimeError('Wrong bundled desktop UI')
         if 'id="ui-shell"' not in html or '[data-theme="glass"]' not in html: raise RuntimeError('Stylesheet or shell script missing from the bundled UI')

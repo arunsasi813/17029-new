@@ -639,5 +639,43 @@ class LocalTidy(unittest.TestCase):
                 self.assertTrue(other.exists(), 'only working copies are removed')
 
 
+class NewScreens(TwoPCs):
+    """What one PC uploads, declares and splits is there on the other, and its dashboard follows."""
+    def test_originals_sides_and_dashboard(self):
+        a, b = self.a, self.b
+        folder = Path(self.tmp.name)
+        given = folder / 'emd list.csv'
+        given.write_bytes(b'EMD,Currency,Amount\r\n1762858000009,AED,5\r\n')
+        a._dialog = lambda **k: [given] if k.get('multiple') else given
+        listed = self.run_op(a, 'files-pick', {'role': 'EMD'})['files']
+        self.run_op(a, 'files-load', {'role': 'EMD', 'items': json.dumps([dict(id=x['id'], role='EMD', period='2026-09', columns=x.get('columns')) for x in listed])})
+        with closing(pool.db(a._data)) as c, c:
+            c.executemany("INSERT INTO scope VALUES(?,'2026-08',1,'0')", [('M164',), ('M900',)])
+            for i, sub in enumerate(('M164', 'M164', 'M900')):
+                pool.insert(c, sub, '2026-08', 'SLP', f'285800000{i}', '', '', 'AED', '1', '10.00', 'x', i, 'open')
+            pool.insert(c, 'M164', '2026-08', 'Receivables', '', '', 'INV1', 'AED', '100', '100.00', 'x', 9, 'pending', 'Awaiting breakup')
+        b._sharing.sync()
+        self.assertEqual(self.run_op(b, 'dashboard', {'kind': 'subs', 'by': 'line'})['total'], {'debit': [4, '130.00']})
+        self.run_op(a, 'side-save', {'sub': 'M900', 'to': 'credit', 'debit': 'M164', 'reason': 'x'})
+        uid = self.run_op(a, 'ar-pending', {'size': '25'})['uids'][0]
+        self.assertEqual(self.run_op(a, 'ar-split', {'uid': uid, 'parts': json.dumps([dict(doc='2858000002', aed='40')]), 'reason': 'x'})['left'], '60.00')
+        b._sharing.sync()
+        r = self.run_op(b, 'dashboard', {'kind': 'pairs', 'by': 'doc'})
+        self.assertEqual(r['table']['rows'], [['M164', 'M900', '120.00', '10.00', '130.00', 1, '50.00']])
+        self.assertEqual([x['side'] for x in self.run_op(b, 'side-list', {})['rows']], ['debit', 'credit'])
+        self.assertEqual(self.run_op(b, 'pool-list', {'side': 'credit', 'size': '25'})['total'], 1)
+        # The file is in the shared folder, by its month, and comes back byte for byte.
+        f, = self.run_op(b, 'originals', {})
+        self.assertTrue(next((self.root / 'uploaded-files' / f['month']).rglob('emd list.csv')).is_file())
+        out = folder / 'back.csv'
+        b._dialog = lambda **k: out
+        self.run_op(b, 'original-save', {'key': f['key']})
+        self.assertEqual(out.read_bytes(), given.read_bytes())
+        self.assertEqual(self.run_op(b, 'originals-clear', {'month': f['month'], 'count': '1'})['removed'], 1)
+        a._sharing.sync()
+        self.assertEqual(self.run_op(a, 'originals', {}), [])
+        self.assertEqual(fingerprints(a._data), fingerprints(b._data))
+
+
 if __name__ == '__main__':
     unittest.main()

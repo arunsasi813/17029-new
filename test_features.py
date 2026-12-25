@@ -51,7 +51,7 @@ class Catalogue(unittest.TestCase):
     def test_every_screen_and_table_is_placed(self):
         page = Path(f.__file__).with_name('index.html').read_text(encoding='utf-8')
         screens = set(re.findall(r'<section class="page" id="page-([a-z0-9-]+)"', page))
-        self.assertEqual(screens - f.PAGES.keys(), {'home', 'settings', 'staff', 'features', 'archive', 'limits'})
+        self.assertEqual(screens - f.PAGES.keys(), {'home', 'credit', 'settings', 'staff', 'features', 'archive', 'limits'})
         self.assertLessEqual(f.PAGES.keys(), screens)
         self.assertEqual(lookup.SOURCES.keys() | rb.MODELS.keys(), f.TABLES.keys())
 

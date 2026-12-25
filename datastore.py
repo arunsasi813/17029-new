@@ -21,6 +21,7 @@ import ctypes
 import errno
 import gc
 import gzip
+import hashlib
 import io
 import os
 import shutil
@@ -44,6 +45,7 @@ FILES = tuple(v[0] for v in DATASETS.values())
 LINES = 'inputs'  # Parquet copies of input lines (phase 2), see inputs.py
 
 _counts = Counter()
+_saves = Counter()  # (home, dataset): saves since the app started
 _counts_lock = threading.Lock()
 
 
@@ -192,6 +194,7 @@ class _Connection(sqlite3.Connection):
         if self.in_transaction:
             self._checked()
         super().commit()
+        self._saved()
 
     def executescript(self, script):
         if self.in_transaction:  # executescript commits a pending transaction first
@@ -201,8 +204,20 @@ class _Connection(sqlite3.Connection):
     def __exit__(self, kind, value, tb):
         if kind is None and self.in_transaction:
             self._checked()
-        return super().__exit__(kind, value, tb)
+        out = super().__exit__(kind, value, tb)
+        self._saved()
+        return out
 
+    _seen = 0
+
+    def _saved(self):
+        """Count the saves of this app, for version()."""
+        if self._dataset and self.total_changes != self._seen:
+            self._seen = self.total_changes
+            with _counts_lock:
+                _saves[self._home, self._dataset] += 1
+
+    _home = None
     _replica = None
     _dataset = None
     _applying = False  # applying other PCs' changes (replica.py): not this thread's write, so not fenced
@@ -328,6 +343,20 @@ def give_back():
         pass
 
 
+def version(home, name):
+    """A name for the state of a database: another one after every save, by this app or by another window that has it open."""
+    marks = []
+    for file in (path(home, name), path(home, name).with_name(path(home, name).name + '-wal')):
+        try:
+            s = file.stat()
+            marks.append((s.st_size, s.st_mtime_ns) if s.st_size else 0)
+        except OSError:
+            marks.append(0)
+    with _counts_lock:
+        marks.append(_saves[str(home), name])
+    return hashlib.sha256(repr(marks).encode()).hexdigest()[:20]
+
+
 def is_workspace(folder):
     """True when folder holds at least one Project 17029 database."""
     return any((Path(folder) / f).is_file() for f in FILES)
@@ -362,7 +391,8 @@ def connect(home, name, *, readonly=False, publish=True):
         if not readonly and publish:
             c._replica, c._dataset = sharing(home), name
         elif not readonly:
-            c._applying = True
+            c._applying, c._dataset = True, name
+        c._home = str(home)
         return c
     except Exception:
         c.close()

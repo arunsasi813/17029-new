@@ -57,9 +57,9 @@ class Look(unittest.TestCase):
 
     def test_damaged_preferences_fall_back(self):
         path = self.home / 'p.json'
-        path.write_text(json.dumps({'theme': 'neon', 'density': 3, 'report_style': ['gold'], 'rail': '1'}))
+        path.write_text(json.dumps({'theme': 'neon', 'dash_kind': 3, 'density': 'comfortable', 'report_style': ['gold'], 'rail': '1'}))
         p = desktop.read_preferences(path)
-        self.assertEqual([p[k] for k in ('theme', 'density', 'report_style', 'rail')], ['system', 'compact', 'executive', '1'])
+        self.assertEqual([p.get(k) for k in ('theme', 'dash_kind', 'density', 'report_style', 'rail')], ['system', 'summary', None, 'executive', '1'])
 
     def test_overview_of_an_empty_and_a_used_folder(self):
         r = self.ok('overview')

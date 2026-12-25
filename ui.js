@@ -46,11 +46,37 @@
   for (const head of document.querySelectorAll('.nav-head')) head.onclick = () => openGroup(head.parentElement, head.getAttribute('aria-expanded') !== 'true');
   const save = async changes => { prefs = { ...prefs, ...changes }; try { await route('save-appearance', changes); return ''; } catch (e) { return e.message; } };
   el('nav-toggle').onclick = () => { const rail = root.dataset.rail === '1' ? '0' : '1'; root.dataset.rail = rail; save({ rail }); };
-  const density = el('view-density');
-  density.value = root.dataset.density;
-  density.onchange = () => { root.dataset.density = density.value; save({ density: density.value }); };
+
+  /* ---- the three tabs ----
+     Debit and Credit are the same screens for two sets of subnominals. The page works for one of them: going from one to the other
+     opens it anew, so that nothing of the one can stand on a screen of the other. The Dashboard shows both, without the menu. */
+  const side = root.dataset.side === 'credit' ? 'credit' : 'debit', LAND = { debit: 'home', credit: 'credit' };
+  const CREDIT = new Set(['credit', 'inputs', 'pool', 'reco', 'manual', 'entries', 'offsets', 'ar', 'admin', 'accounts', 'settings', 'staff', 'features', 'archive', 'limits', 'dash']);
+  const elsewhere = id => { const p = el('page-' + id)?.dataset.parent || id; return side === 'credit' ? !CREDIT.has(p) : p === 'credit'; };
+  window.openTab = async (tab, go) => {
+    if (tab === 'dash') return navigate('dash');
+    if (tab === side) { if (go) window.openLines(go); else navigate(LAND[side]); return; }
+    if (window.running) return window.toast?.('A job is still running here. Change between Debit and Credit when it has finished.');
+    try { await route('open-tab', { tab, go: go ? JSON.stringify(go) : '' }); } catch (e) { window.toast?.(e.message); }
+  };
+  for (const b of document.querySelectorAll('.top-tabs [data-tab]')) b.onclick = () => window.openTab(b.dataset.tab);
+  /* Open the Exception Pool with a filter: sub, period, doc, remark. */
+  window.openLines = go => {
+    const f = el('pool-filter').elements; for (const k of ['sub', 'period', 'doc', 'remark', 'account']) f[k].value = go[k] || '';
+    localPages.pool = leftAt = 0; navigate(go.page || 'pool');
+  };
+  let begun = false;
+  function begin() {
+    if (begun || document.readyState === 'loading') return; begun = true;  // once all scripts are there
+    let go = null; try { go = JSON.parse(root.dataset.go || 'null'); } catch (e) { /* the start of the tab then */ }
+    if (go) return window.openLines(go);
+    navigate(root.dataset.tab === 'dash' && !window.pageOff('dash') ? 'dash' : LAND[side]);
+  }
 
   window.shellOpen = id => {
+    begun = true;  // whoever chose a screen before the start was ready stays on it
+    root.dataset.tab = id === 'dash' ? 'dash' : side;
+    for (const b of document.querySelectorAll('.top-tabs [data-tab]')) b.dataset.tab === root.dataset.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
     const parent = el('page-' + id).dataset.parent, b = pages.find(x => x.dataset.page === (parent || id));
     if (b) {
       const group = groupOf(b);
@@ -83,7 +109,7 @@
   document.head.append(hiding);
   const may = window.may = part => !(part in off);
   const mayLoad = role => role === 'Any' ? LOADS.some(may) : may(FEATURE[role] + '.load');
-  window.pageOff = id => closed.has(id) || denied && id !== 'settings' || ['staff', 'features', 'archive', 'limits'].includes(id) && window.rights?.level !== 'admin';
+  window.pageOff = id => elsewhere(id) || closed.has(id) || denied && id !== 'settings' || ['staff', 'features', 'archive', 'limits'].includes(id) && window.rights?.level !== 'admin';
   /* Choices of a drop-down that are switched off go; the first of the others is chosen then. */
   function choices(select, part) {
     const all = select.all = select.all || [...select.options], left = all.filter(o => may(part + o.value));
@@ -98,13 +124,13 @@
     if (!mayLoad('Any')) css.push('[data-files="Any"]');
     if (!['document', 'original', 'conjunction'].some(k => may('reco.' + k))) css.push('#reco-form>label,#reco-form>.forms,#reco-form [type=submit]');
     hiding.textContent = css.some(Boolean) ? css.filter(Boolean).join(',') + '{display:none!important}' : '';
-    for (const b of pages) b.hidden = denied && b.dataset.page !== 'settings';
+    for (const b of pages) b.hidden = denied && b.dataset.page !== 'settings' || elsewhere(b.dataset.page);
     for (const g of document.querySelectorAll('.nav-group')) g.hidden = g.id === 'nav-admin' ? d.level !== 'admin' : [...g.querySelectorAll('[data-page]')].every(b => window.pageOff(b.dataset.page));
     if (Object.keys(off).length || el('reco-form').elements.basis.all) choices(el('reco-form').elements.basis, 'reco.');
     const kinds = el('checks-box').querySelector('select'); if (kinds && (Object.keys(off).length || kinds.all)) choices(kinds, 'pool.');
     const steps = document.querySelector('#page-home .steps'); steps.previousElementSibling.hidden = [...steps.querySelectorAll('[data-open]')].every(b => window.pageOff(b.dataset.open));  // its heading
     const page = document.querySelector('.page:not([hidden])').id.slice(5);
-    if (window.pageOff(page)) navigate(denied ? 'settings' : 'home');
+    if (!begun && !denied) begin(); else if (window.pageOff(page)) navigate(denied ? 'settings' : LAND[side]);
     document.dispatchEvent(new CustomEvent('rights', { detail: d }));
   };
   /* The panel of users and locks asks every few seconds: an administrator may have changed what this person can do. */
@@ -172,9 +198,8 @@
 
   window.shellPreferences = async p => {
     prefs = p; paint(p.theme || 'system');
-    root.dataset.density = density.value = p.density; root.dataset.rail = p.rail; root.dataset.effects = p.effects; effects.checked = p.effects === 'on';
+    root.dataset.rail = p.rail; root.dataset.effects = p.effects; effects.checked = p.effects === 'on';
     try { await appearance(); themeCards(el('theme-grid')); styleCards(); } catch (e) { el('theme-status').textContent = e.message; }
-    overview();
   };
 
   /* ---- overview ---- */
@@ -266,12 +291,12 @@
   }
 
   /* ---- go to a screen or action (Ctrl K) ---- */
-  const list = node('div', { id: 'jump-list', role: 'listbox', 'aria-label': 'Screens and actions' });
-  const field = node('input', { type: 'text', placeholder: 'Type a screen or an action', 'aria-label': 'Screen or action', 'aria-controls': 'jump-list', autocomplete: 'off', spellcheck: 'false' });
-  const jump = node('dialog', { id: 'jump-dialog', 'aria-label': 'Go to a screen or action' }, field, list);
-  document.body.append(jump);
+  const list = node('div', { id: 'jump-list', role: 'listbox', 'aria-label': 'Screens and actions', hidden: true });
+  const field = node('input', { type: 'text', placeholder: 'Go to a screen or an action', 'aria-label': 'Screen or action', 'aria-controls': 'jump-list', autocomplete: 'off', spellcheck: 'false', tabindex: '-1' });
+  const jump = el('jump'), jumpButton = el('jump-open'); jump.append(field, list);
   let shown = [], at = 0;
   function actions() {
+    const tabs = [['dash', 'Dashboard'], ['debit', 'Debit'], ['credit', 'Credit']].filter(([k]) => k !== root.dataset.tab && (k !== 'dash' || !window.pageOff('dash'))).map(([k, text]) => ({ text, note: 'Tab', run: () => window.openTab(k) }));
     const out = pages.filter(b => !window.pageOff(b.dataset.page)).map(b => ({ text: title(b), note: groupOf(b) ? groupOf(b).querySelector('.nav-head').textContent : '', run: () => navigate(b.dataset.page) }));
     for (const p of document.querySelectorAll('.page[data-parent]')) {
       const above = pages.find(b => b.dataset.page === p.dataset.parent); if (window.pageOff(p.id.slice(5)) || window.pageOff(p.dataset.parent)) continue;
@@ -280,7 +305,7 @@
     if (mayLoad('Any')) out.push({ text: 'Load files of any kind', note: 'Action', run: () => pickFiles('Any') });
     for (const role of Object.keys(ROLES)) if (role !== 'Any' && mayLoad(role)) out.push({ text: `Load ${ROLES[role].name} files`, note: 'Action', run: () => pickFiles(role) });
     for (const [key, name] of look ? look.themes : []) out.push({ text: 'Theme: ' + name, note: 'Appearance', run: () => pickTheme(key) });
-    return out;
+    return [...tabs, ...out];
   }
   function draw() {
     const words = field.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -289,14 +314,22 @@
     list.replaceChildren(...(shown.length ? shown.map((a, i) => node('button', { type: 'button', role: 'option', tabindex: '-1', 'aria-selected': i === at, onclick: () => go(i) }, a.text, node('small', { text: a.note }))) : [node('p', { class: 'sub', style: 'padding:6px 12px', text: 'Nothing matches.' })]));
     list.children[at]?.scrollIntoView({ block: 'nearest' });
   }
-  function go(i) { const a = shown[i]; jump.close(); if (a) a.run(); }
-  const openJump = () => { if (document.querySelector('dialog[open]')) return; field.value = ''; at = 0; jump.showModal(); draw(); field.focus(); };
+  const open = () => jump.classList.contains('open');
+  function closeJump() { jump.classList.remove('open'); list.hidden = true; field.tabIndex = -1; field.value = ''; jumpButton.setAttribute('aria-expanded', 'false'); }
+  function go(i) { const a = shown[i]; closeJump(); if (a) a.run(); }
+  function openJump() {
+    if (document.querySelector('dialog[open]')) return;
+    if (open()) { closeJump(); return jumpButton.focus(); }
+    at = 0; jump.classList.add('open'); list.hidden = false; field.tabIndex = 0; jumpButton.setAttribute('aria-expanded', 'true'); draw(); field.focus();
+  }
   field.oninput = () => { at = 0; draw(); };
   field.onkeydown = e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at += e.key === 'ArrowDown' ? 1 : -1; draw(); }
     else if (e.key === 'Enter') { e.preventDefault(); go(at); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeJump(); jumpButton.focus(); }
   };
-  jump.addEventListener('click', e => { if (e.target === jump) jump.close(); });
+  document.addEventListener('pointerdown', e => { if (open() && !jump.contains(e.target)) closeJump(); });
+  jump.addEventListener('focusout', e => { if (open() && e.relatedTarget && !jump.contains(e.relatedTarget)) closeJump(); });
   el('jump-open').onclick = openJump;
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openJump(); }
