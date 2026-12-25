@@ -429,9 +429,8 @@ class Screen(Registers, App):
         self.refused('listed register', 'match-accounts', turned='{"paid":true}')
 
     def sheet(self, path, name):
-        book = load_workbook(path, read_only=True)
-        self.addCleanup(book.close)
-        return [list(r) for r in book[name].iter_rows(values_only=True)]
+        with closing(load_workbook(path, read_only=True)) as book:  # Windows does not let the app replace a file that is open
+            return [list(r) for r in book[name].iter_rows(values_only=True)]
 
     def test_the_files(self):
         path = self.home / 'out.xlsx'

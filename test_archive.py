@@ -297,7 +297,8 @@ class Sources(Archive):
         run = lambda: self.generate(period='2026-09')
         before = run()
         self.scope('M164', last='2026-08')
-        self.assertEqual({m for m in archive._held(e.db(self.home), 'OF')}, {'2026-08', '2026-09'})
+        with closing(e.db(self.home)) as c:
+            self.assertEqual(set(archive._held(c, 'OF')), {'2026-08', '2026-09'})
         self.shelf(OF=['2026-08'], SLP=['2026-08'])
         self.assertEqual({k: v for k, v in run().items() if k != 'run'}, {k: v for k, v in before.items() if k != 'run'})
         r = self.generate(period='2026-08')
