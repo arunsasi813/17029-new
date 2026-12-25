@@ -570,5 +570,5 @@
     if (id === 'accounts') openAccounts();
     if (id === 'limits') window.gapLimit();
   };
-  Object.assign(window.kit, { ask, tabs, check, reason, pager, openLines });  // for values_ui.js and admin_ui.js
+  Object.assign(window.kit, { ask, tabs, check, reason, pager });  // for values_ui.js and admin_ui.js
 })();

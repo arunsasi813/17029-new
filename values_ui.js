@@ -34,7 +34,7 @@
       if (mine !== asked) return;
       const shown = [...host.querySelectorAll('tbody tr')];
       got.rows.forEach((values, i) => keys.forEach((k, j) => { const x = lines[i][LEAD.length + j] = values[k] ?? '', td = shown[i]?.cells[LEAD.length + j]; if (x && td) k === 'next' ? td.replaceChildren(ticketsOf(x)) : asMoney(td, x); }));
-      window.archiveNote(el('pool-info').closest('.pager'), got.note);
+      window.archiveNote(el('pool-info').closest('.pager'), got.note); host.fit();  // the note above it takes some room
     } catch (e) { host.append(node('p', { role: 'alert', text: `The registers could not be read. ${e.message}` })); }
     delete host.dataset.wait;
   }
