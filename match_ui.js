@@ -147,13 +147,13 @@
     try { got = await route('match-page', { docs: JSON.stringify([...new Set(docs.filter(Boolean))]) }); } catch (e) { why = e.message; }
     if (mine !== asked) return;
     cells.forEach((c, i) => {
-      // Green: the amount fits this line, or all open lines of its document together; balances also when they do so with each other.
+      // Green with a tick: the amount fits this line, or all open lines of its document together; balances also when they do so with each other.
       const list = got.found[docs[i]] || [], abs = n => n < 0n ? -n : n, open = [rows[i][9], got.open[docs[i]]?.[rows[i][1]]].map(x => cents(String(x ?? ''))).filter(Boolean);
       keep(i, list.map(([name, aed]) => `${name} ${amount(aed)}`).join(', '));
       const together = list.filter(x => x[4]).reduce((a, x) => a + cents(x[1]), 0n);
       c.replaceChildren(chips(list.map(([name, aed, n, last, balance]) => {
         const there = cents(aed), fits = open.some(o => balance ? there === -o || together === -o : abs(there) === abs(o));
-        return node('span', { class: 'chip', 'data-tone': fits ? 'good' : null, title: `${some(n, 'line')}${last ? `, latest ${last}` : ''}${fits ? '. It fits what is open.' : ''}`, text: `${name} ${amount(aed)}` });
+        return node('span', { class: 'chip', 'data-tone': fits ? 'good' : null, title: `${some(n, 'line')}${last ? `, latest ${last}` : ''}${fits ? '. It fits what is open.' : ''}`, text: `${name} ${amount(aed)}${fits ? ' ✓' : ''}` });
       })));
       if (why) c.title = why;
     });

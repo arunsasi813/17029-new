@@ -231,7 +231,7 @@ def _match_export(b, q, perms, allowed):
     return b._start(register_match.export, b._data, state, q, b._xlsx_path(dest)) if dest else None
 
 
-def _match_list(b, q, perms, allowed):
+def _match_accounts_export(b, q, perms, allowed):
     state = _compared_with(b)
     dest = b._dialog(save=True, filename='17029_Accounts_From_Registers.xlsx')
     return b._start(register_match.proposal, b._data, state, q, b._xlsx_path(dest), allowed) if dest else None
@@ -242,7 +242,7 @@ OPS = {
     'match-accounts': lambda b, q, perms, allowed: register_match.save_accounts(b._data, _json(q, 'accounts', {}), b._actor, _json(q, 'turned', {})),
     'match-run': _match_run,
     'match-list': lambda b, q, perms, allowed: register_match.rows(_compared_with(b), _numbers(q)),
-    'match-check': _match_check, 'match-give': _match_give, 'match-export': _match_export, 'match-accounts-export': _match_list,
+    'match-check': _match_check, 'match-give': _match_give, 'match-export': _match_export, 'match-accounts-export': _match_accounts_export,
     'match-page': lambda b, q, perms, allowed: register_match.page(b._data, _json(q, 'docs', []), hidden(perms)),  # not a job, which would keep others waiting
     'accounts-lists': lambda b, q, perms, allowed: accounts.lists(b._data),
     'accounts-read': lambda b, q, perms, allowed: accounts.read(b._data),

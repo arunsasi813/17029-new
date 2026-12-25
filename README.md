@@ -38,7 +38,7 @@
 
 ## In the pool list and its download
 
-**Show registers** puts what each register holds beside every line, green where the amount fits. **Download Exception Pool** then has a column for each register. The choice is kept for this PC. On a shared workspace it is off at first, because the register files come from the network folder when they are needed first.
+**Show registers** puts what each register holds beside every line, green and with ✓ where the amount fits. **Download Exception Pool** then has a column for each register. The choice is kept for this PC. On a shared workspace it is off at first, because the register files come from the network folder when they are needed first.
 
 ## Measured
 

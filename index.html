@@ -104,7 +104,7 @@ const sizes=[10,25,50,100];let pageSize=25;
 const amountFmt=new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 function amount(x){return x==null||x===''?'':amountFmt.format(x);}
 // Amount columns show 2 decimals. Exchange rates, counts, IDs and raw source text are shown as they are.
-function asAmount(h){return /(?:aed|amount|balance|entered|billed|charged|difference|residual|parsed total|impact|tolerance|maximum|expected|still required|found|\bfc$)/i.test(h??'')&&!/treatment|reason|\brows\b|\blines\b|\bcount\b|\bstate\b|\bcode\b|^currency|\brate\b|\braw\b|\bid\b|\bdate\b|\bfile\b|\bsource\b/i.test(h??'');}
+function asAmount(h){return /(?:aed|amount|balance|entered|billed|charged|difference|residual|parsed total|impact|tolerance|maximum|expected|still required|found|\bfc\)?$)/i.test(h??'')&&!/treatment|reason|\brows\b|\blines\b|\bcount\b|\bstate\b|\bcode\b|^currency|\brate\b|\braw\b|\bid\b|\bdate\b|\bfile\b|\bsource\b/i.test(h??'');}
 // Records keep the Windows account; the name its user entered is shown with it.
 const cellName=(h,x)=>x&&/^(?:account|local account|actor|user|by|\w+ by)$/i.test(h??'')?window.person?.(x)??x:x;
 function shortID(x){return typeof x==='string'&&x.length>17?x.slice(0,6)+'\u2026'+x.slice(-5):x;}
