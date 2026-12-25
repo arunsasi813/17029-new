@@ -26,7 +26,9 @@ import os
 import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
+import time
 import uuid
 from collections import Counter
 from contextlib import contextmanager
@@ -285,6 +287,21 @@ def duck(temp=None):
         config['temp_directory'] = str(temp)
     _count(('lines', 'engine'))
     return duckdb.connect(':memory:', config=config)
+
+
+OWN = 'project17029-run-'  # begins the names of the temporary folders of a run of the app
+
+
+def own_folder(name):
+    """A temporary folder for as long as the app runs. A run that is ended by force leaves its folders behind: they go once nothing was
+    written to them for three days."""
+    for old in Path(tempfile.gettempdir()).glob(OWN + '*'):
+        try:
+            if old.stat().st_mtime < time.time() - 3 * 86400:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:  # gone meanwhile
+            pass
+    return tempfile.TemporaryDirectory(prefix=f'{OWN}{name}-', ignore_cleanup_errors=True)
 
 
 def give_back():

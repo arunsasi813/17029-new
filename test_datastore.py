@@ -1,7 +1,8 @@
-import ast, io, sqlite3, unittest
+import ast, io, os, sqlite3, time, unittest
 from contextlib import closing, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import datastore, engine, measure, pool, workspace
 
@@ -62,6 +63,19 @@ class DatastoreTest(unittest.TestCase):
         with closing(sqlite3.connect(copy)) as c:
             self.assertTrue(c.execute("SELECT 1 FROM sqlite_master WHERE name='item'").fetchone())
         self.assertGreater(datastore.counts().get(('pool', 'read'), 0), 0)
+
+    def test_folders_of_a_run_that_was_ended_by_force_go_after_three_days(self):
+        with TemporaryDirectory() as tmp, patch('tempfile.gettempdir', return_value=tmp), patch('tempfile.tempdir', tmp):
+            old, late, other = (Path(tmp) / n for n in (datastore.OWN + 'review-a', datastore.OWN + 'ccd-b', 'something-else'))
+            for p in (old, late, other):
+                p.mkdir()
+                (p / 'lines.parquet').write_bytes(b'x')
+            for p, days in ((old, 4), (late, 2), (other, 40)):
+                os.utime(p, (time.time() - days * 86400,) * 2)
+            mine = datastore.own_folder('review')
+            self.assertEqual({p.name for p in Path(tmp).iterdir()}, {late.name, other.name, Path(mine.name).name})
+            mine.cleanup()
+            self.assertFalse(Path(mine.name).exists())
 
 
 class MeasureTest(unittest.TestCase):

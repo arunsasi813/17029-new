@@ -5,9 +5,9 @@ the locks of coord_ops.plan(). What the user picked or checked is kept in bridge
 """
 import json
 from contextlib import closing
-from tempfile import TemporaryDirectory
 
 import accounts
+import datastore
 import dated
 import emd
 import engine as e
@@ -135,7 +135,7 @@ def _temp(b):
     """A folder of this run of the app for files fetched from the share and for comparisons; deleted when the app closes."""
     with b._lock:
         if not getattr(b, '_copies', None):
-            b._copies = TemporaryDirectory(prefix='project17029-copies-')
+            b._copies = datastore.own_folder('copies')
         return b._copies.name
 
 

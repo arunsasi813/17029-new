@@ -313,7 +313,7 @@ class Bridge:
         if op=='input-review-save':return self._start(input_review.save,self._data,q,self._actor)
         if op=='input-review-change':return self._start(input_review.change,self._data,q.get('key',''),q.get('what',''),self._actor)
         with self._lock:
-            if not hasattr(self,'_review_dir'):self._review_dir=TemporaryDirectory(prefix='project17029-review-',ignore_cleanup_errors=True)
+            if not hasattr(self,'_review_dir'):self._review_dir=datastore.own_folder('review')
         desk=input_review.Desk(self._review_dir.name)
         if op=='input-review-setup':return input_review.setup(self._data,desk)
         if op=='input-review-check':return dict(problems=input_review.problems(self._data,q,desk))
@@ -335,7 +335,7 @@ class Bridge:
     def _kept_lines(self):
         """A folder on this PC for the lines of the CCD file compared last, until the app closes."""
         with self._lock:
-            if not hasattr(self,'_ccd_lines'):self._ccd_lines=TemporaryDirectory(prefix='project17029-ccd-',ignore_cleanup_errors=True)
+            if not hasattr(self,'_ccd_lines'):self._ccd_lines=datastore.own_folder('ccd')
             return self._ccd_lines.name
 
     def _ccd_diff(self,op,q):
