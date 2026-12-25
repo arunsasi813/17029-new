@@ -13,6 +13,7 @@ from contextlib import closing
 from datetime import date
 from decimal import Decimal
 
+import archive
 import closed
 import engine as e
 import offsets
@@ -54,14 +55,17 @@ def _groups(c, key):
     if not m:
         raise ValueError(f'{key[:40]}: enter the reconciliation and group, for example 000001/G002.')
     code, n = m[1], m[2]
-    files = c.execute('SELECT cases FROM closed_code WHERE code=?', (code,)).fetchone()
+    files, month = c.execute('SELECT cases FROM closed_code WHERE code=?', (code,)).fetchone(), closed.shelved(c, code)
+    away = f'{key}: this reconciliation of {month} is in the archive. {archive.BACK}'
+    if month and not n:
+        raise ValueError(away)
     if files and not n and files[0] > LIMIT:
         raise ValueError(f'Reopen at most {LIMIT} groups at a time.')
     rows = c.execute('SELECT g.*,n.code,n.n FROM offset_group_number n JOIN offset_group g ON g.id=n.child WHERE n.code=?' + (' AND n.n=?' if n else '') + ' ORDER BY n.n', (code, int(n)) if n else (code,)).fetchall()
     if not rows and (not n or int(n) == 1):
         rows = c.execute('SELECT g.*,g.id AS code,1 AS n FROM offset_group g WHERE g.id=? AND NOT EXISTS (SELECT 1 FROM offset_batch_member WHERE child=?)', (code, code)).fetchall()
     if not rows:
-        raise ValueError(f'{key}: reconciliation group not found.')
+        raise ValueError(away if month else f'{key}: reconciliation group not found.')
     if not n:
         rows = [g for g in rows if not c.execute('SELECT 1 FROM group_reversal WHERE child=?', (g['id'],)).fetchone()]
         if not rows:

@@ -1,4 +1,5 @@
 import intake
+from archive import aside, missing, spans, BACK
 """Generate document detail from archived originals, without mutating the pool."""
 import json, re, sqlite3
 from contextlib import closing, nullcontext
@@ -91,7 +92,7 @@ def required(c,role,p,sub=None):
             months,mode,subs=intake.record(r)
             if r['months'] and not r['removed'] and p in months and not intake.matches(mode,subs,sub):
                 return [] # Explicitly scoped out; the OF tie-out still applies.
-    if not ff: raise ValueError(f'Upload official {role} for {sub or "all"} / {p}.')
+    if not ff: raise ValueError(missing(c,role,p) or f'Upload official {role} for {sub or "all"} / {p}.')
     if role!='SLP' and len(ff)!=1: raise ValueError(f'Multiple official {role} files apply to {p}; resolve the overlap in Input Centre.')
     return ff
 
@@ -155,6 +156,9 @@ def ordered(period,files):
 # What OF booked against what the draft holds, for a scope that does not tie; the last column adds up to the difference.
 BRIDGE=('Subnominal','Period','Where','Reference','OF DOC','Currency','OF AED','Generated AED','Generated minus OF (AED)')
 UNMATCHED=('Subnominal','Period','Invoice Number','OF file','OF line','OF DOC','OF GL Date','Currency','OF line entered','OF line AED','OF rate (raw)','Invoice expected','CCD billed found','Still required','Coverage checked','Next action','Reason')
+
+
+ASIDE='In the archive, not searched: '  # in the coverage checked for an invoice, before the months
 
 
 def picked_ccd(find,by_month,order,inv,ccy,expected,trace=None):
@@ -351,7 +355,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
             for f in all_ccd:
                 if f['coverage'] in order: by_month[f['coverage']].append(f)
             together={p['id']:f for f in all_ccd for p in f['parts']}; interim=defaultdict(set)  # upload -> its month's file; interim file -> invoices found in it
-            waiting=set() if 'interim' in treat else {f['coverage'] for f in inputs(c,'CCD',kind='interim')}
+            waiting=set() if 'interim' in treat else {f['coverage'] for f in inputs(c,'CCD',kind='interim')}; away=aside(c,'CCD')
             ccd.expect(targets)
             for (inv,ccy),expected in targets.items():
                 refs=parents[inv,ccy]; trace={}; ccd_booked+=(posted:=sum((r[4] for r in refs),e.ZERO)); action='Check the OF posting and uploaded CCD files, then rerun.'; code='CCD_ALLOCATION'
@@ -387,8 +391,9 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                     found=trace.get('found')
                     if str(err).startswith('No CCD match'):
                         next_month=order[2]
-                        action=(f'Upload official CCD for {next_month} if it contains this invoice. ' if not by_month[next_month] else '')+'Upload the relevant official CCD file under its coverage month, or a CCD difference when a newer file of a loaded month exists, and rerun the original OF period.'
+                        action=(f'Upload official CCD for {next_month} if it contains this invoice. ' if not by_month[next_month] and next_month not in away else '')+'Upload the relevant official CCD file under its coverage month, or a CCD difference when a newer file of a loaded month exists, and rerun the original OF period.'
                     if waiting: trace['coverage']=[f'{x}, interim file loaded' if x[9:]=='not uploaded' and x[:7] in waiting else x for x in trace.get('coverage',[])]
+                    if away and code=='CCD_ALLOCATION': trace['coverage']=[f'{x[:7]}: in the archive' if x[9:]=='not uploaded' and x[:7] in away else x for x in trace.get('coverage',[])]+[ASIDE+spans(away)]
                     if take: action='Taken from OF as one line. When the CCD file is loaded, use Pending AR > Break up from CCD.'
                     for doc,gl,n,ev,av,raw in refs:
                         unmatched((sub,period,inv,of['name'],str(n),doc,gl,ccy,ev,av,raw,expected,found,expected-found if found is not None else None,'; '.join(trace.get('coverage',[])),action,str(err)))
@@ -413,6 +418,7 @@ def activate(home,ident):
     with closing(e.db(home)) as c,c:
         f=c.execute('SELECT * FROM files WHERE id=? AND kind=\'official\'',(ident,)).fetchone()
         if not f or f['role']=='SLP' or c.execute('SELECT 1 FROM intake WHERE file=?',(ident,)).fetchone(): raise ValueError('Choose a legacy official OF, CCD or Exchange IT file ID. Scoped inputs use replacement instead.')
+        if c.execute('SELECT 1 FROM intake_archive WHERE file=?',(ident,)).fetchone(): raise ValueError('This file is in the archive. '+BACK)
         c.execute('INSERT OR REPLACE INTO active_generation_input VALUES(?,?,?)',(f['role'],f['coverage'],ident))
         return f"Using {f['name']} for {f['role']} / {f['coverage']}."
 

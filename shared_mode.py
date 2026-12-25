@@ -86,7 +86,11 @@ def detect(shared_dir):
     if not replica.fits(info.get('app')):
         raise replica.Unshared(f'The shared workspace in {root} was set up by another version of the app. '
                                'Use the same version of the app on every PC.')
-    return dict(root=root, id=info['id'], home=home, online=True, need_join=not replica.ready(home, info['id']), notice=notice)
+    mark = info.get('app') in replica.SAME_APPS
+    if mark:
+        notice = (notice + ' ' if notice else '') + (f'The shared folder {root} is marked for this version now. Every PC needs it: an earlier version is refused there, '
+                                                     'because it does not know which features are switched off and which months are in the archive.')
+    return dict(root=root, id=info['id'], home=home, online=True, need_join=not replica.ready(home, info['id']), mark=mark, notice=notice)
 
 
 def _others_active(root, account, wait=None):
@@ -231,6 +235,13 @@ def open_shared(plan, account=None, progress=None):
                               f'data and changes are paused. The app reconnects by itself. ({exc})') if isinstance(exc, OSError) \
                 else f'{exc} You see this PC\'s copy of the shared data; changes are paused.'
         else:
+            if plan.get('mark'):
+                import workspace
+                if workspace.permissions(plan['home'], account or workspace.account())['level'] != 'admin':
+                    raise replica.Unshared(f'The shared data in {plan["root"]} was last used with an earlier version of the app. Ask an administrator to start '
+                                           'this version first; then start it again here. Until then the earlier version still works.')
+                replica.mark(plan['root'])
+            replica.adopt(plan['home'])
             remember(plan['root'], plan['id'])
             tidy(plan['id'])
     datastore.share_with(sharing)
@@ -371,7 +382,7 @@ def use_folder(bridge, folder, new=False):
         raise ValueError(f'{folder} cannot be reached ({exc.strerror or exc}). Check the path and the network.') from exc
     if found:
         info = replica.marker(found)
-        if info.get('app') not in (replica.APP, *replica.PREVIOUS_APPS):
+        if info.get('app') not in (replica.APP, *replica.SAME_APPS, *replica.PREVIOUS_APPS):
             raise ValueError(f'The shared workspace in {found} was set up by another version of the app. '
                              'Use the same version of the app on every PC.')
         shared_root.save(str(found))

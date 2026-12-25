@@ -1,3 +1,94 @@
+# Admin panel: staff, features and the archive
+
+**Update every PC of a shared workspace.** An administrator starts this version first. It marks the shared folder, and a PC with an earlier version is refused from then on: that version does not know which features are switched off and which months are in the archive. Data of the previous version stays as it is. Older data is converted once, as described in the next section.
+
+**Settings** now holds your name, appearance, connection, data folder, storage and backup. What administrators decide for others is in the **Admin panel**, a group of the menu that only administrators see: **Staff**, **Features**, **Archive** and **Limits** (the Manual Reco tolerance and the largest difference with OF).
+
+## Staff
+
+- **People:** name, Windows account, group, access level and what is switched off for each person. **Add several people** takes lines copied from Excel: account, name, group. Nothing is saved when a line is wrong.
+- **Remove** takes a person off the list. What they did keeps their name. Untick **Enabled** to stop someone for a while.
+- **Groups:** access level, assigned subnominals, and whether the group may release a month or load files. A group can be renamed. It can be removed once nobody is in it.
+- **Changes** lists every change to people, groups and features, with who made it.
+- You cannot take away your own administrator access, so there is always an administrator.
+
+## Features
+
+**Everything is allowed until an administrator unticks it.** Untick a feature at the top to switch off all of it, or untick one of its parts:
+
+| Feature | Parts |
+|---|---|
+| Overview | Figures, charts, close status and what is waiting |
+| Input files | See, load, take out or choose the version, CCD difference, Input File Review |
+| Exchange rates | See, load, correct, export |
+| Generate exceptions | Drafts, upload from Excel, release a month |
+| Exception Pool | See, download, comments of a line, comments of many lines, split, next month tagging, recalculate reissues, inter-subnominal check, conjunction check, see the difference with OF, add a line for it |
+| Reconciliation | By document number, by original ticket, by conjunction tickets, approve proposals |
+| Manual Reco | Offset lines, post the waiting differences |
+| Entries | Accounts of open lines, see, generate, OF references, clear, cancel, transfers from other subnominals, download |
+| Offset Pool | See, download, reopen |
+| Receivables pending | See, clear with a workbook, break up from the CCD files |
+| LG, RAF, Paid Seat, EMD, Reissue Pool | See, load, correct, export (each register by itself) |
+| Short / Over | See, load, export |
+| Document 360 | Search, look inside the uploaded files, look in the archive, save the report |
+| Reports | Summary, by Remarks, ageing, period transactions, saved as on a date (open; save), custom reports, relationships, download |
+| Bulk Lookup | Look up, save |
+| Setup | Opening & Subnominals, Accounts & remarks |
+| Downloads | Every Excel, PDF and ZIP file of the app in one tick |
+
+**Who it counts for:**
+
+1. **Everyone.** What is unticked here nobody can use, administrators included, even when it is allowed for a group or a person.
+2. **A group.** What is unticked here is off for everybody in the group.
+3. **A person.** The tick of a person goes before the one of the group, in both directions: one person of a group can be allowed what the others are not.
+
+- A tick never gives more than the access level of the group. A Viewer still cannot load files, and the screen says so beside the part.
+- A part goes off with the screen it belongs to. Without **See the open lines** nobody can split one.
+- What is off disappears from the menu, the screens, the Overview and Ctrl K. The program itself refuses it as well, with the reason. Document 360, Bulk Lookup and custom reports leave its data out.
+- A change reaches an app that is already open within seconds, on every PC of the workspace.
+- The table under the features lists where something is switched off.
+- The Admin panel cannot be switched off.
+
+## Archive
+
+**Put old months away so that every search and report has less to read.** Tick the months in the table, or choose a month and **Tick them** for everything up to it, then **Put in the archive** with a reason.
+
+| Can be archived | By |
+|---|---|
+| LG, RAF, Paid Seat, EMD, Reissue Pool | Month of the file |
+| Offset Pool | Month in which the lines were offset |
+| OF, SLP, CCD4009 and Exchange IT files | Month of the file |
+
+Exchange rates and Short / Over are small and always stay in use.
+
+- **Nothing uses an archived month** until an administrator brings it back: no list, search, export, Bulk Lookup, report, match or reissue link. Each screen says what it did not search, for example `Not searched: LG of 2025-07 to 2025-12, in the archive.`
+- **Document 360 is the exception.** Tick **Look in the archive too** and it searches the archive as well. Lines from there are marked `(archive)`.
+- **Check the open lines** shows, before you archive, how many open lines name a document of these months.
+- **Nothing is deleted, and no balance changes.** The reconciliation summary still counts archived reconciliations, a backup contains everything, and a line that is loaded again is still recognised as already registered.
+- No file can be loaded into an archived month, and a file in the archive cannot be corrected or taken out. Bring the month back first.
+- A case of the Offset Pool cannot be reopened while it is in the archive. Lines with an account, an entry, a split or an Exchange Impact line always stay in use.
+- A line that is repeated in several files belongs to the first one, and goes to the archive with it.
+- On a shared workspace every PC removes its copies of archived line files after a day. They stay on the shared folder and are fetched again when somebody looks there.
+
+### What archiving saves
+
+Test data of a year: 15,000,000 lines each in LG, RAF, EMD and Reissue, 2,000,000 in Paid Seat, 14,000,000 in the Offset Pool, 1,360,000 open lines. Then every register month but the last three went to the archive, with three months of the Offset Pool:
+
+| | Everything in use | Old months in the archive |
+|---|---|---|
+| Put 12,000,000 lines of a register in the archive, or bring them back | | less than 0.1 s |
+| The same for 3,000,000 lines of the Offset Pool | | 0.2 s, 0.5 s |
+| Document 360 | 0.9 s | 0.2 s |
+| LG, EMD, Reissue: a search with `%` | 0.8, 1.0, 1.0 s | 0.2, 0.3, 0.3 s |
+| Bulk Lookup of 3,000 documents: LG, RAF, EMD, Reissue | 1.1, 1.1, 1.1, 0.8 s | 0.3, 0.4, 0.3, 0.2 s |
+| Bulk Lookup in the Offset Pool | 0.9 s | 0.4 s |
+| Reissue Pool, first page | 0.8 s | 0.2 s |
+| Custom report: EMD by month | 1.0 s | 0.3 s |
+| Custom report: open lines with their original ticket | 5.8 s | 4.1 s |
+| Overview; one ticket in a register | 0.3 s; less than 0.1 s | the same |
+
+Document 360 with the archive ticked takes as long as before. After the months were brought back, every answer was the same as before.
+
 # Speed, memory and storage for a large workspace
 
 **Update every PC of a shared workspace.** An administrator starts this version first. The data is converted once and the shared folder is marked for this version. A PC with an earlier version is then refused with a message.
@@ -171,7 +262,7 @@ A line with several amounts is split into one line for each account. **What the 
 
 **Lines counted twice** come from the previous version. When a split was undone after one of its parts had been split as well, it left that part, or its lines, in the pool. They are listed with their Line IDs; tick them and they are taken out, without an Exchange Impact line. This version undoes such a split only from the bottom up.
 
-A month whose draft differs from OF can be released with such a line, up to the limit in **Settings > Largest difference with OF** (AED 10.00 at the start). An operator can clear an unexplained difference up to the same limit, an administrator above it.
+A month whose draft differs from OF can be released with such a line, up to the limit in **Admin panel > Limits** (AED 10.00 at the start). An operator can clear an unexplained difference up to the same limit, an administrator above it.
 
 ## CCD difference: a CCD file that was issued again
 
@@ -195,7 +286,7 @@ When the CCD file may be the cause, **Generate Exceptions** offers this screen f
 
 ## Who can do what
 
-Everybody can see entries, transfers, differences and saved reports, and save them to Excel. Accounts, entries and Exchange Impact lines are for operators on their assigned subnominals, reviewers and administrators. The lists under Accounts & remarks, and the limit in Settings, are for administrators.
+Everybody can see entries, transfers, differences and saved reports, and save them to Excel. Accounts, entries and Exchange Impact lines are for operators on their assigned subnominals, reviewers and administrators. The lists under Accounts & remarks, and the limits in the Admin panel, are for administrators. An administrator can also switch off any of this for everyone, a group or a person (see **Features**).
 
 # Exception cases, Document 360 and names
 
@@ -217,7 +308,7 @@ On first use the app asks for your name. Screens, exports and **Users & locks** 
 
 No solution changes an amount: what is missing comes from what OF booked, so the draft ties to OF. **Differences** shows the references that do not agree.
 
-**Upload the exceptions of a month from Excel** is the way for every other case: a generation that stops with an error, a missing file, a difference with OF above the limit in Settings, or lines entered by hand. Download the template, or select **Edit in Excel** on a draft to start from its lines. The upload is checked against OF and becomes a draft that you release as usual. If the OF file is not loaded, enter the net OF movement in the Setup sheet; the draft says that it was typed. For a month that is already released, lines are only accepted when they total 0.00, because the pool must keep agreeing with OF.
+**Upload the exceptions of a month from Excel** is the way for every other case: a generation that stops with an error, a missing file, a difference with OF above the limit in the Admin panel, or lines entered by hand. Download the template, or select **Edit in Excel** on a draft to start from its lines. The upload is checked against OF and becomes a draft that you release as usual. If the OF file is not loaded, enter the net OF movement in the Setup sheet; the draft says that it was typed. For a month that is already released, lines are only accepted when they total 0.00, because the pool must keep agreeing with OF.
 
 ## Exception Pool and its options
 
@@ -258,7 +349,8 @@ In **Offset Pool**, tick groups or enter their codes (`000001, 000004/G002`; a c
 - its original and reissued tickets, and the previous and next number when they have data too;
 - open, offset and split lines in every subnominal, reconciliations, reopenings and changes of the notes;
 - LG, RAF, Paid Seat, EMD, Reissue, Short / Over and CCD lines;
-- the lines of the uploaded OF, SLP, CCD and Exchange IT files, when **Also look inside the uploaded files** is ticked.
+- the lines of the uploaded OF, SLP, CCD and Exchange IT files, when **Also look inside the uploaded files** is ticked;
+- the months in the archive, when **Look in the archive too** is ticked.
 
 A ticket is found with or without its three-digit airline code. **PDF report** and **Excel report** save the result. The PDF shows Western characters only; use Excel for other scripts.
 
@@ -305,9 +397,9 @@ The menu is grouped by task and can be reduced to icons. **Ctrl K** opens a box 
 LG Pool, RAF Pool, Paid Seat, EMD, Reissue Pool and Exchange Rates each list their **Loaded files**. Users with the upload right can:
 
 - **Month:** move a file and all its rows to the right month.
-- **Remove:** take a file out of the register. LG, RAF and EMD keep a line that several files repeat only once, with the first file. If that file is removed, the later files are read again from the archive, so nothing they hold is lost.
+- **Remove:** take a file out of the register. LG, RAF and EMD keep a line that several files repeat only once, with the first file. If that file is removed, the later files are read again from their stored originals, so nothing they hold is lost.
 
-Both ask for a reason and are listed under **Corrections made** with the user and time. The archived original is always kept. **Export to Excel** saves the rows for the ticket, month or currency on the screen, or the whole register.
+Both ask for a reason and are listed under **Corrections made** with the user and time. The original file is always kept. A file in the archive has to be brought back first. **Export to Excel** saves the rows for the ticket, month or currency on the screen, or the whole register.
 
 ## Exchange rates
 
@@ -335,7 +427,7 @@ The first start upgrades the data folder once, after a backup. Only the columns 
 
 The original files stay archived, so a removed column can be read again from its file. For a local folder, `17029-storage-<time>.txt` beside the databases says what the upgrade changed.
 
-**Settings > Storage** (administrators) shows what takes space, compresses files left over from earlier versions, removes drafts that were never released, and removes the copies the app made before a one-time upgrade once they are old enough. A released month always keeps its run.
+**Settings > Storage** (administrators) shows what takes space and how much of it is in the archive, compresses files left over from earlier versions, removes drafts that were never released, and removes the copies the app made before a one-time upgrade once they are old enough. A released month always keeps its run.
 
 **All PCs must use this version.** Earlier versions cannot read a folder once it is upgraded. For a shared folder, close the app on every PC, start this version on one of them, wait for it to finish, then update the others.
 
@@ -401,7 +493,7 @@ Each rule needs at least one of the first five comparisons with a column of your
 **Set it up.**
 1. On the PC whose data you want to keep, an administrator opens **Settings > Data folder**, chooses **Browse for folder**, picks the network folder (for example `\\DXBDCFS02V1\groups$\Review\17029data`) and saves. The app tests the folder, then copies this PC's data there as the shared workspace. If the folder already holds other files (for example database files copied there by hand), the shared data goes into a new subfolder `Project17029-shared` and the other files are not touched. This PC's own data folder is left unchanged. Reopen the app.
 2. On every other PC, choose the same network folder in **Settings > Data folder** and save, then reopen the app. The app finds the shared workspace (in the folder or its `Project17029-shared` subfolder). The first start downloads the small databases once (about 40 MB for the large test data in the first section), with a waiting page; line files follow when a screen needs them. Later starts only fetch new changes.
-3. In **Settings > Users**, add each person's Windows account to a group. The users list is shared too.
+3. In **Admin panel > Staff**, add each person's Windows account to a group. The list is shared too.
 
 The same can be done in two steps from **Users & locks**: set the shared folder there (Test folder, Save for this PC, reopen), then **Share this PC's data in the shared folder**. Both ways save the same setting. The databases are never opened on the network drive: a network folder chosen as the data folder always becomes the shared folder, and `--data-dir` still needs a local folder.
 
@@ -449,7 +541,7 @@ It checks that the folder refuses to overwrite a file on rename, then lets each 
 3. writes `17029-two-decimals-<date-time>.txt` in the data folder, which lists what changed and each subnominal's open pool and unexplained difference before and after.
 A data folder with nothing to round is only marked as done. The rounding runs once per data folder; restore the backup only if the result is not acceptable.
 
-**Manual Reco tolerance.** Manual Reco has a **Tolerance AED** box: the largest net difference allowed for the selection, at most 2 decimals. Blank means AED 0.01. The maximum a user can enter is set by an administrator in **Settings > Manual Reco tolerance** (default AED 1.00). Each change is kept with the account and reason. The Reconciliation screen is unchanged.
+**Manual Reco tolerance.** Manual Reco has a **Tolerance AED** box: the largest net difference allowed for the selection, at most 2 decimals. Blank means AED 0.01. The maximum a user can enter is set by an administrator in **Admin panel > Limits** (default AED 1.00). Each change is kept with the account and reason. The Reconciliation screen is unchanged.
 
 **Manual reco impact pool.** A manual reconciliation no longer posts an Exchange Impact line by itself. Its difference waits in the **Manual reco impact pool** on the Manual Reco screen. From there a user posts all waiting differences of the subnominal, or the selected ones, as **one** Exchange Impact line in the Exception Pool, with a reason (this takes the subnominal's write lock). If they net to zero, no line is needed.
 - The Reports summary has a column **Manual reco impact waiting**, and the unexplained difference excludes it. The Exception Pool screen also shows the amount still waiting.
@@ -476,10 +568,10 @@ This build adds the coordination part of the multi-user architecture plan: write
 | Lock | Operations |
 |---|---|
 | One subnominal | Monthly release, receivables clearing, opening register, amend, reverse and delete, reconciliation proposals and approval, manual reconciliation, next month tagging, reissue recalculation, comments for many lines, splitting a line, reopening offsets, adding lines to a released month, break-up from CCD, subnominal status |
-| Inputs | Upload, activate and remove inputs, Paid Seat, original tickets, LG/RAF references |
+| Inputs | Upload, activate and remove inputs, Paid Seat, original tickets, LG/RAF references, archive |
 | Short / Over | Short / Over preview and replacement |
 | Configuration | Report relationships, Short / Over and LG/RAF settings |
-| Settings | Users, groups, data folder |
+| Settings | Staff, groups, features, data folder |
 | None | Viewing, reports, exports, period pack, backup, exception generation drafts, CCD lookup, single-line comments (their revision check still applies) |
 
 An activity that needs several subnominals takes them in name order, all or none.
@@ -677,7 +769,7 @@ The legacy UTF-8 CSV is also accepted with manual setup entry and these exact he
 Document Number,Invoice Number,OF DOC,Currency,Entered Value,Accounted Value (AED),Branch
 ```
 
-Only a genuinely zero opening can use a header-only CSV. Opening invoice-level Receivables are marked with `Receivables` in Branch and a blank Document Number. To release, use the generated run ID (filled automatically after generation), subnominal and period, and the independent closing balance for that period. Only the next consecutive scope can release and the independent closing check still applies. Exact tie is the default. If the only issue is an OF variance up to the limit in **Settings > Largest difference with OF** (AED 10.00 at the start), choose to accept with a signed balancing Exchange Impact line or without a line and enter a reason. Both decisions save the run, signed difference, treatment, reason, local account and timestamp. No-line acceptance retains the variance in the pool view; it is not an exact tie. No posting is made to OF. Draft Excel exports remain unchanged by release or splitting.
+Only a genuinely zero opening can use a header-only CSV. Opening invoice-level Receivables are marked with `Receivables` in Branch and a blank Document Number. To release, use the generated run ID (filled automatically after generation), subnominal and period, and the independent closing balance for that period. Only the next consecutive scope can release and the independent closing check still applies. Exact tie is the default. If the only issue is an OF variance up to the limit in **Admin panel > Limits** (AED 10.00 at the start), choose to accept with a signed balancing Exchange Impact line or without a line and enter a reason. Both decisions save the run, signed difference, treatment, reason, local account and timestamp. No-line acceptance retains the variance in the pool view; it is not an exact tie. No posting is made to OF. Draft Excel exports remain unchanged by release or splitting.
 
 ## Receivables Pending Clearing
 
@@ -729,7 +821,7 @@ Upgrade with the existing complete local data directory after taking a backup. T
 The update is a local source build. No data is included in the package. Windows build/UI runtime and production concurrent volume were not executed here.
 
 
-## Settings: Windows users, levels, and data folder
+## Windows users, access levels, and data folder
 
 Before upgrading, shut down all instances and back up the complete current Project 17029 data folder. Run the updated app first under the Windows account intended to administer the workspace. On a fresh or legacy workspace with no user registry, the first account to initialize it is enrolled as Administrator. The app uses the Windows process identity (shown in Settings, in `DOMAIN\username` or `COMPUTER\username` form); it does not create Windows accounts or passwords. Enter a colleague's exact Windows account, assign a group, and enable it. To revoke app access, reload the account and clear **Enabled**. The current admin cannot revoke their own administrator access through Settings. User and group changes are recorded in the local access audit.
 

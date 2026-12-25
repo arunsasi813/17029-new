@@ -19,7 +19,7 @@ SUMMARY = ('Check', 'Left AED', 'Right AED', 'Left minus right AED', 'Left rows'
 INVOICE = ('Invoice key', 'Currency', 'OF entered', 'CCD billed', 'Entered minus billed', 'OF AED', 'CCD AED', 'OF minus CCD AED', 'OF rows', 'CCD rows', 'Result')
 DETAIL = ('Source', 'File ID', 'File', 'Source line', 'Coverage', 'Group', 'Document or feeder', 'Raw invoice', 'Invoice key', 'Currency', 'Raw amount', 'Signed entered or billed', 'AED', 'OF rate', 'Observation')
 FILES = ('Role', 'File ID', 'File', 'Coverage', 'Kind', 'Status', 'SHA-256')
-BASIS = 'SLP uses Amount in Default Currency for AED. CCD is restricted to eligible OF invoice keys in selected files and uses signed Billed Amount x the matched OF rate. No automatic archive fallback. Review only; exact differences do not change release eligibility.'
+BASIS = 'SLP uses Amount in Default Currency for AED. CCD is restricted to eligible OF invoice keys in selected files and uses signed Billed Amount x the matched OF rate. Nothing is taken from other files automatically. Review only; exact differences do not change release eligibility.'
 
 class Total:
     def __init__(self): self.value, self.seen = Decimal(0), False

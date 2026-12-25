@@ -99,7 +99,7 @@
     latestRun = r.run; void syncRelease(r.run);
     const edit = r.summary.map(([sub, period]) => [sub + '|' + period, `${sub} ${month(period)}`]), pick = options(node('select', { 'aria-label': 'Month to edit in Excel' }), edit), note = line();
     pick.hidden = edit.length < 2;
-    const save = button(edit.length < 2 ? 'Edit this draft in Excel' : 'Edit in Excel', () => { const [sub, period] = pick.value.split('|'); work(save, note, 'manual-template', { sub, period, run: r.run }, name => { note.textContent = `Saved ${name}. Correct it, then upload it above under "Upload the exceptions of a month from Excel".`; el('month-panel').open = true; }); });
+    const save = button(edit.length < 2 ? 'Edit this draft in Excel' : 'Edit in Excel', () => { const [sub, period] = pick.value.split('|'); work(save, note, 'manual-template', { sub, period, run: r.run }, name => { note.textContent = `Saved ${name}. Correct it, then upload it above under "Upload the exceptions of a month from Excel".`; el('month-panel').open = true; }); }, { 'data-part': 'generate.manual files.save' });
     out.replaceChildren(node('h2', { text: r.manual ? 'Uploaded month' : 'Run summary' }), table(RUN, r.summary), node('div', { class: 'pager' }, pick, save, note),
       ...[advice(r),
         block('Differences by reference', r.difference_headers, r.differences, 'Where the draft and OF do not agree, reference by reference.', r.differences.length <= 25),
@@ -131,7 +131,7 @@
   const monthSaid = line(), monthConfirm = node('div', { class: 'confirm', hidden: true });
   const monthForm = node('form', {}, node('div', { class: 'forms' }, field('Subnominal', input('sub', { list: 'sub-codes', placeholder: 'M164' })), field('Month', input('period', { type: 'month' })),
     field('Reason for the upload', input('reason', { maxlength: '500', placeholder: 'e.g. SLP file of the month is not available' }))));
-  const monthTemplate = button('Download the template', () => work(monthTemplate, monthSaid, 'manual-template', { sub: monthForm.elements.sub.value, period: monthForm.elements.period.value }, name => { monthSaid.textContent = `Saved ${name}. Fill the Setup and Exceptions sheets, then upload it.`; }));
+  const monthTemplate = button('Download the template', () => work(monthTemplate, monthSaid, 'manual-template', { sub: monthForm.elements.sub.value, period: monthForm.elements.period.value }, name => { monthSaid.textContent = `Saved ${name}. Fill the Setup and Exceptions sheets, then upload it.`; }), { 'data-part': 'files.save' });
   const monthLoad = node('button', { text: 'Upload the filled template' });
   monthForm.append(node('div', { class: 'pager' }, monthTemplate, monthLoad), monthSaid);
   monthForm.onsubmit = e => {
@@ -232,7 +232,7 @@
 
   /* ---- comments, remarks and notes for many lines ---- */
   const noteSaid = line(), notePlan = node('div'), noteText = node('textarea', { rows: '6', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder: 'Document\tComment\n2858212345\tRefund claimed on 12 Oct' });
-  const noteTemplate = button('Download the template', () => work(noteTemplate, noteSaid, 'notes-template', formValues(el('pool-filter')), saved(noteSaid)));
+  const noteTemplate = button('Download the template', () => work(noteTemplate, noteSaid, 'notes-template', formValues(el('pool-filter')), saved(noteSaid)), { 'data-part': 'files.save' });
   const noteFile = button('Choose an Excel or CSV file', () => { notePlan.replaceChildren(); work([noteFile, notePaste], noteSaid, 'notes-file', {}, notes); });
   const notePaste = button('Use the pasted cells', () => { notePlan.replaceChildren(); work([noteFile, notePaste], noteSaid, 'notes-paste', { text: noteText.value }, notes); });
   function notes(r) {
@@ -263,9 +263,9 @@
   /* ---- checks on the open pool ---- */
   const checkSaid = line(), checkGrid = node('div'), checkInfo = node('span'), kinds = [['inter', 'Open in more than one subnominal'], ['conjunction', 'Conjunction tickets (the next number is open too)']];
   const checkKind = options(node('select', { name: 'kind' }), kinds), checkSub = input('sub', { placeholder: 'All subnominals', list: 'sub-codes' }), checkRun = node('button', { text: 'Run the check' });
-  const checkSave = button('Download both checks (.xlsx)', () => work([checkSave, checkRun], checkSaid, 'open-check-export', { sub: checkSub.value }, saved(checkSaid)));
+  const checkSave = button('Download both checks (.xlsx)', () => work([checkSave, checkRun], checkSaid, 'open-check-export', { sub: checkSub.value }, saved(checkSaid)), { 'data-part': 'files.save' });
   const checkPrev = button('Previous', () => runCheck(checkPage - 1), { disabled: true }), checkNext = button('Next', () => runCheck(checkPage + 1), { disabled: true });
-  const toReco = button('Reconcile these pairs', () => { const f = el('reco-form').elements; f.basis.value = 'conjunction'; f.sub.value = checkSub.value; navigate('reco'); f.sub.focus(); });
+  const toReco = button('Reconcile these pairs', () => { const f = el('reco-form').elements; f.basis.value = 'conjunction'; f.sub.value = checkSub.value; navigate('reco'); f.sub.focus(); }, { 'data-part': 'reco.conjunction' });
   let checkPage = 0;
   function runCheck(page) {
     const kind = checkKind.value;
@@ -273,6 +273,7 @@
       checkPage = r.page; checkGrid.replaceChildren(table(r.headers, r.rows, doc360)); toReco.hidden = kind !== 'conjunction' || !r.ready;
       checkSaid.textContent = !r.total ? (kind === 'inter' ? 'No ticket is open in more than one subnominal.' : 'No open ticket has its next number open too.')
         : `${kind === 'inter' ? some(r.total, 'ticket is', 'tickets are') + ' open in more than one subnominal' : some(r.total, 'pair', 'pairs') + ' of conjunction tickets'}, ${r.nets === r.total ? 'and all' : 'of which ' + count(r.nets)} net to zero.`;
+      window.archiveNote(checkSaid, r.note);
       checkInfo.textContent = r.total ? `${count(r.page * pageSize + 1)} to ${count(r.page * pageSize + r.rows.length)} of ${count(r.total)}` : '';
       checkPrev.disabled = !r.page; checkNext.disabled = (r.page + 1) * pageSize >= r.total;
     }).then(() => { if (!checkInfo.textContent) checkPrev.disabled = checkNext.disabled = true; });
@@ -325,8 +326,8 @@
       ccdHolds.textContent = f ? `${month(r.month)} holds ${f.name} (file ${f.id}${f.kind === 'interim' ? ', interim' : ''}, ${some(f.rows, 'line')})` + (f.differences.length ? ` and ${some(f.differences.length, 'difference')}: ${f.differences.map(d => `${d.name} (file ${d.id}, ${some(d.rows, 'line')})`).join(', ')}.` : '. No difference is loaded.')
         : r.months.length ? 'Choose a month.' : 'No CCD file is loaded yet. Load the CCD4009 file of a month in the Input Centre first.';
       ccdLoaded.replaceChildren(...(r.rows.length ? [node('h2', { text: 'Loaded differences' }), table(r.headers, r.rows, { primary: ['File ID', 'Month', 'File', 'New lines', 'Changed lines', 'Taken out', 'State'], actions: row => [
-        button('Excel', () => work(null, ccdSaid, 'ccd-diff-export', { id: row[0] }, saved(ccdSaid)), { 'aria-label': `Excel of file ${row[0]}` }),
-        ['Active', 'Official file counts'].includes(row[row.length - 1]) ? button('Remove', () => takeOff(row), { 'aria-label': `Remove file ${row[0]}` }) : null] })] : []));
+        button('Excel', () => work(null, ccdSaid, 'ccd-diff-export', { id: row[0] }, saved(ccdSaid)), { 'aria-label': `Excel of file ${row[0]}`, 'data-part': 'files.save' }),
+        ['Active', 'Official file counts'].includes(row[row.length - 1]) ? button('Remove', () => takeOff(row), { 'aria-label': `Remove file ${row[0]}`, 'data-part': 'inputs.remove' }) : null] })] : []));
       if (said) ccdSaid.textContent = said;
     } catch (e) { ccdSaid.textContent = e.message; }
   }
@@ -340,7 +341,7 @@
   }
   function compared(r) {
     const reason = input('reason', { required: true, maxlength: '500', placeholder: 'e.g. corrected file received from the CCD team' }), gone = node('input', { type: 'checkbox', onchange: label }), status = line();
-    const fresh = r.added + r.changed, go = node('button', { class: 'primary' }), xlsx = button('Save the comparison to Excel', () => work([xlsx, go], status, 'ccd-diff-export', {}, saved(status)));
+    const fresh = r.added + r.changed, go = node('button', { class: 'primary' }), xlsx = button('Save the comparison to Excel', () => work([xlsx, go], status, 'ccd-diff-export', {}, saved(status)), { 'data-part': 'files.save' });
     function label() { const n = fresh + (gone.checked ? r.gone : 0); go.disabled = !n; go.textContent = !n ? 'Nothing to load' : [fresh ? `Load ${some(fresh, 'line')}` : '', gone.checked ? `${fresh ? 'take' : 'Take'} out ${some(r.gone, 'line')}` : ''].filter(Boolean).join(' and '); }
     label();
     const facts = [`${some(r.rows, 'line')} in ${r.name}: ${count(r.same)} loaded already, ${count(r.added)} new, ${count(r.changed)} changed.`,
@@ -368,20 +369,26 @@
     work(arButton, arSaid, 'ar-ccd', { sub: sub.value }, async r => {
       await loadLocal('ar');
       arSaid.textContent = !r.checked ? 'No invoice taken from OF is waiting in this subnominal.' : `${some(r.done, 'invoice')} of ${count(r.checked)} broken up into ${some(r.tickets, 'ticket')}.` + (r.left_count ? ` ${some(r.left_count, 'invoice stays', 'invoices stay')} pending: see why below.` : '');
+      window.archiveNote(arSaid, r.note);
       if (r.left.length) el('ar-ccd-out').replaceChildren(table(r.left_headers, r.left, doc360));
     });
   };
 
   /* ---- Document 360 ---- */
-  const ask = el('d360-form'), view = el('d360-out'), viewSaid = el('d360-status'), files = ask.elements.files;
+  const ask = el('d360-form'), view = el('d360-out'), viewSaid = el('d360-status'), files = ask.elements.files, archives = ask.elements.archives;
   let turn = 0, chosen = false, shown = null, fromList = null;
   files.onchange = () => { chosen = true; if (files.checked && shown && !shown.searched_files) look(shown, ++turn); };
+  archives.onchange = () => { if (ask.elements.doc.value.trim() && !view.hidden) search(fromList); };
+  /* The tick for the archive is there when something is in it. */
+  function stored(text) { el('d360-archive').hidden = !text; if (!text) archives.checked = false; el('d360-archive-what').textContent = text ? `(${text})` : ''; }
+  const NAMES = { Reissue: 'Reissue Pool', CCD: 'CCD4009' };
+  window.archiveLook = async () => { try { stored(Object.entries(await route('archive-months', {})).map(([k, months]) => `${NAMES[k] || k}: ${some(months.length, 'month')}`).join(', ')); } catch (e) { /* the search says what is wrong */ } };
   function open360(doc, list = null) { navigate('doc360'); ask.elements.doc.value = doc; search(list); }
   window.open360 = doc => open360(doc);
   /* The documents that fit a search with *. */
   function matches(r) {
     view.replaceChildren(node('section', { class: 'panel' }, node('h2', { text: `${some(r.total, 'document fits', 'documents fit')} ${r.searched}` }),
-      node('p', { class: 'sub', text: (r.total > r.matches.length ? `The first ${count(r.matches.length)} are shown: write more of the number. ` : '') + 'Click one to see everything about it. The pools and registers were searched, not the uploaded files.' }), table(r.headers, r.matches, { onDoc: x => { open360(x, r); window.scrollTo(0, 0); } })));
+      node('p', { class: 'sub', text: (r.total > r.matches.length ? `The first ${count(r.matches.length)} are shown: write more of the number. ` : '') + 'Click one to see everything about it. The pools and registers were searched, not the uploaded files.' + (r.archive ? r.archives ? ' The archive was searched too.' : ` Not searched: the archive (${r.archive}).` : '') }), table(r.headers, r.matches, { onDoc: x => { open360(x, r); window.scrollTo(0, 0); } })));
     view.hidden = false;
   }
   function shade(r) {  // a colour for each subnominal, when the document is open in more than one
@@ -395,7 +402,7 @@
   function draw(r) {
     shown = r;
     const colour = shade(r), note = line(), main = r.members.find(m => m.relationship === 'Entered') || r.members[0];
-    const xlsx = button('Excel report', () => work([xlsx, pdf], note, '360-export', { doc: r.searched }, saved(note))), pdf = button('PDF report', () => work([xlsx, pdf], note, '360-pdf', { doc: r.searched }, saved(note)), { class: 'primary' });
+    const xlsx = button('Excel report', () => work([xlsx, pdf], note, '360-export', { doc: r.searched }, saved(note)), { 'data-part': 'doc360.export files.save' }), pdf = button('PDF report', () => work([xlsx, pdf], note, '360-pdf', { doc: r.searched }, saved(note)), { class: 'primary', 'data-part': 'doc360.export files.save' });
     const lines = s => some(s.count, 'line') + (s.aed == null || !s.count ? '' : `, AED ${amount(s.aed)}`) + (s.others ? ` · ${some(s.others, 'line')} of the previous and next numbers` : '');
     const section = s => node('details', { class: 'd360-part', id: 'd360-' + s.key, open: s.rows.length <= 25 || s.key === 'open' }, node('summary', {}, node('strong', { text: s.title }), node('span', { text: lines(s) })),
       table(s.headers, s.rows, { ...doc360, onID: s.key === 'open' ? edit : null, widths: s.key === 'accounts' ? { State: 150 } : null, primary: COLUMNS[s.key] || MAIN, rowColor: colour && s.headers.includes('Subnominal') ? row => colour(row[s.headers.indexOf('Subnominal')]) : null }),
@@ -419,13 +426,13 @@
     const doc = ask.elements.doc.value.trim(), mine = ++turn; if (!doc) return;
     view.hidden = true; view.replaceChildren(); shown = null; fromList = list; viewSaid.textContent = 'Searching…';
     try {
-      const r = await poll((await route('360-search', { doc })).id, viewSaid); if (mine !== turn) return;
-      if (r.matches) { viewSaid.textContent = r.total ? '' : `No document in the pools and registers fits ${r.searched}.`; if (r.total) matches(r); return; }
+      const r = await poll((await route('360-search', { doc, ...(archives.checked ? { archives: '1' } : {}) })).id, viewSaid); if (mine !== turn) return;
+      if (r.matches) { viewSaid.textContent = r.total ? '' : `No document in the pools and registers fits ${r.searched}.` + (r.archive && !r.archives ? ` The archive was not searched (${r.archive}).` : ''); if (r.total) matches(r); return; }
       if (doc.includes('*')) ask.elements.doc.value = r.searched;  // the only one that fits
       if (!chosen) files.checked = !r.files.shared;  // on a shared workspace the files may have to come over the network
       el('d360-files-size').textContent = r.files.count ? `(${some(r.files.count, 'file')}, ${size(r.files.bytes)})` : '(none loaded)';
       viewSaid.textContent = ''; draw(r);
-      if (files.checked && r.files.count) await look(r, mine);
+      if (files.checked && r.files.count && window.may('doc360.files')) await look(r, mine);
     } catch (e) { if (mine === turn) viewSaid.textContent = e.message; }
   }
   ask.onsubmit = e => { e.preventDefault(); search(); };

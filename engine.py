@@ -205,7 +205,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
     intake.register(c,home,hit['id'],role,kind,sha,spec,options)
     return dict(hit)|{'duplicate':False,'ccd_audit':None}
    if hit:
-    if spec and (not prior_meta or (json.loads(prior_meta['months']),prior_meta['mode'],json.loads(prior_meta['subs']))!=spec):raise ValueError('Identical archive with different scope. Remove the unprocessed prior registration first.')
+    if spec and (not prior_meta or (json.loads(prior_meta['months']),prior_meta['mode'],json.loads(prior_meta['subs']))!=spec):raise ValueError('Identical file with a different scope. Remove the unprocessed prior registration first.')
     if not dst.exists(): raise ValueError('Archived original missing; restore the data folder before reusing this upload')
     audit=c.execute('SELECT process_audit FROM ccd_file_audit WHERE file_id=?',(hit['id'],)).fetchone() if role=='CCD' else None
     return dict(hit)|{'duplicate':True,'ccd_audit':json.loads(audit[0]) if audit else None}
@@ -247,7 +247,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
 def inventory(home):
  with closing(db(home)) as c:
   result=[]
-  for r in c.execute('SELECT f.id,f.role,f.kind,f.coverage,f.name,f.row_count,f.uploaded,a.process_audit,i.months,i.mode,i.subs,coalesce(i.removed,0) AS removed, EXISTS(SELECT 1 FROM source_use u WHERE u.file=f.id) AS used FROM files f LEFT JOIN ccd_file_audit a ON a.file_id=f.id LEFT JOIN intake i ON i.file=f.id ORDER BY f.id DESC LIMIT 250'):
+  for r in c.execute('SELECT f.id,f.role,f.kind,f.coverage,f.name,f.row_count,f.uploaded,a.process_audit,i.months,i.mode,i.subs,coalesce(i.removed,0) AS removed, EXISTS(SELECT 1 FROM intake_archive a WHERE a.file=f.id) AS archived, EXISTS(SELECT 1 FROM source_use u WHERE u.file=f.id) AS used FROM files f LEFT JOIN ccd_file_audit a ON a.file_id=f.id LEFT JOIN intake i ON i.file=f.id ORDER BY f.id DESC LIMIT 250'):
    item=dict(r);item['used']=bool(item['used'] or (not item['months'] and any(datastore.area(home,'exception-runs').glob('*/summary.json')))); audit=item.pop('process_audit'); item['ccd_audit']=json.loads(audit) if audit else None; result.append(item)
   return result
 
@@ -265,7 +265,7 @@ def ccd_lookup(home,invoice,currency,period,expected):
   with linefiles.Lines(home,inputs=c) as ccd: ccd.fetch(c,'ccd',where='invoice=? AND currency=?',args=(invoice,currency))
   old=[r[0] for r in c.execute(f'SELECT DISTINCT f.coverage {lines} AND f.coverage<? ORDER BY f.coverage DESC',(invoice,currency,near[1]))]
   for p in near+old:
-   available=c.execute("SELECT COUNT(*) FROM files WHERE role='CCD' AND kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=files.id AND removed=1) AND coverage=?",(p,)).fetchone()[0]
+   available=c.execute("SELECT COUNT(*) FROM files WHERE role='CCD' AND kind='official' AND NOT EXISTS(SELECT 1 FROM intake WHERE file=files.id AND removed=1) AND "+intake.IN_USE.format(db='',t='files')+' AND coverage=?',(p,)).fetchone()[0]
    totals={}
    for r in c.execute(f'SELECT d.*,b.id AS whole {lines} AND f.coverage=? ORDER BY d.file_id,d.line',(invoice,currency,p)):
     a=totals.setdefault(r['whole'],[0,ZERO,[]]); a[0]+=1; a[1]+=Decimal(r['amount']);

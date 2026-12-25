@@ -67,7 +67,10 @@ import people
 import segments
 
 FORMAT = 1
-APP = 'p17029-data-6'  # data rules of this app version: copies made by another version do not mix
+APP = 'p17029-data-7'  # data rules of this app version: copies made by another version do not mix
+# Versions that keep their data as this one does, so that nothing is converted. They do not know what is switched off for somebody and what
+# is in the archive (features.py, archive.py): the first administrator who starts this version marks the shared folder (mark()), and they are refused there.
+SAME_APPS = ('p17029-data-6',)
 # Earlier versions, brought to this one by shared_mode.convert(). 2: whole files, lines inside the databases; 3: files in parts, but
 # the tables of before compact.py; 4 and 5: lines in the databases of each PC (segments.py). Those two used each other's files.
 PREVIOUS_APPS = ('p17029-data-2', 'p17029-data-3', 'p17029-data-4', 'p17029-data-5')
@@ -305,7 +308,7 @@ def fits(app, wanted=None):
     """Whether shared data of version app can be used: by this version, or (wanted) as a copy of that earlier one before it is converted."""
     app = str(app).removesuffix('+drops')  # version 5 marked saves that removed lines
     both = PREVIOUS_APPS[2:]
-    return app == APP if wanted is None else app == wanted or (app in both and wanted in both)
+    return app in (APP, *SAME_APPS) if wanted is None else app == wanted or (app in both and wanted in both)
 
 
 def marker(root):
@@ -321,6 +324,31 @@ def marker(root):
     if not isinstance(data, dict) or data.get('format') != FORMAT or not re.fullmatch(r'[0-9a-f]{32}', str(data.get('id', ''))):
         raise Unshared(f'{root} holds a shared workspace of another format. Use the same version of the app on every PC.')
     return data
+
+
+def mark(root):
+    """Say in root that its shared workspace is used with this version from now on (from one of SAME_APPS)."""
+    info = marker(root)
+    if info is None or info.get('app') not in SAME_APPS:
+        return
+    side = _tmp_name(root, 'json')
+    side.write_text(json.dumps(dict(info, app=APP, marked=now()), indent=1), encoding='utf-8')
+    try:
+        _retry(lambda: os.replace(side, Path(root) / MARKER))
+    finally:
+        side.unlink(missing_ok=True)
+
+
+def adopt(home):
+    """This PC's copy belongs to this version from now on, so that an earlier one does not open it, also not while the shared folder is away."""
+    for dataset in DATASETS:
+        c = datastore.connect(home, dataset, publish=False)
+        try:
+            if (state(c) or {}).get('app') in SAME_APPS:
+                c.execute(f'UPDATE main.{STATE} SET app=? WHERE id=1', (APP,))
+                c.commit()
+        finally:
+            c.close()
 
 
 # ---- tables, triggers and state of a replica ----------------------------------------
@@ -839,16 +867,18 @@ class Sharing:
         return done
 
     def trim_files(self):
-        """Drop line files not used for LINE_IDLE days from this PC, then the least recently used beyond LINE_CACHE.
+        """Drop line files not used for LINE_IDLE days from this PC, then the least recently used beyond LINE_CACHE. Those of uploads in
+        the archive go after a day.
 
         Runs in the background. A file used within LINE_IN_USE is kept, so a screen reading it never loses it, and so is
         one the shared folder does not have. Returns how many were dropped."""
         with self._lines_lock:
             dropped = linefiles.tidy(self.home)[0]
-            files, now_ = sorted(linefiles.present(self.home), key=lambda f: f[3]), time.time()
+            files, now_, aside = sorted(linefiles.present(self.home), key=lambda f: f[3]), time.time(), linefiles.set_aside(self.home)
             total = sum(f[2] for f in files)
             for table, path, size, used in files:
-                if used > now_ - LINE_IN_USE or (used >= now_ - LINE_IDLE and total <= LINE_CACHE) or not _exists(_lines(self.root, table) / path.name):
+                keep = used >= now_ - LINE_IDLE and total <= LINE_CACHE and (table, path.name) not in aside
+                if used > now_ - LINE_IN_USE or keep or not _exists(_lines(self.root, table) / path.name):
                     continue
                 try:
                     path.unlink()
@@ -1186,7 +1216,7 @@ def share(home, root, *, replica_base=None, account=None, pc=None, progress=None
                 strip(c, dataset)
                 if c.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
                     raise Unshared(f'The copy of the {dataset} data failed its check. Nothing was shared.')
-                files = [(t, x[2]) for t in linefiles.TABLES for x in linefiles.listed(c, t)]
+                files = [(t, x[2]) for t in linefiles.TABLES for x in linefiles.listed(c, t, archives=True)]
             for i, (table, name) in enumerate(files, 1):
                 say(f'Saving the register lines to the shared folder, file {i} of {len(files)}')
                 put_file(_lines(root, table) / name, linefiles.folder(home, table) / name)

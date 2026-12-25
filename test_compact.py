@@ -125,7 +125,7 @@ class Upgrade(unittest.TestCase):
         self.assertEqual([r[2:6] for r in rows[1:4]], [('-10.01', '-36.73', 'AED', 'Sale'), ('10.01', '36.73', 'AED', 'Refund'), ('-10.01', None, None, 'Sale')])
         self.assertEqual(rows[4][3:], (None, None, None, None))
         report = next(self.home.glob('17029-storage-*.txt')).read_text(encoding='utf-8')
-        self.assertIn('ccd3.dlt: its archived original is missing', report)
+        self.assertIn('ccd3.dlt: its stored original is missing', report)
         self.assertIn('Lines in files', report)
         lg = ticket360.reference(self.home, 'LG')
         self.assertEqual([r[10:] for r in lg['rows']], [['176-2858263650-1', '0101', 'PAX'], ['176 - 2858263651', '0101', 'PAX'], ['Unallocated é', '0101', 'PAX']])

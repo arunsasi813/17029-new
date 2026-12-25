@@ -91,6 +91,74 @@ class TwoPCs(unittest.TestCase):
         b._files[role] = [path]
         return self.run_op(b, 'upload', {'role': role, 'kind': 'official', 'period': period, **scope})
 
+    def test_what_is_switched_off_on_one_pc_is_refused_on_the_other(self):
+        me = workspace.account()
+        self.run_op(self.a, 'settings-group-save', dict(name='Clerks', level='reviewer', upload='1'))
+        self.run_op(self.a, 'feature-save', dict(scope='group', name='Clerks', changes='{"entries.view": false, "reco.conjunction": false}'))
+        self.run_op(self.a, 'settings-user-save', dict(account='corp\\clerk', group_name='Clerks', enabled='1'))
+        self.b._sharing.sync()
+        self.b._actor = 'corp\\clerk'
+        self.assertIn('switched off for the group Clerks', self.b.call('entry-list', {})['error'])
+        token = self.b.call('coord-status', {'page': 'page-home'})['value']['rights']
+        self.run_op(self.a, 'feature-save', dict(scope='person', name='corp\\clerk', changes='{"entries.view": true}'))
+        self.b._sharing.sync()
+        self.assertTrue(self.b.call('entry-list', {})['ok'])
+        self.assertNotEqual(self.b.call('coord-status', {'page': 'page-home'})['value']['rights'], token)  # the open page asks again
+        self.b._actor = me
+        self.run_op(self.b, 'feature-save', dict(scope='everyone', name='', changes='{"lg.view": false}'))
+        self.a._sharing.sync()
+        self.assertIn('switched off for everyone', self.a.call('ref-search', dict(role='LG'))['error'])
+        self.assertEqual(fingerprints(self.a._data), fingerprints(self.b._data))
+
+    def test_months_archived_on_one_pc_are_out_of_use_on_the_other(self):
+        head = sorted(e.SPECS['SLP'][1])
+        base = {'Reference No': '0101', 'Fin. Year': '26-27', 'JV Source': 'PAX Level2', 'Account Code': '41008-135', 'Currency Code': 'USD', 'Amount': '2', 'Amount in Default Currency': '7.32'}
+        for n, month in ((1, '2026-01'), (5, '2026-02')):
+            p = Path(self.tmp.name) / f'LG {month}.txt'
+            p.write_text('|'.join(head) + '\n' + '|'.join((base | {'Other Reference': f'176-285826365{n}-1'}).get(k, '') for k in head))
+            self.load(self.a, 'LG', (p, month))
+        self.b._sharing.sync()
+        r = self.run_op(self.b, 'archive-put', dict(picks='{"LG": ["2026-01"], "Offset Pool": ["2026-01"]}', reason='Closed'))
+        self.assertEqual([x['ok'] for x in r['done']], [True, False])  # each kind is a save of its own
+        self.a._sharing.sync()
+        found = self.run_op(self.a, 'ref-search', dict(role='LG'))
+        self.assertEqual((found['total'], found['note']), (1, 'Not searched: LG of 2026-01, in the archive.'))
+        self.assertEqual(self.run_op(self.a, '360-search', dict(doc='2858263651'))['sections'], [])
+        self.assertEqual([s['key'] for s in self.run_op(self.a, '360-search', dict(doc='2858263651', archives='1'))['sections']], ['lg'])
+        self.run_op(self.a, 'archive-back', dict(picks='{"LG": ["2026-01"]}', reason='Needed'))
+        self.b._sharing.sync()
+        self.assertEqual(self.run_op(self.b, 'ref-search', dict(role='LG'))['total'], 2)
+        for b in (self.a, self.b):  # a table a PC made when it first looked reaches the other one with its next save
+            self.run_op(b, 'gap-limit-save', dict(maximum='12', reason='Test'))
+        self.a._sharing.sync()
+        self.assertEqual(fingerprints(self.a._data), fingerprints(self.b._data))
+
+    def test_a_folder_of_the_version_before_is_marked_by_an_administrator(self):
+        """Nothing is converted. An earlier version, which does not know what is switched off, is refused from then on."""
+        marker, last = self.root / replica.MARKER, replica.SAME_APPS[-1]
+        info = json.loads(marker.read_text(encoding='utf-8'))
+        self.assertEqual(info['app'], replica.APP)
+        marker.write_text(json.dumps(dict(info, app=last)), encoding='utf-8')
+        for home in (self.a._data, self.b._data):
+            for dataset in replica.DATASETS:
+                with closing(datastore.connect(home, dataset, publish=False)) as c, c:
+                    c.execute(f'UPDATE {replica.STATE} SET app=?', (last,))
+        before = fingerprints(self.a._data)
+        plan = shared_mode.detect(self.root)
+        self.assertTrue(plan['mark'] and not plan['need_join'] and 'marked for this version' in plan['notice'])
+        with self.assertRaisesRegex(replica.Unshared, 'Ask an administrator to start this version first'):
+            shared_mode.open_shared(dict(plan), account='corp\\nobody')
+        self.assertEqual(replica.marker(self.root)['app'], last)
+        shared_mode.open_shared(plan, account=workspace.account())
+        now = replica.marker(self.root)
+        self.assertEqual({k: v for k, v in now.items() if k not in ('app', 'marked')}, {k: v for k, v in info.items() if k != 'app'})
+        self.assertEqual((now['app'], fingerprints(self.a._data)), (replica.APP, before))
+        with mock.patch.object(replica, 'APP', last), mock.patch.object(replica, 'SAME_APPS', ()):  # the earlier version
+            with self.assertRaisesRegex(replica.Unshared, 'another version of the app'):
+                shared_mode.detect(self.root)
+            self.assertFalse(replica.ready(self.a._data, now['id']))  # nor from this PC's copy, while the folder is away
+        self.assertFalse(shared_mode.detect(self.root)['mark'])
+
     def test_upload_on_one_pc_is_seen_and_processed_on_the_other(self):
         p = '2026-09'
         of = [{'Nominal': '17029', 'Sub Nominal': 'M692', 'Financial Period': p, 'Currency': 'USD', 'Cost Center': '50000',

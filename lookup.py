@@ -19,6 +19,7 @@ from contextlib import closing
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
+import archive
 import closed
 import datastore
 import linefiles
@@ -115,6 +116,9 @@ SOURCES = {
     'paid_files': _model('paid_files', 'Registers', 'name'),
 }
 
+# Tables whose old months can be in the archive (archive.py), where a lookup does not look.
+ASIDE = {'lg': 'LG', 'raf': 'RAF', 'reissue': 'Reissue', 'paid': 'Paid Seat', 'emd': 'EMD', 'ccd': 'CCD', **dict.fromkeys(CLOSED, archive.OFFSETS)}
+
 # key: (wording, pairs by equality, parameter)
 KINDS = {
     'same': ('is the same as', True, None),
@@ -146,10 +150,10 @@ HELP = {
 }
 
 
-def catalog():
+def catalog(sources=SOURCES):
     tables = [dict(key=k, label=s['label'], group=s['group'], default=s['default'],
                    fields=[dict(key=f, label=label(f), numeric=f in s['numeric']) for f in s['fields']])
-              for k, s in SOURCES.items()]
+              for k, s in sources.items()]
     kinds = [dict(key=k, label=v[0], join=v[1], param=v[2], help=HELP[k]) for k, v in KINDS.items()]
     return dict(tables=tables, kinds=kinds, limits=dict(rows=MAX_ROWS, columns=MAX_COLUMNS, lines=MAX_LINES))
 
@@ -611,10 +615,10 @@ def run(home, data, raw, dest=None, actor=''):
             if 'no such table' in text or 'no such column' in text:
                 raise ValueError(f'{source["label"]} has no data in this workspace yet.') from None
             raise
-    return _result(q, data, found, counts, looked, multi, started, dest, actor)
+    return _result(q, data, found, counts, looked, multi, started, dest, actor, archive.notes(home, ASIDE[q['table']]) if q['table'] in ASIDE else '')
 
 
-def _result(q, data, found, counts, looked, multi, started, dest, actor):
+def _result(q, data, found, counts, looked, multi, started, dest, actor, note=''):
     headers, rows = data['headers'], data['rows']
     source = SOURCES[q['table']]
     keep = [headers.index(h) for h in q['keep']]
@@ -647,11 +651,11 @@ def _result(q, data, found, counts, looked, multi, started, dest, actor):
     summary = dict(rows=len(rows), found=summary['found'], not_found=summary['not_found'], blank=summary['blank'],
                    lines=sum(counts.values()), repeated=sum(n - 1 for k, n in repeats.items() if n > 1 and any(k)),
                    seconds=round(time.monotonic() - started, 1))
-    basis = dict(table=source['label'], name=data['name'], sheet=data.get('sheet', ''), rules=describe(q), q=q, actor=actor)
+    basis = dict(table=source['label'], name=data['name'], sheet=data.get('sheet', ''), rules=describe(q), q=q, actor=actor, note=note)
     if dest is not None:
         return export(Path(dest), head, out, numeric, summary, basis)
     return dict(headers=head, rows=out[:PREVIEW], total=len(out), summary=summary, rules=basis['rules'],
-                table=source['label'])
+                table=source['label'], note=note)
 
 
 def export(dest, head, rows, numeric, summary, basis):
@@ -659,7 +663,7 @@ def export(dest, head, rows, numeric, summary, basis):
         raise ValueError('The result has more rows than an Excel sheet holds. Leave out the values not found, or show only the first match.')
     result = head.index('Result')
     q = basis['q']
-    lines = [('Looked in', basis['table']),
+    lines = [('Looked in', basis['table']), *([('Archive', basis['note'])] if basis['note'] else []),
              ('Values from', basis['name'] + (f' (sheet {basis["sheet"]})' if basis['sheet'] else '')),
              *(('Rule' if i == 0 else '', text) for i, text in enumerate(basis['rules'])),
              ('Rules are combined', 'A row is found when any rule matches; all conditions of a rule must match.'),
@@ -673,7 +677,7 @@ def export(dest, head, rows, numeric, summary, basis):
              ('Definition', json.dumps(q, ensure_ascii=False))]
     dest.parent.mkdir(parents=True, exist_ok=True)
     facts = [('Looked in', basis['table']), ('Values from', basis['name']), ('Rows in the list', f'{summary["rows"]:,}'),
-             ('Found', f'{summary["found"]:,}'), ('Not found', f'{summary["not_found"]:,}')]
+             ('Found', f'{summary["found"]:,}'), ('Not found', f'{summary["not_found"]:,}'), ('Archive', basis['note'])]
     with report_style.Book(dest, 'Bulk Lookup', facts) as b:
         b.sheet('Lookup result', head, rows, numeric)
         b.sheet('Not found', head[:result + 1], (r[:result + 1] for r in rows if r[result] != 'Found'))

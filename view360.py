@@ -9,6 +9,8 @@ collect() reads the databases: exception and offset lines in every state, their 
 transfers between subnominals, reconciliations and reopenings, splits, changes of the notes, LG, RAF, Paid Seat, EMD, Reissue, Short / Over and CCD lines
 of its invoices. search_files() adds what the uploaded OF, SLP, CCD and Exchange IT files say: they
 are not indexed by document, so each file is read once from start to end.
+
+This is the only screen that can look in the archive (archive.py), when it is asked to: lines from there are marked.
 """
 import io
 import json
@@ -18,6 +20,7 @@ from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 
+import archive
 import close_tools as ct
 import closed
 import datastore
@@ -41,9 +44,10 @@ MAX_ROWS = 2000    # rows kept of a section
 MAX_MATCHES = 200  # documents listed for a search with *
 OWN, NEXT, PREVIOUS = 'Searched', 'Next number (possible conjunction)', 'Previous number (possible conjunction)'
 FINANCE = ('Ticket', *ct.HEAD[1:])
-STATE = FINANCE.index('State')
+STATE, UID = FINANCE.index('State'), FINANCE.index('Line ID')
 STATES = {'open': 'Open', 'pending': 'Pending AR', 'offset': 'Offset', 'superseded': 'Split', 'deleted': 'Taken back', 'opening-retired': 'Replaced opening line'}
 FILE_ROLES = ('OF', 'SLP', 'CCD', 'Exchange IT')
+PARTS = {'open': 'Exception Pool', 'offset': 'Offset Pool', 'accounts': 'Entries', 'lg': 'LG', 'raf': 'RAF', 'paid': 'Paid Seat', 'emd': 'EMD', 'reissue': 'Reissue Pool', 'short': 'Short / Over'}
 CCD_HEAD = ('Ticket', 'Coverage', 'Invoice', 'Document', 'Carrier', 'Sale / Refund', 'Billing currency', 'Billed amount', 'Charge currency', 'Charge amount', 'Source file', 'Source line')
 OF_HEAD = ('Matched text', 'Month', 'Subnominal', 'Batch Source', 'Document Number', 'Invoice Number', 'GL Date', 'Currency', 'Entered Value', 'Accounted AED', 'Reconciliation Code', 'Source file', 'Source line')
 ACCOUNT_HEAD = ('Ticket', 'Line ID', 'Subnominal', 'Accounted AED', 'Account', 'Entry', 'Accounting Month', 'OF Reference', 'State', 'Given by', 'Given on')
@@ -215,6 +219,19 @@ def _neighbours(p, c, members, beside):
     return out
 
 
+MARK = ' (archive)'
+UPLOADS = (('ref_upload', 'ref_line'), ('paid_file', 'paid_row'), ('emd_file', 'emd_row'), ('ticket_file', 'ticket_link'))  # the uploads of each register, their lines
+
+
+def _marked(p, c):
+    """From now on SQL finds the name of an upload that is in the archive with a mark behind it."""
+    for table, lines in UPLOADS:
+        db = p if table == 'ticket_file' else c
+        columns = [r[1] for r in db.execute(f'PRAGMA main.table_info({table})')]
+        named = f"name||CASE WHEN id IN (SELECT file FROM main.{linefiles.ARCHIVE} WHERE tbl='{lines}') THEN '{MARK}' ELSE '' END AS name"
+        db.execute(f"CREATE TEMP VIEW {table} AS SELECT {','.join(named if x == 'name' else x for x in columns)} FROM main.{table}")
+
+
 def _load(p, c, files, shut, numbers, invoices):
     """The register and closed lines of these documents, and what the reissue register says on them, for the queries below."""
     files.links(p, numbers, whole=True)
@@ -225,11 +242,13 @@ def _load(p, c, files, shut, numbers, invoices):
 
 # ---- the sections ---------------------------------------------------------------------------------------
 
-def _sections(home, p, c, invoices, also, variants, carriers):
+def _sections(home, p, c, shut, invoices, also, variants, carriers, archives=False):
     """(key, title, headings, rows, amount columns, (subnominal, AED) columns or None)."""
+    away = {r[0] for r in p.execute(f"SELECT line_uid FROM temp.{closed.TABLE} WHERE pack IN (SELECT file FROM main.{linefiles.ARCHIVE} WHERE tbl=?)", (closed.TABLE,))} if archives and shut.any else ()
+
     def finance(where, args=()):
-        for r in ct.values(home, p, where, args):
-            yield [variants.get(r[3], r[3] or r[7] or r[6]), *r[1:STATE], STATES.get(r[STATE], r[STATE]), *r[STATE + 1:]]
+        for r in ct.values(home, p, where, args, archives):
+            yield [variants.get(r[3], r[3] or r[7] or r[6]), *r[1:STATE], STATES.get(r[STATE], r[STATE]) + (MARK if r[UID] in away else ''), *r[STATE + 1:]]
     mine = '(item.doc IN (SELECT raw FROM family_lookup)'
     extra = []
     if invoices:
@@ -293,13 +312,16 @@ def _notes(p, uids, args):
 MATCH_HEAD = ('Document', 'Type', 'Found in', 'Open lines', 'Open AED')
 
 
-def find(home, text):
-    """The documents that fit a search with * (wildcard.single), with where each is held and its open balance."""
+def find(home, text, hide=(), archives=False):
+    """The documents that fit a search with * (wildcard.single), with where each is held and its open balance. hide: places that are not to be
+    shown. archives: look in the archive too."""
     text = wildcard.clean(text)
     out = {}  # document as shown -> [type, places, open lines, open AED]
     coded = bool((wildcard.split(text) or ('',))[0])
 
     def add(value, kind, place, lines=0, aed=e.from_cents(0)):
+        if place in hide:
+            return
         t = tickets.ticket(value)
         shown = (t if coded else _short(t)) if t else value
         one = out.setdefault(shown, ['Ticket' if t and kind != 'EMD' else kind, [], 0, e.from_cents(0)])
@@ -307,7 +329,7 @@ def find(home, text):
             one[1].append(place)
         one[2] += lines
         one[3] += aed
-    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files, closed.Closed(home, p) as shut:
+    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p, archives=archives) as files, closed.Closed(home, p, archives) as shut:
         import related
         tickets.prepare(p); related.paid_schema(c); ticket360.schema(c); emd.schema(c); short_over.schema(c)
         p.execute('BEGIN'); c.execute('BEGIN')
@@ -339,15 +361,23 @@ def find(home, text):
             for (value,) in at.execute(f"SELECT DISTINCT {col} FROM {table} WHERE {near}{col}<>'' AND {sql}", args):
                 add(value, kind, place)
     rows = [[d, kind, ', '.join(sorted(at)), n, str(aed)] for d, (kind, at, n, aed) in sorted(out.items())]
-    return dict(searched=text, headers=MATCH_HEAD, matches=rows[:MAX_MATCHES], total=len(rows))
+    return dict(searched=text, headers=MATCH_HEAD, matches=rows[:MAX_MATCHES], total=len(rows), archives=archives, archive=_archive(home))
 
 
-def collect(home, text):
-    """Everything the databases hold about a document, its originals, reissues and conjunction tickets."""
-    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p) as files, closed.Closed(home, p) as shut:
+def _archive(home):
+    """What the archive holds, in words: 'LG of 2025-01 to 2025-06; RAF of 2025-01', or ''."""
+    return '; '.join(f'{"reconciliations" if kind == archive.OFFSETS else archive.name(kind)} of {archive.spans(found)}' for kind, found in archive.months(home).items())
+
+
+def collect(home, text, hide=(), archives=False):
+    """Everything the databases hold about a document, its originals, reissues and conjunction tickets. hide: keys of sections that are not
+    to be shown. archives: look in the archive too."""
+    with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p, archives=archives) as files, closed.Closed(home, p, archives) as shut:
         import related
         tickets.prepare(p); related.paid_schema(c); ticket360.schema(c); emd.schema(c); short_over.schema(c)
         p.execute('BEGIN'); c.execute('BEGIN')
+        if archives:
+            _marked(p, c)
         kind, docs, invoices, also = _identify(p, c, files, shut, text)
         files.links(p, docs[:MAX_TICKETS], whole=True)
         members, original, cut = _relate(p, kind, docs)
@@ -362,7 +392,9 @@ def collect(home, text):
         invoices = list(dict.fromkeys([*invoices]))
         sections, per = [], {t: {} for t in everyone}  # per: document -> section -> [lines, AED or None]
         lines, found = defaultdict(lambda: [0, e.ZERO]), set(invoices)  # lines: (open/offset, document, subnominal) -> [lines, AED]
-        for key, title, head, rows, money, amount in _sections(home, p, c, invoices, also, variants, set(everyone)):
+        for key, title, head, rows, money, amount in _sections(home, p, c, shut, invoices, also, variants, set(everyone), archives):
+            if key in hide:
+                continue
             kept, own, others, total = [], 0, 0, e.ZERO
             for r in rows:
                 if len(kept) < MAX_ROWS:
@@ -391,8 +423,11 @@ def collect(home, text):
                members=[dict(ticket=t, relationship=rel, near=t in near, pools={k: [n, None if a is None else str(a)] for k, (n, a) in per.get(t, {}).items()}) for t, rel in everyone.items()],
                sections=sections, invoices=found, searched_files=None,
                airlines=sorted({t[:3] for t, m in variants.items() if len(t) == 13 and typed and len(typed) == 10 and m == typed}))
-    out['position'], out['facts'] = _position(out, lines, near)
-    out['files'] = _file_status(home)
+    out['position'], out['facts'] = _position(out, lines, near, hide)
+    out['archives'], out['archive'] = archives, _archive(home)
+    if out['archive']:
+        out['facts'].append(f'Searched too: the archive ({out["archive"]}). Its lines are marked{MARK}.' if archives else f'Not searched: the archive ({out["archive"]}).')
+    out['files'] = _file_status(home, archives)
     return out
 
 
@@ -406,7 +441,7 @@ def _entered(rows, near):
             for (sub, account, entry, month, ref), aed in list(by.items())[:8]]
 
 
-def _position(out, lines, near):
+def _position(out, lines, near, hide=()):
     """(open and offset balance by subnominal, sentences that say where the document stands)."""
     by = defaultdict(lambda: [0, e.ZERO, 0, e.ZERO])
     for (key, t, sub), (n, aed) in lines.items():
@@ -422,9 +457,9 @@ def _position(out, lines, near):
         total = sum(opened.values(), e.ZERO)
         say.append(f'{count(sum(v[0] for v in by.values()), "line")} open, AED {total:,.2f}: ' + '; '.join(f'{s} {a:,.2f}' for s, a in sorted(opened.items())) + '.')
     elif by:
-        say.append('No line is open. ' + count(sum(v[2] for v in by.values()), 'line') + ' in the Offset Pool.')
-    else:
-        say.append('Nothing in the Exception Pool or the Offset Pool.')
+        say.append(('' if 'open' in hide else 'No line is open. ') + count(sum(v[2] for v in by.values()), 'line') + ' in the Offset Pool.')
+    elif not {'open', 'offset'} <= set(hide):
+        say.append('Nothing in the ' + ' or the '.join(name for key, name in (('open', 'Exception Pool'), ('offset', 'Offset Pool')) if key not in hide) + '.')
     if len(opened) > 1:
         total = sum(opened.values(), e.ZERO)
         say.append(f'Open in {len(opened)} subnominals ({", ".join(sorted(opened))}). ' + ('Together they net to zero: a transfer between the subnominals in OF would clear them.' if not total else f'Together AED {total:,.2f}. Check whether one side was booked to the wrong subnominal.'))
@@ -448,14 +483,16 @@ def _position(out, lines, near):
         say.append(f'The number is stored with the airline codes {", ".join(out["airlines"])}: all are included. Enter the 13-digit ticket to see one of them.')
     if out['cut']:
         say.append(f'The search covers the first {MAX_TICKETS} documents only.')
+    if hide:
+        say.append('Not shown, because it is switched off for you: ' + ', '.join(name for key, name in PARTS.items() if key in hide) + '.')
     return position, say
 
 
 # ---- the uploaded files -----------------------------------------------------------------------------------
 
-def _file_list(home):
+def _file_list(home, archives=False):
     with closing(e.db(home)) as c:
-        rows = [dict(r) for r in intake.records(c) if r['role'] in FILE_ROLES and not r['removed']]
+        rows = [dict(r, name=r['name'] + (MARK if r['archived'] else '')) for r in intake.records(c, archives=archives) if r['role'] in FILE_ROLES and not r['removed']]
     seen, out = set(), []
     for r in rows:
         if r['sha'] not in seen:
@@ -464,8 +501,8 @@ def _file_list(home):
     return sorted(out, key=lambda r: (r['coverage'], r['role']), reverse=True)
 
 
-def _file_status(home):
-    files, size = _file_list(home), 0
+def _file_status(home, archives=False):
+    files, size = _file_list(home, archives), 0
     for r in files:
         try:
             size += (datastore.area(home, 'objects') / r['sha']).stat().st_size if r['role'] != 'CCD' else 0
@@ -550,7 +587,8 @@ def search_files(home, view, say=lambda text: None):
     terms = [t.encode() for t in dict.fromkeys([*names, *view['invoices']]) if len(t) >= 5]
     if view['kind'] == 'OF DOC':
         terms.append(view['searched'].encode())
-    files = _file_list(home)
+    archives = view.get('archives', False)
+    files = _file_list(home, archives)
     rows = {r: [] for r in FILE_ROLES}
     counts = {r: 0 for r in FILE_ROLES}
     totals = {'SLP': [8, e.ZERO], 'OF': [9, e.ZERO], 'Exchange IT': [5, e.ZERO]}  # role: its AED column, the sum
@@ -567,12 +605,12 @@ def search_files(home, view, say=lambda text: None):
         say('Reading the CCD lines')
         with closing(e.db(home)) as c:
             docs = [t for t in names]
-            with linefiles.Lines(home, inputs=c) as lines:
+            with linefiles.Lines(home, inputs=c, archives=archives) as lines:
                 lines.fetch(c, 'ccd', ('doc',), docs)
                 if view['invoices']:
                     lines.fetch(c, 'ccd', where=[linefiles.TABLES['ccd'].among('invoice', view['invoices'])])
             where = f"d.doc IN ({','.join('?' * len(docs))})" + (f" OR d.invoice IN ({','.join('?' * len(view['invoices']))})" if view['invoices'] else '')
-            named = "CASE f.kind WHEN 'official' THEN f.name ELSE f.name||' ('||f.kind||')' END"
+            named = f"CASE f.kind WHEN 'official' THEN f.name ELSE f.name||' ('||f.kind||')' END||CASE WHEN {intake.IN_USE.format(db='', t='f')} THEN '' ELSE '{MARK}' END"
             for r in c.execute(f'SELECT d.doc,f.coverage,d.invoice,d.doc AS document,d.carrier,d.tag,d.currency,d.amount,d.charge_ccy,d.charge,{named},d.line FROM ccd d JOIN files f ON f.id=d.file_id WHERE ({where}) '
                                f"AND {intake.CCD_CURRENT.format(db='', t='d')} AND NOT EXISTS(SELECT 1 FROM intake i WHERE i.file=f.id AND i.removed=1) ORDER BY f.coverage,d.file_id,d.line", (*docs, *view['invoices'])):
                 add('CCD', [called(r[0]), *tuple(r)[1:]])
@@ -663,7 +701,8 @@ def counted(s):
 
 def _facts(view):
     return [('Searched', view['searched']), ('Found as', view['kind']), ('Original ticket', view['original']), ('Documents', len(view['members'])),
-            ('Source files', f'{view["searched_files"]["files"]} files searched' if view['searched_files'] else 'Not searched')]
+            ('Source files', f'{view["searched_files"]["files"]} files searched' if view['searched_files'] else 'Not searched'),
+            ('Archive', '' if not view.get('archive') else 'Searched' if view['archives'] else 'Not searched: ' + view['archive'])]
 
 
 def excel(view, dest):

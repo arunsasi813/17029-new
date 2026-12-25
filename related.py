@@ -7,6 +7,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
+import archive
 import engine as e
 import intake
 import linefiles
@@ -38,7 +39,7 @@ def sources(c, sub, month):
         official = [r for r in available if r[1] == 'official']
         result[role] = official or [r for r in available if r[1] == 'interim']
         if not result[role]:
-            raise ValueError(f'No {role} file for {month} / {sub}. Register both feeds before refreshing tags.')
+            raise ValueError(archive.missing(c, role, month) or f'No {role} file for {month} / {sub}. Register both feeds before refreshing tags.')
         if role == 'CCD':
             if len(result[role]) != 1:
                 raise ValueError('Multiple CCD versions are registered for this coverage month. Resolve the overlap first.')
@@ -153,6 +154,7 @@ def paid_upload(home, path, month, actor):
             workspace.authorize(workspace.permissions(home,actor),'files-load',{})
             prior=c.execute('SELECT period FROM paid_file WHERE sha=?',(digest,)).fetchone()
             if prior:raise ValueError(f'This workbook is already registered for {prior[0]}.')
+            archive.refuse(c,'Paid Seat',month)
             ident=c.execute('INSERT INTO paid_file(period,sha,name,actor) VALUES (?,?,?,?)',(month,digest,path.name,actor)).lastrowid
             count=files.write('paid_row',ident,staged)['rows']
             dest=datastore.area(home,'objects')/digest;dest.parent.mkdir(parents=True,exist_ok=True)
@@ -179,7 +181,7 @@ PAID_SELECT,PAID_ORDER='SELECT '+','.join(PAID_COLUMNS),' ORDER BY f.period DESC
 
 
 def paid_uploads(c,month=''):
-    return [r[0] for r in c.execute("SELECT id FROM paid_file WHERE (?='' OR period=?) ORDER BY period DESC,id DESC",(month,month))]
+    return linefiles.used(c,'paid_row',[r[0] for r in c.execute("SELECT id FROM paid_file WHERE (?='' OR period=?) ORDER BY period DESC,id DESC",(month,month))])
 
 
 def paid_opened(home,c,ticket='',month=''):
@@ -206,4 +208,4 @@ def paid_search(home,ticket='',month='',page=0,size=25):
                 if parts:lines.register(c,'paid_row',[x for x,_,_ in parts])
                 for ident,start,take in parts:
                     rows+=[list(r) for r in lines.execute(PAID_SELECT+f" FROM paid_row r JOIN paid_file f ON f.id=r.file WHERE r.file=? AND r.line IN ({lines.page('paid_row',ident,start,take)}) ORDER BY r.line",(ident,))]
-        return dict(total=total,page=page,rows=rows)
+        return dict(total=total,page=page,rows=rows,note=archive.note(c,'Paid Seat',e.period_key(month) if month.strip() else ''))

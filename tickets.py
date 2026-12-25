@@ -13,6 +13,7 @@ from collections import defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
 from itertools import islice
+import archive
 import linefiles
 import pool
 
@@ -141,11 +142,12 @@ def among(lines,count,docs=(),found='',args=()):
  return lambda doc:of.get(doc,'')
 
 
-def originals(home,c,rows,at=3,every=None,block=2000):
+def originals(home,c,rows,at=3,every=None,block=2000,archives=False):
  """(row, its original ticket or '') for rows of c with their document in column at. every: a function that gives, with line files open for it, the
- Originals of the documents of all the rows. It is asked when there are more than a block of them; otherwise a block of them is looked up at a time."""
+ Originals of the documents of all the rows. It is asked when there are more than a block of them; otherwise a block of them is looked up at a time.
+ archives: also by links in the archive."""
  rows=iter(rows);of=None
- with linefiles.Lines(home,pool=c) as lines:
+ with linefiles.Lines(home,pool=c,archives=archives) as lines:
   while batch:=list(islice(rows,block)):
    if of is None and every and len(batch)==block:of=every(lines)
    if of is not None:
@@ -205,7 +207,7 @@ def pairs(path):
 def upload(home,path,period,actor=''):
  import engine
  path=Path(path);period=engine.period_key(period);stamp=datetime.now(timezone.utc).isoformat()
- with closing(pool.db(home)) as c,c,linefiles.Lines(home,pool=c) as lines,closing(pairs(path)) as data:
+ with closing(pool.db(home)) as c,c,linefiles.Lines(home,pool=c,archives=True) as lines,closing(pairs(path)) as data:  # a link in the archive is not added again
   prepare(c)
   headers=[str(x or '').strip().upper() for x in next(data,())]
   target=[k for k in ('DOCUMENT','REISSUED TICKET','REISSUED DOCUMENT') if k in headers]
@@ -219,7 +221,7 @@ def upload(home,path,period,actor=''):
     if not orig or not re or orig==re:wrong=f'Line {line}: enter two distinct valid ticket numbers as text.';return  # told once the lines above it are checked
     yield line,'1'+re,'1'+orig
   listed=lines.stage(read())
-  linefiles.ready(home,c,'ticket_link');c.execute('BEGIN IMMEDIATE')
+  linefiles.ready(home,c,'ticket_link');c.execute('BEGIN IMMEDIATE');archive.refuse(c,'Reissue',period)
   added,skipped=new_links(lines,listed) if listed else (0,0)
   if wrong:raise ValueError(wrong)
   if added:
@@ -300,14 +302,16 @@ def search(home,doc='',period='',page=0,size=25):
  with closing(pool.db(home)) as c,c:
   prepare(c);c.execute('BEGIN')
   found=cte,tail,args,key,wanted=matching(home,c,doc,period)
-  if key is None:return dict(headers=REISSUE_HEAD,total=0,page=0,rows=[],original='')
+  import engine
+  note=archive.note(c,'Reissue',engine.period_key(period) if period.strip() else '')
+  if key is None:return dict(headers=REISSUE_HEAD,total=0,page=0,rows=[],original='',note=note)
   if cte:total=c.execute(cte+'SELECT count(*)'+tail,args).fetchone()[0]
   elif wanted:
    with linefiles.Lines(home,pool=c) as lines:total=lines.register(c,'ticket_link',wanted=wanted).execute('SELECT count(*)'+tail,args).fetchone()[0]
   else:
    count=linefiles.counts(c,'ticket_link');total=sum(count.get(r[0],0) for r in c.execute("SELECT id FROM ticket_file t"+(' WHERE t.period=?' if args else ''),args))
   page=min(page,max(0,(total-1)//size))
-  return dict(headers=REISSUE_HEAD,total=total,page=page,rows=list(links(home,c,found,(size,page*size))),original=key)
+  return dict(headers=REISSUE_HEAD,total=total,page=page,rows=list(links(home,c,found,(size,page*size))),original=key,note=note)
 
 
 def recalculate(home,sub,period,allowed,actor):
@@ -318,12 +322,14 @@ def recalculate(home,sub,period,allowed,actor):
   prepare(c)
   c.execute('CREATE TABLE IF NOT EXISTS reissue_refresh(sub TEXT,period TEXT,actor TEXT,at TEXT,checked INTEGER,matched INTEGER,changed INTEGER)')
   c.execute('BEGIN IMMEDIATE');offsets.active(c,sub)
-  checked=matched=changed=0
+  checked=matched=changed=kept=0;away=archive.aside(c,'Reissue')
   query="sub=? AND state IN ('open','pending') AND doc<>''"+(' AND period=?' if period else '')
   args=(sub,period) if period else (sub,)
   every=lambda lines:Originals(lines,(r[0] for r in c.execute('SELECT DISTINCT doc FROM item WHERE '+query,args)))
   for (doc,n),original in originals(home,c,c.execute('SELECT doc,count(*) FROM item WHERE '+query+' GROUP BY doc',args),0,every):
    checked+=n;matched+=n if original else 0
+   if away and not original:  # its link may be in the archive: what was found before stays
+    kept+=c.execute('SELECT count(*) FROM item WHERE '+query+" AND doc=? AND original_ticket<>''",(*args,doc)).fetchone()[0];continue
    changed+=c.execute('UPDATE item SET original_ticket=? WHERE '+query+' AND doc=? AND original_ticket<>?',(original,*args,doc,original)).rowcount
   c.execute('INSERT INTO reissue_refresh VALUES(?,?,?,?,?,?,?)',(sub,period,actor,datetime.now(timezone.utc).isoformat(),checked,matched,changed))
-  return dict(sub=sub,period=period,checked=checked,matched=matched,changed=changed)
+  return dict(sub=sub,period=period,checked=checked,matched=matched,changed=changed,kept=kept,note=archive.note(c,'Reissue'))

@@ -14,6 +14,7 @@ from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 
+import archive
 import datastore
 import engine as e
 import linefiles
@@ -195,12 +196,13 @@ def add_rows(home, c, ident, heads, rows, columns):
             same = head + ', '.join(map(e.quoted, row)) + ']]'  # json.dumps([layout, row]), several times faster
             yield line, this, of, ccy.upper()[:3], amount(fc, 'fc', line), amount(aed, 'aed', line), linefiles.signature(sha256(same.encode()).digest())
     with linefiles.Lines(home, inputs=c) as files:
-        found = files.write('emd_row', ident, parsed(), [x for x in uploads(c) if x != ident])
+        found = files.write('emd_row', ident, parsed(), [x for x in uploads(c, archives=True) if x != ident])
     return found['rows'], found['repeated'], skipped
 
 
-def uploads(c, period=''):
-    return [r[0] for r in c.execute("SELECT id FROM emd_file WHERE (?='' OR period=?) ORDER BY id", (period, period))]
+def uploads(c, period='', archives=False):
+    found = [r[0] for r in c.execute("SELECT id FROM emd_file WHERE (?='' OR period=?) ORDER BY id", (period, period))]
+    return found if archives else linefiles.used(c, 'emd_row', found)
 
 
 def reread(home, c, ident, name, packed):
@@ -246,6 +248,7 @@ def upload(home, path, period, actor, columns=None):
             old = c.execute('SELECT period FROM emd_file WHERE sha=?', (sha,)).fetchone()
             if old:
                 raise ValueError(f'This file is already registered for {old[0]}.')
+            archive.refuse(c, POOL, period)
             ident = c.execute('INSERT INTO emd_file(period,name,sha,actor) VALUES(?,?,?,?)', (period, path.name, sha, actor)).lastrowid
             accepted, duplicates, skipped = add_rows(home, c, ident, heads, rows, columns)
             if not accepted + duplicates:
@@ -298,7 +301,7 @@ ORDER = ' ORDER BY f.period DESC,r.file DESC,r.line'
 
 def newest(c, month=''):
     """The uploads in the order their rows are shown."""
-    return [r[0] for r in c.execute("SELECT id FROM emd_file WHERE (?='' OR period=?) ORDER BY period DESC,id DESC", (month, month))]
+    return linefiles.used(c, 'emd_row', [r[0] for r in c.execute("SELECT id FROM emd_file WHERE (?='' OR period=?) ORDER BY period DESC,id DESC", (month, month))])
 
 
 def opened(home, c, doc='', period=''):
@@ -329,4 +332,5 @@ def search(home, doc='', period='', page=0, size=25):
                     lines.register(c, 'emd_row', [x for x, _, _ in parts])
                 for ident, start, take in parts:
                     rows += [list(r) for r in lines.execute(f'SELECT {SELECT}{FROM} WHERE r.file=? AND r.line IN ({lines.page("emd_row", ident, start, take)}) ORDER BY r.line', (ident,))]
-    return dict(headers=HEAD, rows=rows, total=total, page=page)
+        note = archive.note(c, POOL, e.period_key(period) if period.strip() else '')
+    return dict(headers=HEAD, rows=rows, total=total, page=page, note=note)

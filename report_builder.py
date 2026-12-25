@@ -9,6 +9,7 @@ import sqlite3
 import time
 
 import accounts
+import archive
 import closed
 import engine as e
 import offsets
@@ -76,7 +77,7 @@ LINEAGE=[
  ['Exception and Offset','One durable Line ID with state open, pending or offset; offset group child key joins to common code and group number. Reversal preserves original snapshot.','Production rule; read-only'],
  ['Next month','Document presence in the selected coverage month CCD or SLP; apply scope and official precedence.','Production rule; read-only'],
  ['Paid Seat and Reissue','Reference data; no posting. Report joins are separate from original-ticket reconciliation.','Report joins editable below'],
- ['Raw OF, SLP, Exchange IT and other archive inputs','Source register is reportable; full raw tables are not indexed into this report builder. RAF, LG and Short / Over lines are available in Bulk Lookup and Ticket 360.','Catalog only'],
+ ['Raw OF, SLP, Exchange IT and other uploaded files','Source register is reportable; full raw tables are not indexed into this report builder. RAF, LG and Short / Over lines are available in Bulk Lookup and Ticket 360.','Catalog only'],
 ]
 
 def schema(c):
@@ -98,9 +99,9 @@ def settings(c,key):
  return json.loads(r[0]) if r else dict(left=f,right=g,left_transform='ticket' if b=='reissue' else 'value',right_transform='ticket' if b=='reissue' else 'value')
 
 
-def catalog(home):
+def catalog(home,shown=MODELS):
  with closing(connection(home)) as c:
-  return dict(models={k:dict(label=v[0],fields=list(v[3]),numeric=v[4].split()) for k,v in MODELS.items()},relationships={k:dict(base=v[0],target=v[1],**settings(c,k)) for k,v in REL.items()},transforms=TRANSFORMS,lineage=LINEAGE,labels=LABEL)
+  return dict(models={k:dict(label=v[0],fields=list(v[3]),numeric=v[4].split()) for k,v in shown.items()},relationships={k:dict(base=v[0],target=v[1],**settings(c,k)) for k,v in REL.items() if v[0] in shown and v[1] in shown},transforms=TRANSFORMS,lineage=LINEAGE,labels=LABEL)
 
 
 def transform(sql,key):
@@ -319,9 +320,10 @@ def execute(home,raw,dest=None):
    except sqlite3.OperationalError as ex:
     if 'interrupted' in str(ex):raise ValueError('Report limit reached; filter to a smaller accounting scope.') from None
     raise
+  aside={'reissue':'Reissue','paid':'Paid Seat','emd':'EMD','ccd':'CCD',**dict.fromkeys(CLOSED,archive.OFFSETS)};note=archive.notes(home,*(aside[x] for x in (a,REL[link][1] if link else '') if x in aside))
   if dest:
-   return export(dest,headers,out,dict(definition=q,relationship=setup or {}))
-  return dict(headers=headers,rows=[[format(x,'f') if isinstance(x,Decimal) else x for x in row] for row in out[:200]],truncated=len(out)>200,detail=not measures)
+   return export(dest,headers,out,dict(definition=q,relationship=setup or {},**(dict(archive=note) if note else {})))
+  return dict(headers=headers,rows=[[format(x,'f') if isinstance(x,Decimal) else x for x in row] for row in out[:200]],truncated=len(out)>200,detail=not measures,note=note)
 
 
 GROUPS=50000
@@ -364,7 +366,7 @@ def by_row(ask,rows,measures,selected,expression,stop):
 
 
 def export(dest,headers,rows,basis):
- with report_style.Book(dest,'Custom Report',[('Base table',MODELS[basis['definition']['model']][0]),('Report',basis['definition'].get('name',''))]) as b:
+ with report_style.Book(dest,'Custom Report',[('Base table',MODELS[basis['definition']['model']][0]),('Report',basis['definition'].get('name','')),('Archive',basis.get('archive',''))]) as b:
   b.sheet('Custom Report',headers,rows)
   b.sheet('Report Basis',('Definition / applied model',),[(json.dumps(basis,ensure_ascii=False),)],widths={0:120},listed=False)
  return dest.name

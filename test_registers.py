@@ -74,7 +74,7 @@ class Registers(unittest.TestCase):
         before = self.content(self.home, 'LG')
         with closing(registers._open(self.home, 'LG')) as c: sha = c.execute("SELECT sha FROM ref_upload WHERE name='b.txt'").fetchone()[0]
         (self.home / 'objects' / sha).unlink()
-        with self.assertRaisesRegex(ValueError, 'archived copy of b.txt is missing.*Nothing was changed'): registers.remove(self.home, 'LG', 1, 'x', 'u')
+        with self.assertRaisesRegex(ValueError, 'stored original of b.txt is missing.*Nothing was changed'): registers.remove(self.home, 'LG', 1, 'x', 'u')
         self.assertEqual(self.content(self.home, 'LG'), before); self.assertEqual(registers.files(self.home, 'LG')['changes'], [])
 
     def test_month_and_audit(self):

@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 import json
 import re
+import archive
 import engine as e
 import datastore
 import linefiles
@@ -35,9 +36,10 @@ def schema(c):
 # other is the Other Reference when it is not simply carrier-ticket-coupon.
 OTHER="coalesce(l.other,l.carrier||'-'||l.doc||'-'||l.coupon)"
 
-def uploads(c,role,period=''):
-    """The uploads of a register, in the order they were loaded."""
-    return [r[0] for r in c.execute("SELECT id FROM ref_upload WHERE role=? AND (?='' OR period=?) ORDER BY id",(role,period,period))]
+def uploads(c,role,period='',archives=False):
+    """The uploads of a register, in the order they were loaded, without those in the archive."""
+    found=[r[0] for r in c.execute("SELECT id FROM ref_upload WHERE role=? AND (?='' OR period=?) ORDER BY id",(role,period,period))]
+    return found if archives else linefiles.used(c,'ref_line',found)
 
 def other_of(ref,carrier,doc,coupon):
     return None if ref==f'{carrier}-{doc}-{coupon}' else ref
@@ -74,7 +76,7 @@ def read_lines(path,role,codes):
 def add_lines(home,c,ident,path,role,codes):
     """Store the lines of an SLP3209 file for upload ident, except those another upload of the register has. Returns (added, already registered, added without a ticket)."""
     with linefiles.Lines(home,inputs=c) as files:
-        found=files.write('ref_line',ident,read_lines(path,role,codes),[x for x in uploads(c,role) if x!=ident],"doc=''")
+        found=files.write('ref_line',ident,read_lines(path,role,codes),[x for x in uploads(c,role,archives=True) if x!=ident],"doc=''")
     return found['rows'],found['repeated'],found['tally']
 
 def upload(home,role,path,period,actor):
@@ -91,8 +93,8 @@ def upload(home,role,path,period,actor):
         sha=h.hexdigest()
         with closing(e.db(home)) as c,c:
             schema(c);c.commit()
-            linefiles.ready(home,c,'ref_sig',uploads(c,role))  # duplicates are found against every earlier upload of this role
-            c.execute('BEGIN IMMEDIATE');codes=get_codes(c,role)
+            linefiles.ready(home,c,'ref_sig',uploads(c,role,archives=True))  # duplicates are found against every earlier upload of this role
+            c.execute('BEGIN IMMEDIATE');codes=get_codes(c,role);archive.refuse(c,role,period)
             if c.execute('SELECT 1 FROM ref_upload WHERE role=? AND sha=?',(role,sha)).fetchone():raise ValueError(f'{role}: this exact file has already been uploaded.')
             f=c.execute('INSERT INTO ref_upload(role,period,name,sha,actor,codes) VALUES(?,?,?,?,?,?)',(role,period,path.name,sha,actor,json.dumps(codes))).lastrowid
             accepted,dups,unlinked=add_lines(home,c,f,tmp,role,codes)
@@ -145,4 +147,4 @@ def reference(home,role,doc='',period='',page=0,size=25):
             with linefiles.Lines(home,inputs=c) as lines:
                 if parts:lines.register(c,'ref_line',[x for x,_,_ in parts])
                 for ident,start,take in parts:rows+=reader(lines,role,f" AND l.file=? AND l.line IN ({lines.page('ref_line',ident,start,take)})",(ident,))
-        return dict(headers=REF_HEAD,rows=rows,total=total,page=page)
+        return dict(headers=REF_HEAD,rows=rows,total=total,page=page,note=archive.note(c,role,period))

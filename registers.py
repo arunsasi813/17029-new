@@ -11,6 +11,7 @@ import json
 from contextlib import closing
 from decimal import Decimal
 
+import archive
 import datastore
 import emd
 import engine as e
@@ -49,10 +50,10 @@ def _audit_table(c):
 
 
 def files(home, role):
-    """The files loaded into a register, latest first, each with its ID, and the latest changes to that list."""
+    """The files loaded into a register, latest first, each with its ID and whether it is in the archive, and the latest changes to that list."""
     lines = _tables(role)[1]
     with closing(_open(home, role)) as c:
-        count = linefiles.counts(c, lines)
+        count, away = linefiles.counts(c, lines, archives=True), linefiles.archived(c, lines)
         if role in ('LG', 'RAF'):
             rows = c.execute('SELECT id,period,name,accepted,duplicates,actor,at FROM ref_upload WHERE role=? ORDER BY id DESC', (role,))
         elif role == 'EMD':
@@ -64,7 +65,7 @@ def files(home, role):
         else:
             rows = c.execute("SELECT f.id,(SELECT CASE WHEN min(period)=max(period) THEN min(period) ELSE min(period)||' to '||max(period) END FROM fx_rate WHERE file=f.id),"
                              'f.name,(SELECT count(*) FROM fx_rate WHERE file=f.id),NULL,f.actor,f.at FROM fx_file f ORDER BY f.id DESC')
-        rows = [dict(id=r[0], period=r[1] or '', name=r[2], rows=r[3] or 0, repeated=r[4], by=r[5] or '', at=(r[6] or '')[:16].replace('T', ' ')) for r in rows]
+        rows = [dict(id=r[0], archived=r[0] in away, period=r[1] or '', name=r[2], rows=r[3] or 0, repeated=r[4], by=r[5] or '', at=(r[6] or '')[:16].replace('T', ' ')) for r in rows]
         changes = [list(r) for r in c.execute('SELECT at,name,detail,reason,actor FROM register_audit WHERE role=? ORDER BY id DESC LIMIT 20', (role,))]
     return dict(files=rows, changes=changes)
 
@@ -82,6 +83,8 @@ def _file(c, role, ident):
                     (int(ident), role) if table == 'ref_upload' else (int(ident),)).fetchone()
     if row is None:
         raise ValueError('This file is no longer in the register. Refresh the list.')
+    if row['id'] in linefiles.archived(c, _tables(role)[1]):
+        raise ValueError('This file is in the archive. ' + archive.BACK)
     return dict(row)
 
 
@@ -106,6 +109,8 @@ def set_month(home, role, ident, period, reason, actor):
             before = row['period']
         if before == period:
             raise ValueError(f'The file is already in {period}.')
+        if role in archive.REGISTERS:
+            archive.refuse(c, role, period)
         if role == 'Exchange rates':
             c.execute('UPDATE fx_rate SET period=? WHERE file=?', (period, row['id']))
         else:
@@ -121,12 +126,12 @@ def _reread(home, c, role, removed, say):
     else:
         later = c.execute('SELECT * FROM ref_upload WHERE role=? AND id>? AND duplicates>0 ORDER BY id', (role, removed)).fetchall()
     total, lines = 0, _tables(role)[1]
-    held = linefiles.counts(c, lines)
+    held = linefiles.counts(c, lines, archives=True)  # a later file in the archive stays there, with the lines it gets now
     for i, f in enumerate(later, 1):
         say(f'Reading a later file again, {i} of {len(later)}: {f["name"]}')
         packed = datastore.area(home, 'objects') / f['sha']
         if not packed.is_file():
-            raise ValueError(f'The archived copy of {f["name"]} is missing, so the lines it shares with this file cannot be kept. Nothing was changed.')
+            raise ValueError(f'The stored original of {f["name"]} is missing, so the lines it shares with this file cannot be kept. Nothing was changed.')
         linefiles.drop(c, lines, f['id'])
         if role == 'EMD':
             added = emd.reread(home, c, f['id'], f['name'], packed) - held.get(f['id'], 0)
@@ -167,7 +172,7 @@ def remove(home, role, ident, reason, actor, say=lambda text: None):
                 more = ' If links from this file were used to refresh original tickets, use Recalculate reissues again for those subnominals.'
         c.execute(f'DELETE FROM {table} WHERE id=?', (row['id'],))
         _note(c, role, row, 'remove', f'Removed from {row.get("period") or "the register"}: {count:,} rows' + (f', {kept:,} kept by later files' if kept else ''), reason, actor)
-    return f'{row["name"]} was removed with {count:,} rows.{more} The archived original is kept.'
+    return f'{row["name"]} was removed with {count:,} rows.{more} The original file is kept.'
 
 
 TURN = 250_000  # lines sorted at a time
@@ -190,6 +195,9 @@ def export(home, role, q, dest):
     doc, period, ccy = (str(q.get(k, '')).strip() for k in ('doc', 'period', 'ccy'))
     month = e.period_key(period) if period else ''
     facts = [('Month', month or 'All months')]
+    if role in archive.REGISTERS:
+        with closing(_open(home, role)) as c:
+            facts.append(('Archive', archive.note(c, role, month)))
     if role == 'Exchange rates':
         facts.append(('Currency', ccy.upper() or 'All currencies'))
     else:

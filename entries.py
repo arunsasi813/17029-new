@@ -679,7 +679,7 @@ def incoming(home, q, allowed=None):
     elif show != 'all':
         raise ValueError('Choose which transfers to list.')
     base = ' FROM entry_transfer t JOIN entry n ON n.id=t.entry' + where + ' GROUP BY t.entry,t.sub'
-    with closing(offsets.connect(home)) as c, closed.Closed(home, c) as files, c:
+    with closing(offsets.connect(home)) as c, closed.Closed(home, c, archives=True) as files, c:
         c.execute('BEGIN')
         total = c.execute('SELECT count(*) FROM (SELECT 1' + base + ')', args).fetchone()[0]
         page = min(page, max(0, (total - 1) // size))

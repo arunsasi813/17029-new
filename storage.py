@@ -62,6 +62,16 @@ def _backups(home, days):
     return out
 
 
+def _archived(home):
+    """(files, bytes) of the line files that nothing reads because their month is in the archive (archive.py)."""
+    found = []
+    for dataset in ('inputs', 'pool'):
+        if datastore.exists(home, dataset):
+            with closing(datastore.connect(home, dataset, readonly=True)) as c:
+                found += linefiles.rows_of(c, f'SELECT count(*),coalesce(sum(f.bytes),0) FROM main.{linefiles.CATALOG} f JOIN main.{linefiles.ARCHIVE} a ON a.tbl=f.tbl AND a.file=f.file', ())
+    return sum(r[0] for r in found), sum(r[1] for r in found)
+
+
 def status(home, days=KEEP_DAYS):
     home, days = Path(home), _days(days)
     shared = bool(datastore.sharing(home))
@@ -69,7 +79,7 @@ def status(home, days=KEEP_DAYS):
     rows = []
     for title, note, paths in (
         ('Databases', 'data folder', [datastore.path(home, n) for n in ('inputs', 'pool', 'access') if datastore.exists(home, n)]),
-        ('Uploaded files (archive)', where, [datastore.area(home, 'objects'), datastore.area(home, 'receivables-input')]),
+        ('Uploaded files (originals)', where, [datastore.area(home, 'objects'), datastore.area(home, 'receivables-input')]),
         ('Generated runs', where, [datastore.area(home, 'exception-runs')]),
         ('Reports saved as on a date', where, [datastore.area(home, 'saved-reports')]),
         ('Register lines (LG, RAF, EMD, Paid Seat, Reissue, CCD)', 'data folder', [linefiles.folder(home, t) for t in linefiles.TABLES if t != closed.TABLE]),
@@ -79,9 +89,12 @@ def status(home, days=KEEP_DAYS):
     ):
         found = [_size(p) for p in paths]
         rows.append([title, note, sum(f[0] for f in found), sum(f[1] for f in found)])
+    away = _archived(home)
+    if away[0]:
+        rows.append(['Of these: line files in the archive', 'counted above', *away])
     loose = compact.loose(datastore.area(home, 'objects'), datastore.area(home, 'exception-runs'))
     drafts, backups = _drafts(home, days), _backups(home, days)
-    return dict(rows=rows, total=sum(r[3] for r in rows), days=days,
+    return dict(rows=rows, total=sum(r[3] for r in rows if r[1] != 'counted above'), days=days,
                 loose=len(loose), loose_bytes=sum(p.stat().st_size for p, _, _ in loose),
                 drafts=len(drafts), drafts_bytes=sum(n for _, n in drafts),
                 backups=len(backups), backups_bytes=sum(n for _, n in backups))

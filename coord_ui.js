@@ -7,7 +7,7 @@
   const PAGES = { 'page-manual': 'sub', 'page-admin': 'sub', 'page-append': 'sub', 'page-pool-next': 'sub', 'page-pool-split': 'sub', 'page-pool-reissue': 'sub', 'page-reco': 'sub', 'page-pool-tags': 'sub', 'page-pool-gap': 'sub', 'page-entries': 'sub', 'page-accounts': ['config'],
     'page-ar': 'sub', 'page-tickets': ['inputs'], 'page-inputs': ['inputs'], 'page-ccd-diff': ['inputs'], 'page-paid': ['inputs'], 'page-emd': ['inputs'], 'page-rates': ['inputs'],
     'page-raf': ['inputs', 'config'], 'page-lg': ['inputs', 'config'], 'page-short': ['short', 'config'],
-    'page-reports': ['config'], 'page-settings': ['settings'] };
+    'page-reports': ['config'], 'page-settings': ['settings'], 'page-staff': ['settings'], 'page-features': ['settings'], 'page-limits': ['config'], 'page-archive': ['inputs'] };
   let lastInput = Date.now(), timer = null, state = null, currentPage = '', answered = new Set(), asking = null, seenPool = -1;  // seenPool: the version of the pool this page last looked at
 
   function api() { const a = window.pywebview && window.pywebview.api; return a && typeof a.call === 'function' ? a : null; }
@@ -221,6 +221,8 @@
     box.replaceChildren(...others.map(bannerLine));
   }
 
+  window.toast = text => toast({ kind: 'notice', text });
+  window.dataText = d => dataText(d);
   function toast(n) {
     const box = document.getElementById('coord-toasts');
     const t = make('div', { class: 'coord-toast', 'data-kind': n.kind || '' }, make('p', { text: n.text }),
@@ -332,11 +334,14 @@
       state = await call('coord-status', { page: visiblePage(), idle: String(Math.floor((Date.now() - lastInput) / 1000)),
         events: d.open && wrap.open ? '1' : '0', data: d.open ? '1' : '0' });
       render(state);
+      if (window.rightsChanged) window.rightsChanged(state.rights);
+      document.dispatchEvent(new CustomEvent('connection', { detail: state }));
       const pool = state.data && state.data.versions ? state.data.versions.pool : 0;
       if (pool !== seenPool) { seenPool = pool; if (window.poolChanged) window.poolChanged(); }
     } catch (e) {
       const detail = document.getElementById('coord-detail');
       if (detail) detail.textContent = /not enabled/.test(e.message) ? 'Not available' : 'Status unavailable';
+      if (/not enabled/.test(e.message) && window.rightsChanged) window.rightsChanged('');
     }
     schedule();
   }

@@ -1,21 +1,29 @@
-"""Local Windows-account access control and workspace selection."""
+"""Local Windows-account access control and workspace selection.
+
+A person belongs to one group. The group has an access level, for an operator the subnominals to work on, and the rights to release
+a month and to load files. features.py says which parts of the app are switched off for everyone, for a group or for a person."""
 import getpass
 import json
 import os
 import re
 import subprocess
 import sys
+from collections import OrderedDict
 from contextlib import closing
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import engine
 import datastore
+import features
+import people
 
 ROLES=('viewer','operator','reviewer','admin')
-READ=set('dated-list dated-read dated-export dated-compare dated-changes dated-changes-export accounts-lists accounts-read tag-template tag-count tag-read tag-summary entry-preview entry-list entry-list-export entry-detail entry-export entry-incoming entry-incoming-detail entry-todo gap-list gap-read gap-limit ccd-diff-list ccd-diff-export register-files register-export lookup-catalog lookup-file lookup-paste lookup-sheet lookup-run lookup-export lookup-list lookup-save lookup-delete manual-impact-list manual-tolerance coord-status coord-leave coord-request coord-reply short-list short-export ref-codes ref-search emd-search rates-search 360-search 360-export input-review-files input-review-run input-review-detail input-review-export opening-dashboard custom-catalog custom-run custom-export custom-list custom-save relation-preview paid-search ticket-search release-options period-transactions period-export reconciled-detail reconciled-export appearance save-appearance overview subnominals preferences save-preferences job files ccd pool-list ar-pending annotation-read report-summary report-export reco-detail reco-proposals reco-offsets export-pool export-offsets opening-status export names name-save open-check open-check-export 360-files 360-pdf split-read split-list'.split())
-ADMIN=set('dated-remove account-save account-remove remark-save remark-add remark-remove sub-add sub-remove sub-from-of layout-save gap-limit-save manual-tolerance-save coord-data-share coord-data-copy coord-force coord-shared-test coord-shared-save coord-shared-clear short-configure ref-configure opening-amend-template opening-amend-preview opening-amend relation-save period-pack workspace-backup storage-status storage-compact storage-clean subnominal-save settings-users settings-group-save settings-user-save settings-folder-pick settings-folder-save settings-folder-open opening-delete opening-current opening-template opening-preview pool-opening'.split())
+READ=set('archive-months dated-list dated-read dated-export dated-compare dated-changes dated-changes-export accounts-lists accounts-read tag-template tag-count tag-read tag-summary entry-preview entry-list entry-list-export entry-detail entry-export entry-incoming entry-incoming-detail entry-todo gap-list gap-read gap-limit ccd-diff-list ccd-diff-export register-files register-export lookup-catalog lookup-file lookup-paste lookup-sheet lookup-run lookup-export lookup-list lookup-save lookup-delete manual-impact-list manual-tolerance coord-status coord-leave coord-request coord-reply short-list short-export ref-codes ref-search emd-search rates-search 360-search 360-export input-review-files input-review-run input-review-detail input-review-export opening-dashboard custom-catalog custom-run custom-export custom-list custom-save relation-preview paid-search ticket-search release-options period-transactions period-export reconciled-detail reconciled-export appearance save-appearance overview subnominals preferences save-preferences job files ccd pool-list ar-pending annotation-read report-summary report-export reco-detail reco-proposals reco-offsets export-pool export-offsets opening-status export names name-save open-check open-check-export 360-files 360-pdf split-read split-list'.split())
+ADMIN=set('archive-list archive-check archive-put archive-back feature-list feature-save settings-group-remove settings-user-remove settings-staff-add settings-history dated-remove account-save account-remove remark-save remark-add remark-remove sub-add sub-remove sub-from-of layout-save gap-limit-save manual-tolerance-save coord-data-share coord-data-copy coord-force coord-shared-test coord-shared-save coord-shared-clear short-configure ref-configure opening-amend-template opening-amend-preview opening-amend relation-save period-pack workspace-backup storage-status storage-compact storage-clean subnominal-save settings-users settings-group-save settings-user-save settings-folder-pick settings-folder-save settings-folder-open opening-delete opening-current opening-template opening-preview pool-opening'.split())
 WRITE=set('dated-save tag-file tag-paste tag-check tag-apply tag-give entry-generate entry-ref entry-clear entry-cancel entry-seen gap-post gap-back ccd-diff-pick ccd-diff-load manual-impact-post short-preview short-commit files-pick files-load register-month register-remove next-tag ticket-recalculate source-remove manual-search manual-preview manual-commit annotation-save reco-generate reco-approve reco-all-preview reco-all-approve ar-clear pool-release generate upload activate line-split line-join ar-ccd reopen-check reopen-apply notes-template notes-file notes-paste notes-check notes-apply manual-template manual-load manual-add'.split())
+UPLOADS=set('upload activate ccd-diff-pick ccd-diff-load files-pick files-load register-month register-remove short-preview short-commit source-remove'.split())  # of WRITE: they need the right to load files
+LEVELS=dict(viewer='Viewer',operator='Operator',reviewer='Reviewer',admin='Administrator')
 
 
 def account():
@@ -46,6 +54,7 @@ def connect(home,bootstrap=None):
  c=datastore.connect(home,'access')
  try:
   if bootstrap is not None:
+   c.execute(features.TABLE)  # by itself, not as a save: a PC whose shared folder cannot be reached still starts
    with c:
     c.execute('BEGIN IMMEDIATE')
     c.execute('CREATE TABLE IF NOT EXISTS access_group(name TEXT PRIMARY KEY COLLATE NOCASE,level TEXT NOT NULL,subs TEXT NOT NULL,release INTEGER NOT NULL,upload INTEGER NOT NULL)')
@@ -61,9 +70,10 @@ def connect(home,bootstrap=None):
 
 
 def get(c,who):
+ """What a person may do: level, subnominals, release and upload of the group, and off, the parts of the app switched off (features.py)."""
  r=c.execute('SELECT g.*,u.enabled FROM access_user u JOIN access_group g ON g.name=u.group_name WHERE u.account=?',(who,)).fetchone()
- if not r or not r['enabled']:return dict(level='denied',subs='',release=0,upload=0,name='')
- return dict(r)
+ if not r or not r['enabled']:return dict(level='denied',subs='',release=0,upload=0,name='',off={})
+ return dict(r,off=features.switched_off(features.rules(c),r['name'],who))
 
 
 def permissions(home,who):
@@ -75,13 +85,21 @@ def admin(c,actor):
 
 
 def access_list(home,actor):
+ """Groups with how many people are in them, people with their names, and for both how many parts of the app are switched off."""
  with closing(connect(home)) as c,c:
   c.execute('BEGIN');admin(c,actor)
-  return dict(groups=[dict(r) for r in c.execute('SELECT * FROM access_group ORDER BY name')],users=[dict(r) for r in c.execute('SELECT * FROM access_user ORDER BY account')])
+  found=features.rules(c);names=people.load(home);groups=[];users=[]
+  members={r[0].casefold():r[1] for r in c.execute('SELECT group_name,count(*) FROM access_user GROUP BY group_name')}
+  for r in c.execute('SELECT * FROM access_group ORDER BY name'):
+   groups.append(dict(r,members=members.get(r['name'].casefold(),0),off=len(features.switched_off(found,r['name']))))
+  for r in c.execute('SELECT u.*,g.level FROM access_user u JOIN access_group g ON g.name=u.group_name ORDER BY u.account'):
+   users.append(dict(r,name=names.get(people.key(r['account']),''),off=len(features.switched_off(found,r['group_name'],r['account'])),own=sum(k[:2]==('person',r['account'].casefold()) for k in found)))
+  return dict(groups=groups,users=users,me=actor)
 
 
-def ensure_admin(c):
+def ensure_admin(c,actor):
  if not c.execute("SELECT 1 FROM access_user u JOIN access_group g ON g.name=u.group_name WHERE u.enabled=1 AND g.level='admin' LIMIT 1").fetchone():raise ValueError('Keep at least one enabled administrator.')
+ if get(c,actor)['level']!='admin':raise ValueError('You cannot remove your own administrator access.')
 
 
 def audit(c,actor,event,before,after):
@@ -89,7 +107,8 @@ def audit(c,actor,event,before,after):
 
 
 def save_group(home,actor,q):
- name=group_name(q['name']);level=q['level']
+ """Save a group; q['was']: the name it had, to rename it."""
+ name=group_name(q['name']);level=q['level'];was=group_name(q['was']) if q.get('was','').strip() else name
  if level not in ROLES:raise ValueError('Select a valid access level.')
  raw=q.get('subs','').strip()
  subs=','.join(sorted({engine.normalize_sub(v) for v in raw.split(',') if v.strip()})) if level=='operator' else '*' if level in ('reviewer','admin') else ''
@@ -98,24 +117,153 @@ def save_group(home,actor,q):
  upload=int(level=='admin' or (level=='reviewer' and q.get('upload')=='1'))
  with closing(connect(home)) as c,c:
   c.execute('BEGIN IMMEDIATE');admin(c,actor)
-  before=c.execute('SELECT * FROM access_group WHERE name=?',(name,)).fetchone()
-  c.execute('INSERT INTO access_group VALUES(?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET level=excluded.level,subs=excluded.subs,release=excluded.release,upload=excluded.upload',(name,level,subs,release,upload));ensure_admin(c)
-  if get(c,actor)['level']!='admin':raise ValueError('You cannot remove your own administrator access.')
-  audit(c,actor,'group saved',dict(before) if before else None,dict(c.execute('SELECT * FROM access_group WHERE name=?',(name,)).fetchone()))
+  before=_group(c,was)
+  if was.casefold()!=name.casefold():
+   if not before:raise ValueError('This group is no longer in the list. Refresh it.')
+   if _group(c,name):raise ValueError(f'There is a group {name} already.')
+  if before and before['name']!=name:  # a new name: its people and its features go with it
+   if was.casefold()==name.casefold():c.execute('PRAGMA defer_foreign_keys=ON');c.execute('UPDATE access_group SET name=? WHERE name=?',(name,was))
+   else:c.execute('INSERT INTO access_group VALUES(?,?,?,?,?)',(name,level,subs,release,upload))
+   c.execute('UPDATE access_user SET group_name=? WHERE group_name=? COLLATE NOCASE',(name,was));c.execute("UPDATE access_feature SET name=? WHERE scope='group' AND name=?",(name,was))
+   if was.casefold()!=name.casefold():c.execute('DELETE FROM access_group WHERE name=?',(was,))
+  c.execute('INSERT INTO access_group VALUES(?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET level=excluded.level,subs=excluded.subs,release=excluded.release,upload=excluded.upload',(name,level,subs,release,upload));ensure_admin(c,actor)
+  audit(c,actor,'group saved',before,_group(c,name))
  return 'Group settings saved.'
 
 
+def _group(c,name):
+ r=c.execute('SELECT * FROM access_group WHERE name=?',(name,)).fetchone()
+ return dict(r) if r else None
+
+
+def remove_group(home,actor,name):
+ name=group_name(name)
+ with closing(connect(home)) as c,c:
+  c.execute('BEGIN IMMEDIATE');admin(c,actor);before=_group(c,name)
+  if not before:raise ValueError('This group is no longer in the list. Refresh it.')
+  held=c.execute('SELECT count(*) FROM access_user WHERE group_name=? COLLATE NOCASE',(name,)).fetchone()[0]
+  if held:raise ValueError(f'{before["name"]} still has {held} {"person" if held==1 else "people"}. Move them to another group first.')
+  c.execute('DELETE FROM access_group WHERE name=?',(name,));features.forget(c,'group',name)
+  audit(c,actor,'group removed',before,None)
+ return f'{before["name"]} was removed.'
+
+
+def _put_user(c,actor,who,name,enabled,shown=''):
+ """Within a save: a person with a group. shown: the name colleagues see; left as it is when blank."""
+ group=_group(c,name)
+ if not group:raise ValueError('Choose an existing group.')
+ before=c.execute('SELECT * FROM access_user WHERE account=?',(who,)).fetchone()
+ c.execute('INSERT INTO access_user VALUES(?,?,?) ON CONFLICT(account) DO UPDATE SET group_name=excluded.group_name,enabled=excluded.enabled',(who,group['name'],enabled))
+ if shown:people.put(c,who,shown)
+ audit(c,actor,'user saved',dict(before) if before else None,dict(c.execute('SELECT * FROM access_user WHERE account=?',(who,)).fetchone(),**(dict(name=shown) if shown else {})))
+ return before is None
+
+
 def save_user(home,actor,q):
- who=username(q['account']);name=group_name(q['group_name']);enabled=int(q.get('enabled')=='1')
+ who=username(q['account']);name=group_name(q['group_name']);enabled=int(q.get('enabled')=='1');shown=people.clean(q['name']) if q.get('name','').strip() else ''
  with closing(connect(home)) as c,c:
   c.execute('BEGIN IMMEDIATE');admin(c,actor)
-  group=c.execute('SELECT name FROM access_group WHERE name=?',(name,)).fetchone()
-  if not group:raise ValueError('Choose an existing group.')
-  before=c.execute('SELECT * FROM access_user WHERE account=?',(who,)).fetchone()
-  c.execute('INSERT INTO access_user VALUES(?,?,?) ON CONFLICT(account) DO UPDATE SET group_name=excluded.group_name,enabled=excluded.enabled',(who,group[0],enabled));ensure_admin(c)
-  if get(c,actor)['level']!='admin':raise ValueError('You cannot remove your own administrator access.')
-  audit(c,actor,'user saved',dict(before) if before else None,dict(c.execute('SELECT * FROM access_user WHERE account=?',(who,)).fetchone()))
+  _put_user(c,actor,who,name,enabled,shown);ensure_admin(c,actor)
+ people.load(home)
  return 'User settings saved.'
+
+
+def remove_user(home,actor,account):
+ who=username(account)
+ with closing(connect(home)) as c,c:
+  c.execute('BEGIN IMMEDIATE');admin(c,actor)
+  before=c.execute('SELECT * FROM access_user WHERE account=?',(who,)).fetchone()
+  if not before:raise ValueError('This person is no longer in the list. Refresh it.')
+  c.execute('DELETE FROM access_user WHERE account=?',(who,));features.forget(c,'person',who);ensure_admin(c,actor)
+  audit(c,actor,'user removed',dict(before),None)
+ return f'{people.show(who)} was removed. What they did keeps their name.'
+
+
+MOST=500  # people added at a time
+
+
+def add_staff(home,actor,text,group):
+ """Add or change people from a list: a line for each with the account, then the name and the group where they are given, separated by a
+ tab, a comma or a semicolon. group: for lines without one. Nothing is saved when a line is wrong."""
+ lines=[(n,[x.strip() for x in re.split(r'[\t;,]',line)]) for n,line in enumerate(str(text or '').splitlines(),1) if line.strip(' \t,;')]
+ if lines and lines[0][1][0].casefold() in ('account','windows account','user','username'):lines=lines[1:]
+ if not lines:raise ValueError('Enter a line for each person: the Windows account, and if you like the name and the group.')
+ if len(lines)>MOST:raise ValueError(f'Add at most {MOST} people at a time.')
+ wrong=[];todo=OrderedDict()
+ with closing(connect(home)) as c,c:
+  c.execute('BEGIN IMMEDIATE');admin(c,actor)
+  for n,cells in lines:
+   try:
+    who=username(cells[0]);shown=people.clean(cells[1]) if len(cells)>1 and cells[1] else '';into=group_name(cells[2] if len(cells)>2 and cells[2] else group or '')
+    if not _group(c,into):raise ValueError(f'there is no group {into}.')
+    if who in todo:raise ValueError('the account is listed twice.')
+    todo[who]=(into,shown)
+   except ValueError as exc:wrong.append(f'Line {n}: {exc}')
+  if wrong:raise ValueError('Nothing was saved. '+' '.join(wrong[:5])+(f' And {len(wrong)-5} more.' if len(wrong)>5 else ''))
+  added=sum(_put_user(c,actor,who,into,1,shown) for who,(into,shown) in todo.items());ensure_admin(c,actor)
+ people.load(home)
+ return dict(added=added,changed=len(todo)-added)
+
+
+def feature_list(home,actor):
+ """What the Features screen shows: every feature, what is switched off for whom, and the groups and people it can be set for."""
+ out=access_list(home,actor)
+ with closing(connect(home)) as c:
+  return dict(features=features.catalog(),rules=features.listing(c),groups=out['groups'],users=out['users'])
+
+
+def feature_save(home,actor,scope,name,changes):
+ """Switch parts of the app off or on for everyone, a group or a person."""
+ with closing(connect(home)) as c,c:
+  c.execute('BEGIN IMMEDIATE');admin(c,actor)
+  if scope=='group':
+   found=_group(c,group_name(name))
+   if not found:raise ValueError('Choose an existing group.')
+   name=found['name']
+  elif scope=='person':
+   name=username(name)
+   if not c.execute('SELECT 1 FROM access_user WHERE account=?',(name,)).fetchone():raise ValueError('Choose a person in the list.')
+  done=features.change(c,scope,name,changes)
+  if done:audit(c,actor,'features changed',dict(scope=scope,name=name,parts={k:b for k,(b,_) in done.items()}),dict(scope=scope,name=name,parts={k:a for k,(_,a) in done.items()}))
+ return dict(changed=len(done))
+
+
+HISTORY=('When (UTC)','By','What','For','Change')
+_said=dict(level='Access level',subs='Subnominals',release='Monthly release',upload='Loading files',group_name='Group',enabled='Enabled',name='Name')
+
+
+def _words(key,value):
+ if value is None:return 'none'
+ if key in ('release','upload','enabled'):return 'yes' if value else 'no'
+ return LEVELS.get(value,value) if key=='level' else 'all' if key=='subs' and value=='*' else str(value) or 'none'
+
+
+def _change(event,before,after):
+ """(for whom, what changed) of a row of the audit, in words."""
+ if event=='features changed':
+  whom={'everyone':'Everyone','group':f'Group {after["name"]}','person':people.show(after['name'])}[after['scope']]
+  named=lambda value:[features.NAMES.get(k,k) for k,v in after['parts'].items() if v is value]
+  on=[k for k in after['parts'] if after['parts'][k] or after['parts'][k] is None and after['scope']!='person'];same=named(None) if after['scope']=='person' else []
+  found=[('Switched off: ',named(False)),('Allowed: ',[features.NAMES.get(k,k) for k in on]),('As the group: ',same)]
+  return whom,'. '.join(head+'; '.join(x) for head,x in found if x)
+ one=after or before or {};whom=people.show(one['account']) if 'account' in one else 'Group '+str(one.get('name',''))
+ if not after:return whom,'Removed'
+ keys=[k for k in _said if k in after and (before is None or before.get(k)!=after[k]) and not (k=='name' and 'account' not in after and before is None)]
+ return whom,('New. ' if before is None else '')+'; '.join(f'{_said[k]}: '+(f'{_words(k,before.get(k))} to ' if before else '')+_words(k,after[k]) for k in keys) or 'No change'
+
+
+EVENTS={'initialize':'First start','user saved':'Person saved','user removed':'Person removed'}  # others by their own name
+
+
+def history(home,actor,limit=300):
+ """The changes to staff, groups and features, latest first."""
+ with closing(connect(home)) as c:
+  admin(c,actor);rows=[]
+  for r in c.execute('SELECT * FROM access_audit ORDER BY id DESC LIMIT ?',(limit,)):
+   try:d=json.loads(r['detail']);whom,said=_change(r['event'],d['before'],d['after'])
+   except (ValueError,KeyError,TypeError):whom,said='',r['detail']
+   rows.append([r['at'],r['actor'],EVENTS.get(r['event'],r['event'].capitalize()),whom,said])
+ return dict(headers=HISTORY,rows=rows)
 
 
 def scope_set(p):return None if p['subs']=='*' else frozenset(p['subs'].split(','))
@@ -126,18 +274,20 @@ def require_scope(p,sub):
  if allowed is not None and (not sub.strip() or engine.normalize_sub(sub) not in allowed):raise ValueError('Choose a subnominal assigned to your user group for this action.')
 
 
-def authorize(p,op,q):
+def authorize(p,op,q,part=''):
+ """Refuse what a person may not do: by the access level first, then by the features switched off. part: the operation whose features
+ count, when it is another one."""
  if op=='settings-status':return
  if p['level']=='denied':raise ValueError('This Windows account is not enabled in this workspace. Contact a workspace administrator.')
- if op in READ:return
  if op in ADMIN:
   if p['level']!='admin':raise ValueError('This action requires a workspace administrator.')
-  return
- if op not in WRITE:raise ValueError('Unknown operation.')
- if p['level']=='viewer':raise ValueError('Viewer access is read-only.')
- if op in ('upload','activate','ccd-diff-pick','ccd-diff-load','files-pick','files-load','register-month','register-remove','short-preview','short-commit','source-remove') and not p['upload']:raise ValueError('Your group cannot upload or activate workspace-wide inputs.')
- if op=='pool-release' and not p['release']:raise ValueError('Monthly release is disabled for your group.')
- if op in ('next-tag','ticket-recalculate','reco-generate','reco-all-preview','reco-all-approve','ar-clear','ar-ccd','pool-release','manual-impact-post','entry-generate','gap-post'):require_scope(p,q.get('sub',''))
+ elif op not in READ:
+  if op not in WRITE:raise ValueError('Unknown operation.')
+  if p['level']=='viewer':raise ValueError('Viewer access is read-only.')
+  if op in UPLOADS and not p['upload']:raise ValueError('Your group cannot upload or activate workspace-wide inputs.')
+  if op=='pool-release' and not p['release']:raise ValueError('Monthly release is disabled for your group.')
+  if op in ('next-tag','ticket-recalculate','reco-generate','reco-all-preview','reco-all-approve','ar-clear','ar-ccd','pool-release','manual-impact-post','entry-generate','gap-post'):require_scope(p,q.get('sub',''))
+ features.check(p,part or op,q)
 
 
 def profile_file():

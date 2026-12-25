@@ -23,9 +23,11 @@ import opening_control as oc
 import report_builder as rb
 import lookup
 import intake, operations, close_tools, input_review
+import archive
 import coord, coord_ops, shared_root, branding
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
+import features
 from contextlib import closing
 
 def valid_size(width,height):
@@ -149,7 +151,7 @@ class Bridge:
     def pick(self, slot):
         def do():
             perms=workspace.permissions(self._data,self._actor)
-            if slot=='Receivables breakup':workspace.authorize(perms,'notes-file',{})
+            if slot=='Receivables breakup':workspace.authorize(perms,'notes-file',{},'ar-clear')  # its subnominals are checked when it runs
             elif slot=='Opening pool':workspace.authorize(perms,'opening-preview',{})
             else:workspace.authorize(perms,'upload',{})
             if slot not in (*engine.SPECS,*gen.AUX,'Opening pool','Receivables breakup'): raise ValueError('Invalid source role.')
@@ -328,16 +330,17 @@ class Bridge:
         workspace.require_scope(perms,held['sub'])
         return self._start(manual_month.add_lines,self._data,held['path'],held['sha'],held['reason'],self._actor)
 
-    def _view360(self,op,q):
+    def _view360(self,op,q,perms):
         if op=='360-search':
-            unknown=wildcard.single(q.get('doc',''))
+            unknown=wildcard.single(q.get('doc',''));away=q.get('archives')=='1'
+            sections={k for k,part in features.SECTIONS.items() if part in perms['off']};places={k for k,part in features.PLACES.items() if part in perms['off']}
             def look():
                 doc=q.get('doc','')
                 if unknown:
-                    found=view360.find(self._data,doc)
+                    found=view360.find(self._data,doc,places,away)
                     if found['total']!=1:return found
                     doc=found['matches'][0][0]
-                found=view360.collect(self._data,doc)
+                found=view360.collect(self._data,doc,sections,away)
                 if q.get('files')=='1':found=view360.search_files(self._data,found,self._say)
                 return self._keep360(found)
             return self._start(look)
@@ -380,8 +383,8 @@ class Bridge:
         with self._lock:self._files['lookup']=dict(data=data,path=path)
         return lookup.preview(data)
 
-    def _lookup(self,op,q):
-        if op=='lookup-catalog':return lookup.catalog()
+    def _lookup(self,op,q,perms):
+        if op=='lookup-catalog':return lookup.catalog(features.trim_tables(lookup.SOURCES,perms['off']))
         if op=='lookup-list':return lookup.saved(self._data,self._actor)
         if op=='lookup-save':return lookup.save(self._data,self._actor,q.get('name',''),q['definition'])
         if op=='lookup-delete':return lookup.forget(self._data,self._actor,q.get('name',''))
@@ -421,7 +424,7 @@ class Bridge:
             pending=workspace.configured(self._profile) if admin and self._profile else None
             folder=str(self._data)
             if self._sharing: folder=f'{self._sharing.root} (shared workspace; this PC keeps its copy in {self._data})'
-            return dict(account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),folder=folder if admin else '',pending=str(pending) if pending and pending!=self._data and not self._sharing else '',can_switch=bool(self._profile) and admin and not self._sharing)
+            return dict(account=self._actor,level=perms['level'],group=perms['name'],subs=perms['subs'],release=bool(perms['release']),upload=bool(perms['upload']),off=perms['off'],pages=features.pages_off(perms['off']),token=features.token(perms),folder=folder if admin else '',pending=str(pending) if pending and pending!=self._data and not self._sharing else '',can_switch=bool(self._profile) and admin and not self._sharing)
         if op=='settings-users':return workspace.access_list(self._data,self._actor)
         if op in ('settings-folder-pick','settings-folder-save') and self._sharing:
             raise ValueError(f'This PC works on the shared workspace in {self._sharing.root}. To use a local data folder again, '
@@ -431,6 +434,22 @@ class Bridge:
             import shared_mode
             folder,self._selected_folder=self._selected_folder,None
             return self._start(shared_mode.use_folder,self,folder,q.get('new')=='1')
+        if op=='archive-months':return archive.months(self._data)
+        if op=='archive-list':return self._start(archive.listing,self._data)
+        if op=='archive-check':return self._start(archive.check,self._data,archive.picks(q.get('picks')),self._say)
+        if op in ('archive-put','archive-back'):
+            picks=archive.picks(q.get('picks'));save=self._sharing.run if self._sharing else (lambda label,fn:fn())
+            def moving():return archive.move(self._data,picks,q.get('reason',''),self._actor,op=='archive-put',save,self._say)
+            moving.saves_itself=True  # each register is a save of its own
+            return self._start(moving)
+        if op=='settings-history':return workspace.history(self._data,self._actor)
+        if op=='settings-group-remove':return workspace.remove_group(self._data,self._actor,q.get('name',''))
+        if op=='settings-user-remove':return workspace.remove_user(self._data,self._actor,q.get('account',''))
+        if op=='settings-staff-add':return workspace.add_staff(self._data,self._actor,q.get('text',''),q.get('group_name',''))
+        if op=='feature-list':return workspace.feature_list(self._data,self._actor)
+        if op=='feature-save':
+            changes=json.loads(q.get('changes') or '{}')
+            return workspace.feature_save(self._data,self._actor,q.get('scope'),q.get('name',''),changes)
         if op in ('settings-group-save','settings-user-save','settings-folder-save'):
             with self._lock:
                 if any(not j.done() for j in self._jobs.values()):raise ValueError('Wait for the current job to finish.')
@@ -459,7 +478,7 @@ class Bridge:
             changes={k:q[k] for k in LOOK if k in q}
             if not changes or any(not isinstance(v,str) or v not in LOOK[k][1] for k,v in changes.items()):raise ValueError('Choose a listed option.')
             self._write_preferences(**changes); report_style.use(self._prefs['report_style']);return changes
-        if op=='overview':return overview.read(self._data,allowed)
+        if op=='overview':return dict(hidden=True) if 'home.figures' in perms['off'] else features.trim_overview(overview.read(self._data,allowed),perms['off'])
         if op in ('period-transactions','reconciled-detail'):
             return close_tools.transactions(self._data,q.get('period',''),q.get('sub',''),q.get('state','all'),q.get('page',0),q.get('size',25),q['key'] if op=='reconciled-detail' else '')
         if op in ('period-pack','workspace-backup','period-export','reconciled-export'):
@@ -494,7 +513,7 @@ class Bridge:
         if op.startswith('notes-'):return self._notes(op,q,perms,allowed)
         if op in entry_ops.OPS:return entry_ops.run(self,op,q,perms,allowed)
         if op.startswith('ccd-diff-'):return self._ccd_diff(op,q)
-        if op=='report-summary':return self._start(reports.summary,self._data,q.get('sub',''),q.get('age_mode')=='detailed',q.get('age_status')=='next-month')
+        if op=='report-summary':return self._start(lambda:features.trim_report(reports.summary(self._data,q.get('sub',''),q.get('age_mode')=='detailed',q.get('age_status')=='next-month'),perms['off']))
         if op=='report-export':
             kind=q['kind']
             if kind=='template':
@@ -550,11 +569,12 @@ class Bridge:
             return self._start(registers.export,self._data,role,q,self._xlsx_path(dest)) if dest else None
         if op=='emd-search':return emd.search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='rates-search':return rates.search(self._data,q.get('ccy',''),q.get('period',''),q.get('page',0),q.get('size',25))
-        if op.startswith('360-'):return self._view360(op,q)
+        if op.startswith('360-'):return self._view360(op,q,perms)
         if op=='open-check':return self._start(open_checks.run,self._data,q.get('kind',''),q.get('sub',''),q.get('page',0),q.get('size',25))
         if op=='open-check-export':
             dest=self._dialog(save=True,filename='17029_Open_Pool_Checks.xlsx')
-            return self._start(open_checks.export,self._data,q.get('sub',''),self._xlsx_path(dest)) if dest else None
+            kinds=[k for k in open_checks.CHECKS if 'pool.'+k not in perms['off']]
+            return self._start(open_checks.export,self._data,q.get('sub',''),self._xlsx_path(dest),kinds) if dest else None
         if op=='split-read':return split.read(self._data,q['uid'],allowed)
         if op=='split-list':return split.history(self._data,q.get('sub',''))
         if op=='line-split':return self._start(split.split,self._data,q['uid'],json.loads(q.get('parts') or '[]'),q.get('reason',''),self._actor,allowed)
@@ -594,8 +614,8 @@ class Bridge:
             with self._lock:entry=self._files.get('opening amendment')
             if q.get('confirm')!='1' or not entry:raise ValueError('Preview and confirm the amendment first.')
             return self._start(oc.amend,self._data,entry[0],self._actor,True,q.get('reason',''),entry[1])
-        if op.startswith('lookup-'):return self._lookup(op,q)
-        if op=='custom-catalog':return rb.catalog(self._data)
+        if op.startswith('lookup-'):return self._lookup(op,q,perms)
+        if op=='custom-catalog':return rb.catalog(self._data,features.trim_tables(rb.MODELS,perms['off']))
         if op=='custom-list':return rb.view_reports(self._data,self._actor)
         if op=='custom-save':return rb.save_report(self._data,self._actor,q['name'],q['definition'])
         if op=='custom-run':return self._start(rb.execute,self._data,q['definition'])

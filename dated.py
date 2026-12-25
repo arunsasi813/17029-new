@@ -377,7 +377,7 @@ def _changes(home, db, folder, kind, sub, tail=''):
     if kind != 'cleared':
         yield from rows
         return
-    with closing(offsets.connect(home)) as c, closed.Closed(home, c) as files:
+    with closing(offsets.connect(home)) as c, closed.Closed(home, c, archives=True) as files:
         while some := list(islice(rows, 5000)):
             now = _became(files, [r[0] for r in some])
             yield from ((*r, now.get(r[0], 'Not in the pool any more')) for r in some)

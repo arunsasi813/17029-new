@@ -39,12 +39,17 @@ def load(home):
     return dict(_names)
 
 
+def put(c, account, name):
+    """Within a save on the access database: the name of a user."""
+    c.execute('CREATE TABLE IF NOT EXISTS person(account TEXT PRIMARY KEY,name TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP)')
+    c.execute('INSERT INTO person(account,name) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET name=excluded.name,at=CURRENT_TIMESTAMP', (key(account), clean(name)))
+
+
 def save(home, account, name):
-    name, who = clean(name), key(account)
+    name = clean(name)
     with closing(datastore.connect(home, 'access')) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        c.execute('CREATE TABLE IF NOT EXISTS person(account TEXT PRIMARY KEY,name TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP)')
-        c.execute('INSERT INTO person(account,name) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET name=excluded.name,at=CURRENT_TIMESTAMP', (who, name))
+        put(c, account, name)
     load(home)
     return name
 

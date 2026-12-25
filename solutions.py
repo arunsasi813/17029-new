@@ -48,6 +48,7 @@ class Tally:
 
     def __init__(self):
         self.found, self.months = {}, {}
+        self.away = {}  # (sub, period) -> the CCD months in the archive, in words
         self.interim, self.partly, self.loaded = {}, {}, {}  # (sub, period) -> CCD months: interim file only, some lines of an invoice, loaded
 
     def issue(self, row):
@@ -64,7 +65,11 @@ class Tally:
         one = self.found.get((row[0], row[1], 'CCD_ALLOCATION')) or self.found.get((row[0], row[1], 'OF_CCD_RATE'))
         if one is not None:
             one['aed'] = (one['aed'] or 0) + row[9]
+        if found := re.search('In the archive, not searched: ([^;]*)', row[14] or ''):
+            self.away[row[0], row[1]] = found[1]
         for month, said in re.findall(r'(20\d\d-\d\d): ([^;]*)', row[14] or ''):
+            if said == 'in the archive':
+                continue
             to = [self.months] if said.startswith('not uploaded') else [self.loaded, *([self.partly] if 'rows, signed' in said else [])]
             for one in to + ([self.interim] if said.endswith('interim file loaded') else []):
                 one.setdefault((row[0], row[1]), set()).add(month)
@@ -93,6 +98,8 @@ class Tally:
             if months:
                 entry['steps'].append('Load the CCD file of ' + ', '.join(months) + ': the invoices may be in it.')
                 entry['go'] = [_load('CCD', m) for m in months[:3]]
+            if (sub, period) in self.away:
+                entry['steps'].append(f'The CCD of {self.away[sub, period]} is in the archive and was not searched. An administrator can bring it back under Admin panel > Archive.')
             # A newer file of a loaded month: those that hold part of an invoice first, then the months around the period.
             part, loaded = self.partly.get((sub, period), set()), self.loaded.get((sub, period), set())
             older = sorted(part, key=lambda m: (m not in _around(period), m)) + [m for m in _around(period) if m in loaded and m not in part]
@@ -127,7 +134,7 @@ class Tally:
             elif others:
                 entry['steps'].append('Solve the other issues first: the difference usually goes with them.')
             else:
-                entry['steps'].append('When it is a true exchange difference, the month can be released with an Exchange Impact line, up to the limit an administrator sets under Settings (largest monthly difference).')
+                entry['steps'].append('When it is a true exchange difference, the month can be released with an Exchange Impact line, up to the limit an administrator sets under Admin panel > Limits.')
             entry['steps'].append('The Differences table below shows which references make up the amount.')
             if 'CCD_ALLOCATION' in others or 'OF_CCD_RATE' in others:
                 entry['fixes'].append('ccd')

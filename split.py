@@ -15,6 +15,7 @@ from contextlib import closing
 from decimal import Decimal
 from uuid import uuid4
 
+import archive
 import closed
 import engine as e
 import generation as g
@@ -37,7 +38,7 @@ def line(home, c, uid, allowed=None):
     find = lambda: c.execute('SELECT i.*,s.active FROM item i JOIN scope s USING(sub) WHERE line_uid=?', (uid,)).fetchone() if UID.fullmatch(uid) else None
     r = find()
     if not r and closed.was(c, uid):  # closed: nothing can be done with it, but it can be looked at
-        with closed.Closed(home, c) as files:
+        with closed.Closed(home, c, archives=True) as files:
             r = find() if files.ids([uid]) else None
     if not r:
         raise ValueError('Line ID was not found.')
@@ -285,7 +286,7 @@ def from_ccd(home, sub, actor, allowed=None, say=lambda text: None):
                     raise ValueError('A pending line changed meanwhile. Nothing was saved; run it again.')
                 _apply(c, now, parts, 'Broken up from the CCD files', actor, 'SPLIT-' + uuid4().hex)
                 done, tickets = done + 1, tickets + len(parts)
-    return dict(sub=sub, checked=len(waiting), done=done, tickets=tickets, left=left[:200], left_count=len(left),
+    return dict(sub=sub, checked=len(waiting), done=done, tickets=tickets, left=left[:200], left_count=len(left), note=archive.notes(home, 'CCD') if left else '',
                 left_headers=('Line ID', 'Period', 'Invoice', 'Currency', 'Entered Value', 'Accounted AED', 'Why it stays pending'))
 
 

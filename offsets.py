@@ -13,6 +13,7 @@ from hashlib import sha256
 import json
 import re
 
+import archive
 import closed
 import engine as e
 import datastore
@@ -253,6 +254,7 @@ def generate(home,sub,tolerance,mode,basis='document'):
    post_batch(c,code,sub,period,mode,net,groups=out['auto'])
   closed.sweep(c,home)
   out['entries']=done['entries'];out['entry_docs']=done['docs'];out['entry_codes']=', '.join(done['codes'])
+  out['note']=archive.note(c,'Reissue') if basis=='original' else ''
  return {k:str(v) if isinstance(v,Decimal) else v for k,v in out.items()}
 
 
@@ -359,7 +361,7 @@ def find_month(x,period):
 
 def listing(home,kind,sub,page,size,doc='',period=''):
  page,size=paging(page,size);doc=wildcard.clean(doc);sub=e.normalize_sub(sub) if sub.strip() else '';period=e.period_key(period) if period.strip() else ''
- sql={'proposals':"SELECT id,sub,doc,residual,tolerance FROM offset_proposal WHERE state='pending'",'offsets':'SELECT * FROM (SELECT * FROM offset_batch UNION ALL SELECT * FROM main.offset_group g WHERE NOT EXISTS (SELECT 1 FROM main.offset_batch_member m WHERE m.child=g.id)) WHERE 1=1'}[kind]
+ sql={'proposals':"SELECT id,sub,doc,residual,tolerance FROM offset_proposal WHERE state='pending'",'offsets':f'SELECT * FROM (SELECT * FROM offset_batch WHERE NOT {closed.SHELVED.format("id")} UNION ALL SELECT * FROM main.offset_group g WHERE NOT EXISTS (SELECT 1 FROM main.offset_batch_member m WHERE m.child=g.id)) WHERE 1=1'}[kind]
  if sub:sql+=' AND sub=?'
  args=(sub,) if sub else ()
  doc=doc if kind=='offsets' and doc.strip('%') else ''
@@ -377,7 +379,8 @@ def listing(home,kind,sub,page,size,doc='',period=''):
      UNION SELECT id FROM main.offset_group WHERE id=?) g LEFT JOIN group_reversal v ON v.child=g.child""",(r[0],)*3).fetchone()
     r.append('' if not n else 'Reopened' if n==of else f'{n} of {of} groups')
    if doc:in_groups(c,rows)
- return dict(total=total,page=page,rows=rows)
+  note=archive.note(c,archive.OFFSETS) if kind=='offsets' else ''
+ return dict(total=total,page=page,rows=rows,note=note)
 
 
 def in_groups(c,rows):
@@ -402,7 +405,7 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
   for col,value in clauses:
    if value:sql+=' AND '+col+'=?';params.append(value)
   return c.execute(sql,params)
- with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else []),*([('Remarks',remark)] if more and remark.strip() else [])]) as b:
+ with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else []),*([('Remarks',remark)] if more and remark.strip() else []),*([('Archive',archive.notes(home,archive.OFFSETS))] if kind=='offsets' else [])]) as b:
   sheet=lambda name,headers,rows:b.sheet(name,headers,rows,money[name])
   with closing(connect(home)) as c,closed.Closed(home,c) as x,c:
    c.execute('BEGIN')
@@ -431,7 +434,7 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account=''):
      here=cells.rows(c,mine,f"{tail} AND ? IN ('',{by[0][0]}) ORDER BY {','.join(by[0])}",(sub,),whole,by[0])
      return report_style.merged(here,(r for batch in (x.batches(codes) if x.any else ()) for r in cells.rows(x.lines,columns,f"FROM closed {more} AND {batch}{theirs} ORDER BY {','.join(by[1])}",(),whole,by[1])))
     held=lambda child:(f'LEFT JOIN main.offset_batch_member m ON m.child={child} LEFT JOIN main.offset_group_number n ON n.child={child}',f'coalesce(m.code,{child})')
-    sheet('Reconciliation Batches',GROUP_HEAD,c.execute(f"SELECT * FROM offset_batch WHERE ? IN ('',sub){some('id')}",(sub,)))
+    sheet('Reconciliation Batches',GROUP_HEAD,c.execute(f"SELECT * FROM offset_batch WHERE ? IN ('',sub) AND NOT {closed.SHELVED.format('id')}{some('id')}",(sub,)))
     if c.execute('SELECT 1 FROM group_reversal LIMIT 1').fetchone():
      sheet('Group Reversals',('Group ID','Subnominal','Reversed on','Actor','Reason','Reversal AED','Impact Line ID','Reopened lines'),c.execute(
       f"SELECT code,sub,day,actor,reason,impact,line_uid,member_count FROM group_reversal r WHERE ? IN ('',sub){some('coalesce((SELECT code FROM main.offset_batch_member WHERE child=r.child),r.child)')}{ours('r.child')}",(sub,)))

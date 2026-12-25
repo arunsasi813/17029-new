@@ -21,6 +21,13 @@
 
   window.ui = { node, count, month, size, some, openPool };
 
+  /* A line under a list or a result that says which months were not searched, because they are in the archive. */
+  window.archiveNote = (at, text) => {
+    let p = at.nextElementSibling;
+    if (!p || !p.classList.contains('archive-note')) { if (!text) return; p = node('p', { class: 'archive-note', role: 'status' }); at.after(p); }
+    p.textContent = text || ''; p.hidden = !text;
+  };
+
   /* On a narrow window each row becomes a card, with the heading beside each value. */
   function labelled(t) {
     const heads = [...t.tHead.rows[0].cells].map(c => c.textContent);
@@ -51,8 +58,61 @@
     }
     hideThemes();
     if (id === 'home') overview();
+    if (id === 'doc360') window.archiveLook?.();
     if (registers[id] && registers[id].auto) registers[id].load(0);
   };
+
+  /* ---- what is switched off for this person (features.py): it is refused by the app in any case, and not shown here ----
+     A control names its parts in data-part, and is hidden when one of them is off. SHOWS: the controls that are in the page from the start. */
+  const SHOWS = {
+    'home.figures': '#home-tiles,#home-todo,#home-chart,#home-close,#home-registers,h2:has(+#home-registers)', 'inputs.load': '#upload-one', 'inputs.remove': '#source-remove,details:has(>#activate)',
+    'generate.draft': '#append', 'generate.manual': '#month-panel', 'generate.release': '#release-box', 'pool.export': '#pool-export', 'pool.split': '#line-split-open', 'pool.notes': '#page-pool-notes .panel:has(#annotation-lookup)', 'pool.bulk': '#page-pool-notes .panel:has(#notes-box)',
+    'entries.accounts': '#pool-ticks,#line-account-open,#annotation-account,#pool-grid .pick', 'reco.approve': '#reco-review,#reco-select-all,#reco-grid .row-detail', 'manual.match': '#manual-find,#manual-selection-bar,#manual-grid,.pager:has(>#manual-prev),#manual-commit', 'manual.impact': '#manual-impact',
+    'offsets.export': '#offset-export,#detail-xlsx', 'offsets.reopen': '#reopen-panel,#offsets-grid .pick', 'ar.breakup': '#ar-clear>.actions:has([data-slot]),#ar-clear>p:first-child', 'ar.ccd': '#ar-clear>.actions:has(#ar-ccd),#ar-clear>.actions+p',
+    'short.load': '#page-short .panel:has(#so-preview)', 'short.export': '#so-export', 'doc360.files': '#d360-form label:has([name=files])', 'doc360.archive': '#d360-archive',
+    ...Object.fromEntries(['summary', 'remarks', 'ageing', 'period', 'dated', 'custom'].map(k => ['reports.' + k, `[data-report-open=${k}]`])), 'reports.relations': '[data-report-open=relationships]', 'reports.export': '#report-download,#period-xlsx,#period-pack,#cr-export', 'lookup.export': '#lookup-export',
+    'files.save': '#export-xlsx,#ir-export,#pool-export,#offset-export,#detail-xlsx,#so-export,#report-download,#period-xlsx,#period-pack,#cr-export,#lookup-export,#oc-template,#opening-template,#opening-edit',
+    ...Object.fromEntries([['rates', 'Exchange rates'], ['lg', 'LG'], ['raf', 'RAF'], ['paid', 'Paid Seat'], ['emd', 'EMD'], ['reissue', 'Reissue']].map(([k, name]) => [k + '.load', `[data-files="${name}"]`])),
+  };
+  const FEATURE = { OF: 'inputs', SLP: 'inputs', CCD: 'inputs', 'Exchange IT': 'inputs', 'Exchange rates': 'rates', LG: 'lg', RAF: 'raf', 'Paid Seat': 'paid', EMD: 'emd', Reissue: 'reissue' };
+  const LOADS = [...new Set(Object.values(FEATURE))].map(k => k + '.load');
+  let off = {}, closed = new Set(), denied = false, token = null;
+  const hiding = node('style', { id: 'rights-css' });
+  document.head.append(hiding);
+  const may = window.may = part => !(part in off);
+  const mayLoad = role => role === 'Any' ? LOADS.some(may) : may(FEATURE[role] + '.load');
+  window.pageOff = id => closed.has(id) || denied && id !== 'settings' || ['staff', 'features', 'archive', 'limits'].includes(id) && window.rights?.level !== 'admin';
+  /* Choices of a drop-down that are switched off go; the first of the others is chosen then. */
+  function choices(select, part) {
+    const all = select.all = select.all || [...select.options], left = all.filter(o => may(part + o.value));
+    if (left.length === select.options.length && left.every((o, i) => o === select.options[i])) return;
+    const was = select.value; select.replaceChildren(...left);
+    if (left.some(o => o.value === was)) select.value = was; else { select.selectedIndex = 0; select.dispatchEvent(new Event('change')); }
+  }
+  window.applyRights = d => {
+    off = d.off || {}; closed = new Set(d.pages || []); denied = d.level === 'denied'; token = d.token ?? ''; window.rights = d;
+    const css = [...closed].map(p => `[data-page="${p}"],[data-open="${p}"]`);
+    for (const k of Object.keys(off)) css.push(`[data-part~="${k}"]`, SHOWS[k]);
+    if (!mayLoad('Any')) css.push('[data-files="Any"]');
+    if (!['document', 'original', 'conjunction'].some(k => may('reco.' + k))) css.push('#reco-form>label,#reco-form>.forms,#reco-form [type=submit]');
+    hiding.textContent = css.some(Boolean) ? css.filter(Boolean).join(',') + '{display:none!important}' : '';
+    for (const b of pages) b.hidden = denied && b.dataset.page !== 'settings';
+    for (const g of document.querySelectorAll('.nav-group')) g.hidden = g.id === 'nav-admin' ? d.level !== 'admin' : [...g.querySelectorAll('[data-page]')].every(b => window.pageOff(b.dataset.page));
+    if (Object.keys(off).length || el('reco-form').elements.basis.all) choices(el('reco-form').elements.basis, 'reco.');
+    const kinds = el('checks-box').querySelector('select'); if (kinds && (Object.keys(off).length || kinds.all)) choices(kinds, 'pool.');
+    const steps = document.querySelector('#page-home .steps'); steps.previousElementSibling.hidden = [...steps.querySelectorAll('[data-open]')].every(b => window.pageOff(b.dataset.open));  // its heading
+    const page = document.querySelector('.page:not([hidden])').id.slice(5);
+    if (window.pageOff(page)) navigate(denied ? 'settings' : 'home');
+    document.dispatchEvent(new CustomEvent('rights', { detail: d }));
+  };
+  /* The panel of users and locks asks every few seconds: an administrator may have changed what this person can do. */
+  window.rightsChanged = async now => {
+    if (token === null || now === token) return;
+    token = now;
+    try { const d = await route('settings-status', {}); if (d.token === undefined && denied) return; window.applyRights(d); window.toast?.('An administrator changed what you can do in this workspace. The menu and the screens show it now.'); if (!el('page-home').hidden) overview(); } catch (e) { /* asked again with the next change */ }
+  };
+  window.refreshRights = async () => { try { window.applyRights(await route('settings-status', {})); } catch (e) { /* the next change asks again */ } };
+  document.addEventListener('DOMContentLoaded', () => { if (window.rights) window.applyRights(window.rights); });  // the answer came before the page was complete
 
   /* ---- themes and export styles ---- */
   const media = matchMedia('(prefers-color-scheme: dark)');
@@ -182,19 +242,21 @@
   async function overview() {
     try {
       const r = await route('overview', {});
+      if (r.hidden) { el('home-line').textContent = 'Choose a screen in the menu.'; return; }
       el('home-line').textContent = r.released ? `Last released month: ${month(r.released)}, ${count(r.subs)} subnominal${r.subs === 1 ? '' : 's'} in the pool.` : 'No month has been released yet. Load the monthly files to begin.';
+      const shown = (value, ...rest) => value === null ? [] : [tile(rest[0], count(value), ...rest.slice(1))];  // null: switched off for this person
       el('home-tiles').replaceChildren(
-        tile('Open exceptions', count(r.open), 'Lines in the Exception Pool', 'pool'),
-        tile('Receivables pending', count(r.pending), 'Invoices awaiting their breakup', 'ar', r.pending ? 'wait' : ''),
-        tile('Proposals to review', count(r.proposals), 'Mixed-source matches', 'reco', r.proposals ? 'wait' : ''),
-        tile('Differences to post', count(r.waiting), 'Manual reco impact pool', 'manual', r.waiting ? 'wait' : ''));
+        ...shown(r.open, 'Open exceptions', 'Lines in the Exception Pool', 'pool'),
+        ...shown(r.pending, 'Receivables pending', 'Invoices awaiting their breakup', 'ar', r.pending ? 'wait' : ''),
+        ...shown(r.proposals, 'Proposals to review', 'Mixed-source matches', 'reco', r.proposals ? 'wait' : ''),
+        ...shown(r.waiting, 'Differences to post', 'Manual reco impact pool', 'manual', r.waiting ? 'wait' : ''));
       window.homeTodo(r.todo);
       const latest = {};
       for (const [role, [, m]] of Object.entries(r.inputs)) if (m) (latest[m] = latest[m] || []).push(role);
       el('step-inputs').textContent = Object.keys(latest).sort().reverse().map(m => `${month(m)}: ${latest[m].join(', ')}`).join('; ') || 'OF, SLP, CCD and Exchange IT';
-      const reg = (label, key, page) => { const v = r.registers[key] || [0, '']; return tile(label, v[0] ? month(v[1]) : 'Empty', v[0] ? `${count(v[0])} file${v[0] === 1 ? '' : 's'}` : 'No files loaded', page); };
-      el('home-registers').replaceChildren(reg('LG', 'LG', 'lg'), reg('RAF', 'RAF', 'raf'), reg('Paid Seat', 'Paid Seat', 'paid'), reg('EMD', 'EMD', 'emd'), reg('Reissue', 'Reissue', 'tickets'),
-        reg('Short / Over', 'Short / Over', 'short'), tile('Exchange rates', r.rates[1] ? month(r.rates[1]) : 'Empty', r.rates[0] ? `${count(r.rates[0])} currencies` : 'No rates loaded', 'rates'));
+      const reg = (key, page) => { const v = r.registers[key]; return v ? [tile(key, v[0] ? month(v[1]) : 'Empty', v[0] ? `${count(v[0])} file${v[0] === 1 ? '' : 's'}` : 'No files loaded', page)] : []; };
+      el('home-registers').replaceChildren(...reg('LG', 'lg'), ...reg('RAF', 'raf'), ...reg('Paid Seat', 'paid'), ...reg('EMD', 'emd'), ...reg('Reissue', 'tickets'),
+        ...reg('Short / Over', 'short'), ...(r.rates ? [tile('Exchange rates', r.rates[1] ? month(r.rates[1]) : 'Empty', r.rates[0] ? `${count(r.rates[0])} currencies` : 'No rates loaded', 'rates')] : []));
       monthChart(r.ageing);
       closeStatus(r.close, r.close.filter(x => x.active).map(x => x.last).sort().pop() || '');
       el('home-status').textContent = '';
@@ -208,13 +270,13 @@
   document.body.append(jump);
   let shown = [], at = 0;
   function actions() {
-    const out = pages.map(b => ({ text: title(b), note: groupOf(b) ? groupOf(b).querySelector('.nav-head').textContent : '', run: () => navigate(b.dataset.page) }));
+    const out = pages.filter(b => !window.pageOff(b.dataset.page)).map(b => ({ text: title(b), note: groupOf(b) ? groupOf(b).querySelector('.nav-head').textContent : '', run: () => navigate(b.dataset.page) }));
     for (const p of document.querySelectorAll('.page[data-parent]')) {
-      const above = pages.find(b => b.dataset.page === p.dataset.parent); if (above.hidden) continue;
+      const above = pages.find(b => b.dataset.page === p.dataset.parent); if (window.pageOff(p.id.slice(5)) || window.pageOff(p.dataset.parent)) continue;
       out.push({ text: p.querySelector('h1').textContent, note: title(above), run: () => navigate(p.id.slice(5)) });
     }
-    out.push({ text: 'Load files of any kind', note: 'Action', run: () => pickFiles('Any') });
-    for (const role of Object.keys(ROLES)) if (role !== 'Any') out.push({ text: `Load ${ROLES[role].name} files`, note: 'Action', run: () => pickFiles(role) });
+    if (mayLoad('Any')) out.push({ text: 'Load files of any kind', note: 'Action', run: () => pickFiles('Any') });
+    for (const role of Object.keys(ROLES)) if (role !== 'Any' && mayLoad(role)) out.push({ text: `Load ${ROLES[role].name} files`, note: 'Action', run: () => pickFiles(role) });
     for (const [key, name] of look ? look.themes : []) out.push({ text: 'Theme: ' + name, note: 'Appearance', run: () => pickTheme(key) });
     return out;
   }
@@ -307,7 +369,7 @@
       const map = f.fields && !f.problem ? columns(f, r) : null;
       if (map) info.append(map);
       if (any) {
-        r.kind = node('select', { 'aria-label': 'Type of ' + f.name, onchange: () => shape() }, new Option('Choose', ''), ...KINDS.map(k => new Option(k[1], k[0]))); r.kind.value = (f.role || '') + (f.kind ? '|' + f.kind : ''); r.kind.disabled = !!f.problem;
+        r.kind = node('select', { 'aria-label': 'Type of ' + f.name, onchange: () => shape() }, new Option('Choose', ''), ...KINDS.filter(k => mayLoad(k[0].split('|')[0])).map(k => new Option(k[1], k[0]))); r.kind.value = (f.role || '') + (f.kind ? '|' + f.kind : ''); r.kind.disabled = !!f.problem;
         r.subs = node('input', { type: 'text', 'aria-label': 'Subnominal of ' + f.name, oninput: refresh, spellcheck: 'false' }); r.subs.value = f.subs || '';
       }
       function shape() {
@@ -380,7 +442,7 @@
         page = r.page; const per = Number(el('page-size').value);
         info.textContent = r.total ? `${count(page * per + 1)} to ${count(page * per + r.rows.length)} of ${count(r.total)}` : 'No matching rows';
         el(key + '-prev').disabled = !page; el(key + '-next').disabled = (page + 1) * per >= r.total;
-        el(key + '-grid').replaceChildren(table(r.headers, r.rows)); if (after) after(r);
+        el(key + '-grid').replaceChildren(table(r.headers, r.rows)); window.archiveNote(info.closest('.pager'), r.note); if (after) after(r);
       } catch (e) { if (mine === turn) info.textContent = e.message; }
     }
     form.onsubmit = e => { e.preventDefault(); query = Object.fromEntries(new FormData(form)); load(0); };
@@ -411,12 +473,12 @@
       } catch (error) { said.textContent = error.message; go.disabled = stop.disabled = false; }
     } }, node('div', { class: 'dialog-body' }, removing ? null : node('label', {}, 'Month', when), node('label', {}, 'Reason', why)), node('div', { class: 'dialog-foot' }, said, stop, go));
     change.replaceChildren(node('div', { class: 'dialog-head' }, node('div', {}, node('h2', { id: 'register-title', text: removing ? 'Remove a file' : 'Change the month of a file' }),
-      node('p', { text: removing ? `${f.name}: its ${count(f.rows)} rows leave the register. The archived original is kept.` : `${f.name}: ${count(f.rows)} rows, now in ${month(f.period)}.` }))), form);
+      node('p', { text: removing ? `${f.name}: its ${count(f.rows)} rows leave the register. The original file is kept.` : `${f.name}: ${count(f.rows)} rows, now in ${month(f.period)}.` }))), form);
     change.showModal(); (removing ? why : when).focus();
   }
   change.addEventListener('cancel', e => { if (change.querySelector('.dialog-foot button:disabled')) e.preventDefault(); });
-  let mayChange = false;
   for (const [role, key] of Object.entries(KEYS)) {
+    let mayChange = false;
     const form = el(key + '-search'), panel = form.closest('.panel'), said = node('p', { role: 'status', 'aria-live': 'polite' }), grid = node('div');
     const box = node('details', { class: 'loaded-files' }, node('summary', { text: 'Loaded files' }), said, grid);
     panel.after(box);
@@ -426,21 +488,21 @@
       try {
         const [r, access] = await Promise.all([route('register-files', { role }), route('settings-status', {})]);
         if (mine !== turn) return;
-        mayChange = access.level === 'admin' || (access.upload && access.level !== 'viewer');
+        mayChange = may(FEATURE[role] + '.correct') && (access.level === 'admin' || (access.upload && access.level !== 'viewer'));
         said.textContent = message || (r.files.length ? '' : 'No files are loaded.');
         const repeated = r.files.some(f => f.repeated != null);
         const act = (f, text, op) => node('button', { type: 'button', text, 'aria-label': `${text} ${f.name}`, onclick: () => ask(role, f, op, show) });
         grid.replaceChildren(...(r.files.length ? [node('div', { class: 'table-wrap' }, node('table', { class: 'keep' }, node('thead', {}, node('tr', {},
           ...['Month', 'File', 'Rows', ...(repeated ? ['Already registered'] : []), 'Loaded by', 'Loaded UTC', ...(mayChange ? ['Correct'] : [])].map(h => node('th', { scope: 'col', class: /^(Rows|Already registered)$/.test(h) ? 'amount' : null, text: h })))),
-          node('tbody', {}, ...r.files.map(f => node('tr', {}, node('td', { text: f.period.includes(' to ') ? f.period : month(f.period) }), node('td', { text: f.name }), node('td', { class: 'amount', text: count(f.rows) }),
+          node('tbody', {}, ...r.files.map(f => node('tr', {}, node('td', { text: f.period.includes(' to ') ? f.period : month(f.period) }), node('td', {}, f.name, f.archived ? node('span', { class: 'chip archived', text: 'In the archive' }) : null), node('td', { class: 'amount', text: count(f.rows) }),
             repeated ? node('td', { class: 'amount', text: count(f.repeated) }) : null, node('td', { text: person(f.by) }), node('td', { text: f.at }),
-            mayChange ? node('td', { class: 'row-actions' }, f.period.includes(' to ') ? null : act(f, 'Month', 'register-month'), act(f, 'Remove', 'register-remove')) : null)))))] : []),
+            mayChange ? node('td', { class: 'row-actions' }, ...f.archived ? [] : [f.period.includes(' to ') ? null : act(f, 'Month', 'register-month'), act(f, 'Remove', 'register-remove')].filter(Boolean)) : null)))))] : []),
           ...(r.changes.length ? [node('details', {}, node('summary', { text: 'Corrections made' }), table(['UTC', 'File', 'Change', 'Reason', 'By'], r.changes))] : []));
       } catch (e) { said.textContent = e.message; }
     }
     box.ontoggle = () => { if (box.open && !grid.children.length) show(); };
     document.addEventListener('files-loaded', e => { if (e.detail === role && box.open) show(); else if (e.detail === role) grid.replaceChildren(); });
-    const save = node('button', { type: 'button', text: 'Export to Excel', onclick: async () => {
+    const save = node('button', { type: 'button', text: 'Export to Excel', 'data-part': FEATURE[role] + '.export files.save', onclick: async () => {
       const info = panel.querySelector('.pager [role=status]'), was = info.textContent; save.disabled = true;
       try { const job = await route('register-export', { role, ...Object.fromEntries(new FormData(form)) }); if (job) { const r = await poll(job.id, info); info.textContent = `Saved ${r.file}, ${count(r.rows)} rows.`; } else info.textContent = was; }
       catch (e) { info.textContent = e.message; } finally { save.disabled = false; }

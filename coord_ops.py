@@ -10,6 +10,7 @@ from pathlib import Path
 import coord
 import datastore
 import engine
+import features
 import people
 
 # Operations that work on one subnominal named in the request.
@@ -30,6 +31,7 @@ GROUP = {'manual-commit': 'manual', 'reco-all-approve': 'reco', 'reco-approve': 
 # Workspace-wide activities.
 GLOBAL = {
     'upload': ('inputs', 'Input upload'), 'activate': ('inputs', 'Input activation'),
+    'archive-put': ('inputs', 'Archive'), 'archive-back': ('inputs', 'Archive'),
     'source-remove': ('inputs', 'Input removal'), 'files-load': ('inputs', 'Register upload'), 'ccd-diff-load': ('inputs', 'CCD difference'),
     'register-month': ('inputs', 'Register month change'), 'register-remove': ('inputs', 'Register file removal'),
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
@@ -37,7 +39,7 @@ GLOBAL = {
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
     'gap-limit-save': ('config', 'Largest monthly difference'),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and remarks')),
-    'settings-group-save': ('settings', 'Access settings'), 'settings-user-save': ('settings', 'Access settings'),
+    **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),
     'settings-folder-save': ('settings', 'Data folder setting'),
     'storage-compact': ('settings', 'Storage clean-up'), 'storage-clean': ('settings', 'Storage clean-up'),
 }
@@ -160,7 +162,7 @@ def panel(bridge, op, q, perms):
     admin = perms['level'] == 'admin'
     if op == 'coord-status':
         result = c.status(q.get('page', ''), q.get('idle', 0))
-        result.update(admin=admin, level=perms['level'], names=people.load(bridge._data), folder=getattr(bridge, '_coord_where', None))
+        result.update(admin=admin, level=perms['level'], rights=features.token(perms), names=people.load(bridge._data), folder=getattr(bridge, '_coord_where', None))
         import shared_mode
         result['data'] = shared_mode.status(bridge, detail=admin and q.get('data') == '1')
         if admin and q.get('events') == '1':

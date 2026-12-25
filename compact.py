@@ -113,10 +113,10 @@ def _ccd(c, home, objects, say, notes):
                 problem = ''
                 try:
                     if not sha or not (Path(objects) / sha).is_file():
-                        raise ValueError('its archived original is missing')
+                        raise ValueError('its stored original is missing')
                     found = lines.write('ccd', file, ((line, *e.ccd_row(r)) for line, r in e.rows(Path(objects) / sha, 'CCD')), tally='identity IS NULL')
                     if found['rows'] != count:
-                        problem = f'its archived original has {found["rows"]:,} lines, the table {count:,}'
+                        problem = f'its stored original has {found["rows"]:,} lines, the table {count:,}'
                     elif found['tally']:
                         notes.append(f'CCD file {name}: some lines have no payment identity or charge amount; generation says so when an invoice needs one.')
                 except (ValueError, KeyError, OSError) as exc:

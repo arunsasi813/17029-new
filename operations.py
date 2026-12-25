@@ -54,7 +54,7 @@ def tolerance(c,value):
  top=maximum(c)
  tol=min(LIMIT,top) if value in (None,'') else e.typed_money(value,'tolerance')
  if tol<0:raise ValueError('Enter a tolerance of zero or more.')
- if tol>top:raise ValueError(f'The tolerance can be at most AED {top}, the maximum set by an administrator in Settings.')
+ if tol>top:raise ValueError(f'The tolerance can be at most AED {top}, the maximum set by an administrator in the Admin panel under Limits.')
  return tol
 
 

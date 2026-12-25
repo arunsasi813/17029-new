@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, NamedTemporaryFile
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
+import archive
 import closed
 import engine as e
 import intake
@@ -80,10 +81,10 @@ def closed_query(period='',sub='',key='',state='all'):
 LINE=(*('item.'+k for k in o.ITEM_KEYS),COMMON,'line_uid','comment','remarks','notes');DAY='(SELECT day FROM offset_group WHERE id=item.reco_group)'
 
 
-def values(home,c,where,args):
- """The lines that where holds for, as HEAD lists them, by ID."""
+def values(home,c,where,args,archives=False):
+ """The lines that where holds for, as HEAD lists them, by ID. archives: with originals the archive has too."""
  rows=c.execute(f'SELECT {",".join(LINE)},{DAY},{o.group_ref("item.reco_group")} FROM item WHERE {where} ORDER BY item.id',args)
- for r,original in tickets.originals(home,c,rows):
+ for r,original in tickets.originals(home,c,rows,archives=archives):
   yield [*r[:-2],original,r[-2] or '',r[-1] or '']
 
 
@@ -103,7 +104,15 @@ def transactions(home,period,sub='',state='all',page=0,size=25,key=''):
  with closing(o.connect(home)) as c,closed.Closed(home,c) as x,c:
   c.execute('BEGIN');total,page,ids=x.page(*row_query(period,sub,key,state),*closed_query(period,sub,key,state),page,size)
   rows=list(values(home,c,f"item.id IN ({','.join(map(str,ids))})",()))
- return dict(headers=HEAD,total=total,page=page,rows=rows)
+  if key and not total:shelved(c,key)
+  note=archive.note(c,'Offset Pool') if state in ('all','offset') and not key else ''
+ return dict(headers=HEAD,total=total,page=page,rows=rows,note=note)
+
+
+def shelved(c,key):
+ # Say so when the reconciliation asked for is in the archive.
+ month=closed.shelved(c,split_key(key)[0])
+ if month:raise ValueError(f'{key.strip().upper()}: this reconciliation of {month} is in the archive. {archive.BACK}')
 
 
 def workbook(home,dest,period='',sub='',state='all',key=''):
@@ -114,7 +123,7 @@ def workbook(home,dest,period='',sub='',state='all',key=''):
   def add(name,headers,rows):b.sheet(name,headers,rows,(9,10) if name in ('Pool transactions','Reconciled lines') else [i for i,h in enumerate(headers) if h.endswith('AED')],listed=name!='Report basis')
   with closing(o.connect(home)) as c,closed.Closed(home,c) as x,c:
    c.execute('BEGIN')
-   if key and not x.page(*search,0,1)[0]:raise ValueError('No reconciled lines found for that code.')
+   if key and not x.page(*search,0,1)[0]:shelved(c,key);raise ValueError('No reconciled lines found for that code.')
    add('Report basis',('Field','Value'),[*facts,('Basis','Current stored state; not a historical closing snapshot. Original Document is resolved against the current ticket register.')])
    if key:
     code,group=split_key(key)
@@ -131,7 +140,7 @@ def workbook(home,dest,period='',sub='',state='all',key=''):
 
 def location(home,dest):
  home=Path(home).resolve();dest=Path(dest).resolve()
- if dest.is_relative_to(home):raise ValueError('Save this archive outside the live workspace folder.')
+ if dest.is_relative_to(home):raise ValueError('Save this file outside the live workspace folder.')
  return home,dest
 
 
@@ -154,12 +163,12 @@ def period_pack(home,period,dest):
    z.write(work,'reports/Transactions.xlsx',compress_type=ZIP_STORED)
    with closing(e.db(home)) as c,c:
     c.execute('BEGIN');files=[]
-    for row in intake.records(c):
+    for row in intake.records(c,archives=True):
      months,mode,subs=intake.record(row)
      if period not in months:continue
      obj=datastore.area(home,'objects')/row['sha'];name=re.sub(r'[^\w. -]','_',row['name'])[:150].strip(' .') or 'input'
      arc=f"inputs/{row['id']}-{name}";exists=obj.is_file()
-     files.append(dict(id=row['id'],role=row['role'],name=row['name'],coverage=months,scope=mode,subnominals=subs,sha256=row['sha'],removed=bool(row['removed']),kind=row['kind'],archive=arc if exists else None))
+     files.append(dict(id=row['id'],role=row['role'],name=row['name'],coverage=months,scope=mode,subnominals=subs,sha256=row['sha'],removed=bool(row['removed']),archived=bool(row['archived']),kind=row['kind'],archive=arc if exists else None))
      if exists:
       with datastore.read_original(obj) as src,z.open(arc,'w',force_zip64=True) as target:shutil.copyfileobj(src,target,1024*1024)
    runs=[]

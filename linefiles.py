@@ -21,6 +21,9 @@ Two ways to read:
 
 A repeated line is found with its signature, 8 bytes of the SHA-256 of all its source columns. Those are
 in files of their own (ref_sig, emd_sig): only the PC that uploads needs them.
+
+Old uploads can be put in the archive (archive.py). They are named in line_archive, and nothing reads their
+lines then, because every reader finds its files through listed(). Who has to see them says so: archives=True.
 """
 import csv
 import hashlib
@@ -39,6 +42,7 @@ import wildcard
 
 FOLDER = 'lines'
 CATALOG = 'line_file'
+ARCHIVE = 'line_archive'
 GROUP_ROWS = 20480    # lines a search reads at a time
 KEEP_LOOSE = 3600     # seconds a file no upload names is kept: a save may be about to name it
 I, V, M = 'INTEGER', 'VARCHAR', 'DECIMAL(18,2)'
@@ -268,24 +272,41 @@ def signature(digest):
 def schema(c):
     c.execute(f'CREATE TABLE IF NOT EXISTS {CATALOG}(tbl TEXT NOT NULL,file INTEGER NOT NULL,part INTEGER NOT NULL,name TEXT NOT NULL,rows INTEGER NOT NULL,bytes INTEGER NOT NULL,'
               'PRIMARY KEY(tbl,file,part)) WITHOUT ROWID')
+    c.execute(f'CREATE TABLE IF NOT EXISTS {ARCHIVE}(tbl TEXT NOT NULL,file INTEGER NOT NULL,PRIMARY KEY(tbl,file)) WITHOUT ROWID')
 
 
-def listed(c, table, uploads=None):
-    """[(upload, part, name, lines, bytes)] of a table in its catalog on connection c, for some uploads or all."""
+def rows_of(c, sql, args):
+    """The rows of a query, none when a table is missing."""
     try:
-        rows = c.execute(f'SELECT file,part,name,rows,bytes FROM main.{CATALOG} WHERE tbl=? ORDER BY file,part', (table,)).fetchall()
+        return c.execute(sql, args).fetchall()
     except sqlite3.OperationalError as exc:
-        if 'no such table' in str(exc):
+        if 'no such table' in str(exc):  # a database this version has not prepared yet, opened to read
             return []
         raise
-    wanted = None if uploads is None else {int(u) for u in uploads}
-    return [tuple(r) for r in rows if wanted is None or r[0] in wanted]
 
 
-def counts(c, table):
+def archived(c, table):
+    """The uploads of a table that are in the archive."""
+    return {r[0] for r in rows_of(c, f'SELECT file FROM main.{ARCHIVE} WHERE tbl=?', (table,))}
+
+
+def used(c, table, uploads):
+    """Those of these uploads that are not in the archive, in the same order."""
+    out = archived(c, table)
+    return [x for x in uploads if x not in out]
+
+
+def listed(c, table, uploads=None, archives=False):
+    """[(upload, part, name, lines, bytes)] of a table in its catalog on connection c, for some uploads or all. archives: also those in the archive."""
+    wanted, out = None if uploads is None else {int(u) for u in uploads}, set() if archives else archived(c, table)
+    return [tuple(r) for r in rows_of(c, f'SELECT file,part,name,rows,bytes FROM main.{CATALOG} WHERE tbl=? ORDER BY file,part', (table,))
+            if (wanted is None or r[0] in wanted) and r[0] not in out]
+
+
+def counts(c, table, archives=False):
     """{upload: lines} of a table."""
     out = {}
-    for file, _, _, rows, _ in listed(c, table):
+    for file, _, _, rows, _ in listed(c, table, archives=archives):
         out[file] = out.get(file, 0) + rows
     return out
 
@@ -325,10 +346,11 @@ class Lines:
 
     inputs, pool: open connections to those databases whose catalog is read, as during a save, so that
     lines it has just listed are found too. Without one, the database is opened for a moment.
+    archives: read the uploads in the archive as well.
     """
 
-    def __init__(self, home, inputs=None, pool=None):
-        self.home = Path(home)
+    def __init__(self, home, inputs=None, pool=None, archives=False):
+        self.home, self.archives = Path(home), archives
         self._c = {k: v for k, v in (('inputs', inputs), ('pool', pool)) if v is not None}
         self._db = self._tmp = None
 
@@ -363,10 +385,10 @@ class Lines:
         """The catalog rows of a table; on a shared workspace their files are copied to this PC first."""
         dataset = TABLES[table].dataset
         if dataset in self._c:
-            rows = listed(self._c[dataset], table, uploads)
+            rows = listed(self._c[dataset], table, uploads, self.archives)
         elif datastore.exists(self.home, dataset):
             with closing(datastore.connect(self.home, dataset, readonly=True)) as c:
-                rows = listed(c, table, uploads)
+                rows = listed(c, table, uploads, self.archives)
         else:
             rows = []
         if rows:
@@ -635,8 +657,8 @@ def search(home, c, table, columns, doc='', uploads=None):
 
 
 def ready(home, c, table, uploads=None):
-    """Before a save that needs these files: copy those this PC lacks from the shared folder, so that the save does not wait for them."""
-    Lines(home, **{TABLES[table].dataset: c}).files(table, uploads)
+    """Before a save that needs these files, also archived ones: copy those this PC lacks from the shared folder, so that the save does not wait for them."""
+    Lines(home, **{TABLES[table].dataset: c}, archives=True).files(table, uploads)
 
 
 def pages(files, page, size):
@@ -699,6 +721,16 @@ def named(home):
                 except sqlite3.OperationalError as exc:
                     if 'no such table' not in str(exc):
                         raise
+    return out
+
+
+def set_aside(home):
+    """{(table, file name)} of the line files of uploads in the archive."""
+    out = set()
+    for dataset in {t.dataset for t in TABLES.values()}:
+        if datastore.exists(home, dataset):
+            with closing(datastore.connect(home, dataset, readonly=True)) as c:
+                out |= {(r[0], r[1]) for r in rows_of(c, f'SELECT f.tbl,f.name FROM main.{CATALOG} f JOIN main.{ARCHIVE} a ON a.tbl=f.tbl AND a.file=f.file', ())}
     return out
 
 

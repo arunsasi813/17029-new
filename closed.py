@@ -19,6 +19,10 @@ in the database. Packing changes no line: put back, a group is what it was, with
 Reading: Closed.find() brings lines from the files beside those in the database. SQL on item, offset_group,
 offset_batch_member and offset_group_number on that connection then finds both. For questions about very
 many lines, Closed.ask() runs SQL on the files alone.
+
+The reconciliations of old months can be put in the archive (archive.py, shelve). A pack is in it or not, so
+one that also holds other reconciliations is divided first. Nothing above reads an archived pack, unless it is
+asked to (Closed(archives=True)). closed_shelf names the archived reconciliations; the totals count them as before.
 """
 import getpass
 import os
@@ -62,6 +66,7 @@ def prepare(c):
     c.execute('CREATE TABLE IF NOT EXISTS closed_sum(sub TEXT NOT NULL,period TEXT NOT NULL,lines INTEGER NOT NULL,cases INTEGER NOT NULL,cents INTEGER NOT NULL,PRIMARY KEY(sub,period)) WITHOUT ROWID')
     c.execute('CREATE TABLE IF NOT EXISTS closed_code(code TEXT PRIMARY KEY,sub TEXT NOT NULL,lines INTEGER NOT NULL,cases INTEGER NOT NULL,cents INTEGER NOT NULL) WITHOUT ROWID')
     c.execute('CREATE TABLE IF NOT EXISTS closed_out(code TEXT NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(code,n)) WITHOUT ROWID')
+    c.execute('CREATE TABLE IF NOT EXISTS closed_shelf(code TEXT PRIMARY KEY,month TEXT NOT NULL) WITHOUT ROWID')
 
 
 def held(c):
@@ -103,18 +108,28 @@ def month(c, sub, period):
     return tuple(r) if r else (0, 0, 0)
 
 
+# A reconciliation of which every line is in the archive. {0}: its code.
+SHELVED = '{0} IN (SELECT s.code FROM main.closed_shelf s WHERE NOT EXISTS(SELECT 1 FROM main.offset_batch_member m WHERE m.code=s.code))'
+
+
+def shelved(c, code):
+    """The month of a reconciliation that is in the archive, or ''."""
+    r = c.execute('SELECT month FROM closed_shelf WHERE code=?', (code,)).fetchone()
+    return r[0] if r else ''
+
+
 # ---- reading ------------------------------------------------------------------------------------------------
 
 class Closed:
     """The closed lines in files for one operation on connection c of the pool. Use it in a with statement.
 
-    While no line is in files it does nothing, and SQL finds what the database holds."""
+    While no line is in files it does nothing, and SQL finds what the database holds. archives: also the lines in the archive."""
 
     STEP = 1 << 14  # IDs that long lists are counted by
 
-    def __init__(self, home, c):
+    def __init__(self, home, c, archives=False):
         self.c, self.any = c, held(c)
-        self.lines = linefiles.Lines(home, pool=c)
+        self.lines = linefiles.Lines(home, pool=c, archives=archives)
         self._shown = self._asked = False
         self._left = None
 
@@ -230,7 +245,8 @@ class Closed:
 
     def codes(self, sub='', only=''):
         """[(reconciliation, lines)] in files, of one subnominal or all. only: a condition on closed_code."""
-        return self.c.execute(f"SELECT code,lines FROM closed_code WHERE ? IN ('',sub){only and ' AND ' + only} ORDER BY sub,code", (sub,)).fetchall() if self.any else []
+        here = '' if self.lines.archives else ' AND code NOT IN (SELECT code FROM closed_shelf)'
+        return self.c.execute(f"SELECT code,lines FROM closed_code WHERE ? IN ('',sub){here}{only and ' AND ' + only} ORDER BY sub,code", (sub,)).fetchall() if self.any else []
 
     def batches(self, codes, most=200_000):
         """Conditions on closed for the lines of these reconciliations, given as codes() does, a few of them at a time: read one after
@@ -370,13 +386,15 @@ def keep(c, home, code):
     return count
 
 
-def sweep(c, home, least=None, say=lambda text: None):
-    """Within a save: pack the closed lines that are in the database, when they have become many. Returns how many."""
-    if waiting(c) < (SWEEP if least is None else least):
+def sweep(c, home, least=None, say=lambda text: None, only=None):
+    """Within a save: pack the closed lines that are in the database, when they have become many. Returns how many. only: those of
+    these reconciliations, however few they are."""
+    if only is None and waiting(c) < (SWEEP if least is None else least):
         return 0
     total = c.execute("SELECT count(*) FROM main.item WHERE state='offset'").fetchone()[0]
     _tied(c)
-    done, codes = 0, deque(r[0] for r in c.execute('SELECT code FROM main.offset_batch_member GROUP BY code ORDER BY min(rowid)'))
+    # What stayed in the database when its reconciliation was archived stays until that comes back.
+    done, codes = 0, deque(r[0] for r in c.execute('SELECT code FROM main.offset_batch_member GROUP BY code ORDER BY min(rowid)') if (not shelved(c, r[0]) if only is None else r[0] in only))
     c.execute('CREATE TEMP TABLE packed(id INTEGER PRIMARY KEY,child TEXT NOT NULL)')
     select = (f"SELECT {_columns(g_code='n.code', g_n='n.n')} FROM main.offset_group_number n CROSS JOIN main.offset_group g ON g.id=n.child CROSS JOIN main.item i ON i.reco_group=g.id "
               'WHERE n.code=? AND EXISTS(SELECT 1 FROM main.offset_batch_member b WHERE b.child=n.child AND b.code=n.code) '
@@ -403,7 +421,9 @@ def sweep(c, home, least=None, say=lambda text: None):
         done += count
         say(f'Closed offset lines, {done:,} of {total:,}')
     c.execute('DROP TABLE temp.packed')
-    c.execute("INSERT INTO id_registry VALUES('unpacked',?) ON CONFLICT(kind) DO UPDATE SET last=excluded.last", (total - done,))
+    stay = c.execute("SELECT last FROM id_registry WHERE kind='unpacked'").fetchone()
+    left = total - done if only is None else min(total - done, stay[0] if stay else 0)  # of the others nobody knows yet whether they have to stay
+    c.execute("INSERT INTO id_registry VALUES('unpacked',?) ON CONFLICT(kind) DO UPDATE SET last=excluded.last", (left,))
     return done
 
 
@@ -428,3 +448,84 @@ def back(c, home, *wanted):
          c.execute(f'SELECT g_code,min(sub),count(*),count(DISTINCT reco_group),sum({aed}) FROM {rows} GROUP BY g_code').fetchall(), -1)
     linefiles.clear(c, TABLE, 'closed_group')
     return count
+
+
+# ---- the archive --------------------------------------------------------------------------------------------
+
+def months(c):
+    """{month of the reconciliation: dict(lines, cases, codes, shelved)} of the closed lines, shelved: the lines of them in the archive."""
+    out = {}
+    of = lambda month: out.setdefault(month, dict(lines=0, cases=0, codes=0, shelved=0))
+    for month, on, codes, cases, lines in c.execute("SELECT substr(b.day,1,7),s.code IS NOT NULL,count(*),sum(k.cases),sum(k.lines) FROM closed_code k JOIN main.offset_batch b ON b.id=k.code "
+                                                    'LEFT JOIN closed_shelf s ON s.code=k.code GROUP BY 1,2'):
+        m = of(month)
+        m['lines'], m['cases'], m['codes'], m['shelved'] = m['lines'] + lines, m['cases'] + cases, m['codes'] + codes, m['shelved'] + (lines if on else 0)
+    for month, cases, lines in c.execute("SELECT substr(b.day,1,7),count(DISTINCT m.child),count(*) FROM main.offset_batch b JOIN main.offset_batch_member m ON m.code=b.id "
+                                         "JOIN main.item i ON i.reco_group=m.child AND i.state='offset' GROUP BY 1"):
+        m = of(month)
+        m['lines'], m['cases'] = m['lines'] + lines, m['cases'] + cases
+    return out
+
+
+def _apart(c, files, codes, say):
+    """Within a save: divide the packs that hold some of these reconciliations beside others. files: the line files to look at.
+    Returns the packs that hold only these."""
+    files.view(TABLE)
+    files.db.execute('CREATE OR REPLACE TEMP TABLE shelf(code VARCHAR)')
+    sql, given = linefiles.many(codes)
+    files.db.execute(f'INSERT INTO shelf SELECT {sql}', [given])
+    ours = []
+    for pack, inside, count in files.db.execute(f'SELECT pack,count(*) FILTER (g_code IN (SELECT code FROM shelf)),count(*) FROM {TABLE} GROUP BY 1 ORDER BY 1').fetchall():
+        if inside == count:
+            ours.append(pack)
+        elif inside:
+            say(f'Dividing a file of {count:,} closed lines')
+            at, actor = c.execute('SELECT at,actor FROM closed_pack WHERE id=?', (pack,)).fetchone()
+            aside = c.execute(f"SELECT 1 FROM main.{linefiles.ARCHIVE} WHERE tbl=? AND file=?", (TABLE, pack)).fetchone()
+            columns, moved = ','.join(f'CAST({n} AS {kind}) AS {n}' if kind == linefiles.M else n for n, kind, _ in SPEC.columns if n != 'pack'), 0
+            for want, how in ((inside, 'IN'), (count - inside, 'NOT IN')):
+                new = 1 + c.execute('SELECT max(id) FROM closed_pack').fetchone()[0]
+                some = f'FROM {TABLE} WHERE pack={pack} AND g_code {how} (SELECT code FROM shelf)'
+                cases = files.db.execute(f'SELECT count(g_first) {some}').fetchone()[0]
+                linefiles.whole('Closed lines', files.write(TABLE, new, f'SELECT {columns} {some}'), want)
+                c.execute('INSERT INTO closed_pack VALUES(?,?,?,?,?)', (new, at, actor, want, cases))
+                if aside:
+                    c.execute(f'INSERT INTO main.{linefiles.ARCHIVE} VALUES(?,?)', (TABLE, new))
+                if how == 'IN':
+                    ours.append(new)
+                moved += want
+            _moved(moved, count)
+            linefiles.drop(c, TABLE, pack)
+            c.execute(f'DELETE FROM main.{linefiles.ARCHIVE} WHERE tbl=? AND file=?', (TABLE, pack))
+            c.execute('DELETE FROM closed_pack WHERE id=?', (pack,))
+    return ours
+
+
+def shelve(c, home, wanted, say=lambda text: None):
+    """Within a save: put the reconciliations made in these months in the archive, with all their closed lines that can be in files.
+    Returns dict(lines, cases): what is in the archive for these months now, and left: closed lines that had to stay in use."""
+    marks, wanted = ','.join('?' * len(wanted)), sorted(wanted)
+    codes = {r[0] for r in c.execute(f'SELECT id FROM main.offset_batch WHERE substr(day,1,7) IN ({marks})', wanted)}
+    sweep(c, home, say=say, only=codes)
+    held_ = {r[0] for r in c.execute('SELECT code FROM closed_code')} & codes
+    if held_:
+        with linefiles.Lines(home, pool=c) as files:  # those that are in the archive already stay as they are
+            packs = _apart(c, files, sorted(held_), say)
+        c.executemany(f'INSERT OR IGNORE INTO main.{linefiles.ARCHIVE} VALUES(?,?)', [(TABLE, p) for p in packs])
+        c.execute(f'INSERT OR IGNORE INTO closed_shelf SELECT id,substr(day,1,7) FROM main.offset_batch WHERE substr(day,1,7) IN ({marks}) AND id IN (SELECT code FROM closed_code)', wanted)
+    lines, cases = c.execute(f'SELECT coalesce(sum(k.lines),0),coalesce(sum(k.cases),0) FROM closed_shelf s JOIN closed_code k ON k.code=s.code WHERE s.month IN ({marks})', wanted).fetchone()
+    left = c.execute(f"SELECT count(*) FROM main.offset_batch b JOIN main.offset_batch_member m ON m.code=b.id JOIN main.item i ON i.reco_group=m.child AND i.state='offset' WHERE substr(b.day,1,7) IN ({marks})", wanted).fetchone()[0]
+    return dict(lines=lines, cases=cases, left=left)
+
+
+def unshelve(c, home, wanted, say=lambda text: None):
+    """Within a save: bring the reconciliations of these months back from the archive. Returns dict(lines, cases)."""
+    marks, wanted = ','.join('?' * len(wanted)), sorted(wanted)
+    codes = [r[0] for r in c.execute(f'SELECT code FROM closed_shelf WHERE month IN ({marks}) ORDER BY code', wanted)]
+    lines, cases = c.execute(f'SELECT coalesce(sum(k.lines),0),coalesce(sum(k.cases),0) FROM closed_shelf s JOIN closed_code k ON k.code=s.code WHERE s.month IN ({marks})', wanted).fetchone()
+    if codes:
+        with linefiles.Lines(home, pool=c, archives=True) as files:
+            packs = _apart(c, files, codes, say)
+        c.executemany(f'DELETE FROM main.{linefiles.ARCHIVE} WHERE tbl=? AND file=?', [(TABLE, p) for p in packs])
+        c.execute(f'DELETE FROM closed_shelf WHERE month IN ({marks})', wanted)
+    return dict(lines=lines, cases=cases)

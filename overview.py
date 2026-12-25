@@ -6,6 +6,7 @@ from decimal import Decimal
 import emd
 import engine as e
 import entries
+import intake
 import of_gap
 import offsets
 import operations
@@ -22,7 +23,7 @@ MONTHS = 12  # months shown one by one in the ageing chart
 def _inputs(c):
     """Latest coverage month and number of files in use, by source role."""
     out = {}
-    for role, months, coverage in c.execute('SELECT f.role,i.months,f.coverage FROM files f LEFT JOIN intake i ON i.file=f.id WHERE coalesce(i.removed,0)=0'):
+    for role, months, coverage in c.execute('SELECT f.role,i.months,f.coverage FROM files f LEFT JOIN intake i ON i.file=f.id WHERE coalesce(i.removed,0)=0 AND ' + intake.IN_USE.format(db='', t='f')):
         latest = max(json.loads(months), default='') if months else coverage or ''
         n, old = out.get(role, (0, ''))
         out[role] = (n + 1, max(old, latest))
@@ -77,15 +78,16 @@ def read(home, allowed=None):
         waiting = p.execute("SELECT count(*) FROM manual_impact WHERE state='waiting'").fetchone()[0]
         proposals = p.execute("SELECT count(*) FROM offset_proposal WHERE state='pending'").fetchone()[0]
         released, subs = p.execute('SELECT max(period),count(DISTINCT sub) FROM release').fetchone()
-        reissue = p.execute('SELECT count(*),max(period) FROM ticket_file').fetchone()
+        kept = lambda lines: f"id NOT IN (SELECT file FROM main.line_archive WHERE tbl='{lines}')"  # files in use
+        reissue = p.execute(f"SELECT count(*),max(period) FROM ticket_file WHERE {kept('ticket_link')}").fetchone()
     with closing(e.db(home)) as c:
         for make in (related.paid_schema, ticket360.schema, emd.schema, rates.schema, short_over.schema):
             make(c)
         inputs = _inputs(c)
         register = dict.fromkeys(('LG', 'RAF'), (0, ''))
-        register |= {role: (n, last) for role, n, last in c.execute('SELECT role,count(*),max(period) FROM ref_upload GROUP BY role')}
-        register['Paid Seat'] = c.execute('SELECT count(*),max(period) FROM paid_file').fetchone()
-        register['EMD'] = c.execute('SELECT count(*),max(period) FROM emd_file').fetchone()
+        register |= {role: (n, last) for role, n, last in c.execute(f"SELECT role,count(*),max(period) FROM ref_upload WHERE {kept('ref_line')} GROUP BY role")}
+        register['Paid Seat'] = c.execute(f"SELECT count(*),max(period) FROM paid_file WHERE {kept('paid_row')}").fetchone()
+        register['EMD'] = c.execute(f"SELECT count(*),max(period) FROM emd_file WHERE {kept('emd_row')}").fetchone()
         register['Short / Over'] = c.execute('SELECT count(*),max(day) FROM soc_batch').fetchone()
         fx = c.execute('SELECT count(DISTINCT ccy),max(period) FROM fx_rate').fetchone()
     register['Reissue'] = reissue

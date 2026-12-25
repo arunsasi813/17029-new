@@ -1,5 +1,6 @@
 import json, getpass
 from contextlib import closing
+import archive
 import engine as e
 import datastore
 
@@ -14,7 +15,9 @@ def prepare(c):
  'CREATE TABLE IF NOT EXISTS ccd_difference(file INTEGER PRIMARY KEY,base INTEGER NOT NULL,full_name TEXT NOT NULL,sha TEXT NOT NULL,full_rows INTEGER NOT NULL,same INTEGER NOT NULL,added INTEGER NOT NULL,changed INTEGER NOT NULL,gone INTEGER NOT NULL,kept INTEGER NOT NULL,reason TEXT NOT NULL,actor TEXT NOT NULL,at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
  # The loaded lines a difference takes the place of; line is 0 when nothing takes it.
  'CREATE TABLE IF NOT EXISTS ccd_replaced(old_file INTEGER NOT NULL,old_line INTEGER NOT NULL,file INTEGER NOT NULL,line INTEGER NOT NULL,PRIMARY KEY(old_file,old_line)) WITHOUT ROWID',
- 'CREATE INDEX IF NOT EXISTS ccd_replaced_by ON ccd_replaced(file,line)'):
+ 'CREATE INDEX IF NOT EXISTS ccd_replaced_by ON ccd_replaced(file,line)',
+ # The files in the archive (archive.py): nothing uses them until they are brought back.
+ 'CREATE TABLE IF NOT EXISTS intake_archive(file INTEGER PRIMARY KEY)'):
   c.execute(sql)
 
 CCD_CURRENT='NOT EXISTS(SELECT 1 FROM {db}ccd_replaced _r WHERE _r.old_file={t}.file_id AND _r.old_line={t}.line)'  # lines of the ccd table t that no difference replaced
@@ -43,8 +46,11 @@ def overlap(a,b):
 def record(r):
  return (json.loads(r['months']) if r['months'] else [r['coverage']],r['mode'] or 'all',json.loads(r['subs']) if r['subs'] else [])
 
-def records(c,role=None,kind=None):
- return c.execute('SELECT f.*,i.months,i.mode,i.subs,coalesce(i.removed,0) AS removed FROM files f LEFT JOIN intake i ON i.file=f.id WHERE (? IS NULL OR f.role=?) AND (? IS NULL OR f.kind=?) ORDER BY f.id',(role,role,kind,kind))
+IN_USE='NOT EXISTS(SELECT 1 FROM {db}intake_archive _a WHERE _a.file={t}.id)'  # files of the table files t that are not in the archive
+
+def records(c,role=None,kind=None,archives=False):
+ """The registered files, also removed ones. archives: and those in the archive."""
+ return c.execute(f"SELECT f.*,i.months,i.mode,i.subs,coalesce(i.removed,0) AS removed,NOT {IN_USE.format(db='',t='f')} AS archived FROM files f LEFT JOIN intake i ON i.file=f.id WHERE (? IS NULL OR f.role=?) AND (? IS NULL OR f.kind=?) AND (? OR {IN_USE.format(db='',t='f')}) ORDER BY f.id",(role,role,kind,kind,archives))
 
 def protected(c,row,home):
  if c.execute('SELECT 1 FROM source_use WHERE file=? LIMIT 1',(row['id'],)).fetchone():return True
@@ -57,6 +63,7 @@ def reason_text(reason):
 
 def drop(c,home,row,reason,action):
  if row['removed']:raise ValueError('This file is already removed.')
+ if row['archived']:raise ValueError('This file is in the archive. '+archive.BACK)
  if row['role']=='CCD':
   base=c.execute('SELECT base FROM ccd_difference WHERE file=?',(row['id'],)).fetchone() if row['kind']=='difference' else None
   later=[r['id'] for r in differences(c,base[0] if base else row['id']) if r['id']>row['id']]
@@ -69,14 +76,15 @@ def drop(c,home,row,reason,action):
 
 def remove(home,ident,reason):
  with closing(e.db(home)) as c,c:
-  c.execute('BEGIN IMMEDIATE');row=next((r for r in records(c) if r['id']==ident),None)
+  c.execute('BEGIN IMMEDIATE');row=next((r for r in records(c,archives=True) if r['id']==ident),None)
   if row is None:raise ValueError('File ID not found.')
   drop(c,home,row,reason,'remove')
  return 'Removed from future input selection. Archive and audit retained.'
 
 def register(c,home,ident,role,kind,sha,spec,options):
  months,mode,subs=spec;old=[]
- for row in records(c,role,kind):
+ for month in months:archive.refuse(c,role,month)
+ for row in records(c,role,kind,archives=True):
   if row['id']==ident or row['removed']:continue
   rm,rt,rs=record(row)
   if row['sha']==sha:raise ValueError(f'Identical bytes already registered as file {row["id"]}; do not register twice.')

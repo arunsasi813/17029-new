@@ -10,6 +10,7 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
+import archive
 import engine as e
 import linefiles
 import offsets
@@ -163,16 +164,18 @@ def run(home, kind, sub='', page=0, size=25):
         total, nets, ready = c.execute("SELECT count(*),coalesce(sum(net=0),0),coalesce(sum(abs(net)<=? AND note=''),0) FROM temp.check_found", (NEAR,)).fetchone()
         page = min(page, max(0, (total - 1) // size))
         rows = [row(c, r) for r in c.execute('SELECT * FROM temp.check_found ORDER BY rowid LIMIT ? OFFSET ?', (size, page * size)).fetchall()]
-    return dict(headers=head, rows=rows, total=total, page=page, nets=nets, ready=ready)
+        note = archive.note(c, 'Reissue') if kind == 'inter' else ''
+    return dict(headers=head, rows=rows, total=total, page=page, nets=nets, ready=ready, note=note)
 
 
-def export(home, sub, dest):
-    """Both checks with their lines, one colour per ticket."""
+def export(home, sub, dest, kinds=tuple(CHECKS)):
+    """The checks, both of them or those of kinds, with their lines, one colour per ticket."""
     sub = e.normalize_sub(sub) if sub.strip() else ''
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN')
         with report_style.Book(dest, 'Open Pool Checks', [('Subnominal', sub or 'All subnominals')]) as b:
-            for kind, (title, head, find, row, docs, money) in CHECKS.items():
+            for kind in kinds:
+                title, head, find, row, docs, money = CHECKS[kind]
                 find(home, c, sub)
                 found = lambda: c.execute('SELECT * FROM temp.check_found ORDER BY rowid')
                 b.sheet(title, head, (row(c, r) for r in found()), money)
