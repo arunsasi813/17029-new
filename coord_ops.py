@@ -30,7 +30,7 @@ HOLD = {'manual-preview': 'manual', 'reco-generate': 'reco', 'reco-all-preview':
 GROUP = {'manual-commit': 'manual', 'reco-all-approve': 'reco', 'reco-approve': 'reco'}
 # Workspace-wide activities.
 GLOBAL = {
-    'upload': ('inputs', 'Input upload'), 'activate': ('inputs', 'Input activation'),
+    'upload': ('inputs', 'Input upload'), 'files-who': ('inputs', 'Users of earlier files'), 'activate': ('inputs', 'Input activation'),
     'archive-put': ('inputs', 'Archive'), 'archive-back': ('inputs', 'Archive'),
     'source-remove': ('inputs', 'Input removal'), 'files-load': ('inputs', 'Register upload'), 'ccd-diff-load': ('inputs', 'CCD difference'),
     'values-run': ('values', 'Computing registers'), 'emd-coupons': ('inputs', 'Coupons of EMD files'), 'register-month': ('inputs', 'Register month change'), 'register-remove': ('inputs', 'Register file removal'),

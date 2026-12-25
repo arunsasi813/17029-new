@@ -30,6 +30,7 @@ import engine as e
 import generation
 import intake
 import linefiles
+import loaded
 import report_style
 import review_formula as rf
 
@@ -103,8 +104,8 @@ KEEP = 2 * 2**30  # bytes of lines kept for this run of the app
 
 def catalog(home):
     with closing(e.db(home)) as c:
-        used = {r[0] for r in c.execute('SELECT DISTINCT file FROM source_use')}
-        return [dict(id=r['id'], role=r['role'], name=r['name'], months=months, mode=mode, subs=subs, kind=r['kind'], lines=r['row_count'],
+        used, came = {r[0] for r in c.execute('SELECT DISTINCT file FROM source_use')}, loaded.came(c)
+        return [dict(id=r['id'], at=came[r['id']][0], by=came[r['id']][1] or '', role=r['role'], name=r['name'], months=months, mode=mode, subs=subs, kind=r['kind'], lines=r['row_count'],
                      status='Replaced' if r['removed'] else 'Processed' if r['id'] in used else 'Not processed yet')
                 for r in intake.records(c) for months, mode, subs in (intake.record(r),) if r['role'] in ROLES and r['kind'] != ccd_diff.KIND]
 

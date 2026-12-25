@@ -3,7 +3,7 @@
    after entry_ui.js, whose helpers it uses (window.kit). */
 (function () {
   'use strict';
-  const { node, count, some, month } = window.ui;
+  const { node, count, some, month, when } = window.ui;
   const { button, line, field, input, options, work, saved, tabs, pager, ask, doc360 } = window.kit;
   const ROLES = [['OF', 'of', 'OF'], ['SLP', 'slp', 'SLP3209'], ['CCD', 'ccd', 'CCD4009'], ['Exchange IT', 'exchange', 'Exchange IT']];  // role of a file, its name in a request, heading
   const TONE = { good: 'good', bad: 'bad', error: 'bad', wait: 'wait', only: '' };
@@ -35,7 +35,7 @@
       x.checked ? ticked.add(f.id) : ticked.delete(f.id); tally(); stale();
     } });
     x.checked = ticked.has(f.id);
-    return node('label', { class: 'inline-switch file-row' }, x, node('span', {}, f.name, node('small', { text: [f.months.map(month).join(', '), f.kind === 'interim' ? 'interim' : '', f.status === 'Processed' ? '' : f.status.toLowerCase(), some(f.lines, 'line'), '#' + f.id].filter(Boolean).join(' · ') })));
+    return node('label', { class: 'inline-switch file-row' }, x, node('span', {}, f.name, node('small', { text: [f.months.map(month).join(', '), f.kind === 'interim' ? 'interim' : '', f.status === 'Processed' ? '' : f.status.toLowerCase(), some(f.lines, 'line'), '#' + f.id].filter(Boolean).join(' · ') }), node('small', { text: `Loaded ${when(f.at)}${f.by ? ' by ' + window.person(f.by) : ''}` })));
   }
   const tallies = {};
   const tally = () => { for (const [role] of ROLES) if (tallies[role]) { const n = files.filter(f => f.role === role && fits(f) && ticked.has(f.id)).length; tallies[role].textContent = n ? `${count(n)} ticked` : 'none ticked'; } };

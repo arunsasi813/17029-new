@@ -150,7 +150,7 @@ def load_source(home, role, path, periods, actor, subs='', kind='official'):
     if role == 'CCD' and kind == ccd_diff.KIND:
         return ccd_diff.wording(ccd_diff.load(home, periods, path, actor, 'Loaded with the monthly files'))
     with path.open('rb') as f:
-        r = e.upload(home, role, kind, periods, path.name, f, path.stat().st_size, options)
+        r = e.upload(home, role, kind, periods, path.name, f, path.stat().st_size, options, actor)
     text = f'{"Already registered" if r["duplicate"] else "Stored"} as file {r["id"]}, {r["row_count"]:,} rows'
     audit = r.get('ccd_audit')
     if audit and audit['outside']:

@@ -19,7 +19,9 @@
     return n;
   }
 
-  window.ui = { node, count, month, size, some, openPool };
+  /* A time the app keeps in UTC, as the clock of this PC shows it. */
+  const when = at => { const d = new Date(String(at || '').replace(' ', 'T') + 'Z'); return isNaN(d) ? '' : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}, ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
+  window.ui = { node, count, month, size, some, openPool, when };
 
   /* A line under a list or a result that says which months were not searched, because they are in the archive. */
   window.archiveNote = (at, text) => {
@@ -65,7 +67,7 @@
   /* ---- what is switched off for this person (features.py): it is refused by the app in any case, and not shown here ----
      A control names its parts in data-part, and is hidden when one of them is off. SHOWS: the controls that are in the page from the start. */
   const SHOWS = {
-    'home.figures': '#home-tiles,#home-todo,#home-chart,#home-close,#home-registers,h2:has(+#home-registers)', 'inputs.load': '#upload-one', 'inputs.remove': '#source-remove,details:has(>#activate)',
+    'home.figures': '#home-tiles,#home-todo,#home-chart,#home-close,#home-registers,h2:has(+#home-registers)', 'inputs.load': '#upload-one', 'inputs.remove': 'details:has(>#activate)',
     'generate.draft': '#append', 'generate.manual': '#month-panel', 'generate.release': '#release-box', 'pool.export': '#pool-export', 'pool.split': '#line-split-open', 'pool.splits': '#split-many', 'pool.notes': '#page-pool-notes .panel:has(#annotation-lookup)', 'pool.bulk': '#page-pool-notes .panel:has(#notes-box)',
     'entries.accounts': '#pool-ticks,#line-account-open,#annotation-account,#pool-grid .pick', 'reco.approve': '#reco-review,#reco-select-all,#reco-grid .row-detail', 'manual.match': '#manual-find,#manual-selection-bar,#manual-grid,.pager:has(>#manual-prev),#manual-commit', 'manual.impact': '#manual-impact',
     'offsets.export': '#offset-export,#detail-xlsx', 'offsets.reopen': '#reopen-panel,#offsets-grid .pick', 'ar.breakup': '#ar-clear>.actions:has([data-slot]),#ar-clear>p:first-child', 'ar.ccd': '#ar-clear>.actions:has(#ar-ccd),#ar-clear>.actions+p',
@@ -493,9 +495,9 @@
         const repeated = r.files.some(f => f.repeated != null);
         const act = (f, text, op) => node('button', { type: 'button', text, 'aria-label': `${text} ${f.name}`, onclick: () => ask(role, f, op, show) });
         grid.replaceChildren(...(r.files.length ? [node('div', { class: 'table-wrap' }, node('table', { class: 'keep' }, node('thead', {}, node('tr', {},
-          ...['Month', 'File', 'Rows', ...(repeated ? ['Already registered'] : []), 'Loaded by', 'Loaded UTC', ...(mayChange ? ['Correct'] : [])].map(h => node('th', { scope: 'col', class: /^(Rows|Already registered)$/.test(h) ? 'amount' : null, text: h })))),
+          ...['Month', 'File', 'Rows', ...(repeated ? ['Already registered'] : []), 'Loaded by', 'Loaded', ...(mayChange ? ['Correct'] : [])].map(h => node('th', { scope: 'col', class: /^(Rows|Already registered)$/.test(h) ? 'amount' : null, text: h })))),
           node('tbody', {}, ...r.files.map(f => node('tr', {}, node('td', { text: f.period.includes(' to ') ? f.period : month(f.period) }), node('td', {}, f.name, f.archived ? node('span', { class: 'chip archived', text: 'In the archive' }) : null), node('td', { class: 'amount', text: count(f.rows) }),
-            repeated ? node('td', { class: 'amount', text: count(f.repeated) }) : null, node('td', { text: person(f.by) }), node('td', { text: f.at }),
+            repeated ? node('td', { class: 'amount', text: count(f.repeated) }) : null, node('td', { text: person(f.by) }), node('td', { text: when(f.at) }),
             mayChange ? node('td', { class: 'row-actions' }, ...f.archived ? [] : [f.period.includes(' to ') ? null : act(f, 'Month', 'register-month'), act(f, 'Remove', 'register-remove')].filter(Boolean)) : null)))))] : []),
           ...(r.changes.length ? [node('details', {}, node('summary', { text: 'Corrections made' }), table(['UTC', 'File', 'Change', 'Reason', 'By'], r.changes))] : []));
         if (r.files.length) fits(grid.firstElementChild);

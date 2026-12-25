@@ -49,25 +49,42 @@ def _audit_table(c):
               'action TEXT NOT NULL,detail TEXT NOT NULL,reason TEXT NOT NULL,actor TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP)')
 
 
+def _rows(c, role):
+    """The files of a register on a connection to its database, latest first."""
+    lines = _tables(role)[1]
+    count, away = linefiles.counts(c, lines, archives=True), linefiles.archived(c, lines)
+    if role in ('LG', 'RAF'):
+        rows = c.execute('SELECT id,period,name,accepted,duplicates,actor,at FROM ref_upload WHERE role=? ORDER BY id DESC', (role,))
+    elif role == 'EMD':
+        rows = c.execute('SELECT id,period,name,accepted,duplicates,actor,at FROM emd_file ORDER BY id DESC')
+    elif role == 'Paid Seat':
+        rows = ((*r[:3], count.get(r[0], 0), None, *r[3:]) for r in c.execute('SELECT id,period,name,actor,at FROM paid_file ORDER BY id DESC'))
+    elif role == 'Reissue':
+        rows = ((*r[:3], count.get(r[0], 0), None, *r[3:]) for r in c.execute('SELECT id,period,name,actor,at FROM ticket_file ORDER BY id DESC'))
+    else:
+        rows = c.execute("SELECT f.id,(SELECT CASE WHEN min(period)=max(period) THEN min(period) ELSE min(period)||' to '||max(period) END FROM fx_rate WHERE file=f.id),"
+                         'f.name,(SELECT count(*) FROM fx_rate WHERE file=f.id),NULL,f.actor,f.at FROM fx_file f ORDER BY f.id DESC')
+    return [dict(id=r[0], archived=r[0] in away, period=r[1] or '', name=r[2], rows=r[3] or 0, repeated=r[4], by=r[5] or '', at=(r[6] or '')[:16].replace('T', ' ')) for r in rows]
+
+
 def files(home, role):
     """The files loaded into a register, latest first, each with its ID and whether it is in the archive, and the latest changes to that list."""
-    lines = _tables(role)[1]
+    _tables(role)
     with closing(_open(home, role)) as c:
-        count, away = linefiles.counts(c, lines, archives=True), linefiles.archived(c, lines)
-        if role in ('LG', 'RAF'):
-            rows = c.execute('SELECT id,period,name,accepted,duplicates,actor,at FROM ref_upload WHERE role=? ORDER BY id DESC', (role,))
-        elif role == 'EMD':
-            rows = c.execute('SELECT id,period,name,accepted,duplicates,actor,at FROM emd_file ORDER BY id DESC')
-        elif role == 'Paid Seat':
-            rows = ((*r[:3], count.get(r[0], 0), None, *r[3:]) for r in c.execute('SELECT id,period,name,actor,at FROM paid_file ORDER BY id DESC'))
-        elif role == 'Reissue':
-            rows = ((*r[:3], count.get(r[0], 0), None, *r[3:]) for r in c.execute('SELECT id,period,name,actor,at FROM ticket_file ORDER BY id DESC'))
-        else:
-            rows = c.execute("SELECT f.id,(SELECT CASE WHEN min(period)=max(period) THEN min(period) ELSE min(period)||' to '||max(period) END FROM fx_rate WHERE file=f.id),"
-                             'f.name,(SELECT count(*) FROM fx_rate WHERE file=f.id),NULL,f.actor,f.at FROM fx_file f ORDER BY f.id DESC')
-        rows = [dict(id=r[0], archived=r[0] in away, period=r[1] or '', name=r[2], rows=r[3] or 0, repeated=r[4], by=r[5] or '', at=(r[6] or '')[:16].replace('T', ' ')) for r in rows]
+        rows = _rows(c, role)
         changes = [list(r) for r in c.execute('SELECT at,name,detail,reason,actor FROM register_audit WHERE role=? ORDER BY id DESC LIMIT 20', (role,))]
     return dict(files=rows, changes=changes)
+
+
+def every(home, roles):
+    """{register: its files}, of those that were used. Unlike files() it makes no table: on a shared workspace that would be a save."""
+    out = {}
+    for dataset, mine in (('inputs', [r for r in roles if r != 'Reissue']), ('pool', [r for r in roles if r == 'Reissue'])):
+        if mine and datastore.exists(home, dataset):
+            with closing(datastore.connect(home, dataset, readonly=True)) as c:
+                there = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                out.update({r: _rows(c, r) for r in mine if {_tables(r)[0], 'line_file', 'line_archive'} <= there})
+    return {r: out[r] for r in roles if r in out}
 
 
 def _reason(text):

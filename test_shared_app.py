@@ -345,6 +345,34 @@ class TwoPCs(unittest.TestCase):
         self.assertEqual((self.run_op(self.a, 'values-options', {})['unread'], values(self.a), values(self.b)), (0, want, want))
         self.assertEqual(fingerprints(self.a._data), fingerprints(self.b._data))
 
+    def test_who_loaded_a_file_on_two_pcs(self):
+        """Both PCs show who loaded a file. For one without a user the history of the locks on the shared folder is looked up."""
+        of = lambda p: table('OF', [{'Nominal': '17029', 'Sub Nominal': 'M692', 'Financial Period': p, 'Currency': 'AED', 'Batch Source': 'RAPID', 'Accounted Value': '5', 'Entered Value': '5'}])
+        self.a._actor = 'corp\\ana'; self.a._coord.account = 'corp\\ana'; self.b._actor = 'corp\\ben'; self.b._coord.account = 'corp\\ben'
+        for who in ('corp\\ana', 'corp\\ben'):
+            self.a._actor = workspace.account(); self.run_op(self.a, 'settings-user-save', dict(account=who, group_name='Administrators', enabled='1', name=''))
+        self.b._sharing.sync()
+        self.a._actor = 'corp\\ana'
+        time.sleep(1.1)  # the history counts in seconds
+        self.upload(self.a, 'OF', '2026-09', of('2026-09'), 'OF_SEP26.tsv')
+        time.sleep(1.1)
+        self.upload(self.b, 'OF', '2026-10', of('2026-10'), 'OF_OCT26.tsv')
+        self.a._sharing.sync()
+        board = lambda b: self.run_op(b, 'files-board', {})
+        who = lambda b: {f['name']: f['by'] for f in board(b)['files']}
+        want = {'OF_SEP26.tsv': 'corp\\ana', 'OF_OCT26.tsv': 'corp\\ben'}
+        self.assertEqual((who(self.a), who(self.b)), (want, want))
+
+        def forget():  # as the version before left them
+            with closing(e.db(self.a._data)) as c, c:
+                c.execute('DELETE FROM source_audit')
+        self.a._sharing.run('For the test', forget)
+        self.b._sharing.sync()
+        self.assertEqual((board(self.b)['unknown'], who(self.b)), (2, dict.fromkeys(want)))
+        self.assertEqual(list(self.run_op(self.b, 'files-who', {})), [2, 0])
+        self.a._sharing.sync()
+        self.assertEqual((who(self.a), board(self.a)['unknown'], fingerprints(self.a._data)['inputs'] == fingerprints(self.b._data)['inputs']), (want, 0, True))
+
     def test_file_review_and_its_comparisons_on_two_pcs(self):
         """Files loaded on one PC are reviewed on the other, and what is changed on the comparisons is the same for both."""
         p = '2026-09'

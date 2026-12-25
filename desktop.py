@@ -22,6 +22,7 @@ import reports
 import workspace
 import opening_control as oc
 import report_builder as rb
+import loaded
 import lookup
 import intake, operations, close_tools, input_review
 import archive
@@ -433,7 +434,7 @@ class Bridge:
         for path in paths:
             try:
                 with path.open('rb') as f:
-                    result.append(dict(engine.upload(self._data,q['role'],q['kind'],q['period'],path.name,f,os.fstat(f.fileno()).st_size,opts),name=path.name))
+                    result.append(dict(engine.upload(self._data,q['role'],q['kind'],q['period'],path.name,f,os.fstat(f.fileno()).st_size,opts,self._actor),name=path.name))
             except (ValueError,OSError) as exc:result.append(dict(name=path.name,error=str(exc)))
         return result
 
@@ -747,6 +748,8 @@ class Bridge:
         if op=='manual-tolerance-save':return operations.save_maximum(self._data,q.get('maximum',''),q.get('reason',''),self._actor)
         if op.startswith('input-review-'):return self._review(op,q)
         if op=='files': return engine.inventory(self._data)
+        if op=='files-board': return dict(loaded.board(self._data,perms['off']),mine=None if perms['subs']=='*' else perms['subs'].split(','))
+        if op=='files-who': return self._start(loaded.find,self._data,self._coord.root)
         if op=='job':
             with self._lock: f=self._jobs.get(q.get('id'))
             if not f: raise ValueError('Unknown or expired job.')

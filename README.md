@@ -1,3 +1,30 @@
+# Which files are there, who loaded them and when
+
+**Monthly close > Input Centre** shows two things below the buttons for loading.
+
+**Files by month.** A row for each month, the subnominals across the top, and under each of them OF, SLP3209, CCD4009 and Exchange IT:
+
+| Mark | Meaning |
+|---|---|
+| Green ✓ | The official file is loaded |
+| Orange ! | Only an interim file is loaded |
+| Red ✕ | The file is missing |
+| Striped ✓ | The file is in the archive |
+| – | Nothing to load: the month is before the first one of the subnominal, or not over yet, or the Exchange IT file of the month says it is not for this subnominal |
+
+- The registers (LG, RAF, Paid Seat, EMD, Reissue) stand at the right end, once for all subnominals. A register is expected from the first month it was loaded for.
+- Select a mark to see its files with who loaded them and when, to load the missing file, or to go to the list below.
+- The months say how many files are missing. An OF, CCD or Exchange IT file counts once, because one file is for all subnominals.
+- Choose one subnominal, the ones assigned to you, a year, or all months above the grid.
+
+**Registered files.** One section for each month, the newest one open. The line of a section names the kinds of files and the last upload; open it for every file with the subnominals it is for, its lines, **the date and time it was loaded, by whom**, and whether it was processed. Register files are listed too.
+
+- **Search** finds file names, users, subnominals, months (`2026-09`, `Sept 2026`), upload dates and IDs. Several words narrow it down: `M164 2026-09`. A subnominal finds the files for all subnominals as well.
+- **Remove** takes a file out that was not processed yet, with a reason. **Removed files too** shows what was taken out or replaced, when, by whom and why.
+- Times are those of your PC's clock. Input File Review shows the upload date and user of each file as well.
+
+**Files loaded with an earlier version** have a date but no user. **Look it up in the history of the locks** finds it: only the person who held the inputs at that moment can have loaded the file. What is not in that history stays without a name. This is asked once, by anybody who may load files.
+
 # Input File Review with formulas
 
 **Monthly close > Input File Review** compares amounts of the OF, SLP3209, CCD4009 and Exchange IT files of a subnominal and month with each other. Nothing is posted or marked as processed.

@@ -170,14 +170,14 @@ def ccd_ref(s):
  if not re.fullmatch(r'\d+/\d{2}-\d{2}',s): raise ValueError('Invalid CCD invoice reference')
  return s.replace('/','').replace('-','')+'R'
 
-def upload(home,role,kind,coverage,name,stream,length,options=None):
+def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
  from generation import AUX, excel_rows
  if role not in SPECS and role not in AUX: raise ValueError('Unknown file role')
  if role=='CCD' and Path(name).suffix.lower()!='.dlt': raise ValueError('Select the original CCD4009 .dlt file.')
  if role in AUX and Path(name).suffix.lower()!='.xlsx': raise ValueError('Select an .xlsx workbook.')
  if kind not in {'official','interim'} or (kind=='interim' and role not in {'CCD','SLP'}):
   raise ValueError('Interim uploads are supported for CCD and SLP only.')
- import intake
+ import intake,loaded
  if kind=='interim' and role=='SLP' and options is None:raise ValueError('Register interim SLP for one specified subnominal.')
  spec=intake.config(role,coverage,options) if options is not None else None
  coverage=spec[0][0] if spec else period_key(coverage)
@@ -202,7 +202,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
    prior_meta=c.execute('SELECT * FROM intake WHERE file=?',(hit['id'],)).fetchone() if hit else None
    if hit and prior_meta and prior_meta['removed']:
     if not spec:raise ValueError('This file was removed; use scoped registration to re-upload it.')
-    intake.register(c,home,hit['id'],role,kind,sha,spec,options)
+    intake.register(c,home,hit['id'],role,kind,sha,spec,options);loaded.note(c,hit['id'],actor)
     return dict(hit)|{'duplicate':False,'ccd_audit':None}
    if hit:
     if spec and (not prior_meta or (json.loads(prior_meta['months']),prior_meta['mode'],json.loads(prior_meta['subs']))!=spec):raise ValueError('Identical file with a different scope. Remove the unprocessed prior registration first.')
@@ -237,7 +237,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None):
     if role=='SLP' and accounts!={'17029-'+spec[2][0][1:]}:raise ValueError('SLP Account Code does not match the selected single subnominal.')
     intake.register(c,home,ident,role,kind,sha,spec,options)
    if not dst.exists(): datastore.keep(temp,dst)
-   c.execute('UPDATE files SET row_count=? WHERE id=?',(count,ident))
+   c.execute('UPDATE files SET row_count=? WHERE id=?',(count,ident));loaded.note(c,ident,actor)
    if role=='CCD':
     audit=dates.result()
     c.execute('INSERT INTO ccd_file_audit VALUES(?,?)',(ident,json.dumps(audit)))

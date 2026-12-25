@@ -202,7 +202,7 @@ def _document(q):
 # What an operation needs: parts that must all be on; with | between them, one of them is enough. A function works it out from the request.
 OPS = {
     # input files, exchange rates and the registers
-    'files': ['inputs.view'], 'ccd': ['inputs.view'], 'upload': ['inputs.load'], 'activate': ['inputs.remove'], 'source-remove': ['inputs.remove'],
+    'files': ['inputs.view'], 'files-board': ['inputs.view'], 'files-who': ['inputs.load'], 'ccd': ['inputs.view'], 'upload': ['inputs.load'], 'activate': ['inputs.remove'], 'source-remove': ['inputs.remove'],
     'files-pick': _picked, 'files-load': _loaded, 'register-files': _role('view'), 'register-month': _role('correct'), 'register-remove': _role('correct'), 'register-export': _role('export'),
     'ccd-diff-list': ['inputs.difference'], 'ccd-diff-pick': ['inputs.difference'], 'ccd-diff-load': ['inputs.difference'], 'ccd-diff-export': ['inputs.difference'],
     **dict.fromkeys(('input-review-files', 'input-review-setup', 'input-review-check', 'input-review-values', 'input-review-changes', 'input-review-run', 'input-review-detail', 'input-review-export'), ['inputs.review']),
