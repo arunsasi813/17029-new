@@ -29,7 +29,12 @@ def main():
                         '--workpath', str(base / 'build'), '--specpath', str(base / 'spec'), str(ROOT / 'desktop.py')],
                        check=True, cwd=ROOT)
         built = base / 'out' / (NAME + '.exe')
-        subprocess.run([str(built), '--self-test'], check=True, timeout=90, cwd=base)
+        try:
+            subprocess.run([str(built), '--self-test'], check=True, timeout=90, cwd=base)
+        except subprocess.SubprocessError:
+            said = base / 'self-test.txt'
+            print(said.read_text(encoding='utf-8') if said.is_file() else 'The self-test said nothing.', flush=True)
+            raise
         dist = ROOT / 'dist'
         dist.mkdir(exist_ok=True)
         target = dist / built.name

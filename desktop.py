@@ -935,7 +935,10 @@ def main():
         with TemporaryDirectory() as temp:
             b=Bridge(Path(temp))
             if b.call('files',{})!={'ok':True,'value':[]}: raise RuntimeError('Bridge inventory failure')
-            if b.call('ar-pending',{}) != {'ok':True,'value':{'rows':[], 'total':0,'page':0}}: raise RuntimeError('Pending pool bridge failure')
+            if b.call('ar-pending',{}) != {'ok':True,'value':{'rows':[], 'total':0,'page':0, 'uids':[]}}: raise RuntimeError('Pending pool bridge failure')
+            for by in ('doc','line'):
+                r=b.call('dashboard',{'by':by,'side':'debit'})
+                if not r['ok'] or r['value']['rows'] or not r['value']['tiles']: raise RuntimeError('Dashboard failure')
             st=b.call('coord-status',{'page':'page-home'})
             if not st['ok'] or not st['value']['sessions'] or not st['value']['sessions'][0]['me']: raise RuntimeError('Lock status failure')
             b._close()
@@ -1061,4 +1064,14 @@ def main():
             webview.start(b._shrink, gui='edgechromium', debug=False, http_server=False)
     finally: b._close()
 
-if __name__=='__main__': sys.exit(main())
+if __name__=='__main__':
+    if '--self-test' in sys.argv:
+        # The EXE has no console, and would wait with a message box: say what failed in a file (build_windows.py shows it).
+        try: main()
+        except BaseException:
+            import traceback
+            Path('self-test.txt').write_text(traceback.format_exc(),encoding='utf-8')
+            if sys.stderr: traceback.print_exc()
+            os._exit(1)
+        sys.exit()
+    sys.exit(main())
