@@ -49,7 +49,7 @@ Files loaded with an earlier version have only totals at first. **Compute** read
 | Compute | 5 s, 0.7 GB of memory | 11 s, 1.5 GB |
 | Turn a page of the result | less than 0.1 s | 0.2 s at most |
 | Columns beside a page of the pool list | 0.3 to 0.6 s, after the lines | 0.5 to 0.9 s, after the lines |
-| Download the whole pool | 21 s, without the columns 8 s | 43 s |
+| Download the whole pool | 21 to 26 s, without the columns 7 s | 44 s |
 
 The version before can stay in use on other PCs of a shared workspace. It has the first form of this screen, and does not show the coupons.
 
