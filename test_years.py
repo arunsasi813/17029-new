@@ -238,17 +238,32 @@ class Closing(Year):
 
     def test_two_closings_in_a_row(self):
         self.ready()
-        self.close({'Reissue': 'all'})
+        self.close({'Reissue': '2'})  # April 2026 is set aside, and used again after the next closing, which goes back two years
+        self.assertEqual(years._months(self.new, '2028-03')['Reissue'], [['2026-04', 1, 1, 1], ['2027-02', 1, 1, 0]])
         import balances
         balances.typed(self.new, [dict(sub='M164', period='2028-03', aed='70'), dict(sub='M205', period='2028-03', aed='47.25')], 'ana', 'year')
-        entry = years.close(self.new, self.home, '{"Reissue":"all"}', 'CLOSE 2027-28', 'again', 'boss')
+        entry = years.close(self.new, self.home, '{"Reissue":"24"}', 'CLOSE 2027-28', 'again', 'boss')
         found, third = years.read(self.home), self.home / 'FY2028-29'
         self.assertEqual((entry['folder'], [y['year'] for y in found]), ('FY2028-29', [2026, 2027, 2028]))
         datastore.follow(third, years.before(self.home, found, found[-1]))
         self.assertEqual(datastore.earlier(third), [self.home / 'FY2027-28', self.home])
         with linefiles.Lines(third) as files:
             self.assertEqual(files.view('ticket_link').execute('SELECT count(*) FROM ticket_link').fetchone()[0], 2)
+        self.assertEqual(archive.months(third).get('Reissue'), None)
         self.assertEqual(len(self.rows(third, 'SELECT 1 FROM item')), 4)
+
+    def test_ages_of_a_closed_year_are_those_of_its_last_day(self):
+        from unittest import mock
+        import dashboard, reports
+        self.ready()
+        self.close({})
+        class Later(years.date):
+            @classmethod
+            def today(cls):
+                return cls(2027, 11, 5)
+        with mock.patch('years.date', Later):
+            self.assertEqual((dashboard.read(self.home, {})['today'], dashboard.read(self.new, {})['today']), ('2027-03-31', '2027-11-05'))
+            self.assertEqual((reports.summary(self.home, '')['day'], reports.summary(self.new, '')['day']), ('2027-03-31', '2027-11-05'))
 
 
 class Lines(Year):

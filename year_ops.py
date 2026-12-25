@@ -129,6 +129,7 @@ def follow(b, say=lambda text: None):
         if plan['id'] == b._sharing_now.ident:
             return False
         old = b._sharing_now
+        plan['using'] = [Path(before).name]  # the page asks how far this is meanwhile, in the copy that is open still
         sharing = shared_mode.open_shared(plan, account=b._actor, progress=say)
         old.stop()
         b._home = Path(plan['home'])

@@ -61,7 +61,7 @@ class OnePC(Base):
         self.assertEqual(self.op('year-list')['years'][0]['current'], True)
         self.prepare()
         s = self.op('year-status')
-        self.assertEqual((s['year'], s['ready'], s['months']['Reissue']), ('2026-27', True, [['2026-06', 1, 1], [END, 1, 1]]))
+        self.assertEqual((s['year'], s['ready'], s['months']['Reissue']), ('2026-27', True, [['2026-06', 1, 1, 0], [END, 1, 1, 0]]))
         self.refused('Type CLOSE', 'year-close', **dict(CLOSE, confirm='x'))
         self.assertEqual(self.op('year-close', **CLOSE)['year'], '2027-28')
         self.assertEqual(self.bridge._home, self.home / 'FY2027-28')

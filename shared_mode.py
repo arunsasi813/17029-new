@@ -262,7 +262,7 @@ def open_shared(plan, account=None, progress=None):
             if was.get('root') == str(top) and was.get('id') not in (None, plan['id']):
                 year_ops._look_like(replica.replica_home(base(), was['id']), plan['home'])
             remember(top, plan['id'], known)
-            tidy(plan['id'], year_ops.tidy(top, [plan['id']]) if known else ())
+            tidy(plan['id'], {*(year_ops.tidy(top, [plan['id']]) if known else ()), *plan.get('using', ())})
     datastore.share_with(sharing)
     return sharing
 

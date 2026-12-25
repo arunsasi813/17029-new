@@ -214,7 +214,7 @@
   function closing(r) {
     const picks = new Map(), rows = Object.entries(r.months).map(([k, months]) => {
       const usual = r.usual[k], own = options(node('select', { 'aria-label': `${REG[k] || k} in the new year`, disabled: !months.length }), BACK, months.length ? String(usual) : 'none'), result = node('td', { class: 'quiet-cell' });
-      const draw = () => { const v = own.value, since = v === 'all' ? '' : v === 'none' ? '9' : back(r.end, Number(v) - 1), some_ = months.filter(m => m[0] >= since); result.textContent = !months.length ? 'Nothing is loaded.' : !some_.length ? 'Nothing: all of it stays in the closed years.' : `${month(some_[0][0])}${some_.length > 1 ? ` to ${month(some_.at(-1)[0])}` : ''}: ${some(some_.reduce((n, m) => n + m[1], 0), 'file')}, ${some(some_.reduce((n, m) => n + m[2], 0), 'line')}`; };
+      const draw = () => { const v = own.value, since = v === 'all' ? '' : v === 'none' ? '9' : back(r.end, Number(v) - 1), some_ = months.filter(m => m[0] >= since); result.textContent = !months.length ? 'Nothing is loaded.' : !some_.length ? 'Nothing: all of it stays in the closed years.' : `${month(some_[0][0])}${some_.length > 1 ? ` to ${month(some_.at(-1)[0])}` : ''}: ${some(some_.reduce((n, m) => n + m[1], 0), 'file')}, ${some(some_.reduce((n, m) => n + m[2], 0), 'line')}${some_.some(m => m[3]) ? `. ${some(some_.reduce((n, m) => n + m[3], 0), 'file comes', 'files come')} back from the archive` : ''}`; };
       own.onchange = draw; draw(); picks.set(k, own);
       return node('tr', {}, node('td', {}, node('strong', { text: REG[k] || k })), cell(months.length ? `${month(months[0][0])} to ${month(months.at(-1)[0])}` : ''), node('td', {}, own), result);
     });

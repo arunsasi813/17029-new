@@ -557,7 +557,11 @@ class Bridge:
         finally: sides.use(''); self._tl.home=None
 
     def _asked(self, op, q):
-        perms=workspace.permissions(self._data,self._actor)
+        home=self._data
+        try:perms=workspace.permissions(home,self._actor)
+        except (ValueError,sqlite3.Error):
+            if self._data==home:raise
+            perms=workspace.permissions(self._data,self._actor)  # another year was opened at this moment
         workspace.authorize(perms,op,q)
         allowed=workspace.scope_set(perms)
         if sides.now() and op not in ('job','preferences') and not op.startswith(('coord-','settings-')):

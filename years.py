@@ -293,14 +293,14 @@ def _table(c, year):
 
 
 def _months(home, end):
-    """{register: [(month, files, lines)]} of the months up to end that are in use, for choosing how many go on."""
+    """{register: [(month, files, lines, files in the archive)]} of the months up to end, for choosing how many the next year uses."""
     out = {}
     for kind in REGISTERS:
         with closing(archive._open(home, kind)) as c, c:
             if kind in archive.REGISTERS and kind != 'Reissue':
                 archive._registers(c)
             held = archive._held(c, kind)
-        out[kind] = [[m, len(x['files']), x['lines']] for m, x in sorted(held.items()) if x['files'] and m <= end]
+        out[kind] = [[m, len(x['files']) + len(x['out']), x['lines'], len(x['out'])] for m, x in sorted(held.items()) if m <= end]
     return out
 
 
@@ -503,8 +503,9 @@ def _inputs(c):
 
 
 def _aside(work, year, chosen, actor, say):
-    """Put the months the new year does not use into its archive."""
-    end, put = last(year), OrderedDict()
+    """Put the months the new year does not use into its archive, and take the ones it uses out of it: a month that was set aside at an
+    earlier closing is used again when the administrator goes further back this time."""
+    end, put, take = last(year), OrderedDict(), OrderedDict()
     for kind in (*archive.REGISTERS, *archive.SOURCES):
         with closing(archive._open(work, kind)) as c, c:
             if kind in archive.REGISTERS and kind != 'Reissue':
@@ -514,8 +515,14 @@ def _aside(work, year, chosen, actor, say):
         months = [m for m, x in held.items() if x['files'] and m <= end and (not since or m < since)]
         if months:
             put[kind] = sorted(months)
-    if put:
-        done = archive.move(work, put, f'Closing of FY {label(year)}', actor, say=lambda text: say('Setting registers aside: ' + text))
+        if kind in chosen and since:
+            months = [m for m, x in held.items() if x['out'] and since <= m <= end]
+            if months:
+                take[kind] = sorted(months)
+    for some, away in ((put, True), (take, False)):
+        if not some:
+            continue
+        done = archive.move(work, some, f'Closing of FY {label(year)}', actor, away, say=lambda text: say('Registers of the new year: ' + text))
         wrong = [r['text'] for r in done['done'] if not r['ok']]
         if wrong:
             raise ValueError(wrong[0])
