@@ -157,20 +157,27 @@ def _mixed(name, ccy='ccy'):
 
 def values(files, c, keys, chains=True, say=lambda text: None):
     """For the tickets in the table want(k) of files.db: the tables r_<register>(k,v,v_r), amounts in fils, of the document and of its related
-    ones; r_emd with texts and currencies (k,ccy,c1..c4,v and the same with _r); and kin(k,first,many), the related documents."""
+    ones; r_emd with texts and currencies (k,ccy,c1..c4,v and the same with _r); and kin(k,first,many), the related documents.
+
+    What the related documents have is worked out as that of the whole family without the part of the document, so that a family of very many
+    tickets, as a wrong file can make one, takes no more than its lines."""
     db, code = files.db, lambda k: f'CASE WHEN {k}>={1000 * TEN} THEN {k}//{TEN}-1000 END'
     _schemas(c)
-    db.execute('CREATE OR REPLACE TABLE kin(k BIGINT,first BIGINT,many BIGINT)')
-    db.execute(f"CREATE OR REPLACE TABLE ask AS SELECT k,k%{TEN} AS n,{code('k')} AS code,true AS own FROM want")
     if chains:
         db.execute('CREATE OR REPLACE TEMP TABLE asked AS SELECT k FROM want')
         tickets.climb(files, either=True)
         tickets.below(files)
-        db.execute(f'CREATE OR REPLACE TEMP TABLE other AS SELECT t.k,f.m FROM top t JOIN family f ON f.t=t.t WHERE f.m%{TEN}<>t.k%{TEN}')
-        db.execute(f"INSERT INTO ask SELECT k,m%{TEN} AS n,CASE WHEN min({code('m')})=max({code('m')}) THEN min({code('m')}) END,false FROM other GROUP BY 1,2")
-        db.execute(f'INSERT INTO kin SELECT k,min(m),count(DISTINCT m%{TEN}) FROM other GROUP BY k')
-        for name in ('asked', 'top', 'family', 'other'):
-            db.execute(f'DROP TABLE IF EXISTS {name}')
+    else:
+        db.execute('CREATE OR REPLACE TEMP TABLE top(k BIGINT,t BIGINT)')
+        db.execute('CREATE OR REPLACE TEMP TABLE family(t BIGINT,m BIGINT)')
+    db.execute(f'CREATE OR REPLACE TEMP TABLE who AS SELECT w.k,w.k%{TEN} AS n,t.t FROM want w LEFT JOIN top t ON t.k=w.k')
+    # What is looked for: the document itself (own, g its ticket), and each number of its family (g the first ticket of the family).
+    db.execute(f"""CREATE OR REPLACE TEMP TABLE ask AS SELECT true AS own,k AS g,n,{code('k')} AS code FROM who
+        UNION ALL SELECT false,t,m%{TEN},CASE WHEN min({code('m')})=max({code('m')}) THEN min({code('m')}) END FROM family GROUP BY t,m%{TEN}""")
+    db.execute(f"""CREATE OR REPLACE TABLE kin AS WITH least AS (SELECT t,min(m) AS a FROM family GROUP BY t), size AS (SELECT f.t,any_value(l.a) AS a,min(f.m) FILTER (f.m%{TEN}<>l.a%{TEN}) AS b,count(DISTINCT f.m%{TEN}) AS many FROM family f JOIN least l ON l.t=f.t GROUP BY f.t)
+        SELECT w.k,CASE WHEN s.a%{TEN}=w.n THEN s.b ELSE s.a END AS first,s.many-1 AS many FROM who w JOIN size s ON s.t=w.t WHERE s.many>1""")
+    for name in ('asked', 'top', 'family'):
+        db.execute(f'DROP TABLE IF EXISTS {name}')
     few = [r[0] for r in db.execute(f'SELECT DISTINCT n FROM ask LIMIT {FEW + 1}').fetchall()]
     if len(few) > FEW:
         db.execute('CREATE OR REPLACE TEMP TABLE number AS SELECT DISTINCT n FROM ask')
@@ -183,16 +190,34 @@ def values(files, c, keys, chains=True, say=lambda text: None):
         db.execute('CREATE OR REPLACE TEMP TABLE hit AS ' + (found or f'SELECT * FROM (SELECT 0::BIGINT AS n,0 AS code,0::BIGINT AS v{more}) WHERE false'))
         # The same ten digits of two airlines: a document without its code does not say which one it means.
         db.execute('CREATE OR REPLACE TEMP TABLE unclear AS SELECT n FROM hit GROUP BY n HAVING min(code)<>max(code)')
-        joined = 'SELECT a.k,a.own,h.* EXCLUDE (n,code) FROM ask a JOIN hit h ON h.n=a.n AND (a.code IS NULL OR h.code IS NULL OR a.code=h.code) WHERE NOT (a.code IS NULL AND a.n IN (SELECT n FROM unclear))'
-        if key != 'emd':
-            db.execute(f'CREATE OR REPLACE TABLE r_{key} AS SELECT k,CAST(sum(v) FILTER (own) AS BIGINT) AS v,CAST(sum(v) FILTER (NOT own) AS BIGINT) AS v_r FROM ({joined}) GROUP BY k')
+        joined = 'FROM ask a JOIN hit h ON h.n=a.n AND (a.code IS NULL OR h.code IS NULL OR a.code=h.code) WHERE NOT (a.code IS NULL AND a.n IN (SELECT n FROM unclear))'
+        if key == 'emd':
+            _emd_values(db, joined)
             continue
-        names = (*COUPONS, 'v')  # a line that both its numbers find counts once
-        db.execute(f"CREATE OR REPLACE TEMP TABLE part AS SELECT k,own,ccy,{','.join(f'CAST(sum({n}) AS BIGINT) AS {n}' for n in names)} FROM (SELECT k,id,bool_or(own) AS own,any_value(ccy) AS ccy,{','.join(f'any_value({n}) AS {n}' for n in names)} FROM ({joined}) GROUP BY k,id) GROUP BY k,own,ccy")
-        db.execute(f"CREATE OR REPLACE TEMP TABLE side AS SELECT k,own,CASE WHEN count(*)=1 THEN any_value(ccy) ELSE '*' END AS money,{','.join(f'{_mixed(n)} AS {n}' for n in names)} FROM part GROUP BY k,own")
-        db.execute(f"CREATE OR REPLACE TABLE r_emd AS SELECT coalesce(a.k,b.k) AS k,a.money AS ccy,b.money AS ccy_r,{','.join(f'a.{n} AS {n},b.{n} AS {n}_r' for n in names)} FROM (SELECT * FROM side WHERE own) a FULL JOIN (SELECT * FROM side WHERE NOT own) b ON a.k=b.k")
-    for name in ('hit', 'unclear', 'number', 'short_open', 'part', 'side', 'ask'):
+        db.execute(f'CREATE OR REPLACE TEMP TABLE part AS SELECT a.own,a.g,a.n,sum(h.v) AS v,count(*) AS lines {joined} GROUP BY 1,2,3')
+        db.execute(f"""CREATE OR REPLACE TABLE r_{key} AS SELECT * FROM (SELECT w.k,CAST(o.v AS BIGINT) AS v,CASE WHEN f.lines>coalesce(m.lines,0) THEN CAST(f.v-coalesce(m.v,0) AS BIGINT) END AS v_r FROM who w
+            LEFT JOIN part o ON o.own AND o.g=w.k LEFT JOIN (SELECT g,sum(v) AS v,sum(lines) AS lines FROM part WHERE NOT own GROUP BY g) f ON f.g=w.t LEFT JOIN part m ON NOT m.own AND m.g=w.t AND m.n=w.n) WHERE v IS NOT NULL OR v_r IS NOT NULL""")
+    for name in ('hit', 'unclear', 'number', 'short_open', 'part', 'ask', 'who'):
         db.execute(f'DROP TABLE IF EXISTS {name}')
+
+
+def _emd_values(db, joined):
+    """r_emd of values(). An EMD line is found by its own number and by its ticket: it counts once, and with the document when one is that of the document."""
+    names = (*COUPONS, 'v')
+    total = lambda t: f"any_value({t}.ccy) AS ccy," + ','.join(f'any_value({t}.{n}) AS {n}' for n in names)
+    whole = 'count(*) AS lines,' + ','.join(f'sum({n}) AS {n},count({n}) AS n_{n}' for n in names)
+    db.execute(f'CREATE OR REPLACE TEMP TABLE part AS SELECT g AS k,true AS own,ccy,{",".join(f"sum({n}) AS {n}" for n in names)} FROM (SELECT a.g,h.id,{total("h")} {joined} AND a.own GROUP BY 1,2) GROUP BY 1,3')
+    # The lines of each family, ways: by how many of its numbers. From them those of the document: found by its number alone, or its own.
+    db.execute(f'CREATE OR REPLACE TEMP TABLE kept AS SELECT a.g AS t,h.id,count(DISTINCT a.n) AS ways,min(a.n) AS n,{total("h")} {joined} AND NOT a.own GROUP BY 1,2')
+    db.execute(f'CREATE OR REPLACE TEMP TABLE its AS SELECT DISTINCT w.k,w.t,h.id {joined.replace("WHERE", "JOIN who w ON w.k=a.g WHERE", 1)} AND a.own AND w.t IS NOT NULL')
+    db.execute(f"""CREATE OR REPLACE TEMP TABLE less AS SELECT k,ccy,{whole} FROM (SELECT w.k,f.* FROM who w JOIN kept f ON f.t=w.t AND f.n=w.n AND f.ways=1
+        UNION SELECT i.k,f.* FROM its i JOIN kept f ON f.t=i.t AND f.id=i.id) GROUP BY 1,2""")
+    db.execute(f"""INSERT INTO part SELECT w.k,false,a.ccy,{','.join(f'CASE WHEN a.n_{n}>coalesce(b.n_{n},0) THEN a.{n}-coalesce(b.{n},0) END' for n in names)}
+        FROM who w JOIN (SELECT t,ccy,{whole} FROM kept GROUP BY 1,2) a ON a.t=w.t LEFT JOIN less b ON b.k=w.k AND b.ccy=a.ccy WHERE a.lines>coalesce(b.lines,0)""")
+    for name in ('hit', 'kept', 'its', 'less'):
+        db.execute(f'DROP TABLE IF EXISTS {name}')
+    sides = (f"SELECT k,CASE WHEN count(*)=1 THEN any_value(ccy) ELSE '*' END AS money,{','.join(f'{_mixed(n)} AS {n}' for n in names)} FROM part WHERE {own} GROUP BY k" for own in ('own', 'NOT own'))
+    db.execute(f"CREATE OR REPLACE TABLE r_emd AS SELECT coalesce(a.k,b.k) AS k,a.money AS ccy,b.money AS ccy_r,{','.join(f'a.{n} AS {n},b.{n} AS {n}_r' for n in names)} FROM ({next(sides)}) a FULL JOIN ({next(sides)}) b ON a.k=b.k")
 
 
 def _joined(k):
@@ -358,17 +383,19 @@ def compute(home, q, folder, hide=(), say=lambda text: None):
             one = lambda col: f'CASE WHEN min({col})=max({col}) THEN min({col}) END'
             db.execute(f"""CREATE TABLE doc AS SELECT CAST(row_number() OVER (ORDER BY abs(aed) DESC,sub,k) AS INTEGER) AS cid,* FROM (SELECT sub,k,CAST(count(*) AS INTEGER) AS lines,CAST(sum(aed) AS BIGINT) AS aed,
                 {one('ccy')} AS money,CASE WHEN min(ccy)=max(ccy) AND min(ccy)<>'' AND count(fc)=count(*) THEN CAST(sum(fc) AS BIGINT) END AS fc FROM line WHERE mine GROUP BY sub,k)""")
-            db.execute('CREATE TABLE want AS SELECT DISTINCT k FROM doc')
-            say('Following the reissue links' if chains else 'Reading the registers')
-            values(files, c, keys, chains, say)
             if 'conjunction' in hide:
                 db.execute('CREATE TABLE beside(k BIGINT,sub VARCHAR,next VARCHAR,next_aed VARCHAR,next_fc VARCHAR,next_ccy VARCHAR)')
             else:
                 say('Looking for conjunction tickets')
-                db.execute('CREATE TABLE mine AS SELECT DISTINCT k,sub FROM doc')
                 db.execute('CREATE TABLE near AS SELECT k,sub,aed,fc,ccy FROM line WHERE plain')
+                db.execute('DROP TABLE line')
+                db.execute('CREATE TABLE mine AS SELECT DISTINCT k,sub FROM doc')
                 conjunctions(db)
-            db.execute('DROP TABLE line')
+            for name in ('line', 'mine'):  # before the registers need the memory
+                db.execute(f'DROP TABLE IF EXISTS {name}')
+            db.execute('CREATE TABLE want AS SELECT DISTINCT k FROM doc')
+            say('Following the reissue links' if chains else 'Reading the registers')
+            values(files, c, keys, chains, say)
             say('Putting the values together')
             cells, joins = _joined('d.k')
             cells.update({n: f'b.{n}' for n in ('next', 'next_aed', 'next_fc', 'next_ccy')})

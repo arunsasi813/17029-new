@@ -110,6 +110,7 @@
     const r = await route('tag-read', { uid: d.line_uid }).catch(() => null), g = r?.given;
     el('annotation-account').textContent = g ? `Account: ${g.name}${g.entry ? `, in entry ${g.entry}` : ''}. Given by ${window.person(g.actor)}.` : 'No account is given yet.';
     el('line-account-open').disabled = !r || !!g?.entry;
+    document.querySelector('#annotation-account+.line-values')?.remove(); el('annotation-account').after(window.valuesOf(d));
   };
   el('line-account-open').onclick = () => { if (!lineEdit) return; const { line_uid: uid, sub, doc, aed } = lineEdit; ticks.clear(); ticks.set(uid, aed === undefined ? null : [sub, doc, aed]); every = null; navigate('pool-tags'); };
 
@@ -166,6 +167,7 @@
       const r = await route('tag-read', { uid: uids[0] }); if (every || ticks.size !== 1 || !ticks.has(uids[0])) return;
       if (!ticks.get(uids[0])) ticks.set(uids[0], [r.sub, r.doc || r.inv || r.ofdoc, r.aed]);
       chosen.querySelector('p').replaceChildren(node('strong', { text: `Line ${r.line_uid}: ${r.sub}, ${month(r.period)}, ${r.doc || r.inv || r.ofdoc || 'no document'}, AED ${amount(r.aed)}` }), r.given ? ` It goes to ${r.given.name}.` : '');
+      chosen.append(window.valuesOf(r));
       if (r.given?.entry) { tagSaid.textContent = `The line is in entry ${r.given.entry}. Cancel the entry first.`; tagSave.disabled = true; return; }
       if (r.can_share && !Object.is(Number(r.aed), 0)) shares = sharesOf(r);
     } catch (e) { tagSaid.textContent = e.message; tagSave.disabled = true; }

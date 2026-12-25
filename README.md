@@ -1,56 +1,57 @@
-# Compute registers: open lines against LG, RAF, EMD, Paid Seat and Short / Over
+# What the registers hold for each exception
 
-**Exception Pool > Compute registers** adds up what each register holds for the ticket of every open document, and says which account clears it. **Nothing changes until you give the accounts.** The screens of the five registers have a button to it as well. The version before can stay in use on other PCs of a shared workspace; it only lacks this screen.
+**Exception Pool > Show registers** puts beside every open line what LG, RAF, Short / Over, Paid Seat and EMD hold for its document. It is information, as the original ticket is: no line is matched, given an account or changed because of it.
 
-## What is compared
+| Columns | | Amounts |
+|---|---|---|
+| LG, RAF, Short / Over | Document, Related | AED |
+| Paid Seat | Document, Related | FC |
+| EMD, this document | Coupon 1, 2, 3, 4, Total | FC |
+| EMD, related documents | Coupon 1, 2, 3, 4, Total | FC |
+| Conjunction ticket | Ticket, AED, FC | Both |
 
-- A **document** is all open lines of a subnominal with the same ticket. With **Also look under original and reissued tickets**, the tickets of one reissue chain count together.
-- LG, RAF and Short / Over hold balances with a sign. **The opposite amount clears an open line:** AED 100.00 open, AED -100.00 in LG.
-- EMD and Paid Seat hold amounts without a sign. They explain an open line of the same amount. Paid Seat has no AED, so it is compared with the entered value.
-- What lines were given to the account of a register before is taken off first.
-- Exchange Impact lines and lines in an entry are left out, and lines that have an account unless you choose **All**. Months in the archive are not read, and the screen names them.
+- **Document** is the total of the ticket itself. **Related** is the total of its original and reissued tickets together, without the ticket itself. The Reissue Pool says which tickets belong together, always as it is now.
+- The amounts have the sign they have in the register. An empty cell means that the register does not have the ticket; 0.00 that its lines net to zero. A document without its airline code also stays empty when the register has the same ten digits for two airlines: a click on it opens **Document 360**, which shows both.
+- FC is in the currency of the exception. An EMD in another currency shows it: USD 120.00. Two currencies are never added up: EUR 10.00 + USD 20.00. Paid Seat files do not say a currency.
+- An EMD row without a coupon, or with another one than 1 to 4, counts in the total only.
+- **Conjunction ticket** is the previous or the next number when it is open too and has the opposite sign, with its open AED and FC. When it is open in another subnominal, that one is named.
+- Months in the archive are not in the amounts, and the list says so. A register nothing is loaded for has no columns.
 
-| Result | What it means |
-|---|---|
-| Clears | A register holds the opposite amount, or LG, RAF and Short / Over do together |
-| Clears in its currency | The entered values are opposite, and the AED differs by the rate. The difference goes to Exchange |
-| Amount of an EMD or Paid Seat | The open amount is one of these amounts, or what is left of it after LG, RAF and Short / Over |
-| Register holds more | The register covers the document and has something left |
-| Covers a part | The register holds less. The rest becomes a new open line |
-| Open in another subnominal too | The amount is there once, but the ticket is open twice or more. Decide document by document |
-| Same amount, same sign | The amounts add up instead of clearing each other. Check the posting first |
-| Taken before | Lines with the account have used up what the register holds |
-| Lines net to zero | Reconcile the lines instead |
-| Another amount, In no register | Nothing fits |
+The columns are in four places:
 
-**When the files of a register show their amounts the other way round**, what should clear is listed under **Same amount, same sign**, and the screen points it out. An administrator sets it once, at the bottom of the screen under **Account and sign of each register**. The amounts of that register are then shown turned round on this screen, in the pool list and in the downloads.
+1. **The Exception Pool list.** The subnominal and the document stay in view while the table scrolls. The choice is kept for this PC. On a shared workspace it is off at first, because the register files come from the network folder when they are needed for the first time.
+2. **Download Exception Pool**, at the right end, when **Show registers** is ticked.
+3. **The Excel list of Accounts for entries**, with **What the registers hold** ticked: to see the amounts while you share a line out. These columns are not read when the list comes back.
+4. **Compute registers**, for all documents at once.
 
-## Give the accounts
+**Accounts for entries**, **Split a line** and **Comments and notes** say the same in words when they show a single line.
 
-1. **Compute**, then **Show** a result. Tick documents, or take all of them.
-2. **Check** says how many lines go to one account, which are split, the total of each account, and the new open lines for what no register covers.
-3. **Save.** The lines get their account and the remark "Reviewed entry to be generated", and the next entry takes them. **Save as an Excel list** writes the list of **Accounts for entries** with the accounts and amounts filled in, for example RAF 30 and LG 20. Change it in Excel and load it there.
+## Compute registers
 
-- LG goes to the account LG and RAF to RAF. For the others the screen asks each time, until an administrator chooses their account under **Account and sign of each register**.
-- Operators give accounts in their assigned subnominals only.
-- When a register changes, compute again. A document whose lines changed after the comparison is left out, and the check says so.
-- **Save to Excel** holds the results, the documents and their lines.
+The step after **Recalculate reissues**, which leads to it with **Next: Compute registers**. It lists every open document of a subnominal or month, or of all, with these columns:
 
-## In the pool list and its download
+- **Recalculate reissues first** brings the original tickets of the open lines up to date before it computes, for the subnominals you may change.
+- The buttons above the list show the documents that are in a register, in LG, in RAF and so on, those with a conjunction ticket, and those in no register.
+- **Save to Excel** writes what is listed, with every column.
 
-**Show registers** puts what each register holds beside every line, green and with ✓ where the amount fits. **Download Exception Pool** then has a column for each register. The choice is kept for this PC. On a shared workspace it is off at first, because the register files come from the network folder when they are needed first.
+Open lines without a ticket number are counted, not listed. Nothing is stored: the result lies in temporary files until the next one, or until the app closes.
+
+## Coupons of EMD
+
+The EMD register keeps the coupon of each row. A file can say it in a column (Coupon, Coupon number, CPN), behind the number (176-8200000001-2), or have a column with the amount of each coupon (Coupon 1 to Coupon 4). If a heading is not recognised, choose it when you load the file; the choice is remembered.
+
+Files loaded with an earlier version have only totals at first. **Compute** reads their coupons once from the stored originals. A viewer cannot do that; the list says when it is still to be done.
 
 ## Measured
 
 | | 480,000 open lines, 13 million register lines | 1.36 million open lines, 47 million register lines |
 |---|---|---|
-| Compute | 6 s, 590 MB of memory | 11 s, 1.1 GB |
-| Turn a page of the result | less than 0.1 s | less than 0.1 s |
-| Amounts beside a page of the pool list | 0.2 s | 0.4 s |
-| Check 207,000 lines, give them their accounts | 12 s, 37 s in saves of under 4 s | |
-| Download the whole pool with the registers | 14 s | |
+| Compute | 5 s, 0.7 GB of memory | 11 s, 1.5 GB |
+| Turn a page of the result | less than 0.1 s | 0.2 s at most |
+| Columns beside a page of the pool list | 0.3 to 0.6 s, after the lines | 0.5 to 0.9 s, after the lines |
+| Download the whole pool | 21 s, without the columns 8 s | 43 s |
 
-Nothing is stored for a comparison: its result lies in temporary files (50 MB for 480,000 lines) until the next one, or until the app closes.
+The version before can stay in use on other PCs of a shared workspace. It has the first form of this screen, and does not show the coupons.
 
 # Admin panel: staff, features and the archive
 
@@ -76,7 +77,7 @@ Nothing is stored for a comparison: its result lies in temporary files (50 MB fo
 | Input files | See, load, take out or choose the version, CCD difference, Input File Review |
 | Exchange rates | See, load, correct, export |
 | Generate exceptions | Drafts, upload from Excel, release a month |
-| Exception Pool | See, download, comments of a line, comments of many lines, split, next month tagging, recalculate reissues, compute registers, inter-subnominal check, conjunction check, see the difference with OF, add a line for it |
+| Exception Pool | See, download, comments of a line, comments of many lines, split, next month tagging, recalculate reissues, register values, inter-subnominal check, conjunction check, see the difference with OF, add a line for it |
 | Reconciliation | By document number, by original ticket, by conjunction tickets, approve proposals |
 | Manual Reco | Offset lines, post the waiting differences |
 | Entries | Accounts of open lines, see, generate, OF references, clear, cancel, transfers from other subnominals, download |
@@ -271,7 +272,7 @@ The Exchange account starts with the subnominal `Z<CUR>`, so a USD document goes
 
 **Exception Pool > Accounts for entries** says what each line is taken to. In the pool, the Account filter and column show it.
 
-**On the screen.** Tick lines in the pool and select **Give them an account**, take every line of the filter (up to 20,000), or enter Line IDs. For one line, **Share AED … over several accounts** takes an amount for each account. **Compute registers** proposes the accounts from what the registers hold.
+**On the screen.** Tick lines in the pool and select **Give them an account**, take every line of the filter (up to 20,000), or enter Line IDs. For one line, **Share AED … over several accounts** takes an amount for each account.
 
 **In Excel.** Under **Many lines by Excel**, choose the lines and tick the accounts that need an amount column, then **Download the Excel list** (up to 100,000 lines). In the list:
 
@@ -283,7 +284,7 @@ The Exchange account starts with the subnominal `Z<CUR>`, so a USD document goes
 | Remarks | From the drop-down. Empty gives "Reviewed entry to be generated" |
 | Comment, Notes | Empty leaves the text as it is; `[CLEAR]` removes it |
 
-A line with several amounts is split into one line for each account. **What the amounts leave over becomes a new open line**, or goes to the account chosen under Entry. The list turns amber where the amounts do not add up. **Load the filled list**, or paste its cells: the check shows every line and split before anything is saved, and the rows it cannot use with the reason. A line that somebody changed after the download is not overwritten.
+A line with several amounts is split into one line for each account. **What the amounts leave over becomes a new open line**, or goes to the account chosen under Entry. The list turns amber where the amounts do not add up. With **What the registers hold** ticked, the amounts of LG, RAF and the other registers are at the right end of the list, for information. **Load the filled list**, or paste its cells: the check shows every line and split before anything is saved, and the rows it cannot use with the reason. A line that somebody changed after the download is not overwritten.
 
 `[CLEAR]` under Entry takes an account off a line. A line in an entry cannot be changed until the entry is cancelled.
 
@@ -366,7 +367,7 @@ No solution changes an amount: what is missing comes from what OF booked, so the
 
 ## Exception Pool and its options
 
-**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Compute registers**, **Accounts for entries**, **Next month tagging**, **Split a line**, **Comments and notes**, **Checks**, **Difference with OF** and **Recalculate reissues**. They start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
+**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Recalculate reissues**, **Compute registers**, **Accounts for entries**, **Next month tagging**, **Split a line**, **Comments and notes**, **Checks** and **Difference with OF**. **Show registers** adds what LG, RAF, Short / Over, Paid Seat and EMD hold for each document (first section). They start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
 
 ## Search with % and *
 
@@ -402,7 +403,7 @@ In **Offset Pool**, tick groups or enter their codes (`000001, 000004/G002`; a c
 
 - its original and reissued tickets, and the previous and next number when they have data too;
 - open, offset and split lines in every subnominal, reconciliations, reopenings and changes of the notes;
-- LG, RAF, Paid Seat, EMD, Reissue, Short / Over and CCD lines;
+- LG, RAF, Paid Seat, EMD, Reissue, Short / Over and CCD lines, with the totals of each ticket: EMD and Paid Seat in FC, the others in AED;
 - the lines of the uploaded OF, SLP, CCD and Exchange IT files, when **Also look inside the uploaded files** is ticked;
 - the months in the archive, when **Look in the archive too** is ticked.
 
@@ -413,7 +414,7 @@ A ticket is found with or without its three-digit airline code. **PDF report** a
 **Exception Pool > Checks** has two checks. Both read open lines only:
 
 - **Open in more than one subnominal**: a ticket, together with its original and reissued tickets, has open lines in two or more subnominals. Tickets that net to zero come first: one side was probably booked to the wrong subnominal. The app does not offset across subnominals; correct it in OF.
-- **Conjunction tickets**: a ticket and the next number are both open, with opposite signs. They may share one exception.
+- **Conjunction tickets**: a ticket and the next number are both open, with opposite signs. They may share one exception. The AED and the FC of each ticket and of both are shown; when their currencies differ, each amount says its own.
 
 **Reconciliation > Match by: Conjunction tickets** proposes the pairs of one subnominal that are within the tolerance together and not alone. They are never matched automatically, because consecutive numbers can also be two travellers. As with one document, a Sale is not proposed with a Refund; use **Manual Reco** for that, filter by the document and tick the option to show its conjunction tickets.
 
@@ -446,7 +447,7 @@ The menu is grouped by task and can be reduced to icons. **Ctrl K** opens a box 
 - A file whose headings are not known can still be loaded: choose its type.
 - The register screens have their own **Load** button for one kind of file. The earlier form, with All, Include and Exclude, is under **Register a source by hand** in Input Centre.
 
-**EMD.** No sample of an EMD file was available when this was built, so the columns are recognised by their headings (EMD number, linked ticket, currency, amount FC, amount AED). If a heading is not recognised, choose the column on the screen; the choice is remembered for files with the same headings. EMD rows are reference only: they are shown in Ticket 360, Bulk Lookup and custom reports, and nothing is posted.
+**EMD.** No sample of an EMD file was available when this was built, so the columns are recognised by their headings (EMD number, linked ticket, currency, amount FC, amount AED, coupon). If a heading is not recognised, choose the column on the screen; the choice is remembered for files with the same headings. EMD rows are reference only: they are shown in Ticket 360, Bulk Lookup and custom reports, and nothing is posted.
 
 ## Correct a loaded file, export a register
 

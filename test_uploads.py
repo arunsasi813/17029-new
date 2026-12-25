@@ -179,7 +179,7 @@ class Files(Home):
                 c.execute("UPDATE line_file SET name=? WHERE tbl='emd_row' AND file=?", (name, ident))
                 c.execute('DELETE FROM emd_coupon WHERE file=?', (ident,))
                 for heads, columns in c.execute('SELECT heads,columns FROM emd_layout').fetchall():
-                    c.execute('UPDATE emd_layout SET columns=? WHERE heads=?', (json.dumps({k: v for k, v in json.loads(columns).items() if v and k not in ('coupon', 'c1', 'c2', 'c3', 'c4')}), heads))
+                    c.execute('UPDATE emd_layout SET columns=? WHERE heads=?', (json.dumps({k: v for k, v in json.loads(columns).items() if k != 'also'}), heads))
         before('one.csv', 'EMD Number,Coupon,Currency,Amount\n176-8200000001,1,USD,10\n176-8200000001,2,USD,20\n', '2026-07')
         before('two.csv', 'EMD Number,Currency,Amount\n176-8200000002,USD,30\n', '2026-08')
         before('three.csv', 'EMD Number,Coupon,Currency,Amount\n176-8200000001,2,USD,20\n176-8200000003,3,USD,30\n', '2026-09')
@@ -195,6 +195,23 @@ class Files(Home):
         with closing(e.db(self.home)) as c:
             self.assertEqual((emd.unread(c), [tuple(r) for r in c.execute('SELECT accepted,duplicates FROM emd_file')]), ([], [(2, 0), (1, 0), (1, 1), (1, 0)]))
         self.assertEqual(emd.read_coupons(self.home), (0, []))
+
+    def test_the_version_before_beside_this_one(self):
+        """On a shared folder it uses the remembered columns, writes lines anew, and gives the number of a removed file to the next one."""
+        text = 'EMD Number,Coupon,Associated Ticket,Currency,Amount,Base Amount\n176-8200000001,1,2850000001,USD,10,36.73\n176-8200000001,2,2850000001,USD,20,73.45\n'
+        self.emds('one.csv', text, columns=dict(emd='EMD Number', ticket='Associated Ticket', ccy='Currency', fc='Amount', aed='', coupon='Coupon'))
+        with closing(e.db(self.home)) as c, c:
+            heads, kept = c.execute('SELECT heads,columns FROM emd_layout').fetchone()
+            # What the version before makes of it: the fields it knows, each with a heading of the file.
+            self.assertEqual({k: v for k, v in json.loads(kept).items() if v in text.split('\n')[0].split(',')}, dict(emd='EMD Number', ticket='Associated Ticket', ccy='Currency', fc='Amount'))
+            c.execute('UPDATE emd_layout SET columns=?', (json.dumps(dict(emd='EMD Number', fc='Amount')),))  # its own choice, without a word on coupons
+            self.assertEqual(emd._columns(c, text.split('\n')[0].split(',')), dict(emd='EMD Number', fc='Amount', coupon='Coupon'))
+            self.assertEqual(emd.unread(c), [])
+            c.execute("UPDATE line_file SET name='another' WHERE tbl='emd_row'")  # it read the file again, after an earlier one was removed
+            self.assertEqual([x[1] for x in emd.unread(c)], ['one.csv'])
+            c.execute("DELETE FROM line_file WHERE tbl='emd_row'")
+            c.execute("UPDATE emd_file SET name='two.csv',sha='another'")  # it removed this one and loaded the next
+            self.assertEqual([x[1] for x in emd.unread(c)], ['two.csv'])
 
     def test_upload_right_is_needed(self):
         for op in ('files-pick', 'files-load'):

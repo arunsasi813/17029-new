@@ -614,7 +614,7 @@ html[data-density] .wide :is(th,td){padding-inline:8px}
 .wide>table>thead>tr:first-child>th[scope=colgroup]{height:25px;padding-block:3px;text-align:center;border-bottom-color:var(--line)}
 /* The name above its columns stays in view while one of them does. */
 .wide th[scope=colgroup]>span{display:inline-block;position:sticky;left:262px;right:8px}
-.wide>table>thead>tr:nth-child(2)>th{top:25px;padding-block:4px;text-align:right}
+.wide>table>thead>tr:nth-child(2)>th{top:25px;padding-block:4px}
 .wide .starts{border-left:1px solid var(--line-strong)}
 .wide td:not(.amount)>span{display:inline-block}
 .wide .held{position:sticky;left:0;z-index:1;width:118px;min-width:118px;max-width:118px;background:var(--solid)}

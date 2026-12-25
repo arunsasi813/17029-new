@@ -36,7 +36,7 @@ def writable(c,uid):
 def read_line(home,uid):
  with closing(pool.db(home)) as c:
   r=writable(c,uid)
-  return {k:r[k] for k in ('line_uid','sub','doc','aed','annotation_version',*META)}
+  return {k:r[k] for k in ('line_uid','sub','doc','ccy','aed','annotation_version',*META)}
 
 
 def update(c,uid,version,fields,source,apply=True,allowed=None):

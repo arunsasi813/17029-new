@@ -10,16 +10,9 @@
   /* ---- the columns, as register_values.columns() names them: [[name above, [[key, heading, short heading], …]], …] ---- */
   const titles = groups => groups.flatMap(([, some]) => some.map(x => x[1]));
   const heads = groups => Object.fromEntries(groups.flatMap(([name, some]) => some.map(x => [x[1], [name, x[2]]])));
-  /* A value in its cell: an amount, an amount with its currency, or nothing. */
-  function value(x, row, td) {
-    td.className = td.className.replace(/ ?(amount|neg)\b/g, '');
-    if (x === null || x === undefined || x === '') return '';
-    td.classList.add('amount'); td.classList.toggle('neg', /^([A-Z]{3} )?-[^+]+$/.test(x));
-    return String(x).replace(/-?[\d,]+\.\d\d/g, n => amount(n.replace(/,/g, '')));
-  }
   /* Conjunction tickets, each of them with its Document 360. */
   const ticketsOf = x => x ? node('span', {}, ...x.split(', ').flatMap((t, i) => { const [, n, rest] = /^(\d+)(.*)$/.exec(t); return [i ? ', ' : '', button(n, () => doc360.onDoc(n), { class: 'line-link', title: 'Open Document 360' }), rest]; })) : '';
-  const cells = groups => Object.fromEntries(groups.flatMap(([, some]) => some.map(([key, name]) => [name, key === 'next' ? ticketsOf : value])));
+  const cells = { 'Conjunction ticket': ticketsOf };
 
   /* ---- beside the lines of the pool ---- */
   const LEAD = ['Subnominal', 'Document number', 'Currency', 'Entered value', 'Accounted AED'], ALWAYS = ['Original ticket', 'Account', 'Period', 'Line ID', 'Remarks'];
@@ -29,22 +22,34 @@
   window.valuesTable = (headers, rows, groups, options) => {
     const at = n => headers.indexOf(n), names = titles(groups), tail = TAIL.filter(n => at(n) >= 0 && (ALWAYS.includes(n) || rows.some(r => r[at(n)]))), whole = new Map();
     const lines = rows.map(r => { const x = [...LEAD.map(n => r[at(n)]), ...names.map(() => ''), ...tail.map(n => r[at(n)])]; whole.set(x, r); return x; });
-    const host = table([...LEAD, ...names, ...tail], lines, { ...options, pick: x => options.pick(whole.get(x)), wide: { hold: 2, heads: heads(groups) }, cells: cells(groups) });
+    const host = table([...LEAD, ...names, ...tail], lines, { ...options, pick: x => options.pick(whole.get(x)), wide: { hold: 2, heads: heads(groups) }, cells });
     if (rows.length) void fill(host, lines, groups);
     return host;
   };
   async function fill(host, lines, groups) {
-    const mine = ++asked, keys = groups.flatMap(([, some]) => some.map(x => x[0])), draw = Object.values(cells(groups));
+    const mine = ++asked, keys = groups.flatMap(([, some]) => some.map(x => x[0]));
     host.dataset.wait = '';
     try {
       const got = await route('values-page', { lines: JSON.stringify(lines.map(x => [x[0], x[1], x[2]])) });
       if (mine !== asked) return;
       const shown = [...host.querySelectorAll('tbody tr')];
-      got.rows.forEach((values, i) => keys.forEach((k, j) => { const x = lines[i][LEAD.length + j] = values[k] ?? '', td = shown[i]?.cells[LEAD.length + j]; if (x && td) td.replaceChildren(draw[j](x, lines[i], td)); }));
+      got.rows.forEach((values, i) => keys.forEach((k, j) => { const x = lines[i][LEAD.length + j] = values[k] ?? '', td = shown[i]?.cells[LEAD.length + j]; if (x && td) k === 'next' ? td.replaceChildren(ticketsOf(x)) : asMoney(td, x); }));
       window.archiveNote(el('pool-info').closest('.pager'), got.note);
     } catch (e) { host.append(node('p', { role: 'alert', text: `The registers could not be read. ${e.message}` })); }
     delete host.dataset.wait;
   }
+  /* What the registers hold for one line, in words, for the screens that work on a single line. The paragraph fills itself. */
+  const REGISTERS = [['lg', 'LG', 'AED'], ['raf', 'RAF', 'AED'], ['short', 'Short / Over', 'AED'], ['paid', 'Paid Seat', 'FC'], ['emd', 'EMD', 'FC']], COUPONS = ['c1', 'c2', 'c3', 'c4'];
+  window.valuesOf = ({ sub, doc, ccy }) => {
+    const p = node('p', { class: 'sub line-values', hidden: true });
+    const side = (v, key, end) => { const by = key === 'emd' ? COUPONS.flatMap((c, i) => v[c + end] ? [`coupon ${i + 1} ${moneyText(v[c + end])}`] : []) : []; return v[key + end] ? [...by, (by.length ? 'total ' : '') + moneyText(v[key + end])].join(', ') : ''; };
+    if (doc && window.may('pool.registers')) route('values-page', { lines: JSON.stringify([[sub, doc, ccy || '']]) }).then(r => {
+      const v = r.rows[0], said = REGISTERS.flatMap(([key, name, c]) => { const a = side(v, key, ''), b = side(v, key, '_r'); return a || b ? [`${name} ${c}: ${[a && 'document ' + a, b && 'related ' + b].filter(Boolean).join('; ')}`] : []; });
+      if (v.next) said.push(`Conjunction ticket ${v.next}: AED ${moneyText(v.next_aed)}${v.next_fc ? `, FC ${moneyText(v.next_fc)}` : ''}`);
+      p.replaceChildren(node('strong', { text: 'In the registers: ' }), said.join(' · ')); p.hidden = !said.length;
+    }, () => {});
+    return p;
+  };
   let own = false;  // whether the tick was set here
   const start = d => { if (!own && d) poolForm.registers.checked = !!d.registers; };
   document.addEventListener('rights', e => start(e.detail)); start(window.rights);
@@ -90,7 +95,7 @@
   function listed(page) {
     return work([], listSaid, 'values-list', { found, doc: sought, page, size: pageSize }, r => {
       const names = titles(r.groups);
-      grid.replaceChildren(r.rows.length ? table([...r.headers, ...names], r.rows, { ...doc360, wide: { hold: 2, heads: heads(r.groups) }, cells: cells(r.groups) }) : node('p', { text: sought ? `${sought} is not among these documents.` : 'No document.' }));
+      grid.replaceChildren(r.rows.length ? table([...r.headers, ...names], r.rows, { ...doc360, wide: { hold: 2, heads: heads(r.groups) }, cells }) : node('p', { text: sought ? `${sought} is not among these documents.` : 'No document.' }));
       turn.show(r); listSaid.textContent = r.total && r.total !== state.documents ? `${some(r.total, 'document')} with ${some(r.lines, 'line')}, AED ${amount(r.aed)}.` : '';
     });
   }

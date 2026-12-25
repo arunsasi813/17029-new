@@ -8,7 +8,8 @@ upload is not added twice.
 
 A file says the coupon of a row in a column of its own, behind the number (176-8200000001-2), or has a
 column with the amount of each coupon. Files loaded before coupons were kept are read once more from
-their stored originals (read_coupons); emd_coupon names the uploads whose coupons were looked for.
+their stored originals (read_coupons). emd_coupon names the uploads that were read with their coupons,
+with the line files they had then: an earlier version on another PC may write them anew without coupons.
 """
 import csv
 import json
@@ -28,6 +29,7 @@ import wildcard
 COUPONS = ('c1', 'c2', 'c3', 'c4')
 FIELDS = (('emd', 'EMD number'), ('ticket', 'Linked ticket'), ('ccy', 'Currency'), ('fc', 'Amount FC'), ('aed', 'Amount AED'), ('coupon', 'Coupon number'),
           *((c, f'Coupon {i} FC') for i, c in enumerate(COUPONS, 1)))
+LATER = ('coupon', *COUPONS)  # the fields that versions up to December 2026 do not know
 NAMES = {
     'emd': ('emd number', 'emd no', 'emd', 'emd document number', 'emd document no', 'emd document', 'emd ticket number', 'emd doc no',
             'document number', 'document no', 'doc no', 'document', 'other reference'),
@@ -45,6 +47,7 @@ NAMES = {
 HEAD = ('EMD number', 'Linked ticket', 'Coupon', 'Period', 'Currency', 'Amount FC', 'Amount AED', 'Source file', 'Source line')
 POOL = 'EMD'
 NUMBER = re.compile(r'(?:([0-9]{3})\s*-?\s*)?([0-9]{10})(?:\s*-\s*([0-9]*))?')
+LINES = "(SELECT coalesce(group_concat(name),'') FROM (SELECT name FROM " + linefiles.CATALOG + " WHERE tbl='emd_row' AND file={0} ORDER BY name))"  # the files with the lines of an upload
 COUPON = re.compile(r'[^0-9]*0*([1-4])(?:\.0+)?[^0-9]*')
 
 
@@ -53,7 +56,7 @@ def schema(c):
               'accepted INTEGER,duplicates INTEGER,at TEXT DEFAULT CURRENT_TIMESTAMP)')
     linefiles.schema(c)
     c.execute('CREATE TABLE IF NOT EXISTS emd_layout(heads TEXT PRIMARY KEY,columns TEXT NOT NULL,actor TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP)')
-    c.execute('CREATE TABLE IF NOT EXISTS emd_coupon(file INTEGER PRIMARY KEY,known INTEGER NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS emd_coupon(file INTEGER PRIMARY KEY,lines TEXT NOT NULL)')
 
 
 def _plain(text):
@@ -173,11 +176,19 @@ def inspect(home, path):
 
 
 def _columns(c, heads):
-    """Field -> heading: as chosen before for files with these headings, and by their names for a field that choice says nothing on."""
-    kept = c.execute('SELECT columns FROM emd_layout WHERE heads=?', (_key(heads),)).fetchone()
-    kept, named = json.loads(kept[0]) if kept else {}, guess(heads)
+    """Field -> heading: as chosen before for files with these headings, else by their names."""
+    kept, named = c.execute('SELECT columns FROM emd_layout WHERE heads=?', (_key(heads),)).fetchone(), guess(heads)
+    if not kept:
+        return named
+    kept = json.loads(kept[0])
+    more = kept.pop('also', {k: named.get(k, '') for k in LATER})  # a choice made before there were coupons says nothing on them
     columns = {k: v for k, v in kept.items() if v in heads}
-    return {**columns, **{k: v for k, v in named.items() if k not in kept and v not in columns.values()}}
+    return {**columns, **{k: v for k, v in more.items() if v in heads and v not in columns.values()}}
+
+
+def _keep_columns(c, heads, columns, actor):
+    """Remember them for the next file with these headings. The later fields are apart: an earlier version refuses a field it does not know, and leaves out 'also'."""
+    c.execute('INSERT OR REPLACE INTO emd_layout(heads,columns,actor) VALUES(?,?,?)', (_key(heads), json.dumps({**{k: v for k, v in columns.items() if k not in LATER}, 'also': {k: columns.get(k, '') for k in LATER}}), actor))
 
 
 def number(text):
@@ -220,8 +231,8 @@ def add_rows(home, c, ident, heads, rows, columns):
                 by[k - 1] = fc
             yield line, this, of, ccy.upper()[:3], fc, amount(aed, 'aed', line), *by, linefiles.signature(sha256(same.encode()).digest())
     with linefiles.Lines(home, inputs=c) as files:
-        found = files.write('emd_row', ident, parsed(), [x for x in uploads(c, archives=True) if x != ident], ' OR '.join(f'{k} IS NOT NULL' for k in COUPONS))
-    c.execute('INSERT OR REPLACE INTO emd_coupon VALUES(?,?)', (ident, int(found['tally'] > 0)))
+        found = files.write('emd_row', ident, parsed(), [x for x in uploads(c, archives=True) if x != ident])
+    _mark(c, ident)
     return found['rows'], found['repeated'], skipped
 
 
@@ -248,10 +259,15 @@ def reread(home, c, ident, name, packed):
             return add_rows(home, c, ident, heads, rows, _columns(c, heads))[0]
 
 
+def _mark(c, ident):
+    """Note that the lines an upload has now were read with their coupons."""
+    c.execute(f'INSERT OR REPLACE INTO emd_coupon SELECT ?,{LINES.format("?")}', (ident, ident))
+
+
 def unread(c):
-    """The uploads in use that were loaded before coupons were kept, and not looked at since: [(id, name, sha)]."""
+    """The uploads in use whose lines an earlier version wrote, without coupons: [(id, name, sha)]."""
     used = set(uploads(c))
-    return [tuple(r) for r in c.execute('SELECT id,name,sha FROM emd_file WHERE id NOT IN (SELECT file FROM emd_coupon) ORDER BY id') if r[0] in used]
+    return [tuple(r) for r in c.execute(f'SELECT id,name,sha FROM emd_file f WHERE {LINES.format("f.id")} IS NOT (SELECT lines FROM emd_coupon k WHERE k.file=f.id) ORDER BY id') if r[0] in used]
 
 
 def _has_coupons(packed, name, c):
@@ -287,8 +303,9 @@ def read_coupons(home, save=lambda label, fn: fn(), say=lambda text: None):
                 c.execute('BEGIN IMMEDIATE')
                 if ident not in {r[0] for r in unread(c)}:  # another PC was quicker
                     return
-                c.execute('INSERT INTO emd_coupon VALUES(?,0)', (ident,))
-                if has:
+                if not has:
+                    _mark(c, ident)
+                else:
                     count = linefiles.counts(c, 'emd_row').get(ident, 0)
                     linefiles.drop(c, 'emd_row', ident)
                     if reread(home, c, ident, name, packed) != count:
@@ -342,7 +359,7 @@ def upload(home, path, period, actor, columns=None):
             if not accepted + duplicates:
                 raise ValueError('No EMD rows were found below the headings.')
             c.execute('UPDATE emd_file SET accepted=?,duplicates=? WHERE id=?', (accepted, duplicates, ident))
-            c.execute('INSERT OR REPLACE INTO emd_layout(heads,columns,actor) VALUES(?,?,?)', (_key(heads), json.dumps({k: columns.get(k, '') for k, _ in FIELDS}), actor))
+            _keep_columns(c, heads, columns, actor)
             if not (objects / sha).exists():
                 datastore.keep(copy, objects / sha)
     return dict(inserted=accepted, duplicates=duplicates, skipped=skipped, month=period)

@@ -198,7 +198,7 @@
     }
     splitTitle.textContent = 'Line ' + r.line_uid; splitNote.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '');
     add(); add();
-    splitBody.replaceChildren(node('p', { class: 'sub', text: `The parts must total the line. A blank document, invoice or Sale / Refund is taken from the line.${foreign ? ' Leave the entered value blank in every part to share it like the AED.' : ''}` }),
+    splitBody.replaceChildren(window.valuesOf(r), node('p', { class: 'sub', text: `The parts must total the line. A blank document, invoice or Sale / Refund is taken from the line.${foreign ? ' Leave the entered value blank in every part to share it like the AED.' : ''}` }),
       node('div', { class: 'table-wrap' }, node('table', { class: 'keep split-table' }, node('thead', {}, node('tr', {}, ...COLS.map(([k, label]) => node('th', { scope: 'col', class: k === 'fc' || k === 'aed' ? 'amount' : null, text: label })), node('th', { 'aria-label': 'Remove' }))), rows)),
       node('div', { class: 'pager' }, button('Add a part', () => { add().querySelector('input').focus(); tally(); }), last, left),
       node('details', {}, node('summary', { text: 'Paste the parts from Excel' }), area, node('div', { class: 'pager' }, button('Use the pasted cells', () => paste(area.value)))), field('Reason', reason));
@@ -266,11 +266,13 @@
   const checkSave = button('Download both checks (.xlsx)', () => work([checkSave, checkRun], checkSaid, 'open-check-export', { sub: checkSub.value }, saved(checkSaid)), { 'data-part': 'files.save' });
   const checkPrev = button('Previous', () => runCheck(checkPage - 1), { disabled: true }), checkNext = button('Next', () => runCheck(checkPage + 1), { disabled: true });
   const toReco = button('Reconcile these pairs', () => { const f = el('reco-form').elements; f.basis.value = 'conjunction'; f.sub.value = checkSub.value; navigate('reco'); f.sub.focus(); }, { 'data-part': 'reco.conjunction' });
+  // Of a pair of conjunction tickets the amounts in AED and in FC, each under its own name.
+  const PAIR = Object.fromEntries([['AED', 'AED'], ['FC', 'FC']].flatMap(([c, name]) => [...(c === 'FC' ? [['Currency', [name, 'Currency']]] : []), ...[['Ticket', 'Ticket'], ['Next ticket', 'Next ticket'], ['Net', 'Both']].map(([k, short]) => [`${k} ${c}`, [name, short]])]));
   let checkPage = 0;
   function runCheck(page) {
     const kind = checkKind.value;
     return work([checkRun, checkSave], checkSaid, 'open-check', { kind, sub: checkSub.value, page, size: pageSize }, r => {
-      checkPage = r.page; checkGrid.replaceChildren(table(r.headers, r.rows, doc360)); toReco.hidden = kind !== 'conjunction' || !r.ready;
+      checkPage = r.page; checkGrid.replaceChildren(table(r.headers, r.rows, kind === 'inter' ? doc360 : { ...doc360, wide: { hold: 2, heads: PAIR } })); toReco.hidden = kind !== 'conjunction' || !r.ready;
       checkSaid.textContent = !r.total ? (kind === 'inter' ? 'No ticket is open in more than one subnominal.' : 'No open ticket has its next number open too.')
         : `${kind === 'inter' ? some(r.total, 'ticket is', 'tickets are') + ' open in more than one subnominal' : some(r.total, 'pair', 'pairs') + ' of conjunction tickets'}, ${r.nets === r.total ? 'and all' : 'of which ' + count(r.nets)} net to zero.`;
       window.archiveNote(checkSaid, r.note);
