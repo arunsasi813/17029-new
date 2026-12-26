@@ -336,10 +336,11 @@
       ...(r.shown.length ? [node('h3', { text: `Lines (${r.lines > r.shown.length ? 'first ' : ''}${count(r.shown.length)})` }), table(r.headers, r.shown, { ...doc360, widths: { Row: 54, 'Line ID': 108, Subnominal: 98, Month: 82, Document: 122, AED: 112 } })] : []),
       ...(r.not_used.length ? [node('details', { open: true }, node('summary', { text: 'Not split' }), table(['Row', 'Line', 'Why'], r.not_used, { widths: { Row: 54, Line: 150 } }))] : []));
   }
-  return node('div', {}, many.box, manyPlan);
+  return { box: node('div', {}, many.box, manyPlan), from: many.from };
   }
-  el('split-box').append(manySplits({ rest: 'Keep what the parts leave over as an open line', done: () => splits(), placeholder: 'Line ID\tPart document\tPart AED\nL000000012\t2858212345\t60.00\nL000000012\t2858212346\t40.00',
-    fill: 'Each row is one part, and the rows with the same Line ID are the parts of that line. Enter the AED of each part, and its document where it differs. The amount of one part may stay empty: it takes what the others leave over. The template counts what is left to allot.' }));
+  const poolSplits = manySplits({ rest: 'Keep what the parts leave over as an open line', done: () => splits(), placeholder: 'Line ID\tPart document\tPart AED\nL000000012\t2858212345\t60.00\nL000000012\t2858212346\t40.00',
+    fill: 'Each row is one part, and the rows with the same Line ID are the parts of that line. Enter the AED of each part, and its document where it differs. The amount of one part may stay empty: it takes what the others leave over. The template counts what is left to allot.' });
+  el('split-box').append(poolSplits.box);
 
   /* ---- comments, final remarks and notes for many lines ---- */
   const noteSaid = line(), notePlan = node('div');
@@ -510,7 +511,7 @@
   }), { 'data-part': 'ar.breakup' });
   const manualBox = node('div', { id: 'ar-manual', hidden: true }, node('p', { class: 'sub', text: 'SLP lines with JV Source PAX Manual that name no ticket. Each one waits here for its documents, with its SLP reference in place of an invoice. The documents become open lines of the Exception Pool, the total stays the same.' }),
     node('details', { class: 'manual-list', 'data-part': 'pool.splits' }, node('summary', { text: 'Clear manual items from an Excel list' }), manySplits({ fixed: { manual: '1' }, rest: 'Keep what the documents leave over: it waits on as a manual item', done: () => loadLocal('ar'),
-      placeholder: 'Line ID\tPart document\tPart AED\nL000000012\t2858212345\t60.00\nL000000012\t2858212346\t40.00', fill: 'The template has every manual item with its reference. Enter for each document one row with Part document and Part AED, and keep the Line ID. One document can take the whole line. The amount of one row may stay empty: it takes what the others leave over.' })),
+      placeholder: 'Line ID\tPart document\tPart AED\nL000000012\t2858212345\t60.00\nL000000012\t2858212346\t40.00', fill: 'The template has every manual item with its reference. Enter for each document one row with Part document and Part AED, and keep the Line ID. One document can take the whole line. The amount of one row may stay empty: it takes what the others leave over.' }).box),
     node('div', { class: 'actions' }, findManual, node('label', { class: 'inline-switch' }, arAll, node('span', {}, 'Also show those with a ticket', node('small', { text: 'They are open lines like any other' })))), manualSaid);
   arForm.before(arView.box); arForm.after(manualBox);
   arAll.onchange = () => { arKind.value = arAll.checked ? 'manual-all' : 'manual'; void loadLocal('ar'); };
@@ -601,7 +602,7 @@
   window.toolOpen = id => {
     const { sub, period, doc } = el('pool-filter').elements, one = sub.value.trim().toUpperCase();
     if (id === 'pool-checks' && one) checkSub.value = one;
-    if (id === 'pool-split') { splits(); many.from(one, period.value.trim(), doc.value.trim()); }
+    if (id === 'pool-split') { splits(); poolSplits.from(one, period.value.trim(), doc.value.trim()); }
     if (id === 'ccd-diff') { differences(ccdWanted || ccdMonth.value); ccdWanted = ''; }
     if (id === 'pool-notes') noteList.from(one, period.value.trim(), doc.value.trim());
   };
