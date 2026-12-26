@@ -1,7 +1,6 @@
 """The start of the app (desktop.main) with a stand-in for its window: on a shared workspace, during maintenance, and with a version that may not be
 used any more."""
 import json
-import logging
 import os
 import sys
 import threading
@@ -52,12 +51,6 @@ class Start(unittest.TestCase):
         for p in (mock.patch.dict(sys.modules, webview=fake), mock.patch.dict(os.environ, LOCALAPPDATA=str(Path(self.tmp.name) / 'appdata')), mock.patch.object(maintenance, 'LOOK', .2),
                   mock.patch.object(sys, 'argv', ['app', '--shared-folder', str(self.root), '--default-data-dir', str(Path(self.tmp.name) / 'own')])):
             p.start(); self.addCleanup(p.stop)
-        self.addCleanup(self.quiet)
-
-    def quiet(self):
-        for h in logging.getLogger().handlers[:]:
-            if getattr(h, 'baseFilename', '').startswith(self.tmp.name):
-                logging.getLogger().removeHandler(h); h.close()
 
     open_pc = test_shared_app.TwoPCs.open_pc
 
@@ -70,8 +63,11 @@ class Start(unittest.TestCase):
         self.meanwhile(self.windows[-1])
 
     def main(self):
-        with mock.patch('logging.basicConfig'):
+        logs = []  # the app keeps its log open until it ends; here the folder is removed before
+        with mock.patch('logging.basicConfig', lambda **k: logs.extend(k.get('handlers') or [])):
             code = desktop.main()
+        for h in logs:
+            h.close()
         return code, self.windows[-1]
 
     def status(self, w):
