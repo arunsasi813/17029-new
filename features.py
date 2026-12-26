@@ -275,7 +275,7 @@ OPS = {
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ['setup.accounts']),
 }
 # The app itself, lists that several screens need, a person's own settings, and what only administrators have.
-ALWAYS = set('open-tab year-list year-follow year-setup year-close year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
+ALWAYS = set('update-start update-state update-save service-seen service-detail maintenance-save maintenance-extend maintenance-say maintenance-end maintenance-through release-pick release-own release-publish release-withdraw open-tab year-list year-follow year-setup year-close year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
              'coord-status coord-leave coord-request coord-reply coord-force coord-data-share coord-data-copy coord-shared-test coord-shared-save coord-shared-clear '
              'settings-users settings-group-save settings-group-remove settings-user-save settings-user-remove settings-staff-add settings-folder-pick settings-folder-save settings-folder-open settings-history '
              'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean originals-clear restore-pick restore-apply'.split())

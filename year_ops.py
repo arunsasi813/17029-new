@@ -26,7 +26,7 @@ UNUSED = 14 * 86400  # seconds after which the copy of a closed year is dropped 
 
 def everywhere(op):
     """Whether an operation is not about the year the page shows."""
-    return op in SAME or op.startswith(('coord-', 'settings-', 'feature-', 'year-'))
+    return op in SAME or op.startswith(('coord-', 'settings-', 'feature-', 'year-', 'service-', 'maintenance-', 'release-', 'update-'))
 
 
 def closed_text(year):

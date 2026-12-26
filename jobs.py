@@ -18,6 +18,7 @@ KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-loa
         'split-apply': 'Splitting lines', 'tag-apply': 'Accounts on open lines', 'reopen-apply': 'Reopening offset cases', 'part-add': 'Opening lines', 'values-run': 'Computing registers',
         'entry-find': 'Looking for entries in OF', 'dated-save': "Saving today's report", 'workspace-backup': 'Backup', 'period-pack': 'Period files', 'export': 'Excel file of the drafts',
         'export-pool': 'Excel file of the pool', 'export-offsets': 'Excel file of the Offset Pool', 'report-export': 'Report', 'dashboard-export': 'Excel file of the dashboard', 'custom-export': 'Report',
+        'release-publish': 'Publishing the new version', 'update-save': 'Saving the new version',
         'values-export': 'Excel file of the registers', 'register-export': 'Excel file of the register', 'lookup-export': 'Excel file of the lookup'}
 HEAVY = frozenset(('generate', 'files-load', 'upload', 'reco-generate', 'reco-all-approve', 'pool-release', 'ar-clear', 'ar-ccd', 'notes-apply', 'split-apply', 'tag-apply', 'reopen-apply', 'part-add', 'values-run',
                    'ccd-diff-load', 'entry-find', 'emd-coupons', 'ticket-recalculate', 'next-tag'))

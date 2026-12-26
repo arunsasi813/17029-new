@@ -190,6 +190,8 @@ class Coordinator:
         self.started = stamp()
         self.screen = ''
         self.offline = False
+        self.paused = ''  # why the folder is left alone (maintenance.py)
+        self.version = ''  # of the app, for the list of who has which
         self._lock = threading.RLock()
         self._held = {}        # scope -> number, activity, since, uses, sticky, group, release_at, release_when_done
         self._unreleased = {}  # scope -> number whose .free marker could not be written yet
@@ -368,6 +370,8 @@ class Coordinator:
         scopes = sorted({check_scope(s) for s in scopes})
         if not scopes:
             return []
+        if self.paused:
+            raise ValueError(self.paused)
         self._ensure_running()
         taken = []
         try:
@@ -608,6 +612,8 @@ class Coordinator:
 
     # ---- heartbeat ---------------------------------------------------------------------
     def _ensure_running(self):
+        if self.paused:
+            return
         with self._lock:
             t = self._thread
             if t and t.is_alive() and not self._halt:
@@ -656,7 +662,7 @@ class Coordinator:
                       for s, h in sorted(self._held.items())]
             obj = dict(session=self.session, account=self.account, pc=self.pc, pid=os.getpid(), counter=self._counter,
                        started=self.started, updated=stamp(), screen=self.screen, idle=int(self._idle_seconds()),
-                       leases=leases)
+                       leases=leases, version=self.version)
         try:
             _write(self._presence_path(self.session), obj)
         except OSError:
@@ -694,6 +700,8 @@ class Coordinator:
         self._sleep_if_idle()
 
     def _remove_presence(self):
+        if self.paused:
+            return
         _unlink(self._presence_path(self.session))
 
     def stop(self):
@@ -712,6 +720,16 @@ class Coordinator:
         if t and t.is_alive() and t is not threading.current_thread():
             t.join(self.heartbeat + RETRY)
         self._remove_presence()
+
+    def pause(self, text):
+        """Give back every lock, and leave the folder alone until resume(). text: what somebody is told who needs a lock."""
+        self.stop()
+        with self._lock:
+            self.paused = text
+
+    def resume(self):
+        with self._lock:
+            self.paused = ''
 
     # ---- what the screen shows ---------------------------------------------------------
     def _notify(self, kind, text, **extra):
@@ -735,6 +753,8 @@ class Coordinator:
 
     def events(self, limit=50):
         rows = []
+        if self.paused:
+            return rows
         base = self.root / 'audit'
         for month in sorted((m for m in _names(base) if re.fullmatch(r'[0-9]{4}-[0-9]{2}', m)), reverse=True)[:2]:
             for name in _names(base / month):
@@ -766,7 +786,7 @@ class Coordinator:
             if session == self.session:
                 age = 0.0
                 obj = dict(account=self.account, pc=self.pc, screen=self.screen, started=self.started,
-                           leases=[1] * len(self._held), idle=int(self._idle_seconds()))
+                           leases=[1] * len(self._held), idle=int(self._idle_seconds()), version=self.version)
             elif obj is None:
                 continue
             else:
@@ -777,7 +797,7 @@ class Coordinator:
             out.append(dict(session=session, account=str(obj.get('account', '')), pc=str(obj.get('pc', '')),
                             screen=str(obj.get('screen', ''))[:40], started=str(obj.get('started', '')),
                             idle=obj.get('idle', 0) if isinstance(obj.get('idle'), int) else 0,
-                            leases=len(obj.get('leases') or []), age=int(age), live=age < self.stale,
+                            leases=len(obj.get('leases') or []), version=str(obj.get('version') or '')[:20], age=int(age), live=age < self.stale,
                             me=session == self.session))
         out.sort(key=lambda x: (not x['me'], not x['live'], x['account'], x['pc']))
         return out
@@ -857,10 +877,9 @@ class Coordinator:
             self.screen = str(screen or '')[:40]
             self._last_input = max(self._last_input, now - idle)
         self._ensure_running()
-        sessions = self._sessions()
-        leases = self._leases()
-        incoming = self._incoming()
-        self._check_replies(leases)
+        sessions, leases, incoming = ([], [], []) if self.paused else (self._sessions(), self._leases(), self._incoming())
+        if not self.paused:
+            self._check_replies(leases)
         with self._lock:
             notices, self._notices = self._notices, []
             held = [dict(scope=s, label=label(s), number=h['number'], activity=h['activity'], since=h['since'],

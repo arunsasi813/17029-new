@@ -31,6 +31,7 @@ import originals, restore, sides, dashboard, jobs, computations, opening_parts
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
+import service, updates, version
 import year_ops, years
 from contextlib import closing
 
@@ -67,7 +68,7 @@ class Bridge:
     REST=4  # seconds
     _html=''  # the page, once it was put together (main())
 
-    def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None, defer=False, top=None):
+    def __init__(self, data, profile=None, lock_folder=None, lock_source='data folder', shared_profile=None, defer=False, top=None, args=()):
         # data: the folder of this workspace, or on a shared one this PC's copy of the year that is worked in. top: then the shared folder with its years.
         self._actor=workspace.account();self._profile=profile;self._selected_folder=None
         data.mkdir(parents=True,exist_ok=True)
@@ -82,7 +83,8 @@ class Bridge:
         # Write locks and presence heartbeat; see coord.py and coord_ops.py.
         root=Path(lock_folder) if lock_folder else data/'coord'
         self._coord=coord.Coordinator(root,self._actor); self._shared_profile=shared_profile
-        self._coord_where=dict(path=str(root),source=lock_source,network=shared_root.is_network(root))
+        self._coord_where=dict(path=str(root),source=lock_source,network=shared_root.is_network(root)); self._coord.version=version.current()
+        self._desk=service.Desk(self,args)  # maintenance and new versions
 
     @property
     def _data(self):
@@ -96,6 +98,7 @@ class Bridge:
 
     def _known_years(self):
         """The list of the years, read again after some seconds: another PC may close one."""
+        if self._desk.watch.away: return self._years_kept  # disconnected (maintenance.py)
         if time.monotonic()-self._years_seen>=year_ops.WATCH or not self._years_seen:
             try:self._years_kept=years.read(self._top)
             except OSError:pass  # the shared folder is away: what was known stays
@@ -193,7 +196,7 @@ class Bridge:
             'OF':('OF data files (*.tsv;*.txt)',),
             'SLP':('SLP3209 text files (*.txt;*.dlt)',),
             'Exchange IT':('Excel workbooks (*.xlsx)',),
-            'Backup':('Workspace backups (*.zip)',),
+            'Backup':('Workspace backups (*.zip)',),'New version':('Program (*.exe)',),
             'Lookup list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),
             **{role:(text,) for role,(text,_) in uploads.ROLES.items()},
             uploads.ANY:(uploads.ANY_FILES,),
@@ -584,6 +587,12 @@ class Bridge:
             if self._data==home:raise
             perms=workspace.permissions(self._data,self._actor)  # another year was opened at this moment
         workspace.authorize(perms,op,q)
+        writes=op not in workspace.READ or op in SHARED_WRITES
+        self._desk.gate(op,writes)
+        if op in service.ADMIN or op in service.EVERYONE:
+            self._tl.op=op
+            try:return service.run(self,op,q)
+            finally:self._tl.op=None
         allowed=workspace.scope_set(perms)
         if sides.now() and op not in ('job','jobs-now','preferences') and not op.startswith(('coord-','settings-')):
             if op not in sides.FREE:
@@ -592,7 +601,7 @@ class Bridge:
         if op.startswith('coord-'):return coord_ops.panel(self,op,q,perms)
         if op not in ('job','jobs-now','preferences'):self._coord.touch()
         body=lambda:self._dispatch(op,q,perms,allowed)
-        if self._sharing and (op not in workspace.READ or op in SHARED_WRITES) and op!='settings-status':
+        if self._sharing and writes and op!='settings-status':
             # A save is made on the latest shared data and repeated if another PC saved first.
             plain=body; body=lambda:self._sharing.run(op,plain)
         self._tl.op=op
@@ -1042,6 +1051,8 @@ def main():
     parser.add_argument('--subs',default='M692,M164')
     parser.add_argument('--periods',default='')
     parser.add_argument('--allow-missing-slp-doc',action='store_true')
+    parser.add_argument('--updated',type=Path,metavar='FILE',help='Used by an update: the new version was started by the old one')
+    parser.add_argument('--update-test',type=Path,metavar='FOLDER',help='Install the version published in FOLDER, without a window')
     args=parser.parse_args()
     if args.inputs:
         import inputs
@@ -1057,6 +1068,7 @@ def main():
     if args.coord_test:
         import coord_test
         return coord_test.cli(args.coord_test,args.clients,args.seconds)
+    if args.update_test: return updates.check(args.update_test,args.updated)
     if args.share_test:
         import share_test
         return share_test.cli(args.share_test,min(args.clients,8),args.seconds)
@@ -1101,18 +1113,28 @@ def main():
         return
     import webview
     import shared_mode
+    came=updates.taken_over(args.updated) if args.updated else {}  # started by the version before it
+    if not came: updates.tidy()
+    given=[a for i,a in enumerate(sys.argv[1:],1) if a!='--updated' and sys.argv[i-1]!='--updated']
     profile=None if args.data_dir else workspace.profile_file()
     def refused(exc):
         webview.create_window('Project 17029 | Shared workspace',html=message_page('The shared workspace cannot be opened',str(exc)),width=720,height=360)
         webview.start(gui='edgechromium', debug=False, http_server=False)
         return 1
     # Phase 4: a shared folder that holds a shared workspace means this PC works on the shared data.
-    plan=None
+    plan=None; notice={}  # notice: maintenance that keeps this person out now
     if not args.data_dir:
-        try: plan=shared_mode.detect(args.shared_folder or shared_root.configured())
-        except ValueError as exc:
-            if isinstance(exc,shared_mode.replica.Unshared): return refused(exc)
-            plan=None  # unreadable shared folder setting: shared_root.location says so below
+        try: folder=args.shared_folder or shared_root.configured()
+        except ValueError: folder=None  # unreadable setting: shared_root.location says so below
+        release=service.offered(folder) if folder and updates.own() else {}
+        if release.get('required'):
+            return service.show_gate(folder,release,given,f'You have version {version.current()}, which cannot be used any more. The new version takes its place; your data and settings stay as they are.')
+        try: plan=shared_mode.detect(folder)
+        except shared_mode.replica.Unshared as exc:
+            return service.show_gate(folder,release,given,f'The shared workspace needs it: {exc}') if release else refused(exc)
+        except ValueError: plan=None
+        if plan and plan['online']: notice=service.held(plan['top'],workspace.account())
+        if notice and not plan['need_join']: plan.update(online=False,notice='',mark=False)  # this PC's copy, without a look at the shared folder
     if plan:
         path,folder_warning=plan['home'],''
         path.mkdir(parents=True,exist_ok=True)
@@ -1139,7 +1161,7 @@ def main():
         if not plan['need_join']:
             try: sharing=shared_mode.open_shared(plan,account=workspace.account()); shared_notice=plan['notice']
             except shared_mode.replica.Unshared as exc: return refused(exc)
-            if not plan['online']: logging.warning(shared_notice)
+            if not plan['online'] and shared_notice: logging.warning(shared_notice)
     else:
         try: lock_folder,lock_source=shared_root.location(path,args.shared_folder)
         except ValueError as exc:
@@ -1149,8 +1171,10 @@ def main():
     home=path if plan else years.current(path)  # the financial year that is worked in
     # Data folders of older versions are brought to this version's rules once, after a backup.
     upgrading=not joining and (amounts.needed(home) or compact.needed(home))
-    b=Bridge(path,profile,lock_folder,lock_source,shared_root.profile_file(),defer=joining,top=plan and plan['top'])
+    b=Bridge(path,profile,lock_folder,lock_source,shared_root.profile_file(),defer=joining,top=plan and plan['top'],args=given)
     if sharing: b._share(sharing)
+    b._desk.came=updates.news(path,came)
+    if notice and not joining: b._desk.look(force=True)  # disconnected from the start
     def notices():
         if folder_warning: b._coord._notify('warning',folder_warning)
         if shared_notice: b._coord._notify('notice' if plan['online'] else 'warning',shared_notice)
@@ -1160,6 +1184,9 @@ def main():
             except Exception: pass
         if joining:
             # First start on a shared workspace: download this PC's copy, then open the app.
+            while waits:=service.held(plan['top'],b._actor):
+                step(f'Maintenance is running, planned until {service.clock(waits["until"])}: {waits["reason"]} The app opens by itself when it is over')
+                time.sleep(service.maintenance.LOOK)
             try:
                 b._share(shared_mode.open_shared(plan,account=b._actor,progress=step)); b._open()
             except Exception as exc:
@@ -1198,9 +1225,16 @@ def main():
         else:
             notices()
             webview.start(b._shrink, gui='edgechromium', debug=False, http_server=False)
-    finally: b._close()
+    finally:
+        b._close(); updates.closed()
 
 if __name__=='__main__':
+    if '--update-test' in sys.argv:  # it has no console either: what went wrong stands in the folder of the test
+        try: sys.exit(main())
+        except Exception:
+            import traceback
+            (Path(sys.argv[sys.argv.index('--update-test')+1])/'result.json').write_text(json.dumps(dict(error=traceback.format_exc())),encoding='utf-8')
+            os._exit(1)
     if '--self-test' in sys.argv:
         # The EXE has no console, and would wait with a message box: say what failed in a file (build_windows.py shows it).
         try: main()

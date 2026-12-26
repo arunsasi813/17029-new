@@ -214,6 +214,7 @@ def panel(bridge, op, q, perms):
         result.update(admin=admin, level=perms['level'], rights=features.token(perms), names=people.load(bridge._data), folder=getattr(bridge, '_coord_where', None))
         import shared_mode
         import year_ops
+        result['service'] = bridge._desk.told()
         result['year'] = [year_ops.mine(bridge), year_ops.mark(bridge)]  # the one this app works in, and the latest: another PC may have closed one
         result['data'] = shared_mode.status(bridge, detail=admin and q.get('data') == '1')
         if admin and q.get('events') == '1':

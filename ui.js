@@ -110,7 +110,7 @@
   document.head.append(hiding);
   const may = window.may = part => !(part in off);
   const mayLoad = role => role === 'Any' ? LOADS.some(may) : may(FEATURE[role] + '.load');
-  window.pageOff = id => elsewhere(id) || closed.has(id) || denied && id !== 'settings' || ['staff', 'features', 'archive', 'limits', 'year'].includes(id) && window.rights?.level !== 'admin';
+  window.pageOff = id => elsewhere(id) || closed.has(id) || denied && id !== 'settings' || ['staff', 'features', 'archive', 'limits', 'maintenance', 'year'].includes(id) && window.rights?.level !== 'admin';
   /* Choices of a drop-down that are switched off go; the first of the others is chosen then. */
   function choices(select, part) {
     const all = select.all = select.all || [...select.options], left = all.filter(o => may(part + o.value));

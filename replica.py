@@ -68,12 +68,13 @@ import people
 import segments
 
 FORMAT = 1
-APP = 'p17029-data-9'  # data rules of this app version: copies made by another version do not mix
+APP = 'p17029-data-10'  # data rules of this app version: copies made by another version do not mix
 # Versions that keep their data as this one does, so that nothing is converted. They do not know what is switched off for somebody and what
 # is in the archive (features.py, archive.py), or, for versions 6 and 7, of financial years, order codes and the short entry IDs, or, for version 8, of an opening as one line
-# (opening_parts.py) and of the values of other subnominals (other_subs.py): the first administrator who starts this version
+# (opening_parts.py) and of the values of other subnominals (other_subs.py), or, for version 9, of maintenance, during which nobody else may save
+# (maintenance.py), and of published versions (updates.py): the first administrator who starts this version
 # marks the shared folder (mark()), and they are refused there.
-SAME_APPS = ('p17029-data-6', 'p17029-data-7', 'p17029-data-8')
+SAME_APPS = ('p17029-data-6', 'p17029-data-7', 'p17029-data-8', 'p17029-data-9')
 # Earlier versions, brought to this one by shared_mode.convert(). 2: whole files, lines inside the databases; 3: files in parts, but
 # the tables of before compact.py; 4 and 5: lines in the databases of each PC (segments.py). Those two used each other's files.
 PREVIOUS_APPS = ('p17029-data-2', 'p17029-data-3', 'p17029-data-4', 'p17029-data-5')
@@ -531,6 +532,7 @@ class Sharing:
         self._info = dict(versions={}, checked='', error='', applied=0, last_from='', checkpoint='')
         self._stop = threading.Event()
         self._thread = None
+        self.paused = ''  # why the shared folder is left alone (maintenance.py)
         self._next_checkpoint = 0.0
         self._lines_lock = threading.Lock()
         self._loose = {}  # line files of the shared folder no upload names -> when this was first seen
@@ -541,11 +543,34 @@ class Sharing:
         except OSError:
             return False
 
+    def _here(self):
+        if self.paused:
+            raise Unshared(self.paused)
+
+    def pause(self, text):
+        """Neither read nor write the shared folder until resume(). text: what somebody is told who needs it."""
+        with self._apply_lock:  # not in the middle of a change that is being applied
+            self.paused = text
+
+    def resume(self):
+        """Use the shared folder again. Tables that were made meanwhile, for lists that were only looked at, come from there now."""
+        with self._apply_lock:
+            for dataset in DATASETS:
+                if not datastore.exists(self.home, dataset):
+                    continue
+                with closing(datastore.connect(self.home, dataset, publish=False)) as c, c:
+                    c.execute('PRAGMA foreign_keys=OFF')
+                    for table in _untracked(c):
+                        c.execute(f'DROP TABLE main.{_q(table)}')
+            self.paused = ''
+
     def area(self, name):
+        self._here()
         return self.root / name
 
     def _shared_line(self, table, name):
         """Where the shared folder has a line file: with this workspace, or with an earlier year it goes on from."""
+        self._here()
         for root in (self.root, *datastore.earlier(self.home)):
             if _exists(_lines(root, table) / name):
                 return _lines(root, table) / name
@@ -575,6 +600,11 @@ class Sharing:
                 if pending:
                     raise Unshared('A change through an attached database cannot be shared. Nothing was saved.')
         new_tables = _untracked(c)
+        if self.paused:
+            # A list that is opened for the first time makes its tables: they stay on this PC, and resume() takes them away again.
+            if c.execute(f'SELECT 1 FROM main.{CHANGES} LIMIT 1').fetchone():
+                raise Unshared(self.paused)
+            return
         for table in new_tables:
             _install_triggers(c, table)
         if not new_tables and not c.execute(f'SELECT 1 FROM main.{CHANGES} LIMIT 1').fetchone():
@@ -718,6 +748,8 @@ class Sharing:
     # ---- catching up ------------------------------------------------------------------------
     def sync(self, datasets=DATASETS):
         """Apply every change file published since this copy's version. Returns the number applied."""
+        if self.paused:
+            return 0
         applied = 0
         with self._apply_lock:
             for dataset in datasets:
@@ -920,6 +952,7 @@ class Sharing:
         """
         if getattr(self._local, 'op', None) is not None:
             return fn()  # nested: the outer run() handles conflicts
+        self._here()
         end = time.monotonic() + RETRY_FOR
         holding = False
         try:
@@ -968,6 +1001,8 @@ class Sharing:
         def loop():
             pause = interval
             while not self._stop.wait(pause):
+                if self.paused:
+                    continue
                 try:
                     if self.sync():
                         datastore.give_back()  # a large change of another PC takes memory while it is applied
