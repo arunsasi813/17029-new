@@ -120,11 +120,11 @@ class OnePC(Base):
     def test_deleting_the_new_year(self):
         self.prepare()
         self.op('year-close', **CLOSE)
-        self.op('settings-user-save', account='new.person', group_name='Viewers', enabled='1')
+        self.op('settings-user-save', account='corp\\new.person', group_name='Viewers', enabled='1')
         self.refused('Type DELETE 2027-28', 'year-delete', confirm='x', reason='y')
         out = self.op('year-delete', confirm='DELETE 2027-28', reason='one more item')
         self.assertEqual((out['year'], self.bridge._home, (self.home / 'FY2027-28').exists()), ('2026-27', self.home, False))
-        self.assertIn('new.person', [u['account'] for u in self.op('settings-users')['users']])  # staff stays as it is now
+        self.assertIn('corp\\new.person', [u['account'] for u in self.op('settings-users')['users']])  # staff stays as it is now
         self.op('reco-generate', sub='M205', tolerance='0', mode='no-line')
         self.op('year-close', **CLOSE)
         self.assertEqual(self.bridge._home, self.home / 'FY2027-28')
@@ -240,6 +240,23 @@ class Shared(Base):
         self.assertEqual(self.good('a', a, 'ticket-recalculate', sub='M205')['matched'], 1)
         self.assertEqual({s['key'] for s in self.good('a', a, '360-search', doc='2858000003', years='2026-27')['sections']}, {'offset@2026-27', 'reco@2026-27'})
         self.assertEqual(self.on('a', a, 'annotation-save', fy='2026-27', uid='L000000001', version='0')['ok'], False)
+
+
+class OtherSpelling(Shared):
+    """The folders of the PCs are reached through a link, as by a mapped drive or a short name on Windows."""
+    test_a_year_is_closed_and_the_other_pc_follows = test_the_new_year_is_deleted_for_everybody = None
+
+    def setUp(self):
+        super().setUp()
+        real = self.base
+        self.addCleanup(lambda: __import__('shutil').rmtree(real, ignore_errors=True))
+        link = real.with_name(real.name + '-link')
+        try:
+            link.symlink_to(real, target_is_directory=True)
+        except OSError:
+            self.skipTest('This Windows user may not make links.')
+        self.addCleanup(link.unlink)
+        self.base, self.root = link, link / 'share'
 
 
 if __name__ == '__main__':

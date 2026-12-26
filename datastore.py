@@ -19,6 +19,7 @@ folder, and the databases are this PC's private copy whose commits are published
 """
 import ctypes
 import errno
+import functools
 import gc
 import gzip
 import hashlib
@@ -113,7 +114,13 @@ def earlier(home):
 
 
 def _key(home):
-    return os.path.normcase(os.path.abspath(home))
+    """One text for a folder, however it is written: a mapped drive, a short 8.3 name and a link lead to the same folder."""
+    return _real(os.path.abspath(home))
+
+
+@functools.lru_cache(maxsize=256)
+def _real(path):
+    return os.path.normcase(os.path.realpath(path))
 
 
 def stored(home, name, file):
