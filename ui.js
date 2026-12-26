@@ -56,7 +56,7 @@
   window.openTab = async (tab, go) => {
     if (tab === 'dash') return navigate('dash');
     if (tab === side) { if (go) window.openLines(go); else navigate(LAND); return; }
-    if (window.running) return window.toast?.('A job is still running here. Change between Debit and Credit when it has finished.');
+    if (window.running && !await window.mayLeave()) return window.toast?.('A check is still running here. Change between Debit and Credit when it has finished.');
     root.classList.add('leaving');
     try { await route('open-tab', { tab, go: go ? JSON.stringify(go) : '', year: root.dataset.year || '' }); } catch (e) { root.classList.remove('leaving'); window.toast?.(e.message); }
   };

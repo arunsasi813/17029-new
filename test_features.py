@@ -57,7 +57,7 @@ class Catalogue(unittest.TestCase):
 
     def test_levels(self):
         self.assertEqual({k: f.level_of(k) for k in ('lg.view', 'lg.load', 'pool.split', 'reco.approve', 'pool.next', 'generate.release', 'entries.generate')},
-                         {'lg.view': ('read', True), 'lg.load': ('upload', False), 'pool.split': ('write', True), 'reco.approve': ('write', True), 'pool.next': ('write', False), 'generate.release': ('release', True), 'entries.generate': ('write', True)})
+                         {'lg.view': ('read', True), 'lg.load': ('upload', False), 'pool.split': ('write', True), 'reco.approve': ('write', True), 'pool.next': ('write', True), 'generate.release': ('release', True), 'entries.generate': ('write', True)})
 
     def test_everyone_comes_before_the_person_and_the_person_before_the_group(self):
         rules = {('group', 'clerks', 'pool.split'): False, ('group', 'clerks', 'pool.next'): False, ('person', 'a', 'pool.next'): True, ('person', 'a', 'pool.gap'): False,
@@ -66,7 +66,7 @@ class Catalogue(unittest.TestCase):
         self.assertEqual(f.switched_off(rules, 'Clerks', 'A'), {'pool.split': 'group', 'pool.splits': 'group', 'pool.gap': 'person', 'pool.post': 'person', 'reco.conjunction': 'everyone', **entries})
         self.assertEqual(f.switched_off(rules, 'Clerks', 'b'), {'pool.split': 'group', 'pool.splits': 'group', 'pool.next': 'group', 'reco.conjunction': 'everyone', **entries})
         self.assertEqual(f.switched_off(rules, 'Others'), {'reco.conjunction': 'everyone'})
-        self.assertEqual(f.pages_off(f.switched_off(rules, 'Clerks', 'b')), ['pool-next', 'pool-split', 'entries'])
+        self.assertEqual(f.pages_off(f.switched_off(rules, 'Clerks', 'b')), ['pool-split', 'entries'])
 
 
 class Access(App):

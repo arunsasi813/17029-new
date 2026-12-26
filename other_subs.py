@@ -22,8 +22,8 @@ import register_values as rv
 TABLE = 'other_value'  # of linefiles
 SPEC = linefiles.TABLES[TABLE]
 OPEN = "state IN ('open','pending')"
-COLUMNS = ('Other subnominals', [('oth_at', 'Other subnominals computed', 'Computed'), ('oth', 'Other subnominals document AED', 'Document'), ('oth_in', 'Document open in', 'Open in'),
-                                 ('oth_r', 'Other subnominals related AED', 'Related'), ('oth_in_r', 'Related open in', 'Open in')])
+COLUMNS = ('Other subnominals', [('oth', 'Other subnominals document AED', 'Document'), ('oth_in', 'Document open in', 'Open in'),
+                                 ('oth_r', 'Other subnominals related AED', 'Related'), ('oth_in_r', 'Related open in', 'Open in'), ('oth_at', 'Other subnominals computed', 'Computed')])
 KEYS = tuple(k for k, _, _ in COLUMNS[1])
 
 
@@ -157,7 +157,7 @@ def page(files, p, keys):
     for key in keys:
         out[key] = {'oth_at': dates.get(key[0], rv.NEVER)}
     numbers = ','.join(map(str, sorted({k for _, k in keys})))
-    for sub, k, *r in files.db.execute(f"SELECT sub,k,{','.join(f'CAST({x} AS VARCHAR)' for x in KEYS[1:])} FROM {source(files, p, subs)} WHERE k IN ({numbers})").fetchall() if numbers else ():
+    for sub, k, *r in files.db.execute(f"SELECT sub,k,{','.join(f'CAST({x} AS VARCHAR)' for x in KEYS[:-1])} FROM {source(files, p, subs)} WHERE k IN ({numbers})").fetchall() if numbers else ():
         if (sub, k) in out:
-            out[sub, k].update({x: v for x, v in zip(KEYS[1:], r) if v is not None})
+            out[sub, k].update({x: v for x, v in zip(KEYS[:-1], r) if v is not None})
     return out

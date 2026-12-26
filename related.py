@@ -18,6 +18,10 @@ import operations
 import originals
 import wildcard
 
+class NoFile(ValueError):
+    """A file of the month is not loaded yet. Nothing is wrong: the tagging waits for it."""
+
+
 def prepare_tags(c):
     cols = {r[1] for r in c.execute('PRAGMA table_info(item)')}
     for name in ('next_period', 'next_source'):
@@ -41,7 +45,7 @@ def sources(c, sub, month):
         official = [r for r in available if r[1] == 'official']
         result[role] = official or [r for r in available if r[1] == 'interim']
         if not result[role]:
-            raise ValueError(archive.missing(c, role, month) or f'No {role} file for {month} / {sub}. Register both feeds before refreshing tags.')
+            raise NoFile(archive.missing(c, role, month) or f'No {role} file of {month} is loaded for {sub}.')
         if role == 'CCD':
             if len(result[role]) != 1:
                 raise ValueError('Multiple CCD versions are registered for this coverage month. Resolve the overlap first.')

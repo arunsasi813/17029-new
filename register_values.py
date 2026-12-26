@@ -561,12 +561,14 @@ def standing(home, sub='', hide=()):
         rows = p.execute(f"SELECT s.sub,s.without,s.last,s.uses,r.at,r.actor,f.at AS since FROM value_set s JOIN value_run r ON r.id=s.run JOIN value_run f ON f.id=s.first WHERE ? IN ('',s.sub){more} ORDER BY r.id", (sub,)).fetchall()
         have = {r['sub'] for r in rows}
         none = [r[0] for r in p.execute(f"SELECT sub FROM scope WHERE active=1 AND ? IN ('',sub){'' if sub else sides.only(p)} ORDER BY sub", (sub,)) if r[0] not in have]
+        beyond = [r[0] for r in p.execute(f"SELECT at FROM computed s WHERE kind='others' AND ? IN ('',s.sub){more} ORDER BY at", (sub,))] if 'others' not in hide else []
+        beyond = computed.local(beyond[0]) if beyond else ''  # the oldest
         if not rows:
-            return dict(at='', none=none)
+            return dict(at='', none=none, others=beyond)
         now, names = _tokens(c, p), {**{k: r[0] for k, r in REGISTERS.items()}, 'reissue': 'Reissue'}
         changed = [name for k, name in names.items() if k not in hide and any(json.loads(r['uses']).get(k, '') != now[k] for r in rows)]
         later = p.execute(f"SELECT count(*) FROM item i JOIN value_set s ON s.sub=i.sub WHERE i.id>? AND i.id>s.last AND ? IN ('',i.sub){more} AND +{OPEN}", (min(r['last'] for r in rows), sub)).fetchone()[0]
-        return dict(at=rows[-1]['at'], since=min(r['since'] for r in rows), actor=rows[-1]['actor'], later=later, changed=changed, without=sum(r['without'] for r in rows), none=none)
+        return dict(at=rows[-1]['at'], since=min(r['since'] for r in rows), actor=rows[-1]['actor'], later=later, changed=changed, without=sum(r['without'] for r in rows), none=none, others=beyond)
 
 
 # ---- the screen Compute registers --------------------------------------------------------------------

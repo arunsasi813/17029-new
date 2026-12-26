@@ -7,8 +7,8 @@ import branding
 import coord_ops
 
 FOLDER = Path(__file__).parent
-PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, CLOSE, REVIEW, ADMIN = 'index.html', 'ui.css', 'ui.js', 'cases_ui.js', 'entry_ui.js', 'values_ui.js', 'files_ui.js', 'dash_ui.js', 'close_ui.js', 'review_ui.js', 'admin_ui.js'
-FILES = (PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, CLOSE, REVIEW, ADMIN, coord_ops.UI_FILE)  # bundled in the EXE by build_windows.py
+PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, CLOSE, RUN, REVIEW, ADMIN = 'index.html', 'ui.css', 'ui.js', 'cases_ui.js', 'entry_ui.js', 'values_ui.js', 'files_ui.js', 'dash_ui.js', 'close_ui.js', 'run_ui.js', 'review_ui.js', 'admin_ui.js'
+FILES = (PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, CLOSE, RUN, REVIEW, ADMIN, coord_ops.UI_FILE)  # bundled in the EXE by build_windows.py
 SLOT = '<style id="ui-css"></style>'
 ROOT = '<html lang="en" data-theme="light" data-density="compact">'
 
@@ -28,12 +28,12 @@ THEMES = {
 def page(folder=FOLDER, logo=branding.LOGO):
     """index.html with the stylesheet, the scripts, the Users & locks panel and the logo in it."""
     folder = Path(folder)
-    html, css, js, cases, entries, values, loaded, dash, close, review, admin = ((folder / n).read_text(encoding='utf-8') for n in (PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, CLOSE, REVIEW, ADMIN))
-    if html.count(SLOT) != 1 or html.count(ROOT) != 1 or '</style' in css.lower() or '</script' in (js + cases + entries + values + loaded + dash + close + review + admin).lower():
+    html, css, js, cases, entries, values, loaded, dash, close, run, review, admin = ((folder / n).read_text(encoding='utf-8') for n in (PAGE, SHEET, SHELL, CASES, ENTRIES, VALUES, FILES_UI, DASH, CLOSE, RUN, REVIEW, ADMIN))
+    if html.count(SLOT) != 1 or html.count(ROOT) != 1 or '</style' in css.lower() or '</script' in (js + cases + entries + values + loaded + dash + close + run + review + admin).lower():
         raise RuntimeError('The page files do not fit together.')
     html = html.replace(SLOT, '<style id="ui-css">' + css + '</style>')
     at = html.lower().rindex('</body>')
-    scripts = ''.join(f'<script id="{name}">{text}</script>' for name, text in (('ui-shell', js), ('ui-cases', cases), ('ui-entries', entries), ('ui-values', values), ('ui-files', loaded), ('ui-dash', dash), ('ui-close', close), ('ui-review', review), ('ui-admin', admin)))
+    scripts = ''.join(f'<script id="{name}">{text}</script>' for name, text in (('ui-shell', js), ('ui-cases', cases), ('ui-entries', entries), ('ui-values', values), ('ui-files', loaded), ('ui-dash', dash), ('ui-close', close), ('ui-run', run), ('ui-review', review), ('ui-admin', admin)))
     html = html[:at] + scripts + html[at:]
     return branding.apply(coord_ops.inject(html, folder), logo)
 

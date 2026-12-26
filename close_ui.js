@@ -18,7 +18,7 @@
   const pick = el('year-pick'), note = el('year-note');
   let years = [], now = '', opened = null;  // opened: the mark of the year this window works in
   async function openYear(fy, page) {
-    if (window.running) { window.toast?.('A job is still running here. Change the year when it has finished.'); return false; }
+    if (window.running && !await window.mayLeave()) { window.toast?.('A check is still running here. Change the year when it has finished.'); return false; }
     root.classList.add('leaving');
     try { const r = await route('year-open', { to: fy, tab: root.dataset.tab === 'dash' ? 'dash' : root.dataset.side, ...(page ? { page } : {}) }); if (r?.id) await poll(r.id, note); return true; }
     catch (e) { root.classList.remove('leaving'); window.toast?.(e.message); return false; }
@@ -44,8 +44,8 @@
   document.addEventListener('connection', e => { const y = e.detail.year; if (y && y[0] !== y[1] && !moved.open && !window.running) moved.showModal(); });
 
   /* In a closed year the controls that change something are grey, and a click on one says why. The app refuses them in any case. */
-  const WRITES = ['#upload-one', '#activate', '[data-files]', '#append', '#month-panel', '#release-box form', '#notes-box', '#annotation-edit button', '#annotation-edit :is(input,textarea,select)', '#line-split-open', '#split-panel', '#split-lookup', '#split-many', '#next-tag', '#ticket-recalculate',
-    '#registers-box form.panel', '#reco-form', '#reco-review', '#reco-select-all', '#manual-form button', '#manual-commit', '#manual-find', '#manual-grid input', '#manual-selection-bar', '.pick', '#pool-ticks', '#ar-clear', '#ar-ccd', '#ar-grid .row-actions button', '#reopen-panel', '#pool-opening', '#opening-manage', '#sub-state',
+  const WRITES = ['#upload-one', '#activate', '[data-files]', '#append', '#month-panel', '#release-box form', '#notes-box', '#annotation-edit button', '#annotation-edit :is(input,textarea,select)', '#line-split-open', '#split-panel', '#split-lookup', '#split-many', '#parts-box form',
+    '#reco-form', '#reco-review', '#reco-select-all', '#manual-form button', '#manual-commit', '#manual-find', '#manual-grid input', '#manual-selection-bar', '.pick', '#pool-ticks', '#ar-clear', '#ar-ccd', '#ar-grid .row-actions button', '#reopen-panel', '#pool-opening', '#opening-manage', '#sub-state',
     '#oc-upload', '#oc-apply', '#oc-reason', '#restore-pick', '#tolerance-form', '#gap-limit-panel form', '#so-preview', '#so-commit', '[data-write]', '[data-part~="entries.generate"]', '[data-part~="entries.reference"]', '[data-part~="entries.clear"]', '[data-part~="entries.cancel"]'];
   if (shown) {
     const all = WRITES.join(','), text = `FY ${shown} is closed: nothing can be changed in it.`;
@@ -233,7 +233,7 @@
   }
 
   /* ---- 5. earlier years for one run: a small button beside Recalculate and Compute ---- */
-  const KINDS = { reissue: ['Reissue'], registers: ['Reissue', 'LG', 'RAF', 'Paid Seat', 'EMD'] }, extra = {};
+  const KINDS = { registers: ['Reissue', 'LG', 'RAF', 'Paid Seat', 'EMD'] }, extra = {};
   window.yearsFor = key => { const g = extra[key]?.chosen; if (!g) return ''; const out = Object.fromEntries([...g].filter(([, m]) => m.size).map(([k, m]) => [k, [...m]])); return Object.keys(out).length ? JSON.stringify(out) : ''; };
   const ICON = 'M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5 M12 12.500v5 M9.500 15h5';
   function extraButton(key) {
@@ -257,8 +257,7 @@
     b.append(holder, dot); document.addEventListener('years', () => { b.hidden = !earlier().length || !!shown; });
     return b;
   }
-  el('reissue-years').append(extraButton('reissue'));
-  const compute = el('registers-box').querySelector('form.panel button.primary'); if (compute) { const w = node('span', { class: 'with-years' }); compute.replaceWith(w); w.append(compute, extraButton('registers')); }
+  window.yearsButton = extraButton;  // for run_ui.js
 
   /* ---- 6. Document 360 in earlier years ---- */
   const wide = el('d360-years'); let asks = new Set();

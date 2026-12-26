@@ -32,7 +32,7 @@ import workspace
 # kind: (name, the part of features.py, the operation whose rights it needs)
 KINDS = {'reissue': ('Reissues', 'pool.reissue', 'ticket-recalculate'), 'next': ('Next month tagging', 'pool.next', 'next-tag'), 'registers': ('Registers', 'pool.compute', 'values-run'),
          'others': ('Other subnominals', 'pool.others', 'compute-list')}
-WAITING, RUNNING, DONE, FAILED, STOPPED = 'waiting', 'running', 'done', 'failed', 'stopped'
+WAITING, RUNNING, DONE, FAILED, STOPPED, NOFILE = 'waiting', 'running', 'done', 'failed', 'stopped', 'nofile'
 
 
 # ---- how things stand -------------------------------------------------------------------------------
@@ -117,7 +117,7 @@ class Run:
 
     def view(self):
         count = lambda state: sum(s['state'] == state for s in self.steps)
-        return dict(steps=self.steps, total=len(self.steps), done=count(DONE), failed=count(FAILED), left=count(WAITING) + count(RUNNING), stopping=self.stop and self.ended is None, running=self.ended is None,
+        return dict(steps=self.steps, total=len(self.steps), done=count(DONE), failed=count(FAILED), nofile=count(NOFILE), left=count(WAITING) + count(RUNNING), stopping=self.stop and self.ended is None, running=self.ended is None,
                     seconds=round((self.ended or time.time()) - self.began))
 
 
@@ -188,6 +188,8 @@ def work(b, run, busy):
                 sides.use('')  # a subnominal of either tab, whatever the page shows meanwhile
                 step['text'] = _step(b, step['sub'], step['kind'], run.options, say, kept)
                 state = DONE
+            except related.NoFile as exc:
+                step['text'], state = str(exc), NOFILE
             except ValueError as exc:
                 step['text'], state = str(exc), FAILED
             except Exception:
@@ -201,7 +203,8 @@ def work(b, run, busy):
                 datastore.give_back()  # what the next subnominal does not need
     run.ended = time.time()
     r = run.view()
-    told = [f"{r['done']} of {r['total']} done", r['failed'] and f"{r['failed']} not possible", r['total'] - r['done'] - r['failed'] and f"{r['total'] - r['done'] - r['failed']} stopped"]
+    stopped = sum(s['state'] == STOPPED for s in run.steps)
+    told = [f"{r['done']} of {r['total']} done", r['nofile'] and f"{r['nofile']} without a file yet", r['failed'] and f"{r['failed']} not possible", stopped and f'{stopped} stopped']
     return dict(r, text=', '.join(filter(None, told)) + '.')
 
 

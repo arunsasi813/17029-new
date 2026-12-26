@@ -126,6 +126,8 @@
       ...(r.detail.length ? [node('h2', { text: 'Exception detail' + (r.detail.length >= 200 ? ' (first 200)' : '') }), table(DETAIL, r.detail, { ...doc360, primary: DETAIL_MAIN })] : []));
     toExcel.disabled = false;
   }
+  /* A generation whose screen was left. */
+  window.runDrawn = r => { showRun(r); said.textContent = r.advice.length ? 'Generation finished. See what can be done below, or release a month that ties.' : 'Generation finished. Review it, then release it below.'; };
   async function generate(q) {
     let started = false; asked = q; latestRun = null; toExcel.disabled = go.disabled = true; el('release-box').hidden = true; out.replaceChildren();
     try {
@@ -542,9 +544,6 @@
   /* ---- the options of the Exception Pool: each screen starts with the filters of the pool ---- */
   window.toolOpen = id => {
     const { sub, period, doc } = el('pool-filter').elements, one = sub.value.trim().toUpperCase();
-    const forms = { 'pool-next': el('next-tag'), 'pool-reissue': el('ticket-recalculate') };
-    if (forms[id] && one) forms[id].elements.sub.value = one;
-    if (id === 'pool-reissue' && /^\d{4}-\d{2}$/.test(period.value.trim())) forms[id].elements.period.value = period.value.trim();
     if (id === 'pool-checks' && one) checkSub.value = one;
     if (id === 'pool-split') { splits(); many.from(one, period.value.trim(), doc.value.trim()); }
     if (id === 'ccd-diff') { differences(ccdWanted || ccdMonth.value); ccdWanted = ''; }

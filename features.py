@@ -367,7 +367,7 @@ def _all_parts(op):
         return set(LOADS.split('|'))
     return {'reco-generate': set(MATCHES[:3]), 'open-check': {'pool.inter', 'pool.conjunction'}, 'report-export': {'pool.bulk', 'reports.export', *VIEWS.values()}, '360-search': {'doc360.search', 'doc360.files', 'doc360.archive', 'doc360.years'},
             **dict.fromkeys(('balance-list', 'balance-template', 'balance-file', 'balance-paste', 'balance-save'), {'years.balances', 'generate.balances'}),
-            'ticket-recalculate': {'pool.reissue', 'pool.years'}, 'values-run': {'pool.compute', 'pool.years'},
+            'compute-start': {'pool.next', 'pool.reissue', 'pool.compute', 'pool.others', 'pool.years'}, 'ticket-recalculate': {'pool.reissue', 'pool.years'}, 'values-run': {'pool.compute', 'pool.years'},
             'lookup-run': {'lookup.run'}, 'lookup-export': {'lookup.run', 'lookup.export'}, 'custom-run': {'reports.custom'}, 'custom-export': {'reports.custom', 'reports.export'}}[op]
 
 

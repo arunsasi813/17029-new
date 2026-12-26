@@ -18,6 +18,7 @@ from openpyxl import Workbook, load_workbook
 import emd
 import engine as e
 import offsets
+import other_subs
 import pool
 import register_values as rv
 import related
@@ -95,6 +96,7 @@ class Registers:
 
     def in_file(self, hide=(), at=False):
         """The same beside the lines of an Excel file, as values and as cells that are ready; both have to say the same."""
+        hide = other_subs.hidden(self.home, hide)  # as the exports do
         keys = [k for _, some in rv.columns(hide) for k, _, _ in some]
         found, first = "FROM item WHERE state IN ('open','pending') ORDER BY id", 3
         with closing(offsets.connect(self.home)) as p, p:
@@ -153,8 +155,9 @@ class Values(Registers, Home):
         self.assertEqual(first, 'Registers computed')
         self.assertEqual(names[:8], ['LG doc AED', 'LG related AED', 'RAF doc AED', 'RAF related AED', 'Short / Over doc AED', 'Short / Over related AED', 'Paid Seat doc FC', 'Paid Seat related FC'])
         self.assertEqual(names[8:18], [f'EMD {word} {x} FC' for word in ('doc', 'related') for x in ('coupon 1', 'coupon 2', 'coupon 3', 'coupon 4', 'total')])
-        self.assertEqual(names[18:], ['Conjunction ticket', 'Conjunction AED', 'Conjunction FC'])
-        self.assertEqual([name for _, some in rv.columns({'emd', 'raf', 'reissue', 'conjunction'}) for _, name, _ in some], ['Registers computed', 'LG doc AED', 'Short / Over doc AED', 'Paid Seat doc FC'])
+        self.assertEqual(names[18:21], ['Conjunction ticket', 'Conjunction AED', 'Conjunction FC'])
+        self.assertEqual(names[21:], ['Other subnominals document AED', 'Document open in', 'Other subnominals related AED', 'Related open in', 'Other subnominals computed'])
+        self.assertEqual([name for _, some in rv.columns({'emd', 'raf', 'reissue', 'conjunction', 'others'}) for _, name, _ in some], ['Registers computed', 'LG doc AED', 'Short / Over doc AED', 'Paid Seat doc FC'])
 
     def test_of_the_document_and_of_its_related_documents(self):
         self.links(('2858200001', '2858200002'), ('2858200002', '2858200003'), ('2858200001', '2858200009'))
@@ -218,13 +221,13 @@ class Values(Registers, Home):
         self.links(('2858200001', '2858200002'))
         self.item('2858200002', '100.00'); self.item('2858200005', '7.00', sub='M692')
         self.assertEqual(self.on_page(at=True), {('M164', '2858200002', 'AED'): {'at': rv.NEVER}, ('M692', '2858200005', 'AED'): {'at': rv.NEVER}})
-        self.assertEqual(rv.standing(self.home), dict(at='', none=['M164', 'M692']))
+        self.assertEqual(rv.standing(self.home), dict(at='', none=['M164', 'M692'], others=''))
         self.slp('LG', ('2858200002', '-20.00'), ('2858200001', '-60.00'))
         self.dated('2026-10-02 09:30')
         self.compute()
         first = {('M164', '2858200002'): dict(lg='-20.00', lg_r='-60.00'), ('M692', '2858200005'): {}}
         self.assertEqual(self.seen(again=False), first)
-        self.assertEqual(rv.standing(self.home), dict(at='2026-10-02 09:30', since='2026-10-02 09:30', actor=USER, later=0, changed=[], without=0, none=[]))
+        self.assertEqual(rv.standing(self.home), dict(at='2026-10-02 09:30', since='2026-10-02 09:30', actor=USER, later=0, changed=[], without=0, none=[], others=''))
         # Whatever is loaded, taken out or linked later: the same values, on every screen and in every file.
         self.slp('LG', ('2858200002', '-1.00'), month='2026-10'); self.slp('RAF', ('2858200005', '5.00')); self.links(('2858200002', '2858200005'), month='2026-10')
         self.assertEqual(self.seen(again=False), first)
@@ -422,7 +425,7 @@ class Screen(Registers, App):
     def test_beside_the_lines_of_the_pool(self):
         want = {'2858200002': self.first, '2858200003': dict(next='2858200002', next_aed='367.25', next_fc='100.00'), '2858200005': dict(paid='12.00'), 'INV 1': {}}
         self.assertEqual(self.beside(), (self.HELD, want))
-        self.assertEqual({k: self.values[k] for k in ('actor', 'later', 'changed', 'without', 'none')}, dict(actor=USER, later=0, changed=[], without=0, none=[]))
+        self.assertEqual({k: self.values[k] for k in ('actor', 'later', 'changed', 'without', 'none')}, dict(actor=USER, later=0, changed=[], without=0, none=[], others=''))
         # The values stay; the list says what came after them.
         self.short(('2858200002', '-3.00')); self.slp('LG', ('2858200002', '-5.00'), month='2026-10'); self.item('2858200009', '1.00'); self.item('', '2.00', inv='X')
         heads, got = self.beside()
@@ -440,9 +443,9 @@ class Screen(Registers, App):
             with patch('workspace.account', return_value=USER):
                 App.setUp(self)
             try:
-                self.assertEqual((self.beside(), self.values), ((['Conjunction ticket'], {}), dict(at='', none=[])))
+                self.assertEqual((self.beside(), self.values), ((['Conjunction ticket'], {}), dict(at='', none=[], others='')))
                 self.scope('M164'); self.item('2858200002', '1.00')
-                self.assertEqual((self.beside(), self.values), ((['Conjunction ticket'], {'2858200002': {}}), dict(at='', none=['M164'])))
+                self.assertEqual((self.beside(), self.values), ((['Conjunction ticket'], {'2858200002': {}}), dict(at='', none=['M164'], others='')))
                 self.assertEqual((self.saved('export-pool', 'Exception Pool')[1]['2858200002'], self.computed_at), ({}, {'2858200002': rv.NEVER}))
                 self.assertEqual(self.facts(self.home / 'out.xlsx')['Register values'], 'Not computed yet')
                 r = self.op('values-summary')
@@ -455,7 +458,7 @@ class Screen(Registers, App):
         """The columns are always in the download, all of them, also those of a register that holds nothing."""
         first = {'LG doc AED': -20, 'LG related AED': -60, 'RAF related AED': 9, 'EMD doc coupon 1 FC': 'USD 10.00', 'EMD doc coupon 2 FC': 'EUR 1,020.50', 'EMD doc total FC': 'EUR 1,020.50 + USD 10.00', 'EMD related coupon 3 FC': 7, 'EMD related total FC': 7,
                  'Conjunction ticket': '2858200003', 'Conjunction AED': -300, 'Conjunction FC': -81.69}
-        names = [name for _, some in rv.columns() for _, name, _ in some]
+        names = [name for _, some in rv.columns({'others'}) for _, name, _ in some]  # nobody computed the other subnominals
         head, got = self.saved('export-pool', 'Exception Pool')
         self.assertEqual((head, got['2858200002'], got['2858200005'], got['INV 1'], len(got)), (names, first, {'Paid Seat doc FC': 12}, {}, 4))
         self.assertEqual({k: bool(v) for k, v in self.computed_at.items()}, {'2858200002': True, '2858200003': True, '2858200005': True, 'INV 1': False})

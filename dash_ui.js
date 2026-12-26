@@ -11,17 +11,18 @@
 
   /* ---- 1. what is asked for ---- */
   const kind = node('select', { name: 'kind' }), style = options(node('select', { name: 'style' }), STYLES), by = options(node('select', { name: 'by' }), [['doc', 'Documents'], ['line', 'Lines']]);
-  const show = options(node('select', { name: 'show' }), [['aed', 'Amount (AED)'], ['n', 'How many']]), pick = options(node('select', { name: 'pick' }), PICKS);
+  const show = options(node('select', { name: 'show' }), [['aed', 'Amount (AED)'], ['n', 'How many']]), young = options(node('select', { name: 'young' }), [['split', '0-1, 1-2, 2-3 months'], ['half', '0-1, 1-3 months'], ['whole', '0-3 months as one']]), pick = options(node('select', { name: 'pick' }), PICKS);
   const said = line(), subs = node('div', { class: 'dash-subs', hidden: true }), out = node('div');
   let chosen = new Set(), data = null, turn = 0;
-  const wish = () => ({ kind: kind.value || 'glance', by: by.value, pick: pick.value, subs: [...chosen].join(',') });
+  const wish = () => ({ kind: kind.value || 'glance', by: by.value, pick: pick.value, subs: [...chosen].join(','), young: young.value });
   const excel = button('Save to Excel', () => work(excel, said, 'dashboard-export', wish(), x => { said.textContent = `Saved ${x}.`; }), { 'data-part': 'files.save' });
-  el('dash-box').append(node('div', { class: 'dash-asks' }, field('Information', kind), field('Style', style), field('Values', show), field('Count by', by), field('Subnominals', pick), node('div', { class: 'pager' }, excel, button('Refresh', () => load()))), subs, said, out);
+  el('dash-box').append(node('div', { class: 'dash-asks' }, field('Information', kind), field('Style', style), field('Values', show), field('Count by', by), field('Ages up to 3 months', young), field('Subnominals', pick), node('div', { class: 'pager' }, excel, button('Refresh', () => load()))), subs, said, out);
   kind.parentElement.classList.add('wide');
   const keep = changes => { route('save-appearance', changes).catch(() => { /* only the next start does not know it */ }); };
   kind.onchange = () => { keep({ dash_kind: kind.value }); load(); };
   by.onchange = () => { keep({ dash_by: by.value }); load(); };
   style.onchange = () => { keep({ dash_style: style.value }); draw(); };
+  young.onchange = () => { keep({ dash_young: young.value }); load(); };
   show.onchange = () => { keep({ dash_show: show.value }); draw(); };
   pick.onchange = () => { if (['all', 'debit', 'credit'].includes(pick.value)) { keep({ dash_pick: pick.value }); chosen = new Set(); } else choose(); load(); };
   /* Selected: any of them. Selected with its credit: one, with those it goes with. */
@@ -62,7 +63,7 @@
   function draw() {
     if (!data) return;
     el('dash-note').textContent = `${data.subs.length ? some(data.subs.length, 'subnominal') : 'No subnominal'}${data.sides.length === 2 ? ', debit and credit' : data.sides.length ? ', ' + data.sides[0] : ''}. ${data.kind === 'matched' ? 'Reconciliations made in the app.' : `Open and pending lines${data.by === 'doc' ? ', counted by document number' : ''}.`}`;
-    style.parentElement.hidden = data.kind === 'glance';
+    style.parentElement.hidden = data.kind === 'glance'; young.parentElement.hidden = !(data.kind === 'ageing' || data.ages || data.panels?.ages);
     const parts = [topCards()], missing = emptyNote();
     if (missing) parts.push(missing); else if (data.kind === 'glance') parts.push(...glance()); else {
       const s = style.value, ages = data.kind === 'remark_age', body = [headOf(data.title, `${data.note}. ${ages ? `${unitName()}, ages on ${dayOf(data.today)}` : what().replace(/^./, x => x.toUpperCase())}.`, !ages || s === 'tiles')];
@@ -99,17 +100,17 @@
   }
   const listing = (t, close) => table(t.headers, t.rows.map(r => r.map((v, i) => /month|Period|Released/.test(t.headers[i]) ? called(v) : v)), { onDoc: x => { close?.(); window.open360(x); } });
   /* How many items are in each age, as one bar, with its legend. A darker step is older. */
-  const pct = (n, all) => { const p = n / (all || 1) * 100; return (p && p < 1 ? 'under 1' : Math.round(p)) + '%'; }, step = (a, i) => i < 6 ? String(i + 1) : 'off';
+  const pct = (n, all) => { const p = n / (all || 1) * 100; return (p && p < 1 ? 'under 1' : Math.round(p)) + '%'; }, step = a => a[2] ? String(a[2]) : 'off';
   function ageStrip(t) {
     const [cells, all] = t.total, see = i => () => items({ age: t.ages[i][0] }), can = window.may('pool.view');
-    return node('div', { class: 'age-all' }, node('div', { class: 'age-strip', 'aria-hidden': 'true' }, ...cells.map((x, i) => x[0] ? node('i', { 'data-step': step(t.ages[i], i), style: `flex-grow:${x[0]}`, title: `${t.ages[i][0]}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}` }) : null)),
-      node('div', { class: 'age-legend' }, ...cells.map((x, i) => node(x[0] && can ? 'button' : 'div', { ...(x[0] && can ? { type: 'button', onclick: see(i) } : {}), title: x[0] ? `AED ${amount(x[1])}` : null }, node('i', { 'data-step': step(t.ages[i], i), 'aria-hidden': 'true' }), node('span', { text: t.ages[i][0] }), node('b', { text: count(x[0]) }), node('small', { text: pct(x[0], all[0]) })))));
+    return node('div', { class: 'age-all' }, node('div', { class: 'age-strip', 'aria-hidden': 'true' }, ...cells.map((x, i) => x[0] ? node('i', { 'data-step': step(t.ages[i]), style: `flex-grow:${x[0]}`, title: `${t.ages[i][0]}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}` }) : null)),
+      node('div', { class: 'age-legend' }, ...cells.map((x, i) => node(x[0] && can ? 'button' : 'div', { ...(x[0] && can ? { type: 'button', onclick: see(i) } : {}), title: x[0] ? `AED ${amount(x[1])}` : null }, node('i', { 'data-step': step(t.ages[i]), 'aria-hidden': 'true' }), node('span', { text: t.ages[i][0] }), node('b', { text: count(x[0]) }), node('small', { text: pct(x[0], all[0]) })))));
   }
   /* The same for each final remark: how long a bar is says how many items it has. */
   function ageBars(t) {
     const most = Math.max(...t.rows.map(r => r[2][0]), 1);
     return node('div', { class: 'bars age-bars' }, ...t.rows.map(([name, cells, all]) => node('div', { class: 'bar-row', 'aria-label': `${name}: ` + cells.map((x, i) => x[0] ? `${t.ages[i][0]} ${count(x[0])}` : '').filter(Boolean).join(', '), tabindex: '0' }, node('span', { title: name, text: name === '(Blank)' ? 'No final remark' : name }),
-      node('div', { class: 'age-strip', style: `width:${Math.max(0.6, all[0] / most * 100).toFixed(2)}%` }, ...cells.map((x, i) => x[0] ? node('i', { 'data-step': step(t.ages[i], i), style: `flex-grow:${x[0]}`, title: `${name}, ${t.ages[i][0]}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}` }) : null)), node('em', {}, node('span', { text: `${count(all[0])} ${data.unit}` })))));
+      node('div', { class: 'age-strip', style: `width:${Math.max(0.6, all[0] / most * 100).toFixed(2)}%` }, ...cells.map((x, i) => x[0] ? node('i', { 'data-step': step(t.ages[i]), style: `flex-grow:${x[0]}`, title: `${name}, ${t.ages[i][0]}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}` }) : null)), node('em', {}, node('span', { text: `${count(all[0])} ${data.unit}` })))));
   }
   /* Final remarks down, ages across. A stronger ground is a larger figure. */
   function heat(t) {
@@ -248,7 +249,7 @@
   const prefs = window.shellPreferences;
   window.shellPreferences = async p => {
     if (p.dash_kind) options(kind, [[p.dash_kind, '']], p.dash_kind);
-    for (const [select, key] of [[style, 'dash_style'], [by, 'dash_by'], [show, 'dash_show'], [pick, 'dash_pick']]) if (p[key]) select.value = p[key];
+    for (const [select, key] of [[style, 'dash_style'], [by, 'dash_by'], [show, 'dash_show'], [young, 'dash_young'], [pick, 'dash_pick']]) if (p[key]) select.value = p[key];
     ready = true; start();
     await prefs(p);
   };
