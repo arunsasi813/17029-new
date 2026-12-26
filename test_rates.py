@@ -1,6 +1,7 @@
 """Exchange rate file: reading it, keeping it small, and when generation uses it instead of the OF rate."""
 import datetime as dt
 import io
+import random
 import tempfile
 import unittest
 from contextlib import closing
@@ -8,11 +9,12 @@ from decimal import Decimal as D
 from pathlib import Path
 from uuid import uuid4
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 import engine as e
 import generation as g
 import rates
+from testkit import MONTH, Home
 
 FX = {('USD', '2026-09'): D('3.6725'), ('EUR', '2026-09'): D('4.30'), ('EUR', '2026-10'): D('4.10')}
 
@@ -151,6 +153,91 @@ class Generation(unittest.TestCase):
         rates.upload(self.home, path, '', 'x')
         pool.release(self.home, after['run'], 'M164', '2026-10', '-402.98')
         self.assertEqual(pool.list_rows(self.home, pending=False)['total'], 3)
+
+
+
+class Ways(Home):
+    """The three ways to use the uploaded rates: what each gives, and what a run says about the other two."""
+    def month(self, *invoices, fx=()):
+        """invoices: (currency, OF rate, AED booked, billed amounts of its CCD lines); fx: the lines of the rate file."""
+        of, ccd = [self.of('RAPID', '20', feeder='0101012627', ccy='AED')], []
+        for i, (ccy, rate, aed, *billed) in enumerate(invoices, 1):
+            of.append(self.of('Receivables', aed, entered=str(-sum(D(b) for b in billed)), inv=f'{i:06d}2627R', seq='RAPX', doc=f'90{i}', rate=rate, ccy=ccy))
+            ccd += [self.ccd_line(f'28{i:04d}{k:04d}', b, inv=f'{i:06d}/26-27', ccy=ccy) for k, b in enumerate(billed)]
+        self.table('OF', MONTH, of); self.table('SLP', MONTH, [self.slp('010101', '20') | {'Currency Code': 'AED'}]); self.exchange(); self.table('CCD', MONTH, ccd)
+        if fx:
+            path = self.home / 'fx.csv'; path.write_text('Currency,Month,Rate\n' + ''.join(','.join(x) + '\n' for x in fx)); rates.upload(self.home, path, '', 'x')
+
+    def used(self, r):
+        return {x[6][:6]: (x[17], x[18]) for x in r['detail'] if x[3] == 'CCD'}
+
+    def booked(self, r):
+        """What the draft holds for the invoices minus what OF booked, from its Differences."""
+        return sum((D(x[8]) for x in r['differences'] if x[2] == 'CCD invoices'), D(0))
+
+    def test_each_way(self):
+        self.month(('USD', '3.60', '-367.25', '100'), ('USD', '3.70', '-37.00', '10'), ('EUR', '4.1', '-41.50', '10'), ('AED', '', '-5.00', '5'), fx=[('USD', MONTH, '3.6725')])
+        r = self.generate()
+        self.assertEqual(self.used(r), {'000001': ('3.6725', 'Rate file ' + MONTH), '000002': ('3.70', 'OF'), '000003': ('4.1', 'OF'), '000004': ('1', 'OF')})
+        x = r['exchange']
+        self.assertEqual((x['way'], x['invoices'], [(w['way'], w['aed'], w['differ'], w['without']) for w in x['ways']]), ('differ', 3, [('differ', '0.50', 1, 0), ('file', '0.77', 2, 0), ('of', '7.75', 2, 0)]))
+        self.assertEqual(x['lacking'], [['EUR', MONTH, 1]])
+        self.assertEqual(x['by'], [['M164', MONTH, 'USD', 2, '0.00', '0.27', '7.25'], ['M164', MONTH, 'EUR', 1, '0.50', '0.50', '0.50']])
+        self.assertEqual([(row[2][:6], row[7], row[8], row[11], row[14]) for row in x['rows']], [('000003', '0.50', '4.1', '0.50', None), ('000001', '0.00', '3.6725', '7.25', '0.00'), ('000002', '0.00', '3.70', '0.00', '0.27')])
+        r = self.generate(way='file')
+        self.assertEqual({k: v[0] for k, v in self.used(r).items()}, {'000001': '3.6725', '000002': '3.6725', '000003': '4.1', '000004': '1'})
+        self.assertEqual(self.booked(r), D('0.77'))
+        notes = ' '.join(i[4] for i in r['issues'])
+        self.assertIn('No exchange rate is uploaded for EUR ' + MONTH + '. The OF rate was used for 1 invoice(s).', notes); self.assertIn('Rate 3.6725 of the exchange rate file', notes)
+        r = self.generate(way='of')
+        self.assertEqual((set(self.used(r).values()), self.booked(r)), ({('3.60', 'OF'), ('3.70', 'OF'), ('4.1', 'OF'), ('1', 'OF')}, D('7.75')))
+        step = next(s for a in r['advice'] if a['code'] == 'OF_TIE_OUT' for s in a['steps'] if 'exchange rates' in s)
+        self.assertEqual(step, 'AED 7.75 of it comes from exchange rates. With "Uploaded rate where there is an exchange difference" it would be AED 0.50: see Exchange difference.')
+        with self.assertRaisesRegex(ValueError, 'listed way'):
+            self.generate(way='x')
+
+    def test_the_nearest_month_is_used_where_there_is_a_difference(self):
+        """The invoice is of September and booked in October: both rates are tried."""
+        w = rates.weigh('USD', ['3'], [D('100')], D('410'), {'2026-09-18'}, '2026-10', {('USD', '2026-09'): D('4.2'), ('USD', '2026-10'): D('4.1')})
+        self.assertEqual((rates.pick(w)[:2], rates.pick(w, 'file')[:2], rates.pick(w, 'of')[:2]), ((D('4.1'), 'Rate file 2026-10'), (D('4.2'), 'Rate file 2026-09'), (D('3'), 'OF')))
+
+    def test_an_invoice_without_an_of_rate(self):
+        self.month(('USD', '', '-367.25', '100'), fx=[('USD', MONTH, '3.6725')])
+        self.assertEqual(self.generate()['summary'][0][2], 'TIED TO OF (draft)')
+        r = self.generate(way='of')
+        self.assertEqual((r['summary'][0][2], [(w['way'], w['aed'], w['without']) for w in r['exchange']['ways']]), ('BLOCKED', [('differ', '0.00', 0), ('file', '0.00', 0), ('of', '0', 1)]))
+        self.assertIn('this run uses OF rates only', next(i[4] for i in r['issues'] if i[2] == 'OF_CCD_RATE'))
+        self.assertEqual(r['exchange']['rows'][0][9], 'No usable rate')
+
+    def test_no_foreign_currency(self):
+        self.month(('AED', '1', '-5.00', '5'))
+        self.assertIsNone(self.generate()['exchange'])
+
+    def test_what_a_run_says_of_the_other_ways_is_what_they_give(self):
+        for seed in range(6):
+            rnd = random.Random(seed)
+            with tempfile.TemporaryDirectory() as tmp:
+                self.home = Path(tmp); invoices = []
+                for _ in range(rnd.randrange(3, 14)):
+                    ccy, true = rnd.choice((('USD', '3.6725'), ('EUR', '4.1234'), ('GBP', '4.8'), ('AED', '1')))
+                    billed = [f'{rnd.randrange(-9000, 90000) / 100:.2f}' for _ in range(rnd.randrange(1, 5))]
+                    rate = true if ccy == 'AED' or rnd.random() < .5 else f'{D(true) * D(rnd.randrange(90, 110)) / 100:.4f}'
+                    invoices.append((ccy, rate, str(-e.round2(sum(D(b) for b in billed) * D(true) + (0 if ccy == 'AED' else rnd.choice((0, 0, D('0.02'), 3))))), *billed))
+                self.month(*invoices, fx=[('USD', MONTH, '3.6725'), ('EUR', MONTH, rnd.choice(('4.1', '4.1234')))])
+                runs = {way: self.generate(way=way) for way in rates.WAYS}
+                for way, r in runs.items():
+                    x = r['exchange']; every = {w['way']: D(w['aed']) for w in x['ways']}
+                    self.assertEqual({k: self.booked(q) for k, q in runs.items()}, every, (seed, way))
+                    self.assertEqual({w: sum(D(b[4 + i]) for b in x['by']) for i, w in enumerate(rates.WAYS)}, every)
+                    self.assertEqual(sum(D(row[7]) for row in x['rows']), every[way])
+
+    def test_the_excel_file(self):
+        self.month(('USD', '3.60', '-367.25', '100'), ('EUR', '4.1', '-41.00', '10'), fx=[('USD', MONTH, '3.6725')])
+        r = self.generate(way='file'); g.export(self.home, r['run'], self.home / 'out.xlsx')
+        book = load_workbook(self.home / 'out.xlsx')
+        self.assertIn('Exchange by currency', book.sheetnames); self.assertIn('Exchange differences', book.sheetnames)
+        text = ' '.join(str(c) for ws in book for row in ws.iter_rows(values_only=True) for c in row if c is not None)
+        self.assertIn('Uploaded rate for every invoice', text)
 
 
 if __name__ == '__main__':

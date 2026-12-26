@@ -211,7 +211,7 @@ def period_pack(home,period,dest):
     with (directory/'summary.json').open(encoding='utf-8') as f:rows=[r for r in json.load(f) if r[1]==period]
     if not rows:continue
     # The period pack never includes other periods from a multi-period draft.
-    for n in ('detail.jsonl','issues.jsonl','ccd-unmatched.jsonl','differences.jsonl'):
+    for n in ('detail.jsonl','issues.jsonl','ccd-unmatched.jsonl','differences.jsonl','exchange.jsonl'):
      path=datastore.run_file(directory,n)
      if path.is_file():
       with datastore.open_text(path,'utf-8') as src,z.open(f'runs/{directory.name}/{n}','w',force_zip64=True) as target:

@@ -1,17 +1,19 @@
 """Exchange rates to AED from the monthly rate file, and the rule for when they are used.
 
-Generation converts a CCD invoice with the OF Currency Conv Rate. That rate is not always right, so
-the result is checked against what OF booked for the invoice (its Accounted Value). When it does
-not tie, or OF gives no usable rate, the uploaded rate of the invoice's month is tried, and the
-rate that comes nearest to the booked amount is used. choose() is that rule; every line keeps the
-rate used and where it came from, and each use of a file rate is listed in the run's issues.
+Generation converts a CCD invoice with the OF Currency Conv Rate or with an uploaded monthly rate, and
+the result is checked against what OF booked for the invoice (its Accounted Value). What is left is the
+exchange difference. The person who generates chooses one of WAYS. weigh() works out what each rate would
+give for an invoice, pick() takes the rate of a way, and Differences compares the ways for a whole run.
+Every line keeps the rate used and where it came from.
 
 Rates are kept once per currency, month and upload; the latest upload of a month is the one in use,
 and an upload stores only the rates that are new or changed.
 """
 import csv
 import hashlib
+import heapq
 import re
+from collections import namedtuple
 from contextlib import closing
 from datetime import date, datetime
 from decimal import Decimal
@@ -85,14 +87,23 @@ def of_rate(ccy, raws):
     return rates.pop()
 
 
-def choose(ccy, raws, billed, booked, dates, period, fx):
-    """Pick the rate for one invoice.
+# Which rate converts the invoices of a run.
+#   differ  the OF rate; an uploaded one where the OF rate leaves an exchange difference and the uploaded one comes nearer
+#   file    the uploaded rate for every invoice; the OF rate only where none is uploaded
+#   of      the OF rate, whatever the difference
+WAYS = {'differ': 'Uploaded rate where there is an exchange difference', 'file': 'Uploaded rate for every invoice', 'of': 'OF rate for every invoice'}
+Weighed = namedtuple('Weighed', 'ccy posted trouble booked rounding off months files')
+
+
+def weigh(ccy, raws, billed, booked, dates, period, fx):
+    """What each rate would give for one invoice.
 
     ccy, raws    billing currency and the OF Currency Conv Rate text of each posting of the invoice
     billed       signed billed amounts of its CCD lines
     booked       the AED OF booked for it (sum of Accounted Value)
-    dates        its OF Invoice Dates; their month's file rate is tried first, then period's
-    Returns (rate, source, note): source 'OF' or 'Rate file <month>', note '' or a line for the issues list.
+    dates        its OF Invoice Dates; the uploaded rate of their month comes first, then that of period
+    posted is the OF rate or None, with trouble saying why, and off its difference to booked. months: where an uploaded rate
+    is looked for; files: [(month, rate, difference)] of those that are uploaded.
     """
     def off(rate):
         return sum((e.round2(b * rate) for b in billed), e.ZERO) - booked
@@ -101,30 +112,109 @@ def choose(ccy, raws, billed, booked, dates, period, fx):
         posted = of_rate(ccy, raws)
     except ValueError as exc:
         trouble = str(exc)
-    if ccy == 'AED':
-        if trouble:
-            raise ValueError(trouble)
-        return posted, 'OF', ''
+    named = {m for m in map(month_of, dates) if m}
+    months = list(dict.fromkeys([*(named if len(named) == 1 else ()), period]))
+    files = [] if ccy == 'AED' else [(m, fx[ccy, m], off(fx[ccy, m])) for m in months if (ccy, m) in fx]
     # Each line and each posting is rounded on its own: a difference within that rounding is a tie.
-    rounding = HALF_CENT * (len(billed) + len(raws))
-    if posted is not None and abs(off(posted)) <= rounding:
-        return posted, 'OF', ''
-    months = {m for m in map(month_of, dates) if m}
-    order = [*(months if len(months) == 1 else ()), period]
-    month = next((m for m in order if (ccy, m) in fx), None)
-    if month is None:
-        ask = f'Upload the exchange rate file with {ccy} for {order[0]} to use its rate.'
-        if posted is None:
-            raise ValueError(f'{trouble} No rate was chosen. {ask}')
-        return posted, 'OF', f'OF rate {posted} gives AED {booked + off(posted):,.2f}; OF booked {booked:,.2f} (difference {off(posted):+,.2f}). {ask}'
-    rate, source = fx[ccy, month], SOURCE + month
-    if posted is None:
-        return rate, source, f'{trouble} Rate {rate} of the exchange rate file ({ccy} {month}) was used; difference to OF {off(rate):+,.2f} AED.'
-    if abs(off(rate)) < abs(off(posted)):
-        return rate, source, (f'OF rate {posted} differs from the booked AED by {off(posted):+,.2f}; rate {rate} of the exchange rate file '
-                              f'({ccy} {month}) differs by {off(rate):+,.2f} and was used.')
-    return posted, 'OF', (f'OF rate {posted} differs from the booked AED by {off(posted):+,.2f}; rate {rate} of the exchange rate file '
-                          f'({ccy} {month}) is not nearer ({off(rate):+,.2f}), so the OF rate was kept.')
+    return Weighed(ccy, posted, trouble, booked, HALF_CENT * (len(billed) + len(raws)), None if posted is None else off(posted), months, files)
+
+
+def pick(w, way='differ'):
+    """The rate of one invoice: (rate, source, note, difference to OF). source: 'OF' or 'Rate file <month>'; note: '' or a line for
+    the issues list. Raises ValueError when there is no rate."""
+    if w.ccy == 'AED':
+        if w.posted is None:
+            raise ValueError(w.trouble)
+        return w.posted, 'OF', '', w.off
+    ties = w.posted is not None and abs(w.off) <= w.rounding
+    ask = f'Upload the exchange rate file with {w.ccy} for {w.months[0]} to use its rate.'
+    gives = lambda: f'OF rate {w.posted} gives AED {w.booked + w.off:,.2f}; OF booked {w.booked:,.2f} (difference {w.off:+,.2f}).'
+    if way == 'of':
+        if w.posted is None:
+            raise ValueError(f'{w.trouble} No rate was chosen: this run uses OF rates only. Generate with the uploaded exchange rates to use the rate of the file.')
+        return w.posted, 'OF', '' if ties else gives() + ' This run uses OF rates only.', w.off
+    if ties and (way == 'differ' or not w.files):
+        return w.posted, 'OF', '', w.off
+    if not w.files:
+        if w.posted is None:
+            raise ValueError(f'{w.trouble} No rate was chosen. {ask}')
+        return w.posted, 'OF', f'{gives()} {ask}', w.off
+    month, rate, off = w.files[0] if way == 'file' else min(w.files, key=lambda x: abs(x[2]))
+    source = SOURCE + month
+    if w.posted is None:
+        return rate, source, f'{w.trouble} Rate {rate} of the exchange rate file ({w.ccy} {month}) was used; difference to OF {off:+,.2f} AED.', off
+    if way == 'file':
+        return rate, source, '' if abs(off) <= w.rounding else (f'Rate {rate} of the exchange rate file ({w.ccy} {month}) differs from the booked AED by {off:+,.2f}; '
+                                                                f'OF rate {w.posted} differs by {w.off:+,.2f}.'), off
+    if abs(off) < abs(w.off):
+        return rate, source, (f'OF rate {w.posted} differs from the booked AED by {w.off:+,.2f}; rate {rate} of the exchange rate file '
+                              f'({w.ccy} {month}) differs by {off:+,.2f} and was used.'), off
+    return w.posted, 'OF', (f'OF rate {w.posted} differs from the booked AED by {w.off:+,.2f}; rate {rate} of the exchange rate file '
+                            f'({w.ccy} {month}) is not nearer ({off:+,.2f}), so the OF rate was kept.'), w.off
+
+
+def choose(ccy, raws, billed, booked, dates, period, fx, way='differ'):
+    """weigh() and pick() in one: (rate, source, note)."""
+    return pick(weigh(ccy, raws, billed, booked, dates, period, fx), way)[:3]
+
+
+class Differences:
+    """The exchange differences of a run: what each way gives, by currency, and the invoices that differ."""
+    HEAD = ('Subnominal', 'Period', 'Invoice Number', 'OF DOC', 'Currency', 'Billed amount', 'OF AED', 'Exchange difference (AED)', 'Rate used', 'Rate source', 'OF rate', 'Difference by OF (AED)',
+            'Uploaded rate', 'Month of the uploaded rate', 'Difference by upload (AED)')
+    MONEY, BY = (5, 6, 7, 11, 14), ('Subnominal', 'Period', 'Currency', 'Invoices', 'Uploaded where different (AED)', 'Uploaded for all (AED)', 'OF for all (AED)')  # BY: the ways in their order
+    SHOWN = 200
+
+    def __init__(self, way, write=lambda row: None):
+        if way not in WAYS:
+            raise ValueError('Choose a listed way to use the exchange rates.')
+        self.way, self.write, self.scopes, self.lacking, self.top, self.count = way, write, {}, {}, [], 0
+
+    def add(self, sub, period, inv, ofdoc, billed, w):
+        """One invoice in a foreign currency, also when no rate can be chosen for it."""
+        got = {}
+        for way in WAYS:
+            try:
+                got[way] = pick(w, way)
+            except ValueError:
+                got[way] = None
+        totals = self.scopes.setdefault((sub, period, w.ccy), dict(n=0, **{way: [e.ZERO, 0, 0] for way in WAYS}))  # AED, invoices that differ, invoices without a rate
+        totals['n'] += 1
+        for way, x in got.items():
+            one = totals[way]
+            if x is None:
+                one[2] += 1
+            else:
+                one[0] += x[3]
+                one[1] += abs(x[3]) > w.rounding
+        if not w.files:
+            key = sub, period, w.ccy, w.months[0]
+            self.lacking[key] = self.lacking.get(key, 0) + 1
+        if any(x is None or x[3] for x in got.values()):
+            used, (month, rate, off) = got[self.way], w.files[0] if w.files else ('', None, None)
+            row = (sub, period, inv, ofdoc, w.ccy, billed, w.booked, used and used[3], used and used[0], used[1] if used else 'No usable rate', w.posted, w.off, rate, month, off)
+            self.write(row)
+            self.count += 1
+            size = abs(used[3]) if used else abs(w.booked), max(abs(x[3]) if x else abs(w.booked) for x in got.values())  # the largest of the draft first
+            heapq.heappush(self.top, (size, -self.count, [str(v) if isinstance(v, Decimal) else v for v in row]))
+            if len(self.top) > self.SHOWN:
+                heapq.heappop(self.top)
+
+    def of(self, sub, period):
+        """{way: (AED, invoices without a rate)} of one subnominal and month."""
+        mine = [t for (s, p, _), t in self.scopes.items() if (s, p) == (sub, period)]
+        return {way: (sum((t[way][0] for t in mine), e.ZERO), sum(t[way][2] for t in mine)) for way in WAYS} if mine else {}
+
+    def told(self):
+        """For the screen, or None without an invoice in a foreign currency."""
+        if not self.scopes:
+            return None
+        every = lambda way, i: sum((t[way][i] for t in self.scopes.values()), e.ZERO if i == 0 else 0)
+        return dict(way=self.way, invoices=sum(t['n'] for t in self.scopes.values()),
+                    ways=[dict(way=way, name=name, aed=str(every(way, 0)), differ=every(way, 1), without=every(way, 2)) for way, name in WAYS.items()],
+                    by_headers=self.BY, by=[[*key, t['n'], *(str(t[way][0]) for way in WAYS)] for key, t in self.scopes.items()],
+                    lacking=[[ccy, month, sum(n for (*_, c, m), n in self.lacking.items() if (c, m) == (ccy, month))] for ccy, month in sorted({k[2:] for k in self.lacking})],
+                    headers=self.HEAD, rows=[row for *_, row in sorted(self.top, reverse=True)], count=self.count)
 
 
 # ---- the rate file ------------------------------------------------------------------------------------

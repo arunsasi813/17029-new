@@ -1003,3 +1003,16 @@ html[data-effects=off] .job-track b{transition:none}
 .stand-cell small{display:block;margin-top:3px;line-height:1.4}
 .stand-cell .why{color:var(--ink)}
 .chip[data-tone=busy]{background:var(--accent-soft);color:var(--accent-ink);border-color:transparent}
+/* ---- 16. the exchange rates of a generation ---- */
+.choices{margin:12px 0 4px;padding:10px 14px 4px;border:1px solid var(--line);border-radius:var(--r-md)}
+.choices legend{padding:0 6px;font-weight:600;color:var(--ink-strong)}
+.choices .sub{margin:4px 0 8px}
+.ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin:10px 0}
+.way{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel)}
+.way[data-used]{border-color:var(--accent-45);background:var(--accent-06)}
+.way h3{margin:0;font-size:13.4px}
+.way p{margin:0}
+.way .way-aed{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;color:var(--sub)}
+.way-aed strong{font:700 21px/1.3 var(--display);color:var(--ink-strong);font-variant-numeric:tabular-nums}
+.way>:last-child{margin-top:auto}
+html[data-side=credit] #rate-choice{display:none}

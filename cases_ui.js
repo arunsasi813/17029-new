@@ -113,13 +113,38 @@
     if (!rows.length) return null;
     return node('details', { class: 'run-part', open }, node('summary', { text: `${title} (${rows.length >= 200 ? 'first 200' : count(rows.length)})` }), note ? node('p', { class: 'sub', text: note }) : null, table(headers, rows, doc360));
   }
+  /* Which exchange rate converts the invoices in foreign currency (rates.WAYS): two ticks, of which one at most is set. */
+  const every = el('rate-file'), where = el('rate-differ'), RATES = {
+    differ: 'The OF rate is used. Where it does not give the AED booked in OF, the uploaded rate is taken if it comes nearer.',
+    file: 'The uploaded rate of the month of the invoice is used, or else that of the accounting month. The OF rate is used only where no rate is uploaded.',
+    of: 'Nothing ticked: the OF rate is used for every invoice, also where a difference is left.' };
+  const way = () => every.checked ? 'file' : where.checked ? 'differ' : 'of';
+  function setWay(to, keep) { every.checked = to === 'file'; where.checked = to === 'differ'; el('rate-said').textContent = RATES[to]; if (keep) route('save-appearance', { gen_rates: to }).catch(() => {}); }
+  every.onchange = () => setWay(every.checked ? 'file' : 'of', true); where.onchange = () => setWay(where.checked ? 'differ' : 'of', true);
+  window.ratesWay = to => setWay(RATES[to] ? to : 'differ'); setWay('differ');
+  /* The exchange difference of the draft, and what it would be the other ways. */
+  function exchange(r) {
+    const x = r.exchange; if (!x) return null;
+    const size = w => Math.abs(Number(w.aed)), full = x.ways.filter(w => !w.without), least = full.length && full.some(w => size(w) !== size(full[0])) ? Math.min(...full.map(size)) : null;
+    const periods = r.summary.map(s => s[1]).sort(), scope = asked || { subs: [...new Set(r.summary.map(s => s[0]))].join(', '), from_period: periods[0], to_period: periods.at(-1) };
+    const card = w => node('article', { class: 'way', 'data-used': w.way === x.way ? '' : null }, node('h3', { text: w.name }),
+      node('p', { class: 'way-aed' }, node('strong', { text: amount(w.aed) }), ' AED', least !== null && size(w) === least && !w.without ? node('span', { class: 'chip', 'data-tone': 'good', text: 'Lowest' }) : null),
+      node('p', { class: 'sub', text: `${count(w.differ)} of ${some(x.invoices, 'invoice')} differ${w.without ? `; ${count(w.without)} without a usable rate` : ''}` }),
+      w.way === x.way ? node('span', { class: 'chip', text: 'Used in this draft' }) : button('Generate again with this', () => { setWay(w.way, true); generate({ ...scope, treat: r.treat.join(','), rates: w.way }); }));
+    const lacks = x.lacking.length ? node('p', { class: 'sub' }, `No uploaded rate for ${x.lacking.slice(0, 6).map(([ccy, m, n]) => `${ccy} ${month(m)} (${some(n, 'invoice')})`).join(', ')}${x.lacking.length > 6 ? ` and ${x.lacking.length - 6} more` : ''}. The OF rate counts for these in every column. `,
+      button('Load exchange rates', () => source({ page: 'rates' }), { 'data-part': 'rates.load' })) : null;
+    return node('section', { class: 'exchange', 'aria-label': 'Exchange difference' }, node('h2', { text: 'Exchange difference' }),
+      node('p', { class: 'sub', text: 'What the draft gives for the invoices in foreign currency minus the AED booked in OF, with each choice of exchange rate.' }), node('div', { class: 'ways' }, ...x.ways.map(card)), lacks,
+      node('details', { class: 'run-part' }, node('summary', { text: `By currency (${count(x.by.length)})` }), table(x.by_headers, x.by.map(b => b.map((v, i) => i === 3 ? count(v) : v)))),
+      x.rows.length ? node('details', { class: 'run-part' }, node('summary', { text: `Invoices with a difference (${x.count > x.rows.length ? `the largest ${count(x.rows.length)} of ${count(x.count)}` : count(x.count)})` }), table(x.headers, x.rows, { ...doc360, primary: ['Subnominal', 'Period', 'Invoice Number', 'Currency', 'Billed amount', 'OF AED', 'Exchange difference (AED)', 'Rate used', 'Rate source'] })) : null);
+  }
   function showRun(r) {
     latestRun = r.run; void syncRelease(r.run);
     const edit = r.summary.map(([sub, period]) => [sub + '|' + period, `${sub} ${month(period)}`]), pick = options(node('select', { 'aria-label': 'Month to edit in Excel' }), edit), note = line();
     pick.hidden = edit.length < 2;
     const save = button(edit.length < 2 ? 'Edit this draft in Excel' : 'Edit in Excel', () => { const [sub, period] = pick.value.split('|'); work(save, note, 'manual-template', { sub, period, run: r.run }, name => { note.textContent = `Saved ${name}. Correct it, then upload it above under "Upload the exceptions of a month from Excel".`; el('month-panel').open = true; }); }, { 'data-part': 'generate.manual files.save' });
     out.replaceChildren(node('h2', { text: r.manual ? 'Uploaded month' : 'Run summary' }), table(RUN, r.summary), node('div', { class: 'pager' }, pick, save, note),
-      ...[advice(r),
+      ...[exchange(r), advice(r),
         block('Differences by reference', r.difference_headers, r.differences, 'Where the draft and OF do not agree, reference by reference.', r.differences.length <= 25),
         block('Unmatched CCD', r.unmatched_headers, r.unmatched, 'Amounts under Invoice expected, CCD billed found and Still required are invoice totals, repeated for each contributing OF line. Export to Excel for the full report.'),
         block('Issues', ['Subnominal', 'Period', 'Issue', 'Reference', 'Description'], r.issues)].filter(Boolean),
@@ -144,7 +169,7 @@
       }
     } finally { go.disabled = false; }
   }
-  form.onsubmit = e => { e.preventDefault(); generate(formValues(form)); };
+  form.onsubmit = e => { e.preventDefault(); generate({ ...formValues(form), rates: way() }); };
   toExcel.onclick = () => work([toExcel, go], said, 'export', { run: latestRun }, r => { said.textContent = `Saved ${r.name}. The workbook identifies any blocked scopes.`; });
 
   /* ---- a month uploaded from Excel ---- */

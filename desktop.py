@@ -42,7 +42,7 @@ def valid_size(width,height):
 
 # How the app looks on this PC: preference -> (default, allowed values).
 LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',set(dashboard.KINDS)),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
-      'dash_show':('aed',{'aed','n'}),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
+      'dash_show':('aed',{'aed','n'}),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'gen_rates':('differ',set(rates.WAYS)),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
 
@@ -921,7 +921,8 @@ class Bridge:
             with self._lock: f=self._jobs.get(q.get('id'))
             if not f: raise ValueError('Unknown or expired job.')
             if f.done():
-                self._facts[q['id']]['seen']=True
+                fact=self._facts[q['id']];at=(self._tl.came or '').split(' ')[0]
+                if not at or at==fact['page']:fact['seen']=True  # on another screen meanwhile: the bar at the top still offers the result
                 return {'state':'done','result':f.result()}
             step=self._steps.get(q.get('id'),'')
             return {'state':'running','step':step if isinstance(step,str) else step['text']}
@@ -956,7 +957,7 @@ class Bridge:
             treat=[t for t in q.get('treat','').split(',') if t]
             if q.get('slp_missing_doc')=='1':treat.append('placeholder')
             if q.get('interim_ccd')=='1':treat.append('interim')
-            def made():return self._advised(gen.batch(self._data,selection,uuid4().hex,treat=treat))
+            def made():return self._advised(gen.batch(self._data,selection,uuid4().hex,treat=treat,way=q.get('rates') or 'differ'))
             made.saves_itself=True
             return self._start(made)
         if op=='export':

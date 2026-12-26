@@ -67,8 +67,8 @@ class Home(unittest.TestCase):
         return {'Account Code': '17029-' + sub[1:], 'JV Source': source, 'Other Reference': f'176-{ticket}-' if ticket else 'none', 'Reference No': ref, 'Fin. Year': '26-27', 'Cost Centre': '50000', 'Reco. Code': '7777777777',
                 'Currency Code': 'USD', 'Amount': entered or amount, 'Amount in Default Currency': amount}
 
-    def ccd_line(self, doc, amount, inv='395099/26-27', tag='Sale', period=MONTH):
-        return {'Invoice/Credit Note': inv, 'Carrier Numeric Code': '176', 'Document Number': doc, 'Billing Currency': 'USD', 'Billed Amount': amount, 'Sale/Refund': tag, 'Process Date': period + '-01', 'File Name': 'billing',
+    def ccd_line(self, doc, amount, inv='395099/26-27', tag='Sale', period=MONTH, ccy='USD'):
+        return {'Invoice/Credit Note': inv, 'Carrier Numeric Code': '176', 'Document Number': doc, 'Billing Currency': ccy, 'Billed Amount': amount, 'Sale/Refund': tag, 'Process Date': period + '-01', 'File Name': 'billing',
                 'Charge Currency': 'USD', 'Charge Amount': amount, 'Payment Reference Number': doc, 'Order Number (Acquirer Name/Credit Card Company/Order No)': doc, 'Payment Method': 'CARD',
                 'Transaction Date': period + '-01', 'Acquirer Account': 'TEST'}
 
@@ -83,8 +83,8 @@ class Home(unittest.TestCase):
         book.save(out)
         return self.put('Exchange IT', period, out.getvalue(), '.xlsx')
 
-    def generate(self, *treat, subs='M164', period=MONTH):
-        return g.batch(self.home, g.scopes(subs, period), uuid4().hex, treat=treat)
+    def generate(self, *treat, subs='M164', period=MONTH, way='differ'):
+        return g.batch(self.home, g.scopes(subs, period), uuid4().hex, treat=treat, way=way)
 
     # ---- the pool
     def scope(self, *subs, last=MONTH):

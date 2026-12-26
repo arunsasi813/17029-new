@@ -254,15 +254,17 @@ def invoice_references(c,home,sub,period,lines,used):
     return out
 
 
-def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None,ccd=None,fx=None,used=None,treat=(),bridge=lambda row: None,credit=False):
+def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: None,allow_missing_slp_doc=False,lines=None,ccd=None,fx=None,used=None,treat=(),bridge=lambda row: None,credit=False,differences=None):
     # treat: the TREATMENTS chosen. bridge: takes the BRIDGE rows of a scope that does not tie.
     # lines: an inputs.Lines for the Parquet route; None reads the OF and SLP originals. ccd: a CcdLines.
     # fx: exchange rates by (currency, month). used: collects the ids of the files read. credit: a credit subnominal
     # (sides.py): OF has all of it, as Receivables and Spreadsheet postings, so no other file is needed or read.
+    # differences: a rates.Differences, which also says which rate converts the invoices.
     if used is None: used=set()
     if fx is None: fx=rates.current(c)
+    if differences is None: differences=rates.Differences('differ')
     if ccd is None:
-        with CcdLines(home) as ccd: return generate(c,home,sub,period,profile,emit,issue,claimed,unmatched,allow_missing_slp_doc,lines,ccd,fx,used,treat,bridge,credit)
+        with CcdLines(home) as ccd: return generate(c,home,sub,period,profile,emit,issue,claimed,unmatched,allow_missing_slp_doc,lines,ccd,fx,used,treat,bridge,credit,differences)
     count=0; net=e.ZERO; total=e.ZERO; nout=0; errors=0; zero=False
     allow_missing_slp_doc=allow_missing_slp_doc is True or 'placeholder' in treat; from_of='of-lines' in treat
     booked={}; covered=defaultdict(lambda:[e.ZERO,e.ZERO]); ccd_booked=ccd_made=exchange=e.ZERO; by_ref=defaultdict(lambda:e.ZERO)  # OF RAPID postings and SLP lines by reference
@@ -411,16 +413,16 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                     for whole in {together[f['id']]['id']:together[f['id']] for _,f,_ in matches}.values():
                         used.update(p['id'] for p in whole['parts'])
                         if whole['kind']=='interim': interim[whole['coverage'],whole['name']].add((inv,ccy))
-                    code='OF_CCD_RATE';action='Check Currency Conv Rate on the listed OF source lines, or upload the exchange rate file, then rerun.'
-                    billed=[x[2][0] for x in matches]
-                    rate,source,note=rates.choose(ccy,[r[5] for r in refs],billed,posted,dates[inv,ccy],period,fx)
-                    if note: issue((sub,period,RATE_NOTE,inv,f'{ccy}: {note}'))
-                    code='CCD_ALLOCATION';action='Check the CCD payment references, then rerun.'
                     ids={(inv,ccy,r['identity']) for r,_,_ in matches}
-                    if ids & claimed: raise ValueError('CCD payment already assigned in another scope in this batch.')
-                    claimed.update(ids)
+                    if ids & claimed: action='Check the CCD payment references, then rerun.';raise ValueError('CCD payment already assigned in another scope in this batch.')
                     ofdocs=sorted({r[0] for r in refs if r[0]});gls=sorted({r[1] for r in refs if r[1]})
                     ofdocs,gls=', '.join(ofdocs),', '.join(gls)
+                    code='OF_CCD_RATE';action='Check Currency Conv Rate on the listed OF source lines, or upload the exchange rate file, then rerun.'
+                    weighed=rates.weigh(ccy,[r[5] for r in refs],[x[2][0] for x in matches],posted,dates[inv,ccy],period,fx)
+                    if ccy!='AED': differences.add(sub,period,inv,ofdocs,expected,weighed)
+                    rate,source,note,_=rates.pick(weighed,differences.way)
+                    if note: issue((sub,period,RATE_NOTE,inv,f'{ccy}: {note}'))
+                    claimed.update(ids)
                     for r,f,(amount,charge,_,_) in matches:
                         aed=e.round2(amount*rate); ccd_made+=aed
                         row('CCD',r['doc'],ofdocs,inv,r['tag'],r['charge_ccy'],charge,amount,aed,f,r['line'],gls,ccy,rate,source)
@@ -441,6 +443,9 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                     if take: action='Taken from OF as one line. When the CCD file is loaded, use Pending AR > Break up from CCD.'
                     for doc,gl,n,ev,av,raw in refs:
                         unmatched((sub,period,inv,of['name'],str(n),doc,gl,ccy,ev,av,raw,expected,found,expected-found if found is not None else None,'; '.join(trace.get('coverage',[])),action,str(err)))
+            if differences.way=='file':
+                for (s,p,ccy,m),n in sorted(differences.lacking.items()):
+                    if (s,p)==(sub,period): issue((sub,period,RATE_NOTE,ccy,f'No exchange rate is uploaded for {ccy} {m}. The OF rate was used for {n:,} invoice(s).'))
             for (coverage,name),found in sorted(interim.items()): issue((sub,period,INTERIM_NOTE,name,f'{len(found):,} invoice(s) matched with the interim CCD of {coverage}, which has no official file yet.'))
     except (ValueError,OSError) as err: problem('SCOPE_INPUT',sub,str(err))
     delta=total-net if count or zero else None
@@ -481,12 +486,13 @@ def credit_subs(home):
     with closing(pool.db(home)) as c: return frozenset(sides.credits(c))
 
 
-def batch(home,selection,runid,allow_missing_slp_doc=False,treat=()):
+def batch(home,selection,runid,allow_missing_slp_doc=False,treat=(),way='differ'):
     """Generate the scopes into exception-runs/<runid>. The workspace is only read, apart from noting
     which files the run used, in one short save at the end, so other PCs can keep saving meanwhile.
-    treat: the TREATMENTS the user chose for the issues of an earlier draft."""
+    treat: the TREATMENTS the user chose for the issues of an earlier draft. way: which exchange rate converts the invoices (rates.WAYS)."""
     treat=frozenset(treat)
     if not treat<=set(TREATMENTS): raise ValueError('Choose a listed solution.')
+    differences=rates.Differences(way)
     sharing=datastore.sharing(home)
     if sharing:
         try: sharing.sync()
@@ -500,12 +506,13 @@ def batch(home,selection,runid,allow_missing_slp_doc=False,treat=()):
             if len(preview)<limit: preview.append(values)
         return write
     out=lambda name: datastore.write_run(folder,name)
-    with closing(e.db(home)) as c, CcdLines(home) as ccd, line_store.open_lines(home) or nullcontext() as lines, out('detail.jsonl') as d, out('issues.jsonl') as i, out('ccd-unmatched.jsonl') as u, out('differences.jsonl') as b:
+    with closing(e.db(home)) as c, CcdLines(home) as ccd, line_store.open_lines(home) or nullcontext() as lines, out('detail.jsonl') as d, out('issues.jsonl') as i, out('ccd-unmatched.jsonl') as u, out('differences.jsonl') as b, out('exchange.jsonl') as x:
         c.execute('BEGIN')  # one state of the inputs for the whole batch
-        fx=rates.current(c); credits=credit_subs(home)
+        fx=rates.current(c); credits=credit_subs(home); differences.write=sink(x,[],0)
         for sub,period in selection:
             write,lack=sink(i,problems,200),sink(u,missing,200)
-            row=generate(c,home,sub,period,PROFILE,sink(d,samples,200),lambda r:(write(r),seen.issue(r)),claimed,lambda r:(lack(r),seen.unmatched(r)),allow_missing_slp_doc,lines,ccd,fx,used,treat,sink(b,bridged,200),sub in credits)
+            row=generate(c,home,sub,period,PROFILE,sink(d,samples,200),lambda r:(write(r),seen.issue(r)),claimed,lambda r:(lack(r),seen.unmatched(r)),allow_missing_slp_doc,lines,ccd,fx,used,treat,sink(b,bridged,200),sub in credits,differences)
+            seen.exchange[sub,period]=way,differences.of(sub,period)
             summary.append([str(v) if isinstance(v,Decimal) else v for v in row])
         c.rollback()
     def remember():
@@ -518,9 +525,12 @@ def batch(home,selection,runid,allow_missing_slp_doc=False,treat=()):
     if used:
         if sharing: sharing.run('Generate exceptions',remember)
         else: remember()
+    told=differences.told()
+    if told:
+        with (folder/'exchange.json').open('w',encoding='utf-8') as f: json.dump({k:v for k,v in told.items() if k!='rows'},f)
     with (folder/'summary.json').open('w',encoding='utf-8') as f: json.dump(summary,f)
     return dict(run=runid,summary=summary,detail=samples,issues=problems,unmatched=missing,unmatched_headers=UNMATCHED,
-                differences=bridged,difference_headers=BRIDGE,advice=seen.advice(summary,treat|({'placeholder'} if allow_missing_slp_doc else set())),treat=sorted(treat))
+                differences=bridged,difference_headers=BRIDGE,advice=seen.advice(summary,treat|({'placeholder'} if allow_missing_slp_doc else set())),treat=sorted(treat),way=way,exchange=told)
 
 batch.saves_itself=True  # desktop.Bridge does not wrap it in one long shared save
 
@@ -535,11 +545,15 @@ def export(home,runid,dest,capacity=1048575):
             for line in f: yield json.loads(line)
     summary=json.loads(summary_path.read_text(encoding='utf-8'))
     span=lambda k:', '.join(sorted({r[k] for r in summary}))
-    with report_style.Book(dest,'Generated Exceptions',[('Subnominals',span(0)),('Periods',span(1)),('Run',runid)]) as b:
+    told=folder/'exchange.json'; told=json.loads(told.read_text(encoding='utf-8')) if told.is_file() else None
+    with report_style.Book(dest,'Generated Exceptions',[('Subnominals',span(0)),('Periods',span(1)),*([('Exchange rates',rates.WAYS[told['way']])] if told else []),('Run',runid)]) as b:
         b.sheet('Run Summary',SUMMARY,summary,(5,6,7),capacity=capacity)
         b.sheet('Exception Detail',DETAIL+(('Comment','Final remarks','Notes') if (folder/'manual.json').is_file() else ()),records('detail.jsonl'),(9,10,11,17),freeze=2,capacity=capacity)
         b.sheet('Issues',ISSUES,records('issues.jsonl'),capacity=capacity)
         if datastore.run_file(folder,'ccd-unmatched.jsonl').exists(): b.sheet('Unmatched CCD',UNMATCHED,records('ccd-unmatched.jsonl'),(8,9,11,12,13),capacity=capacity)
         gap=datastore.run_file(folder,'differences.jsonl').exists() and list(records('differences.jsonl'))
         if gap: b.sheet('Differences',BRIDGE,gap,(6,7,8),capacity=capacity)
+        if told:
+            b.sheet('Exchange by currency',told['by_headers'],told['by'],tuple(range(4,4+len(rates.WAYS))),capacity=capacity)
+            if told['count']: b.sheet('Exchange differences',rates.Differences.HEAD,records('exchange.jsonl'),rates.Differences.MONEY,capacity=capacity)
     return {'name':dest.name}

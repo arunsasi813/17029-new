@@ -226,6 +226,13 @@ class Runs(App):
         now = self.op('jobs-now')
         self.assertEqual([(x['id'], x['done'], x['step'], x['page']) for x in now], [(ident, True, '0 groups offset, 0 proposals wait for approval.', 'reco')])
         self.assertEqual(self.op('jobs-now', seen=ident), [])
+        # The page took the result while another screen was open: it is still offered, until its own screen asks.
+        ident = self.bridge.call('reco-generate', {'sub': 'M164', 'tolerance': '0', 'mode': 'no-line', 'from': 'reco debit'})['value']['id']
+        self.bridge._jobs[ident].result(20)
+        self.op('job', id=ident, **{'from': 'pool debit'})
+        self.assertEqual([x['id'] for x in self.op('jobs-now')], [ident])
+        self.op('job', id=ident, **{'from': 'reco debit'})
+        self.assertEqual(self.op('jobs-now'), [])
         bad = self.bridge.call('reco-generate', {'sub': 'M777', 'tolerance': '0', 'mode': 'no-line'})['value']['id']
         self.bridge._jobs[bad].exception(20)
         self.assertEqual([(x['failed'], x['step']) for x in self.op('jobs-now')], [(True, 'Select a registered, active subnominal.')])

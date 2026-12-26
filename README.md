@@ -774,7 +774,23 @@ Both ask for a reason and are listed under **Corrections made** with the user an
 
 Load a workbook or CSV with **Currency**, **Rate** (AED for one unit) and **Month**; without a Month column, choose the month in the upload window. Loading a rate again replaces the earlier one for later generations.
 
-Generation still starts from the rate in the OF line. When the CCD amount at that rate does not tie to the AED booked in OF, the monthly rate is tried (the month of the invoice, then the accounting month) and used only if it comes nearer. It is also used when the OF rate is missing, invalid or conflicting. The export has the rate and a **Rate source** column on every line, and an EXCHANGE_RATE note in Issues says what was changed and by how much. If the file does not hold the currency and month, the note asks for it. These notes do not block a release.
+### Which rate a generation uses
+
+CCD invoices in a foreign currency are converted to AED. What the result differs from the AED booked in OF is the exchange difference. Two ticks under **Generate Exceptions** say which rate is used:
+
+| Tick | Rate |
+|---|---|
+| **Use the uploaded exchange rates for every invoice** | The uploaded rate of the month of the invoice, or else of the accounting month. The OF rate only where no rate is uploaded; Issues says for how many invoices |
+| **Use the uploaded exchange rates only where there is an exchange difference** (ticked at the start) | The OF rate. Where it does not give the AED booked in OF, or is missing, invalid or conflicting, the uploaded rates of both months are tried, and the nearest one is used if it comes nearer than the OF rate |
+| None | The OF rate for every invoice, also where a difference is left |
+
+The choice is kept for this PC.
+
+**Exchange difference** in the result compares the three: the AED each one gives for the whole run, how many invoices differ, and which is the lowest. **Generate again with this** makes the draft the other way. Below it are the same figures by currency and the invoices with their OF rate, uploaded rate and both differences, the largest first. It also names the currencies and months without an uploaded rate. The Excel export has two sheets for it, **Exchange by currency** and **Exchange differences**, with every invoice.
+
+- Each line of a draft has its rate and a **Rate source**. Notes about rates in Issues do not block a release.
+- A cent here and there is rounding: each document is rounded on its own. It counts in the difference, but not as an invoice that differs.
+- What is left can be released as Exchange Impact, within the limit an administrator sets under **Admin panel > Limits**.
 
 A draft that used a rate from the file cannot be released after that rate was corrected or removed: the app names the currency and month and asks you to generate again.
 

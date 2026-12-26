@@ -10,6 +10,8 @@ template of manual_month.py, corrected and loaded back.
 import re
 from decimal import Decimal
 
+import rates
+
 REVIEW_LIMIT = Decimal('10.00')  # as generation.REVIEW_LIMIT (test_solutions.py)
 
 FIXES = {
@@ -48,6 +50,7 @@ class Tally:
 
     def __init__(self):
         self.found, self.months = {}, {}
+        self.exchange = {}  # (sub, period) -> the way the invoices were converted, {way: (AED, invoices without a rate)} (rates.Differences)
         self.away = {}  # (sub, period) -> the CCD months in the archive, in words
         self.interim, self.partly, self.loaded = {}, {}, {}  # (sub, period) -> CCD months: interim file only, some lines of an invoice, loaded
 
@@ -135,6 +138,11 @@ class Tally:
                 entry['steps'].append('Solve the other issues first: the difference usually goes with them.')
             else:
                 entry['steps'].append('When it is a true exchange difference, the month can be released with an Exchange Impact line, up to the limit an administrator sets under Admin panel > Limits.')
+            way, ways = self.exchange.get((sub, period), ('', {}))
+            if ways and ways[way][0]:
+                least = min((w for w in ways if not ways[w][1]), key=lambda w: abs(ways[w][0]), default=way)
+                entry['steps'].append(f'AED {ways[way][0]:,.2f} of it comes from exchange rates. ' + (f'With "{rates.WAYS[least]}" it would be AED {ways[least][0]:,.2f}: see Exchange difference.' if abs(ways[least][0]) < abs(ways[way][0]) else
+                                      'Exchange difference lists the invoices.'))
             entry['steps'].append('The Differences table below shows which references make up the amount.')
             if 'CCD_ALLOCATION' in others or 'OF_CCD_RATE' in others:
                 entry['fixes'].append('ccd')

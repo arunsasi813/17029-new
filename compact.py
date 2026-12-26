@@ -38,7 +38,7 @@ import datastore
 import engine as e
 import linefiles
 
-RUN_FILES = ('detail.jsonl', 'issues.jsonl', 'ccd-unmatched.jsonl', 'differences.jsonl')
+RUN_FILES = ('detail.jsonl', 'issues.jsonl', 'ccd-unmatched.jsonl', 'differences.jsonl', 'exchange.jsonl')
 TEMP = '_upgrade_'
 
 
