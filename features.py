@@ -328,6 +328,8 @@ def refusal(p, part):
 def check(p, op, q):
     """Refuse an operation that belongs to a part that is off. p: what workspace.permissions() gives."""
     off = p.get('off')
+    if op == 'year-status' and p['level'] == 'admin':  # what a closing still needs, for the one who closes
+        return
     for wish in wanted(op, q) if off else ():
         ways = wish.split('|')
         if not any(part not in off for part in ways):

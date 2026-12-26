@@ -131,6 +131,15 @@ class OnePC(Base):
 
     def test_a_person_who_may_not(self):
         self.prepare()
+        # Whoever closes sees what is missing, also without the part for loading the balances. Others do not.
+        self.op('feature-save', scope='everyone', changes=json.dumps({'years.balances': False}))
+        self.assertEqual(self.op('year-status')['year'], '2026-27')
+        import features
+        off = {'years.balances': 'everyone'}
+        features.check(dict(level='admin', off=off, name='x'), 'year-status', {})
+        with self.assertRaisesRegex(ValueError, 'switched off'):
+            features.check(dict(level='operator', off=off, name='x'), 'year-status', {})
+        self.op('feature-save', scope='everyone', changes=json.dumps({'years.balances': True}))
         self.op('year-close', **CLOSE)
         self.op('feature-save', scope='everyone', changes=json.dumps({'years.open': False, 'doc360.years': False, 'pool.years': False}))
         self.refused('Open a closed year', 'year-open', to='2026-27', tab='debit')
