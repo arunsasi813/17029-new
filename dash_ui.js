@@ -11,7 +11,7 @@
 
   /* ---- 1. what is asked for ---- */
   const kind = node('select', { name: 'kind' }), style = options(node('select', { name: 'style' }), STYLES), by = options(node('select', { name: 'by' }), [['doc', 'Documents'], ['line', 'Lines']]);
-  const show = options(node('select', { name: 'show' }), [['aed', 'Amount (AED)'], ['n', 'How many']]), young = options(node('select', { name: 'young' }), [['split', '0-1, 1-2, 2-3 months'], ['half', '0-1, 1-3 months'], ['whole', '0-3 months as one']]), pick = options(node('select', { name: 'pick' }), PICKS);
+  const show = options(node('select', { name: 'show' }), [['aed', 'Amount (AED)'], ['n', 'How many'], ['both', 'Amount and how many']]), young = options(node('select', { name: 'young' }), [['split', '0-1, 1-2, 2-3 months'], ['half', '0-1, 1-3 months'], ['whole', '0-3 months as one']]), pick = options(node('select', { name: 'pick' }), PICKS);
   const said = line(), subs = node('div', { class: 'dash-subs', hidden: true }), out = node('div');
   let chosen = new Set(), data = null, turn = 0;
   const wish = () => ({ kind: kind.value || 'glance', by: by.value, pick: pick.value, subs: [...chosen].join(','), young: young.value });
@@ -49,8 +49,11 @@
 
   /* ---- 2. how it is shown ---- */
   const value = x => x ? show.value === 'n' || data.counts ? x[0] : Number(x[1]) : 0;
-  const written = x => !x ? '–' : show.value === 'n' || data.counts ? count(x[0]) : amount(x[1]);
-  const what = () => data.counts ? data.unit : show.value === 'n' ? data.unit === 'waiting' ? 'waiting' : data.unit : (data.what || 'Open balance') + ', AED';
+  const counted = n => some(n, data.unit.replace(/s$/, ''), data.unit);
+  const written = x => !x ? '–' : show.value === 'n' || data.counts ? count(x[0]) : amount(x[1]) + (show.value === 'both' ? ` (${count(x[0])})` : '');
+  /* The same for the eye: with both, how many stands small below the amount. */
+  const figure = x => x && show.value === 'both' && !data.counts ? [amount(x[1]), node('small', { class: 'below-it', text: counted(x[0]) })] : [written(x)];
+  const what = () => data.counts ? data.unit : show.value === 'n' ? data.unit === 'waiting' ? 'waiting' : data.unit : (data.what || 'Open balance') + ', AED' + (show.value === 'both' ? ' and how many ' + data.unit : '');
   const called = name => /^\d{4}-\d{2}$/.test(name) ? month(name) : name;
   /* A click leads to the lines, in the tab of their side. */
   function lead(row, side) {
@@ -80,17 +83,25 @@
     out.replaceChildren(...parts);
   }
   const headOf = (title, text, sides) => node('div', { class: 'dash-head' }, node('h2', { text: title }), sides && data.sides.length === 2 ? node('div', { class: 'legend' }, ...data.sides.map(s => node('span', {}, node('i', { 'data-side': s, 'aria-hidden': 'true' }), NAME[s]))) : null, node('p', { text }));
-  const unitName = () => show.value === 'n' ? data.unit.replace(/^./, x => x.toUpperCase()) : 'AED', dayOf = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const unitName = () => show.value === 'n' ? data.unit.replace(/^./, x => x.toUpperCase()) : show.value === 'both' ? `AED and ${data.unit}` : 'AED', dayOf = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   /* The cards at the top. The mark says how it stands: done, to be looked at, wrong. */
   const TONE = { good: ['✓', 'Fine'], wait: ['!', 'To be looked at'], bad: ['✕', 'Differs'], info: ['→', 'Can be done'] };
   function topCards() {
-    return node('div', { class: 'tiles dash-cards' }, ...data.cards.map(c => {
-      const to = c.items && c.value && window.may('pool.view') ? () => items(c.items) : window.pageOff(c.page) ? null : () => go(c.page), part = c.share == null ? null : Math.max(0, Math.min(1, c.share)), tone = TONE[c.tone];
+    const cards = data.cards.map(c => {
+      const page = c.page === 'ar-manual' ? 'ar' : c.page, leads = c.page === 'ar-manual' ? () => { go('ar'); window.showManual?.(); } : () => go(page);
+      const to = c.items && c.n && window.may('pool.view') ? () => items(c.items) : window.pageOff(page) ? null : leads, part = c.share == null ? null : Math.max(0, Math.min(1, c.share)), tone = TONE[c.tone];
+      const many = some(c.n, c.unit.replace(/s$/, ''), c.unit), [first, second] = c.aed == null ? [count(c.n), c.unit] : show.value === 'n' ? [count(c.n), `AED ${amount(c.aed)}`] : [amount(c.aed), many], note = c.note.replace(/\b\d{4}-\d{2}\b/g, month);
       return node(to ? 'button' : 'div', { ...(to ? { type: 'button', onclick: to } : {}), class: 'tile', 'data-tone': c.tone || null },
-        node('span', {}, c.name, tone ? node('i', { class: 'tone', title: tone[1], 'aria-label': tone[1], role: 'img', text: tone[0] }) : null), node('b', { text: c.kind === 'aed' ? amount(c.value) : count(c.value) }),
-        part == null ? null : node('div', { class: 'meter', title: `${(part * 100).toFixed(1)}% of all` }, node('div', {}, node('i', { style: `width:${(part * 100).toFixed(1)}%` })), node('small', { text: (part && part < 0.01 ? 'under 1' : Math.round(part * 100)) + '%' })), node('small', { text: c.note.replace(/\b\d{4}-\d{2}\b/g, month) }));
-    }));
+        node('span', {}, node('span', { text: c.name, title: c.name }), tone ? node('i', { class: 'tone', title: tone[1], 'aria-label': tone[1], role: 'img', text: tone[0] }) : null), node('b', { text: first }), node('em', { text: second }),
+        part == null ? node('small', { text: note, title: note }) : node('div', { class: 'meter', title: `${(part * 100).toFixed(1)}% of all` }, node('div', {}, node('i', { style: `width:${(part * 100).toFixed(1)}%` })), node('small', { text: (part && part < 0.01 ? 'under 1' : Math.round(part * 100)) + '%' })));
+    });
+    const box = node('div', { class: 'tiles dash-cards' }, ...cards); widths.disconnect(); widths.observe(box); return box;
   }
+  /* The cards always take the whole width: one row while each has room, else rows of the same length. The first card takes what would be left empty. */
+  const ROOM = 172, widths = new ResizeObserver(([x]) => {
+    const box = x.target, n = box.children.length, gap = 10, most = Math.max(2, Math.floor((x.contentRect.width + gap) / (ROOM + gap))), rows = Math.ceil(n / Math.min(n, most)), cols = Math.ceil(n / rows);
+    box.style.setProperty('--cols', cols); box.style.setProperty('--first', 1 + cols * rows - n);
+  });
   /* At a glance: the ageing by final remark across, months and subnominals side by side, the largest items. */
   function glance() {
     const p = data.panels, words = what().replace(/^./, x => x.toUpperCase());
@@ -118,12 +129,12 @@
     const cell = (x, of, age, name) => {
       if (!x[0]) return node('td', { class: 'num none', text: '–' });
       const words = `${name}, ${age}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}, ${pct(x[0], of[0])} of the row`, open = can && name !== 'Others';
-      return node('td', { class: 'num', style: `--heat:${(6 + 36 * Math.sqrt(size_(x) / high)).toFixed(1)}%` }, open ? node('button', { type: 'button', title: words, 'aria-label': words, onclick: () => items({ remark: name, age }), text: written(x) }) : node('span', { title: words, text: written(x) }));
+      return node('td', { class: 'num', style: `--heat:${(6 + 36 * Math.sqrt(size_(x) / high)).toFixed(1)}%` }, open ? node('button', { type: 'button', title: words, 'aria-label': words, onclick: () => items({ remark: name, age }) }, ...figure(x)) : node('span', { title: words }, ...figure(x)));
     };
     const wrap = node('div', { class: 'table-wrap lookup-wrap heat-wrap', tabindex: '0', role: 'region', 'aria-label': 'Ageing by final remarks' }, node('table', { class: 'keep heat' }, node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: 'Final remarks' }), ...t.ages.map(([a, old]) => node('th', { scope: 'col', class: old ? 'num old' : 'num', title: old ? 'Older than 6 months' : null, text: a })), node('th', { scope: 'col', class: 'num', text: 'Total' }), node('th', { scope: 'col', text: 'Of all' }), node('th', { scope: 'col', text: 'Oldest' }))),
       node('tbody', {}, ...t.rows.map(([name, cells, sum, oldest]) => node('tr', {}, node('th', { scope: 'row' }, can && name !== 'Others' ? node('button', { type: 'button', class: 'link-cell', onclick: () => items({ remark: name }), text: name === '(Blank)' ? 'No final remark' : name }) : name), ...cells.map((x, i) => cell(x, sum, t.ages[i][0], name)),
-        node('td', { class: 'num sum', text: written(sum) }), node('td', {}, node('div', { class: 'meter' }, node('div', {}, node('i', { style: `width:${(sum[0] / (all[0] || 1) * 100).toFixed(1)}%` })), node('small', { text: pct(sum[0], all[0]) }))), node('td', { text: month(oldest) || '–' })))),
-      node('tfoot', {}, node('tr', {}, node('th', { scope: 'row', text: 'Total' }), ...t.total[0].map(x => node('td', { class: 'num', text: x[0] ? written(x) : '–' })), node('td', { class: 'num sum', text: written(all) }), node('td', { text: some(all[0], data.unit.slice(0, -1), data.unit) }), node('td')))));
+        node('td', { class: 'num sum' }, ...figure(sum)), node('td', {}, node('div', { class: 'meter' }, node('div', {}, node('i', { style: `width:${(sum[0] / (all[0] || 1) * 100).toFixed(1)}%` })), node('small', { text: pct(sum[0], all[0]) }))), node('td', { text: month(oldest) || '–' })))),
+      node('tfoot', {}, node('tr', {}, node('th', { scope: 'row', text: 'Total' }), ...t.total[0].map(x => node('td', { class: 'num' }, ...(x[0] ? figure(x) : ['–']))), node('td', { class: 'num sum' }, ...figure(all)), node('td', { text: some(all[0], data.unit.slice(0, -1), data.unit) }), node('td')))));
     return wrap;
   }
   /* The items behind a figure, in a window of its own. ask_: remark and age, one of them or both. */
@@ -181,7 +192,7 @@
       const row = node(to ? 'button' : 'div', { ...(to ? { type: 'button', onclick: to } : { tabindex: '0' }), class: 'bar-row', 'aria-label': speak(r) + (to ? '. Open these lines' : '') },
         node('span', { title: r[0] }, called(r[0]), r[3] ? node('small', { text: r[3] }) : null),
         node('div', { class: 'bar-line' }, ...sides.map(([s, x]) => { const v = value(x), w = Math.abs(v) / span * 100; return node('b', { 'data-side': s, class: v < 0 ? 'below' : null, style: `width:${w.toFixed(2)}%;margin-left:${(v < 0 ? zero - w : zero).toFixed(2)}%` }); })),
-        node('em', {}, ...sides.map(([, x]) => node('span', { text: written(x) }))));
+        node('em', {}, ...sides.map(([, x]) => node('span', {}, ...figure(x)))));
       hint(tip, chart, row, r); list.append(row);
     }
     chart.append(list, tip); return chart;
@@ -190,7 +201,7 @@
     return node('div', { class: 'tiles dash-tiles' }, ...data.rows.map(r => {
       const sides = Object.entries(r[1]), to = lead(r, sides[0]?.[0]);
       return node(to ? 'button' : 'div', { ...(to ? { type: 'button', onclick: to } : {}), class: 'tile', 'data-side': sides.length > 1 ? 'both' : sides[0]?.[0] }, node('span', { text: called(r[0]) + (r[3] ? `, ${r[3]}` : '') }),
-        ...sides.map(([s, x]) => node('b', { text: (sides.length > 1 ? NAME[s] + ' ' : '') + written(x) })), node('small', { text: data.counts ? data.unit : sides.map(([s, x]) => show.value === 'n' ? amount(x[1]) + ' AED' : `${count(x[0])} ${data.unit}`).join(', ') }));
+        ...sides.map(([s, x]) => node('b', { text: (sides.length > 1 ? NAME[s] + ' ' : '') + (show.value === 'n' || data.counts ? count(x[0]) : amount(x[1])) })), node('small', { text: data.counts ? data.unit : sides.map(([s, x]) => show.value === 'n' ? amount(x[1]) + ' AED' : `${count(x[0])} ${data.unit}`).join(', ') }));
     }));
   }
   function figures() {

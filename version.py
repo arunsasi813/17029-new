@@ -6,11 +6,13 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.2'
+NUMBER = '2026.12.3'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Reconciliation: a tick clears Others among themselves, that is receivables, spreadsheet, manual and all other lines that are neither Sale nor Refund, also in credit subnominals',
-    'Exception Pool, other subnominals: the original ticket has columns of its own, and the original and each related ticket are named with the subnominal they are open in',
+    'Dashboard: larger cards in the full width, sized to how many there are; a card for items older than 3 months; cards without anything to do are left out',
+    'Dashboard: Values can show the amount and, below it, how many',
+    'Receivables Pending: manual items, the SLP lines with JV Source PAX Manual that name no ticket, are listed and get their documents on the screen or from an Excel list',
+    'Maintenance: everyone else sees a maintenance screen; an administrator can take part in the maintenance there, or end it',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

@@ -275,7 +275,7 @@
       const shown = (value, ...rest) => value === null ? [] : [tile(rest[0], count(value), ...rest.slice(1))];  // null: switched off for this person
       el('home-tiles').replaceChildren(
         ...shown(r.open, 'Open exceptions', 'Lines in the Exception Pool', 'pool'),
-        ...shown(r.pending, 'Receivables pending', 'Invoices awaiting their breakup', 'ar', r.pending ? 'wait' : ''),
+        ...shown(r.pending, 'Receivables pending', 'Invoices and manual items that wait for their documents', 'ar', r.pending ? 'wait' : ''),
         ...shown(r.proposals, 'Proposals to review', 'Mixed-source matches', 'reco', r.proposals ? 'wait' : ''),
         ...shown(r.waiting, 'Differences to post', 'Manual reco impact pool', 'manual', r.waiting ? 'wait' : ''));
       window.homeTodo(r.todo);

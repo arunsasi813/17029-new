@@ -1,6 +1,6 @@
 # Maintenance, updates from the shared folder, and the Common Line ID
 
-**Hand out version 2026.12.1 or later by hand once.** Copy the EXE to every PC. An administrator starts it first: it marks the shared folder, and an earlier version is refused from then on, because it knows neither maintenance nor updates. Where 2026.12.1 is in use already, publish the next version as described under **Updates of the app**. 2026.12.1 and 2026.12.2 can work on the same shared folder; 2026.12.1 does not show the original ticket that 2026.12.2 computed for the other subnominals, and cannot approve a proposal of Others among themselves.
+**Hand out version 2026.12.1 or later by hand once.** Copy the EXE to every PC. An administrator starts it first: it marks the shared folder, and an earlier version is refused from then on, because it knows neither maintenance nor updates. Where 2026.12.1 is in use already, publish the next version as described under **Updates of the app**. The versions 2026.12.1, 2026.12.2 and 2026.12.3 can work on the same shared folder; 2026.12.1 does not show the original ticket that 2026.12.2 computed for the other subnominals, and cannot approve a proposal of Others among themselves.
 
 ## Maintenance
 
@@ -8,12 +8,13 @@
 
 1. Enter the start, how long it takes and what is done, and select **Plan it**. **Start now** begins at once.
 2. Everyone who has the app open, or opens it, is told in a window and by a bar at the top that counts down. 15 and 5 minutes before the start they are reminded to save.
-3. While it runs, every other app is disconnected from the shared folder within some seconds. A job that is running is finished first. These apps read nothing from the folder except the notice itself, save nothing and hold no lock. People see the copy on their own PC and the bar at the top. The screen shows you who is still connected.
+3. While it runs, every other app is disconnected from the shared folder within some seconds. A job that is running is finished first. These apps read nothing from the folder except the notice itself, save nothing and hold no lock. Everyone else sees the **maintenance screen** in place of the app: what is done, how far it is, and until when. **Look at the data (read only)** leads to the copy on their own PC, and **Maintenance screen** in the bar at the top back again. Your screen shows you who is still connected.
 4. **Tell everyone** writes how far it is into their bar. **15 min longer** and **1 hour longer** move the end.
 5. **End maintenance** connects everyone again by itself. With **Ends by itself at that time** it also ends at the planned time.
 
 - Who opens the app during maintenance is told and not connected. A PC without a copy of the data yet waits, and opens when it is over.
-- You stay connected on every PC where you use your account. Another administrator can choose **Connect as administrator**.
+- You stay connected on every PC where you use your account. **Show what the others see** shows you their screen.
+- Another administrator has two more buttons on the maintenance screen: **Take part in the maintenance** connects their app and opens **Maintenance & updates**, **End maintenance** ends it for everyone after a question.
 - When the workspace was replaced or converted meanwhile, the apps ask to be started again.
 
 ## Updates of the app
@@ -134,6 +135,18 @@ The choice is kept for this PC. The result says how many documents were offset w
 
 150,000 open lines in two subnominals: all four computations take 4 seconds and 210 MB of memory. Other screens answered within 0.1 seconds meanwhile. The values of the other subnominals add about 2 MB. Your PC and the shared drive will differ.
 
+# Manual items: SLP lines with JV Source PAX Manual
+
+These lines are like receivables: one amount, and the documents behind it have to be found. Those that name no ticket wait under **Pools & matching > Receivables Pending > Manual items**, with their SLP reference (`0201/26-27`) in place of an invoice and the text of Other Reference beside it.
+
+- **Generation:** they do not block a month any more as a missing document. No placeholder is needed for them. Other SLP lines without a ticket still do.
+- **Give them their documents:** select **Split** in a line, for all of the amount or only a part; what is left waits on. Or open **Clear manual items from an Excel list**: the template has every manual item with its reference, enter Part document and Part AED for each document and load it. One document can take the whole line. A split can be undone, as with receivables.
+- The documents become open lines of the Exception Pool. The total of the subnominal never changes.
+- A document that is in the SLP lines already with the same amount is named first, and only saved with a reason.
+- **Months released before this version:** select **Look in released months** once. It finds the PAX Manual lines of the loaded SLP files among the open lines, and those without a ticket wait here from then on. Lines in an entry are left as they are.
+- **Also show those with a ticket** lists the other PAX Manual lines too. They are open lines like any other, of type Others.
+- Like receivables, waiting manual items are not part of Reconciliation and Manual Reco until they have their documents.
+
 # Financial years
 
 **Update every PC of a shared workspace.** An administrator starts this version first. It marks the shared folder, and a PC with an earlier version is refused from then on: that version does not know the years.
@@ -231,7 +244,7 @@ The bar at the top has three tabs. The app opens on the **Dashboard**.
 
 ## Dashboard
 
-**The cards at the top** are always there: open balance, items older than 6 months, items without a final remark, receivables pending, documents ready to be reconciled, subnominals that differ from OF, entries waiting for OF, and missing OF balances. A mark says whether something is to be done. Select a card to get to it.
+**The cards at the top** use the whole width; how large they are depends on how many there are. Open balance, items older than 3 and than 6 months, items without a final remark and receivables pending are always there. Manual items, documents ready to be reconciled, subnominals that differ from OF, entries waiting for OF and missing OF balances appear only when there are any. A mark says whether something is to be done. Select a card to get to it.
 
 **At a glance** comes first. It shows the **ageing by final remarks**, the open balance by month and by subnominal, and the largest open items.
 
@@ -241,7 +254,7 @@ The bar at the top has three tabs. The app opens on the **Dashboard**.
 |---|---|
 | **Information** | At a glance, ageing by final remarks, by subnominal, by accounting month, ageing, final remarks, accounts, sources, largest open items, debit with credit, monthly close, reconciled by month |
 | **Style** | Chart, table, tiles, or chart and table. **Show the figures** below a chart opens its table |
-| **Values** | The amount in AED, or how many |
+| **Values** | The amount in AED, how many, or both: the amount and, small below it, how many |
 | **Count by** | **Documents**: the lines of one document number in a subnominal count as one, with their net amount and the month of the oldest. **Lines**: every line by itself |
 | **Ages up to 3 months** | Three columns, two, or one |
 | **Subnominals** | All, debit only, credit only, selected ones, or one selected **with its credit** |

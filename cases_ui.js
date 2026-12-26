@@ -27,9 +27,9 @@
 
   /* A list that changes many lines, in three steps: get the template, with the lines of a choice or empty, fill it in, and load it or paste
      its cells. from() starts with the filters of the Exception Pool. */
-  function listSteps({ op, fill, said, more = [], file, paste, placeholder }) {
+  function listSteps({ op, fill, said, more = [], file, paste, placeholder, fixed = {} }) {
     const form = node('form', { class: 'forms' }, field('Subnominal', input('sub', { list: 'sub-codes', placeholder: 'All subnominals' })), field('Period', input('period', { type: 'month' })), field('Document or invoice', input('doc', { maxlength: '150', placeholder: 'Whole number, or part with %' })), ...more);
-    const get = empty => () => work([withLines, without, choose, use], said, op, { ...formValues(form), ...(empty ? { empty: '1' } : {}) }, r => { said.textContent = `Saved ${r.file || r}` + (r.lines ? ` with ${some(r.lines, 'line')}.` : '.'); });
+    const get = empty => () => work([withLines, without, choose, use], said, op, { ...formValues(form), ...fixed, ...(empty ? { empty: '1' } : {}) }, r => { said.textContent = `Saved ${r.file || r}` + (r.lines ? ` with ${some(r.lines, 'line')}.` : '.'); });
     const withLines = button('Download the template with these lines', get(false), { class: 'primary' }), without = button('Download an empty template', get(true));
     const text = node('textarea', { rows: '6', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder });
     const choose = button('Load the filled file', () => file([withLines, without, choose, use])), use = button('Use the pasted cells', () => paste([withLines, without, choose, use], text.value));
@@ -250,8 +250,8 @@
       if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); }
       const send = { uid: r.line_uid, parts: JSON.stringify(at.rest ? get().filter(p => p.doc || p.aed) : get()), reason: reason.value };
       if (at.rest) return work([go, last], status, 'ar-split', { ...send, accept: accept.value }, x => {
-        if (!x.duplicates) return at.done(`${some(x.count, 'document')} split off` + (x.left ? `; AED ${amount(x.left)} stays pending as the rest of the invoice.` : '; nothing of the invoice is left.') + ' A split can be undone while its lines are open.');
-        twice.replaceChildren(node('p', {}, node('strong', { text: `${some(x.count, 'document is a receivable', 'documents are receivables')} already` }), ', or typed twice. Correct the parts above, or take them all the same and say why.'),
+        if (!x.duplicates) return at.done(`${some(x.count, 'document')} split off` + (x.left ? `; AED ${amount(x.left)} stays pending as the rest of the line.` : '; nothing of the line is left.') + ' A split can be undone while its lines are open.');
+        twice.replaceChildren(node('p', {}, node('strong', { text: r.branch === 'SLP' ? `${some(x.count, 'document is', 'documents are')} in the SLP lines already, with the same amount` : `${some(x.count, 'document is a receivable', 'documents are receivables')} already` }), ', or typed twice. Correct the parts above, or take them all the same and say why.'),
           table(x.headers, x.duplicates, doc360), field('Reason to accept the duplicates', accept));
         twice.hidden = false; go.textContent = 'Split with these duplicates'; accept.focus();
       });
@@ -259,12 +259,12 @@
     }
     at.title.textContent = 'Line ' + r.line_uid; at.note.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '');
     add(); if (!at.rest) add();
-    const fill = at.rest && window.may('ar.ccd') ? button('Fill in from the CCD files', () => work([fill, go], status, 'ar-suggest', { uid: r.line_uid }, x => {
+    const fill = at.rest && r.branch !== 'SLP' && window.may('ar.ccd') ? button('Fill in from the CCD files', () => work([fill, go], status, 'ar-suggest', { uid: r.line_uid }, x => {
       if (!x.parts.length) { status.textContent = 'The loaded CCD files have no document for this invoice.'; return; }
       rows.replaceChildren(); for (const [doc, fc, aed, tag] of x.parts.slice(0, 2000)) add({ doc, ...(foreign ? { fc } : {}), aed, tag }); tally();
       status.textContent = x.complete ? `The CCD files have the whole of it: ${some(x.parts.length, 'document')}.` : `The CCD files have ${some(x.parts.length, 'document')}, but not for the whole amount. Take out what does not belong.`;
     })) : null;
-    at.body.replaceChildren(window.valuesOf(r), at.rest ? node('p', { class: 'sub', text: `Give the documents their amounts, all of them or only those you know. What is left stays pending as the rest of the invoice.${foreign ? ' Leave the entered value blank in every row to share it like the AED.' : ''}${r.done ? ` ${some(r.done, 'document was', 'documents were')} split off before, from AED ${amount(r.whole)}.` : ''}` }) : node('p', { class: 'sub', text: `The parts must total the line. A blank document, invoice or Sale / Refund is taken from the line.${foreign ? ' Leave the entered value blank in every part to share it like the AED.' : ''}` }),
+    at.body.replaceChildren(window.valuesOf(r), at.rest ? node('p', { class: 'sub', text: `Give the documents their amounts, all of them or only those you know. What is left stays pending as the rest of the ${r.branch === 'SLP' ? 'manual item' : 'invoice'}.${foreign ? ' Leave the entered value blank in every row to share it like the AED.' : ''}${r.done ? ` ${some(r.done, 'document was', 'documents were')} split off before, from AED ${amount(r.whole)}.` : ''}` }) : node('p', { class: 'sub', text: `The parts must total the line. A blank document, invoice or Sale / Refund is taken from the line.${foreign ? ' Leave the entered value blank in every part to share it like the AED.' : ''}` }),
       node('div', { class: 'table-wrap' }, node('table', { class: 'keep split-table' }, node('thead', {}, node('tr', {}, ...COLS.map(([k, label]) => node('th', { scope: 'col', class: k === 'fc' || k === 'aed' ? 'amount' : null, text: label })), node('th', { 'aria-label': 'Remove' }))), rows)),
       node('div', { class: 'pager' }, button(at.rest ? 'Add a document' : 'Add a part', () => { add().querySelector('input').focus(); tally(); }), last, fill || '', left),
       node('details', {}, node('summary', { text: 'Paste the parts from Excel' }), area, node('div', { class: 'pager' }, button('Use the pasted cells', () => paste(area.value)))), field('Reason', reason), twice);
@@ -312,11 +312,12 @@
   }
 
   /* ---- many lines split from an Excel list ---- */
+  /* fixed: added to what the template asks for. told: what is said when it is done. */
+  function manySplits({ placeholder, fill, fixed = {}, rest: restText, done }) {
   const manySaid = line(), manyPlan = node('div'), manyTimes = options(node('select', { name: 'times' }), [2, 3, 4, 5, 10].map(n => [String(n), `${n} rows`]), '2');
   const loaded = (op, q) => buttons => { manyPlan.replaceChildren(); return work(buttons, manySaid, op, q, () => work(buttons, manySaid, 'split-check', {}, r => drawMany(r, false))); };
   const many = listSteps({
-    op: 'split-template', said: manySaid, more: [field('Rows for each line', manyTimes)], placeholder: 'Line ID\tPart document\tPart AED\nL000000012\t2858212345\t60.00\nL000000012\t2858212346\t40.00',
-    fill: 'Each row is one part, and the rows with the same Line ID are the parts of that line. Enter the AED of each part, and its document where it differs. The amount of one part may stay empty: it takes what the others leave over. The template counts what is left to allot.',
+    op: 'split-template', said: manySaid, more: [field('Rows for each line', manyTimes)], placeholder, fill, fixed,
     file: loaded('split-file', {}), paste: (buttons, text) => loaded('split-paste', { text })(buttons)
   });
   function drawMany(r, keep) {
@@ -324,18 +325,21 @@
     rest.onchange = () => work([go, rest, ...many.buttons], status, 'split-check', { keep: rest.checked ? '1' : '0' }, x => { const typed = reason.value; drawMany(x, rest.checked); manyPlan.querySelector('[name=reason]').value = typed; });
     const go = button(r.lines ? `Split ${some(r.lines, 'line')}` : 'Nothing to split', () => {
       if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); }
-      work([go, rest, ...many.buttons], status, 'split-apply', { proof: r.proof, reason: reason.value }, async d => { manyPlan.replaceChildren(); many.text.value = ''; await splits(); manySaid.textContent = `${some(d.lines, 'line is', 'lines are')} split into ${count(d.parts)} parts. The list can be undone under Latest splits.`; });
+      work([go, rest, ...many.buttons], status, 'split-apply', { proof: r.proof, reason: reason.value }, async d => { manyPlan.replaceChildren(); many.text.value = ''; await done(); manySaid.textContent = `${some(d.lines, 'line is', 'lines are')} split into ${some(d.parts, 'part')}. The list can be undone under Exception Pool > Split lines > Latest splits.`; });
     }, { class: 'primary' });
     go.disabled = !r.lines;
-    const say = [r.lines ? `${some(r.lines, 'line')} of AED ${amount(r.aed)} would be split into ${count(r.parts)} parts.` : 'No line would be split.', r.rest ? `On ${some(r.rest, 'line')} what the parts leave over stays an open line of its own.` : '', r.flipped ? `On ${some(r.flipped, 'negative line')} the amounts were typed without the minus and are taken as negative.` : '',
+    const say = [r.lines ? `${some(r.lines, 'line')} of AED ${amount(r.aed)} would be split into ${count(r.parts)} parts.` : 'No line would be split.', r.rest ? `On ${some(r.rest, 'line')} what the parts leave over stays a line of its own.` : '', r.flipped ? `On ${some(r.flipped, 'negative line')} the amounts were typed without the minus and are taken as negative.` : '',
       r.empty ? `${some(r.empty, 'row')} without a part ${r.empty === 1 ? 'was' : 'were'} not read.` : '', r.problems ? `${some(r.problems, 'problem')}: these lines stay as they are.` : ''].filter(Boolean);
     manyPlan.replaceChildren(node('h3', { text: r.name }), node('ul', { class: 'd360-facts' }, ...say.map(t => node('li', { text: t }))),
-      node('label', { class: 'inline-switch' }, rest, node('span', {}, 'Keep what the parts leave over as an open line', node('small', { text: 'Without this, a line whose parts do not total it is not split' }))),
+      node('label', { class: 'inline-switch' }, rest, node('span', {}, restText, node('small', { text: 'Without this, a line whose parts do not total it is not split' }))),
       ...(r.lines ? [node('div', { class: 'forms' }, field('Reason', reason), go)] : []), status,
       ...(r.shown.length ? [node('h3', { text: `Lines (${r.lines > r.shown.length ? 'first ' : ''}${count(r.shown.length)})` }), table(r.headers, r.shown, { ...doc360, widths: { Row: 54, 'Line ID': 108, Subnominal: 98, Month: 82, Document: 122, AED: 112 } })] : []),
       ...(r.not_used.length ? [node('details', { open: true }, node('summary', { text: 'Not split' }), table(['Row', 'Line', 'Why'], r.not_used, { widths: { Row: 54, Line: 150 } }))] : []));
   }
-  el('split-box').append(many.box, manyPlan);
+  return node('div', {}, many.box, manyPlan);
+  }
+  el('split-box').append(manySplits({ rest: 'Keep what the parts leave over as an open line', done: () => splits(), placeholder: 'Line ID\tPart document\tPart AED\nL000000012\t2858212345\t60.00\nL000000012\t2858212346\t40.00',
+    fill: 'Each row is one part, and the rows with the same Line ID are the parts of that line. Enter the AED of each part, and its document where it differs. The amount of one part may stay empty: it takes what the others leave over. The template counts what is left to allot.' }));
 
   /* ---- comments, final remarks and notes for many lines ---- */
   const noteSaid = line(), notePlan = node('div');
@@ -490,18 +494,43 @@
 
   /* ---- Pending AR: split one on the screen ---- */
   const atAr = { rest: true, box: node('section', { class: 'panel split-panel', hidden: true }), title: node('h2'), note: node('p'), body: node('div', { class: 'split-body' }), foot: node('div', { class: 'pager split-foot' }),
-    close: () => { atAr.box.hidden = true; }, done: async text => { atAr.close(); await loadLocal('ar', localPages.ar); arSaid.textContent = text; } };
+    close: () => { atAr.box.hidden = true; }, done: async text => { atAr.close(); await loadLocal('ar', localPages.ar); saidAt().textContent = text; } }, saidAt = () => arKind.value ? manualSaid : arSaid;
   atAr.box.append(node('div', { class: 'split-head' }, atAr.title, atAr.note), atAr.body, atAr.foot); el('ar-ccd-out').before(atAr.box);
   async function splitAr(b, uid) {
-    b.disabled = true; arSaid.textContent = '';
+    b.disabled = true; saidAt().textContent = '';
     try { parts(await route('ar-read', { uid }), atAr); atAr.box.hidden = false; atAr.box.scrollIntoView({ block: 'nearest' }); atAr.body.querySelector('input:not([type=hidden])')?.focus({ preventScroll: true }); }
-    catch (e) { arSaid.textContent = e.message; } finally { b.disabled = false; }
+    catch (e) { saidAt().textContent = e.message; } finally { b.disabled = false; }
   }
-  const AR_MAIN = ['Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', 'Currency', 'Entered value', 'Accounted AED', 'Pending reason'];
+  /* Two views of what waits: the receivables of OF, and the manual items of SLP (manual_items.py). */
+  const arForm = el('ar-clear'), arFilter = el('ar-filter'), arKind = input('kind', { type: 'hidden' }), arAll = node('input', { type: 'checkbox' }), manualSaid = line(); arFilter.append(arKind);
+  const arView = { buttons: Object.fromEntries([['', 'Receivables'], ['manual', 'Manual items']].map(([k, text]) => [k, button(text, () => showAr(k), { 'aria-pressed': String(!k) })])) };
+  arView.box = node('div', { class: 'chip-row tabs', role: 'group', 'aria-label': 'What waits' }, ...Object.values(arView.buttons));
+  const findManual = button('Look in released months', () => work(findManual, manualSaid, 'manual-take', { sub: arFilter.elements.sub.value }, async r => {
+    await loadLocal('ar'); manualSaid.textContent = r.waiting + r.marked ? `${some(r.waiting, 'manual item')} of AED ${amount(r.aed)} found${r.subs.length ? ' in ' + r.subs.join(', ') : ''}: ${r.waiting === 1 ? 'it waits' : 'they wait'} for documents from now on.` + (r.marked ? ` ${some(r.marked, 'line')} of PAX Manual ${r.marked === 1 ? 'has' : 'have'} a ticket already.` : '') : 'No further manual item was found in the released months.';
+  }), { 'data-part': 'ar.breakup' });
+  const manualBox = node('div', { id: 'ar-manual', hidden: true }, node('p', { class: 'sub', text: 'SLP lines with JV Source PAX Manual that name no ticket. Each one waits here for its documents, with its SLP reference in place of an invoice. The documents become open lines of the Exception Pool, the total stays the same.' }),
+    node('details', { class: 'manual-list', 'data-part': 'pool.splits' }, node('summary', { text: 'Clear manual items from an Excel list' }), manySplits({ fixed: { manual: '1' }, rest: 'Keep what the documents leave over: it waits on as a manual item', done: () => loadLocal('ar'),
+      placeholder: 'Line ID\tPart document\tPart AED\nL000000012\t2858212345\t60.00\nL000000012\t2858212346\t40.00', fill: 'The template has every manual item with its reference. Enter for each document one row with Part document and Part AED, and keep the Line ID. One document can take the whole line. The amount of one row may stay empty: it takes what the others leave over.' })),
+    node('div', { class: 'actions' }, findManual, node('label', { class: 'inline-switch' }, arAll, node('span', {}, 'Also show those with a ticket', node('small', { text: 'They are open lines like any other' })))), manualSaid);
+  arForm.before(arView.box); arForm.after(manualBox);
+  arAll.onchange = () => { arKind.value = arAll.checked ? 'manual-all' : 'manual'; void loadLocal('ar'); };
+  function showAr(kind) {
+    const manual = !!kind; arKind.value = manual ? arAll.checked ? 'manual-all' : 'manual' : ''; arForm.hidden = manual; manualBox.hidden = !manual; atAr.close(); el('ar-ccd-out').replaceChildren(); el('ar-grid').replaceChildren(); arSaid.textContent = manualSaid.textContent = '';
+    arFilter.elements.doc.parentElement.firstChild.data = manual ? 'Reference' : 'Invoice or OF DOC';
+    for (const [k, b] of Object.entries(arView.buttons)) b.setAttribute('aria-pressed', String(k === kind));
+    void loadLocal('ar');
+  }
+  window.showManual = () => showAr('manual');
+  const AR_MAIN = ['Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', 'Currency', 'Entered value', 'Accounted AED', 'Pending reason'], SLP_NAME = { 'Invoice / Credit Note': 'Reference', 'OF DOC': 'Other Reference', 'Pending reason': 'Status' };
   window.arTable = (headers, r) => {
-    const rows = r.orders ? r.rows.map((x, i) => [...x, r.orders[i]]) : r.rows; if (r.orders) headers = [...headers, 'Order code'];
-    const uid = new Map(rows.map((x, i) => [x, r.uids[i]])), opts = { ...doc360, primary: r.orders ? [...AR_MAIN, 'Order code'] : AR_MAIN, give: ['Pending reason', 'Order code'] };
-    if (window.may('ar.split') && window.rights?.level !== 'viewer') Object.assign(opts, { actionsWidth: 80, actions: row => [button('Split', e => splitAr(e.currentTarget, uid.get(row)))] });
+    const manual = arKind.value !== '', n = r.manual[0]; arView.buttons.manual.textContent = 'Manual items' + (n ? ` (${count(n)})` : ''); arView.box.hidden = document.documentElement.dataset.side === 'credit' && !n && !manual;
+    const own = x => manual ? SLP_NAME[x] || x : x, docs = arKind.value === 'manual-all'; headers = headers.map(own);
+    let rows = r.rows; const uid = new Map(), waits = new Map();
+    if (docs) headers = [...headers, 'Document']; if (r.orders) headers = [...headers, 'Order code'];
+    rows = rows.map((x, i) => { const y = [...x, ...(docs ? [r.docs[i]] : []), ...(r.orders ? [r.orders[i]] : [])]; uid.set(y, r.uids[i]); waits.set(y, !r.docs?.[i]); return y; });
+    const main = AR_MAIN.map(own); if (docs) main.splice(2, 0, 'Document'); if (r.orders) main.push('Order code');
+    const opts = { ...doc360, primary: main, give: [own('Pending reason'), 'Order code'] };
+    if (window.may('ar.split') && window.rights?.level !== 'viewer') Object.assign(opts, { actionsWidth: 80, actions: row => waits.get(row) ? [button('Split', e => splitAr(e.currentTarget, uid.get(row)))] : [] });
     return table(headers, rows, opts);
   };
 

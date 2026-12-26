@@ -260,10 +260,11 @@ BLANK = '(Blank)'
 SHORT = {'Up to 1 month': '0-1 month', 'Over 1 to 2 months': '1-2 months', 'Over 2 to 3 months': '2-3 months', 'Over 3 to 6 months': '3-6 months', 'Over 6 to 12 months': '6-12 months', 'Over 1 year': 'Over 1 year',
          'Future date': 'Future date', 'Date unavailable': 'No date'}
 OLD = ('Over 6 to 12 months', 'Over 1 year')
+PAST = {'Older than 3 months': ('Over 3 to 6 months', *OLD), 'Older than 6 months': OLD}  # the cards at the top
 # How the ages up to 3 months are shown: split at 1 and 2 months, split at 1 month, or as one. {age: (its name, its short name)}
 _SOME = ('Over 1 to 2 months', 'Over 2 to 3 months')
 YOUNG = {'split': {}, 'half': dict.fromkeys(_SOME, ('Over 1 to 3 months', '1-3 months')), 'whole': dict.fromkeys(('Up to 1 month', *_SOME), ('Up to 3 months', '0-3 months'))}
-AGES = {**{name: (age,) for age, name in SHORT.items()}, '1-3 months': _SOME, '0-3 months': ('Up to 1 month', *_SOME), 'Older than 6 months': OLD}  # what can be asked for
+AGES = {**{name: (age,) for age, name in SHORT.items()}, '1-3 months': _SOME, '0-3 months': ('Up to 1 month', *_SOME), **PAST}  # what can be asked for
 REMARKS = 14  # shown one by one
 
 
@@ -333,43 +334,54 @@ def _close(c, subs, credit, rows, out):
 
 
 def _cards(c, here, subs, off, by_doc, today):
-    """The cards at the top: [dict(kind (aed, count or month), name, value, note, page it leads to, tone, share: what part of all it is, items:
-    what items() is asked for the ones behind it)]. Counted by document or by line, as everything else."""
+    """The cards at the top: [dict(name, n, aed, unit, note, page it leads to, tone, share: what part of all it is, items: what items() is
+    asked for the ones behind it)]. n: how many, counted by document or by line as everything else; aed: their amount, None where there is
+    none. Those that only say that something is to be done are left out while there is nothing."""
     import balances
     some, unit = ','.join(map(_lit, subs)) or 'NULL', 'documents' if by_doc else 'lines'
-    lines, aed, pending, held = here.db.execute(f'SELECT count(*),coalesce(sum(v),0),count(*) FILTER (pending),coalesce(sum(v) FILTER (pending),0) FROM {here.lines}').fetchone()
+    lines, aed = here.db.execute(f'SELECT count(*),coalesce(sum(v),0) FROM {here.lines}').fetchone()
     docs, zero, oldest = here.db.execute(f'SELECT count(*),count(*) FILTER (v=0),min(period) FROM {here.docs}').fetchone()
     count = docs if by_doc else lines
-    money = lambda v: f'AED {e.from_cents(int(v)):,.2f}'
     out = []
 
-    def card(kind, name, value, note, page, tone='', share=None, items=None):
-        out.append(dict(kind=kind, name=name, value=value, note=note, page=page, tone=tone, share=share if count else None, items=items))
-    card('aed', 'Open balance', str(e.from_cents(int(aed))), f'{docs:,} documents, {lines:,} lines' + (f', from {oldest}' if oldest else ''), 'pool')
+    def card(name, n, v, unit, page, tone='', note='', share=None, items=None):
+        out.append(dict(name=name, n=n, aed=None if v is None else str(e.from_cents(int(v))), unit=unit, note=note, page=page, tone=tone, share=share if count else None, items=items))
+    card('Open balance', count, aed, unit, 'pool', note=' '.join(filter(None, (f'{lines:,} lines' if by_doc else f'{docs:,} documents', oldest and f'from {oldest}'))))
     if 'reports.ageing' not in off:
-        old, worth = 0, 0
+        past = {name: [0, 0] for name in PAST}
         for period, gl, n, v in here.by(by_doc, 'period', 'gl'):
-            if reports.bucket(gl, period, today, True)[0] in OLD:
-                old, worth = old + n, worth + v
-        card('count', 'Older than 6 months', old, f'{money(worth)}, {unit}', 'reports', 'wait' if old else 'good', old / count if count else None, dict(age='Older than 6 months'))
+            age = reports.bucket(gl, period, today, True)[0]
+            for name, x in past.items():
+                if age in PAST[name]:
+                    x[0] += n
+                    x[1] += v
+        for name, (n, v) in past.items():
+            card(name, n, v, unit, 'reports', 'wait' if n else 'good', share=n / count if count else None, items=dict(age=name))
     if 'reports.remarks' not in off:
         n, v = here.ask('count(*),coalesce(sum(v),0)', by_doc, "WHERE remark=''")[0]
-        card('count', 'Without a final remark', n, f'{money(v)}, {unit}', 'pool', 'wait' if n else 'good', n / count if count else None, dict(remark=BLANK))
+        card('Without a final remark', n, v, unit, 'pool', 'wait' if n else 'good', share=n / count if count else None, items=dict(remark=BLANK))
     if 'ar.view' not in off:
-        card('count', 'Receivables pending', pending, f'{money(held)} waits for its documents', 'ar', 'wait' if pending else 'good', pending / lines if lines else None)
+        held = {bool(r[0]): r[1:] for r in c.execute(f"SELECT branch='SLP',count(*),sum({e.cents('aed')}) FROM item WHERE state='pending' AND sub IN ({some}) GROUP BY 1")}
+        n, v = held.get(False, (0, 0))
+        card('Receivables pending', n, v, 'invoices', 'ar', 'wait' if n else 'good', 'They wait for their documents' if n else 'None is waiting')
+        if True in held:
+            card('Manual items', *held[True], 'lines', 'ar-manual', 'wait', 'PAX Manual in SLP, waiting for documents')
     waits = c.execute(f"SELECT count(*) FROM offset_proposal WHERE state='pending' AND sub IN ({some})").fetchone()[0]
-    card('count', 'Ready to be reconciled', zero, 'Documents that net to 0.00' + (f', and {waits:,} proposals to approve' if waits else ''), 'reco', 'info' if zero or waits else '')
+    if zero or waits:
+        card('Ready to be reconciled', zero, None, 'documents', 'reco', 'info', 'They net to 0.00' + (f', and {waits:,} proposals to approve' if waits else ''))
     if 'pool.gap' not in off:
         gap = [x['closing'] - x['open'] for s, x in of_gap.figures(c).items() if s in subs]
-        n = sum(map(bool, gap))
-        card('count', 'Differ from OF', n, f'Of {len(subs):,} subnominals' + (f', AED {sum(gap, e.ZERO):,.2f} in all' if n else ': all agree'), 'pool-gap', 'bad' if n else 'good')
+        if n := sum(map(bool, gap)):
+            card('Differ from OF', n, sum(gap, e.ZERO) * 100, 'subnominals', 'pool-gap', 'bad', f'Of {len(subs):,} subnominals')
     if 'entries.view' not in off:
         n, seen = c.execute(f"SELECT count(*),coalesce(sum(ref<>''),0) FROM entry WHERE {entries.WAITS} AND sub IN ({some})").fetchone()
-        card('count', 'Entries waiting for OF', n, f'{seen:,} seen in an OF file, not cleared yet' if seen else 'Generated, not seen in OF yet' if n else 'None is waiting', 'entries', 'info' if n else '')
+        if n:
+            card('Entries waiting for OF', n, None, 'entries', 'entries', 'info', f'{seen:,} seen in an OF file, not cleared yet' if seen else 'Not seen in OF yet')
     if 'generate.balances' not in off:
         have = balances.held(c)
         due = [r['sub'] for r in c.execute(f'SELECT sub,last FROM scope WHERE active=1 AND sub IN ({some})') if (r['sub'], pool.next_month(r['last'])) not in have]
-        card('count', 'OF balance missing', len(due), 'Subnominals without one for their next month' if due else 'Every next month has one', 'balances', 'wait' if due else 'good')
+        if due:
+            card('OF balance missing', len(due), None, 'subnominals', 'balances', 'wait', 'Without one for their next month')
     return out
 
 
@@ -449,7 +461,7 @@ def export(home, q, dest, off=()):
     said = {'debit': 'Debit', 'credit': 'Credit'}
     with report_style.Book(dest, 'Dashboard', facts) as b:
         if d.get('cards'):
-            b.sheet('Figures', ('Figure', 'Value', 'Meaning'), [[x['name'], amount(x['value']) if x['kind'] == 'aed' else x['value'], x['note']] for x in d['cards']], ())
+            b.sheet('Figures', ('Figure', 'How many', 'Counted in', 'AED', 'Meaning'), [[x['name'], x['n'], x['unit'], amount(x['aed']), x['note']] for x in d['cards']], (3,))
         ages = d.get('ages') or d.get('panels', {}).get('ages')
         if ages:
             heads = [a for a, *_ in ages['ages']]

@@ -6,7 +6,7 @@
   const { node, count, some, size, when } = window.ui;
   const { button, line, field, input, options, work, ask, check } = window.kit;
   const root = document.documentElement, onPage = () => document.querySelector('.page:not([hidden])')?.id.slice(5) || '';
-  let told = null, seen = new Set(), later = false;
+  let told = null, seen = new Set(), later = false, looking = '';  // looking: the maintenance during which somebody chose to look at the data
   const admin = () => window.rights?.level === 'admin', name = account => account ? window.person(account) : '';
   /* ---- times, as this PC shows them ---- */
   const clock = iso => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -27,7 +27,8 @@
     } else if (m?.phase === 'planned') { const min = left(m.start); tone = min <= 60 ? 'soon' : 'plan'; text = `Maintenance ${span(m)}${min <= 1440 ? `, in ${longFor(min)}` : ''}: ${sentence(m.reason)} Save your work before it starts.`; }
     else if (r && !r.required) { tone = 'new'; text = `Version ${r.version} of the app is available.`; parts.push(button('Update now', () => popup(r)), button('×', () => { later = true; drawBar(); }, { class: 'job-close', 'aria-label': 'Dismiss', title: 'Dismiss' })); }
     if (m?.phase && admin()) parts.push(onPage() === 'maintenance' ? null : button('Manage', () => navigate('maintenance')));
-    if (m?.phase === 'running' && m.away && admin()) parts.push(button('Connect as administrator', e => work(e.currentTarget, line(), 'maintenance-through', {}, d => take(d))));
+    if (m?.phase === 'running' && m.away) parts.push(button('Maintenance screen', () => { looking = ''; tell(); }));
+    if (m?.phase === 'running' && m.away && admin()) parts.push(button('Take part', e => join(e.currentTarget, line())));
     if (tone === 'new' && later) text = '';
     bar.hidden = !text; root.toggleAttribute('data-notice', !!text); bar.dataset.tone = tone; const key = JSON.stringify([tone, text, parts.length, onPage() === 'maintenance']); if (bar.dataset.key === key) return; bar.dataset.key = key;
     bar.replaceChildren(node('i', { class: 'notice-mark', 'aria-hidden': 'true' }), node('span', { text, title: text }), ...parts.filter(Boolean));
@@ -44,12 +45,43 @@
   }
   const list = notes => node('ul', {}, ...notes.map(t => node('li', { text: t }))), ok = (text, key) => button(text, () => { if (key) void saw(key); shut(); }, { class: 'primary' });
   function tellMaintenance(m) {
+    if (m.phase === 'running' && m.away) return looking === m.id ? false : drawScreen(m);
     const key = `${m.phase} ${m.id} ${m.start}`; if (seen.has(key) || m.mine || m.through) return false;
     if (m.phase === 'planned') windowOf(key, 'Maintenance is planned', [node('p', {}, node('strong', { text: span(m) }), ` (in ${longFor(left(m.start))})`), node('p', { text: sentence(m.reason) }),
       node('p', { class: 'sub', text: `During this time the app disconnects from the shared folder: nothing can be saved or loaded, and you see the data as it was before. Finish and save your work before it starts. Planned by ${name(m.by)}.` }), node('div', { class: 'pager' }, ok('I have read it', key))]);
-    else if (m.away) windowOf(key, 'Maintenance is running', [node('p', {}, node('strong', { text: `Planned until ${dayOf(m.until) === 'today' ? '' : dayOf(m.until) + ' '}${clock(m.until)}` })), node('p', { text: sentence(m.reason) }), m.status ? node('p', { text: sentence(m.status) }) : null,
-      node('p', { class: 'sub', text: `This app is not connected to the shared folder now. You can look at the data on this PC, as it was before; nothing can be saved. It connects again by itself when the maintenance is over. Done by ${name(m.by)}.` }), node('div', { class: 'pager' }, ok('Look at the data', key))].filter(Boolean));
     else return false;
+    return true;
+  }
+  /* ---- the screen everyone else sees while maintenance runs ---- */
+  const join = (b, said) => work(b, said, 'maintenance-through', {}, d => { shut(); take(d); navigate('maintenance'); });
+  /* A wheel with teeth, around the middle of its own coordinates. */
+  function wheel(teeth, r, hole) {
+    const at = (a, d) => `${(Math.cos(a) * d).toFixed(2)} ${(Math.sin(a) * d).toFixed(2)}`, step = 2 * Math.PI / teeth, out = [];
+    for (let i = 0; i < teeth; i++) { const a = i * step; out.push(at(a - step * .27, r * .8), at(a - step * .16, r), at(a + step * .16, r), at(a + step * .27, r * .8)); }
+    return `M${out.join('L')}ZM${hole} 0A${hole} ${hole} 0 1 0 ${-hole} 0A${hole} ${hole} 0 1 0 ${hole} 0Z`;
+  }
+  const wheels = () => {
+    const box = node('div', { class: 'wheels', 'aria-hidden': 'true' });
+    box.innerHTML = `<svg viewBox="0 0 200 130"><g transform="translate(76 68)"><path class="turn" fill-rule="evenodd" d="${wheel(12, 46, 15)}"/></g><g transform="translate(142 41)"><path class="turn back" fill-rule="evenodd" d="${wheel(8, 30, 9.5)}"/></g><g transform="translate(136 100)"><path class="turn slow" fill-rule="evenodd" d="${wheel(8, 21, 6.5)}"/></g></svg>`;
+    return box;
+  };
+  let screen = null;
+  /* m: what is told on it. preview: an administrator looks at what the others see. */
+  function drawScreen(m, preview) {
+    const key = 'running screen'; let x = screen;
+    if (open?.key !== key) {
+      const said = line(), title = node('h1', { text: 'Maintenance is running' }), why = node('p', { class: 'why' }), now = node('p', { class: 'now' }), when_ = node('p', { class: 'when' }), track = node('div', { class: 'job-track' }, node('b')), about = node('p', { class: 'sub' }), sure = node('div', { class: 'confirm', hidden: true });
+      const end = button('End maintenance', () => { sure.hidden = false; sure.querySelector('button').focus(); });
+      sure.append(node('p', { text: 'End it for everyone? Do this only when the work on the shared folder is finished. The apps connect again within some seconds.' }), node('div', { class: 'pager' }, button('End it now', e => work(e.currentTarget, said, 'maintenance-end', {}, d => { shut(); take(d); window.toast?.('Maintenance is ended. The others connect again by themselves.'); }), { class: 'primary' }), button('Cancel', () => { sure.hidden = true; end.focus(); })));
+      const part = button('Take part in the maintenance', e => join(e.currentTarget, said), { class: 'primary' }), look = button('Look at the data (read only)', () => { looking = told.maintenance.id; shut(); drawBar(); });
+      const buttons = preview ? [button('Close', () => shut(), { class: 'primary' })] : admin() ? [part, end, look] : [look];
+      const d = windowOf(key, 'Maintenance is running', [node('div', { class: 'maintenance-card' }, wheels(), title, why, now, track, when_, about, node('div', { class: 'pager' }, ...buttons), sure, said)], !preview); d.classList.add('maintenance-screen'); d.querySelector('h2').remove();
+      x = screen = { why, now, when_, track, about };
+    }
+    const from = new Date(m.start), to = new Date(m.until), done = Math.max(.02, Math.min(1, (Date.now() - from) / (to - from || 1))), over = left(m.until), set = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+    set(x.why, sentence(m.reason)); set(x.now, m.status ? sentence(m.status) : ''); x.now.hidden = !m.status; x.track.firstChild.style.width = (done * 100).toFixed(1) + '%';
+    set(x.when_, over > 0 ? `Planned until ${dayOf(m.until) === 'today' ? '' : dayOf(m.until) + ' '}${clock(m.until)}, ${longFor(over)} left` : 'It takes a little longer than planned');
+    set(x.about, `Your app is disconnected from the shared folder and connects again by itself when it is over. Nothing you saved is lost.${m.by ? ` The maintenance is done by ${name(m.by)}.` : ''}`);
     return true;
   }
   /* A new version: what is in it, and one button. A required one cannot be put off. */
@@ -73,7 +105,8 @@
     const busy = ['running', 'done'].includes(told.update.state);  // the window shows how far the update is
     if (open?.key.startsWith('update ') && !busy && (!r || open.key !== keyOf(r))) shut();  // taken back, or offered in another way
     if (r?.required) { if (!busy && open?.key !== keyOf(r)) popup(r); return; }
-    if (open) { if (open.key.startsWith('running ') && m.phase !== 'running') shut(); else return; }
+    if (open?.key === 'running screen') { if (m.phase === 'running' && m.away) return void drawScreen(m); if (!open.d.querySelector('.preview')) shut(); }
+    if (open) return;
     if (m.phase && tellMaintenance(m)) return;
     if (news) { const c = news; news = null; return void tellNews(c); }
     if (r && !seen.has('update ' + r.version)) return popup(r);
@@ -82,7 +115,7 @@
   /* What the app says. detail: that of the screen below comes with more. */
   function take(s) { if (!s) return; told = s; for (const k of s.seen || []) seen.add(k); drawBar(); tell(); drawVersion(); }
   document.addEventListener('connection', e => { take(e.detail.service); if (onPage() === 'maintenance' && admin()) void load(); });
-  setInterval(() => { if (told) drawBar(); }, 20000);
+  setInterval(() => { if (!told) return; drawBar(); if (open?.key === 'running screen' && told.maintenance.away) drawScreen(told.maintenance); }, 20000);
 
   /* ---- 3. Settings: the version of this app ---- */
   const versionBox = el('app-version'), versionSaid = line();
@@ -115,7 +148,7 @@
     form.hidden = m.phase === 'running'; plan_.textContent = m.phase === 'planned' ? 'Change it' : 'Plan it';
     if (!busy) nowBox.replaceChildren(...(m.phase === 'running' ? [node('p', {}, chip('Running', 'wait'), ' ', node('strong', { text: `until ${dayOf(m.until) === 'today' ? '' : dayOf(m.until) + ' '}${clock(m.until)}` }), ` (${left(m.until) > 0 ? longFor(left(m.until)) + ' left' : 'the planned time is over'}). ${sentence(m.reason)} ${m.auto ? 'It ends by itself then.' : 'It goes on until you end it.'} Started by ${name(m.by)}.`),
       node('form', { class: 'forms', onsubmit: e => { e.preventDefault(); act(e.target.querySelector('button'), 'maintenance-say', { text: status.value }, 'Everyone reads it now.'); } }, field('How far it is (everyone reads it)', status), node('button', { text: 'Tell everyone' })),
-      node('div', { class: 'pager' }, button('End maintenance', e => act(e.currentTarget, 'maintenance-end', {}, 'Ended. The others connect again by themselves within some seconds.'), { class: 'primary' }), more(15), more(60))]
+      node('div', { class: 'pager' }, button('End maintenance', e => act(e.currentTarget, 'maintenance-end', {}, 'Ended. The others connect again by themselves within some seconds.'), { class: 'primary' }), more(15), more(60), button('Show what the others see', () => { drawScreen(told.maintenance, true); open.d.querySelector('.maintenance-card').classList.add('preview'); }))]
       : m.phase === 'planned' ? [node('p', {}, chip('Planned', 'good'), ' ', node('strong', { text: span(m) }), ` (in ${longFor(left(m.start))}). ${sentence(m.reason)} Planned by ${name(m.by)}.`), node('div', { class: 'pager' }, button('Call it off', e => act(e.currentTarget, 'maintenance-end', {}, 'Called off.')))]
         : [node('p', { class: 'sub', text: d.shared ? 'No maintenance is planned.' : 'This PC works on its own data folder. Maintenance and updates reach other PCs only through a shared folder (Settings).' })]));
     const others = d.sessions.filter(s => !s.me), old = s => s.version !== (d.published?.version || d.version);

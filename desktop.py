@@ -43,7 +43,7 @@ def valid_size(width,height):
 
 # How the app looks on this PC: preference -> (default, allowed values).
 LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',set(dashboard.KINDS)),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
-      'dash_show':('aed',{'aed','n'}),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('0',{'0','1'}),'gen_rates':('differ',set(rates.WAYS)),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
+      'dash_show':('aed',{'aed','n','both'}),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('0',{'0','1'}),'gen_rates':('differ',set(rates.WAYS)),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
 

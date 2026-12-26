@@ -96,10 +96,13 @@ class Figures(App):
             items = self.items(subs, by == 'doc')
             cards = {x['name']: x for x in self.read(by=by)['cards']}
             blank = [r for r in items if not r['remark']]
-            self.assertEqual([cards[k]['value'] for k in ('Open balance', 'Ready to be reconciled', 'Without a final remark', 'Receivables pending')],
-                             [str(sum(D(r['aed']) for r in self.lines)), sum(not r['v'] for r in docs), len(blank), sum(r['state'] == 'pending' for r in self.lines)])
-            self.assertEqual(cards['Open balance']['note'], f'{len(docs):,} documents, {len(self.lines):,} lines, from {min(r["period"] for r in self.lines)}')
-            self.assertIn(f'AED {sum(r["v"] for r in blank):,.2f}', cards['Without a final remark']['note'])
+            waits, manual = ([D(r['aed']) for r in self.lines if r['state'] == 'pending' and (r['branch'] == 'SLP') == slp] for slp in (False, True)); zero = sum(not r['v'] for r in docs)
+            self.assertEqual([(cards[k]['n'], cards[k]['aed']) for k in ('Open balance', 'Without a final remark', 'Receivables pending', 'Manual items')],
+                             [(len(items), str(sum(D(r['aed']) for r in self.lines))), (len(blank), str(sum(D(r['v']) for r in blank))), (len(waits), str(sum(waits, D('0.00')))), (len(manual), str(sum(manual)))])
+            self.assertEqual(cards.get('Ready to be reconciled', {}).get('n', 0), zero)  # there only when there is something
+            for name in ('Older than 3 months', 'Older than 6 months'):
+                r = self.op('dashboard-items', by=by, age=name); self.assertEqual((r['total'], r['aed']), (cards[name]['n'], cards[name]['aed']))
+            self.assertEqual(cards['Open balance']['note'], (f'{len(self.lines):,} lines' if by == 'doc' else f'{len(docs):,} documents') + f' from {min(r["period"] for r in self.lines)}')
             self.assertAlmostEqual(cards['Without a final remark']['share'], len(blank) / len(items))
         # They are there for every kind of information.
         for kind in dashboard.KINDS:
@@ -221,7 +224,7 @@ class Figures(App):
     def test_parts_switched_off(self):
         got = dashboard.read(self.home, {}, ('reports.ageing', 'pool.view', 'ar.view', 'pool.gap', 'entries.view'))
         self.assertFalse({'ageing', 'largest'} & {k for k, _ in got['kinds']})
-        self.assertFalse({'Receivables pending', 'Differ from OF', 'Entries waiting for OF', 'Older than 6 months'} & {x['name'] for x in got['cards']})
+        self.assertFalse({'Receivables pending', 'Differ from OF', 'Entries waiting for OF', 'Older than 3 months', 'Older than 6 months'} & {x['name'] for x in got['cards']})
         self.assertEqual(sorted(got['panels']), ['months'])
         with self.assertRaisesRegex(ValueError, 'listed kinds'):
             dashboard.read(self.home, dict(kind='ageing'), ('reports.ageing',))

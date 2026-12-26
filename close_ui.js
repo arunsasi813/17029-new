@@ -45,7 +45,7 @@
 
   /* In a closed year the controls that change something are grey, and a click on one says why. The app refuses them in any case. */
   const WRITES = ['#upload-one', '#activate', '[data-files]', '#append', '#month-panel', '#release-box form', '#notes-box', '#annotation-edit button', '#annotation-edit :is(input,textarea,select)', '#line-split-open', '#split-panel', '#split-lookup', '#split-many', '#parts-box form',
-    '#reco-form', '#reco-review', '#reco-select-all', '#manual-form button', '#manual-commit', '#manual-find', '#manual-grid input', '#manual-selection-bar', '.pick', '#pool-ticks', '#ar-clear', '#ar-ccd', '#ar-grid .row-actions button', '#reopen-panel', '#pool-opening', '#opening-manage', '#sub-state',
+    '#reco-form', '#reco-review', '#reco-select-all', '#manual-form button', '#manual-commit', '#manual-find', '#manual-grid input', '#manual-selection-bar', '.pick', '#pool-ticks', '#ar-clear', '#ar-ccd', '#ar-manual .manual-list button', '#ar-manual .actions button', '#ar-grid .row-actions button', '#reopen-panel', '#pool-opening', '#opening-manage', '#sub-state',
     '#oc-upload', '#oc-apply', '#oc-reason', '#restore-pick', '#tolerance-form', '#gap-limit-panel form', '#so-preview', '#so-commit', '[data-write]', '[data-part~="entries.generate"]', '[data-part~="entries.reference"]', '[data-part~="entries.clear"]', '[data-part~="entries.cancel"]'];
   if (shown) {
     const all = WRITES.join(','), text = `FY ${shown} is closed: nothing can be changed in it.`;
