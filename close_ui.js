@@ -187,7 +187,7 @@
   async function yearPage() {
     try {
       const [got, list] = await Promise.all([route('year-status', both), route('year-list', {})]), r = await poll(got.id, yearSaid); yearSaid.textContent = '';
-      const parts = [], closed = list.years.filter(y => !y.current), ready = r.rows.filter(x => ['ready', 'inactive'].includes(x.state)).length;
+      const parts = [], closed = list.years.filter(y => !y.current), ready = r.rows.filter(x => ['ready', 'inactive'].includes(x.state)).length, early = r.rows.filter(x => x.short && x.state !== 'inactive');
       if (r.stuck) parts.push(node('section', { class: 'panel' }, node('h2', { text: 'A closing was interrupted' }), node('p', { text: `FY ${r.year} was closed for changes, but the next year was not started. Open it again, then close it once more.` }), reasoned('Open the year again', 'year-mend', {}, async t => { await yearPage(); yearSaid.textContent = t; })));
       parts.push(node('section', { class: 'panel' }, node('h2', { text: r.set ? `FY ${r.year}` : 'Which financial year is it?' }), node('p', { text: r.set ? `This workspace is in FY ${r.year}, until ${r.end_text}. Months after that can be loaded, and are released once the year is closed.` : 'Say once which financial year this workspace is in. Until then months are released without an end of the year. What was released before belongs to this first year.' }),
         !r.set ? setup(r) : closed.length ? null : node('details', {}, node('summary', { text: 'Change the year' }), setup(r))));
