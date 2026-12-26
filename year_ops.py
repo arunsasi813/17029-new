@@ -4,7 +4,6 @@ The Bridge works in one year, the latest (Bridge._home). A page can show another
 reads the folder of that year. Only what reads is allowed there. On a shared workspace the PC has a copy of the databases of a year as it has
 of the current one; that of a closed year is downloaded when somebody opens it, and goes again when it was not used for some days.
 """
-import json
 import os
 import shutil
 import time

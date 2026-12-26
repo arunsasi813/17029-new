@@ -958,6 +958,33 @@ def listed(value):
     return value
 
 
+def _check_years(home):
+    """Part of --self-test: a year is closed, opened to look at, and deleted again."""
+    home.mkdir();b=Bridge(home)
+    def ask(op,**q):
+        r=b.call(op,q)
+        while r['ok'] and isinstance(r['value'],dict) and set(r['value'])=={'id'}:
+            j=b.call('job',r['value'])
+            if not j['ok'] or j['value']['state']=='done':r=j if not j['ok'] else dict(ok=True,value=j['value']['result'])
+            else:time.sleep(.02)
+        return r
+    def good(op,**q):
+        r=ask(op,**q)
+        if not r['ok']:raise RuntimeError(f'Year check failure in {op}: {r["error"]}')
+        return r['value']
+    try:
+        with closing(pool.db(home)) as c,c:
+            c.execute("INSERT INTO scope(sub,last,active,balance) VALUES('M164','2027-03',1,'100.00')")
+            pool.insert(c,'M164','2027-03','SLP','2858000001','','','AED','100.00','100.00','x',1,'open')
+        good('year-setup',year='2026-27',reason='Self-test');good('balance-paste',kind='year',text='M164\t100.00')
+        good('year-close',confirm='CLOSE 2026-27',reason='Self-test',registers='{}')
+        if b._home!=home/'FY2027-28' or good('pool-list')['total']!=1 or good('pool-list',fy='2026-27')['total']!=1:raise RuntimeError('Year check failure')
+        if 'closed' not in ask('reco-generate',sub='M164',tolerance='0',mode='no-line',fy='2026-27').get('error',''):raise RuntimeError('A closed year can be changed')
+        good('year-delete',confirm='DELETE 2027-28',reason='Self-test')
+        if b._home!=home or (home/'FY2027-28').exists():raise RuntimeError('Year check failure: not deleted')
+    finally:b._close()
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--data-dir',type=Path,help='Explicit override; disables saving a folder change')
@@ -1028,6 +1055,7 @@ def main():
                 theirs.sync()
                 if 'Self test' not in {g['name'] for g in workspace.access_list(other,workspace.account())['groups']}: raise RuntimeError('Shared workspace check failure')
             finally: datastore.share_with(None)
+            _check_years(Path(temp)/'years')
         if sys.platform=='win32': import webview
         return
     import webview
