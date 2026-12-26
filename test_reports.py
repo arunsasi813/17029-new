@@ -32,7 +32,7 @@ class Reports(unittest.TestCase):
   data=r.summary(self.home,'M164')['summary'][0];self.assertEqual(data[2:6],[1,'9.00',2,1]);self.assertEqual(data[7:],['1.00','0.00','0.00'])
  def test_bulk_preview_apply_clear_and_stale(self):
   r.save_line(self.home,self.ids[0],0,{'comment':'Old','notes':'Retain'})
-  p=self.workbook();w=load_workbook(p);ws=w['Annotations'];self.assertEqual([c.value for c in ws[2]],[self.ids[0],1,'M164','2026-09','00001',None,11,'Old',None,'Retain',None,None,None,None,None]);ws['K2']='[CLEAR]';ws['L2']='Bulk remark';w.save(p);w.close()
+  p=self.workbook();w=load_workbook(p);ws=w['Annotations'];self.assertEqual([c.value for c in ws[2]],[self.ids[0],1,'S00001','M164','2026-09','00001',None,11,'Old',None,'Retain',None,None,None,None,None]);ws['L2']='[CLEAR]';ws['M2']='Bulk remark';w.save(p);w.close()
   data,spot=self.listed(p);self.assertIn('not in the list of final remarks',notes.check(self.home,data,spot,'replace')['not_used'][0][-1]);r.accounts.add_remarks(self.home,['Bulk remark'],'tester')
   preview=notes.check(self.home,data,spot,'replace');self.assertEqual(preview['lines'],1);self.assertEqual(r.read_line(self.home,self.ids[0])['comment'],'Old')
   notes.apply(self.home,data,spot,'replace',preview['proof']);saved=r.read_line(self.home,self.ids[0]);self.assertEqual((saved['comment'],saved['remarks'],saved['notes']),('','Bulk remark','Retain'))
@@ -40,14 +40,14 @@ class Reports(unittest.TestCase):
   with closing(pool.db(self.home)) as c:self.assertEqual(c.execute('SELECT count(*) FROM annotation_audit').fetchone()[0],2)
  def test_an_empty_template_and_one_of_an_earlier_version(self):
   p=self.home/'empty.xlsx';r.export(self.home,'template','','',p,empty=True)
-  w=load_workbook(p);ws=w['Annotations'];self.assertEqual([[c.value for c in x] for x in ws.iter_rows()],[list(r.TEMPLATE)]);ws['E2']='00002';ws['K2']='By document';w.save(p);w.close()
+  w=load_workbook(p);ws=w['Annotations'];self.assertEqual([[c.value for c in x] for x in ws.iter_rows()],[list(r.TEMPLATE)]);ws['F2']='00002';ws['L2']='By document';w.save(p);w.close()
   data,spot=self.listed(p);self.assertEqual(notes.check(self.home,data,spot,'replace')['lines_shown'][0][2],self.ids[2])
   with self.assertRaisesRegex(ValueError,'No open line fits'):r.export(self.home,'template','M164','2020-01',p)
   # The columns an earlier version wrote.
   w=Workbook();ws=w.active;ws.title='Annotations';ws.append(['Line ID','Comment','Remarks','Notes','Revision']);ws.append([self.ids[0],'Old form',None,None,0]);w.create_sheet('Line Reference').append(['Line ID']);w.save(p);w.close()
   data,spot=self.listed(p);notes.apply(self.home,data,spot,'replace',notes.check(self.home,data,spot,'replace')['proof']);self.assertEqual(r.read_line(self.home,self.ids[0])['comment'],'Old form')
  def test_invalid_bulk_is_atomic(self):
-  p=self.workbook();w=load_workbook(p);ws=w['Annotations'];ws['K2']='Valid';ws['A3']='L-'+'F'*32;ws['K3']='Missing';w.save(p);w.close()
+  p=self.workbook();w=load_workbook(p);ws=w['Annotations'];ws['L2']='Valid';ws['A3']='L-'+'F'*32;ws['L3']='Missing';w.save(p);w.close()
   data,spot=self.listed(p);found=notes.check(self.home,data,spot,'replace');self.assertIn('No open line found',str(found['not_used']))
   self.assertEqual(r.read_line(self.home,self.ids[0])['comment'],'')
  def test_age_boundaries_and_workbook(self):

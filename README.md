@@ -1,3 +1,56 @@
+# Maintenance, updates from the shared folder, and the Common Line ID
+
+**This is the last version to hand out by hand.** Copy the EXE to every PC once more. An administrator starts it first: it marks the shared folder, and an earlier version is refused from then on, because it knows neither maintenance nor updates. Later versions come through the shared folder.
+
+## Maintenance
+
+**Admin panel > Maintenance & updates.** Use it before you change or replace something in the shared folder.
+
+1. Enter the start, how long it takes and what is done, and select **Plan it**. **Start now** begins at once.
+2. Everyone who has the app open, or opens it, is told in a window and by a bar at the top that counts down. 15 and 5 minutes before the start they are reminded to save.
+3. While it runs, every other app is disconnected from the shared folder within some seconds. A job that is running is finished first. These apps read nothing from the folder except the notice itself, save nothing and hold no lock. People see the copy on their own PC and the bar at the top. The screen shows you who is still connected.
+4. **Tell everyone** writes how far it is into their bar. **15 min longer** and **1 hour longer** move the end.
+5. **End maintenance** connects everyone again by itself. With **Ends by itself at that time** it also ends at the planned time.
+
+- Who opens the app during maintenance is told and not connected. A PC without a copy of the data yet waits, and opens when it is over.
+- You stay connected on every PC where you use your account. Another administrator can choose **Connect as administrator**.
+- When the workspace was replaced or converted meanwhile, the apps ask to be started again.
+
+## Updates of the app
+
+Each EXE has a version, for example 2026.12.1, and the list of its improvements. Windows shows both under Properties > Details, **Settings** shows the version you use.
+
+**To hand out a new version:** open **Admin panel > Maintenance & updates**, select **Choose the new EXE**, check the improvements (they come from the EXE and can be changed), choose **Optional** or **Mandatory**, and select **Publish**. If you started the new EXE already, use **Publish the version I am using**.
+
+| | What the others see |
+|---|---|
+| **Optional** | A window with what is new, once, with **Update now** and **Later**. The bar at the top offers it until it is installed |
+| **Mandatory** | The window cannot be closed, and the older version does nothing else until it is updated. At its next start it shows only this window |
+
+**Update now** does the rest: the app copies the new version from the shared folder into its own folder, compares it with what was published, starts it, and closes. The new version takes the place and the name of the old one, so shortcuts keep working, and shows what is new. Data and settings stay.
+
+- If the new version does not start, for example because a virus scanner stops it, it is removed again and the old one goes on.
+- The update needs the right to write in the folder of the app. Without it the app offers **Save it in another folder**.
+- **Take it back** stops offering a version. Only the latest published version is kept on the shared folder (about 30 MB).
+- The apps trust the shared folder: whoever may write in it can also replace the published program. Give write access only to people who use the app, or ask IT to let only administrators write in its folder `app`.
+- Copied from a network folder of your company, the EXE usually does not get the warning Windows shows for downloads.
+
+## Common Line ID
+
+A document can have several Sale, Refund or other lines in different months. The **Common Line ID** is the same for all of them:
+
+| ID | Lines |
+|---|---|
+| `S2858123456` | All Sale lines of document 2858123456 |
+| `R2858123456` | Its Refund lines |
+| `O2858123456` | All its other lines: receivables, spreadsheet, exchange, manual |
+
+- It stands beside the Line ID in the Exception Pool, in the lines of an offset case, in both Excel files, in Document 360, in Bulk Lookup and in reports. Lines of earlier months have it too. A ticket is the same with and without its airline code. A line without a document has none.
+- **Search with it** in the Exception Pool, the Offset Pool and Document 360. `S&2858123456` is understood as well.
+- **Write for all its lines:** select the ID in the Exception Pool, or open **Comments and notes > All lines of a Common Line ID**. Comment, final remarks and notes go to every open line with this ID, in every month. A subnominal narrows it down.
+- **By Excel or paste:** a column **Common Line ID** in place of the Line ID. The downloaded template has it; clear the Line ID and the Revision of a row to write for all lines of its Common Line ID.
+- Lines in the Offset Pool are closed. They keep the texts they had, and get no new ones.
+
 # Computations in the background, openings as one line, what is offset without approval
 
 **Update every PC of a shared workspace.** An administrator starts this version first. It marks the shared folder, and a PC with an earlier version is refused from then on: that version knows neither an opening as one line nor the values of other subnominals.
@@ -237,6 +290,7 @@ Every file that is uploaded and saved leaves a copy exactly as it came, with its
 - The registers (LG, RAF, Paid Seat, EMD, Reissue) stand at the right end, once for all subnominals. A register is expected from the first month it was loaded for.
 - Select a mark to see its files with who loaded them and when, to load the missing file, or to go to the list below.
 - The months say how many files are missing. An OF, CCD or Exchange IT file counts once, because one file is for all subnominals.
+- A new subnominal appears as soon as a file is loaded for it, or it is declared under **Opening & Subnominals**, also before its opening is registered. An inactive one is left out.
 - Choose one subnominal, the ones assigned to you, a year, or all months above the grid.
 
 **Registered files.** One section for each month, the newest one open. The line of a section names the kinds of files and the last upload; open it for every file with the subnominals it is for, its lines, **the date and time it was loaded, by whom**, and whether it was processed. Register files are listed too.

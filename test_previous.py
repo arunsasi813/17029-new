@@ -70,6 +70,17 @@ def with_coupons(found, expected):
             m['pools'].update({k: v[:1] for k, v in m['pools'].items() if k in view360.IN_FC})
 
 
+def without_common(found):
+    """The Common Line ID is new: what it is, is in test_common_id. Here the other columns are compared."""
+    for view in found['360'].values():
+        for s in view['sections']:
+            if 'Common Line ID' in s['headers']:
+                at = s['headers'].index('Common Line ID')
+                s['headers'].pop(at)
+                for r in s['rows']:
+                    r.pop(at)
+
+
 def shown(home):
     """What the screens show, in the form testdata/make.py keeps it."""
     def pages(search, *args):
@@ -106,6 +117,7 @@ class Earlier(unittest.TestCase):
     def compare(self, home, expected):
         found, expected = shown(home), json.loads(json.dumps(expected))
         with_coupons(found, expected)
+        without_common(found)
         for part, rows in expected.items():
             if part == 'Offsets':  # later versions say when a case was reopened
                 self.assertEqual([r[:11] for r in found[part]], [r[:11] for r in rows], part)

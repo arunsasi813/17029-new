@@ -270,7 +270,7 @@ class Bridge(Home):
         accounts.add_remarks(self.home, ['from Excel'], 'boss'); path = self.home / 'n.xlsx'
         with self.picks(self.user, path):
             self.op(self.user, 'notes-template', sub='M164', period='')
-            w = load_workbook(path); w['Annotations']['L2'] = 'from Excel'; w.save(path); w.close()
+            w = load_workbook(path); w['Annotations']['M2'] = 'from Excel'; w.save(path); w.close()
             seen = self.op(self.user, 'notes-file')
         found = self.op(self.user, 'notes-check', columns=json.dumps(seen['columns']), mode='replace')
         self.op(self.user, 'notes-apply', proof=found['proof'])
