@@ -19,6 +19,7 @@ import archive
 import closed
 import engine as e
 import generation as g
+import manual_items
 import offsets
 import order_codes
 import pool
@@ -113,7 +114,7 @@ def check(r, parts, rest=False):
             raise ValueError(f'Part {n}: use Sale, Refund, Others or blank.')
         doc = text['doc'] or r['doc'] or ''
         if r['state'] == 'pending' and not doc:
-            raise ValueError(f'Part {n}: enter the document. A Receivables line waits for its documents.')
+            raise ValueError(f'Part {n}: enter the document. This line waits for its documents.')
         fc = _amount(text['fc'], 'entered value', n) if text['fc'] else None
         out.append([doc, text['inv'].upper() or r['inv'] or '', fc, aed, tag, text['comment'], order_codes.clean(text['order'])])
     gap = total - sum((p[3] for p in out), e.ZERO)
@@ -194,7 +195,7 @@ def rejoin(c, r, reason, actor):
     if busy:
         raise ValueError(f'{len(busy)} part(s) are no longer open ({", ".join(busy[:3])}). Reopen the offset or undo their own split first.')
     parent = c.execute('SELECT * FROM item WHERE id=?', (r['parent'],)).fetchone()
-    waits = parent['branch'] == 'Receivables' and not parent['doc']
+    waits = not parent['doc'] and (parent['branch'] == 'Receivables' or manual_items.waited(parent))
     import tagging
     tagging.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
     c.executemany('DELETE FROM order_code WHERE line_uid=?', [(p['line_uid'],) for p in parts])

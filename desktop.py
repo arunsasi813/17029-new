@@ -24,7 +24,7 @@ import opening_control as oc
 import report_builder as rb
 import loaded
 import lookup
-import intake, operations, close_tools, input_review
+import intake, manual_items, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
 import originals, restore, sides, dashboard, jobs, computations, opening_parts
@@ -708,7 +708,7 @@ class Bridge:
             self._write_preferences(page_size=n)
             return {'page_size':n}
         if op in ('pool-list','ar-pending'):
-            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list',q.get('doc',''),q.get('remark',''),q.get('account',''),q.get('order',''))
+            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list',q.get('doc',''),q.get('remark',''),q.get('account',''),q.get('order',''),q.get('kind','') if op=='ar-pending' else '')
             hide=entry_ops.beside(perms) if op=='pool-list' else None
             if hide is not None:result.update(groups=register_values.columns(hide,self._data),values=register_values.standing(self._data,q.get('sub',''),hide))  # their headings; the values follow (values-page)
             return result
@@ -820,6 +820,7 @@ class Bridge:
         if op=='reopen-apply':
             if q.get('confirm')!='1' or not q.get('proof'):raise ValueError('Check the cases and confirm first.')
             return self._start(reopen.reopen,self._data,q.get('keys',''),self._actor,allowed,q['proof'],q.get('reason',''))
+        if op=='manual-take':return self._start(lambda:manual_items.take(self._data,q.get('sub',''),allowed,self._say))
         if op=='ar-ccd':return self._start(lambda:split.from_ccd(self._data,q['sub'],self._actor,allowed,self._say))
         if op.startswith('manual-') and op in ('manual-template','manual-load','manual-add'):return self._manual_month(op,q,perms)
         if op=='paid-search':return related.paid_search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
@@ -1081,7 +1082,7 @@ def main():
         with TemporaryDirectory() as temp:
             b=Bridge(Path(temp))
             if b.call('files',{})!={'ok':True,'value':[]}: raise RuntimeError('Bridge inventory failure')
-            if b.call('ar-pending',{}) != {'ok':True,'value':{'rows':[], 'total':0,'page':0, 'uids':[]}}: raise RuntimeError('Pending pool bridge failure')
+            if b.call('ar-pending',{}) != {'ok':True,'value':{'rows':[], 'total':0,'page':0, 'uids':[], 'manual':(0,'0.00')}}: raise RuntimeError('Pending pool bridge failure')
             for by in ('doc','line'):
                 r=b.call('dashboard',{'by':by,'side':'debit'})
                 if not r['ok'] or r['value']['rows'] or not r['value']['cards']: raise RuntimeError('Dashboard failure')

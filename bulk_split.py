@@ -18,6 +18,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import engine as e
+import manual_items
 import notes
 import offsets
 import order_codes
@@ -55,12 +56,14 @@ LIST = 'SPLIT-'   # begins the ID of a split; one of a list goes on with 12 digi
 def template(home, dest, q):
     """The list to fill in. q: sub, period, doc, remark and account choose the lines; times: rows for each; empty='1': no lines, to type or
     paste them."""
-    empty, times = str(q.get('empty') or '') == '1', str(q.get('times') or '2').strip()
+    empty, times, manual = str(q.get('empty') or '') == '1', str(q.get('times') or '2').strip(), str(q.get('manual') or '') == '1'
     if not times.isdigit() or not 1 <= int(times) <= TIMES:
         raise ValueError(f'Choose 1 to {TIMES} rows for each line.')
     times = int(times)
     where, args = tagging._where(q.get('sub', ''), q.get('period', ''), q.get('doc', ''), q.get('remark', ''), 'all', q.get('account', ''))
     where += " AND i.branch<>'Exchange Impact' AND NOT (i.branch='Opening balance' AND i.doc='') AND coalesce(a.entry,'')=''"  # these cannot be split
+    if manual:
+        where += f' AND i.{manual_items.WAITING.replace(" AND ", " AND i.")}'
     if empty:
         where += ' AND 0'
     with closing(pool.db(home)) as c, c:
@@ -68,7 +71,7 @@ def template(home, dest, q):
         where += '' if str(q.get('sub') or '').strip() else sides.only(c, 'i.sub')
         count = c.execute('SELECT count(*)' + tagging.FROM + where, args).fetchone()[0]
         if not count and not empty:
-            raise ValueError('No open line that can be split fits this choice.')
+            raise ValueError('No manual item waits for its documents in this choice.' if manual else 'No open line that can be split fits this choice.')
         if count * times > LIMIT:
             raise ValueError(f'{count:,} lines fit this choice, too many for this list. Narrow it by subnominal, period or document, or take the empty template.')
         n = count * times
@@ -170,8 +173,10 @@ def _wishes(c, data, allowed):
         try:
             if name not in named:
                 where, args, given = notes._where(row, keys)
-                found = c.execute(FIND + where + " AND +i.state IN ('open','pending') ORDER BY i.id LIMIT 3", args).fetchall()
+                found = c.execute(FIND + where + " AND +i.state IN ('open','pending') ORDER BY i.state='pending' DESC,i.id LIMIT 3", args).fetchall()
                 mine = [r for r in found if allowed is None or r['sub'] in allowed]
+                if len(mine) > 1 and [r['state'] for r in mine[:2]] == ['pending', 'open']:
+                    mine = mine[:1]  # by an invoice or reference: the one that waits for its documents, not those split off it before
                 named[name] = (mine[0] if len(mine) == 1 else None, given or row[keys['uid']], 'Outside your subnominals' if found and not mine else 'No open line found' if not mine else 'More than one open line has it: use the Line ID')
             r, given, why = named[name]
             if r is None:
@@ -195,7 +200,7 @@ def _wishes(c, data, allowed):
 
 def _parts(r, parts, keep):
     """(the parts of a line as split.check() gives them, whether the minus was added, whether what is left over is a part). keep: what the
-    parts leave over becomes one."""
+    parts leave over becomes one. Of a line that waits for its documents one document is enough, and the rest waits on."""
     if not r['active']:
         raise ValueError('Inactive subnominal is read-only.')
     if r['entry']:
@@ -217,6 +222,12 @@ def _parts(r, parts, keep):
         parts, added = [*parts, dict(aed=str(rest))], True
         if any(p.get('fc') for p in parts) and r['fc'] not in (None, ''):
             parts[-1]['fc'] = str(Decimal(r['fc']) - sum((Decimal(p['fc']) for p in parts if p.get('fc')), e.ZERO))
+    if r['state'] == 'pending':
+        if added:
+            parts = parts[:-1]
+        elif rest and not blank:
+            raise ValueError(f'The documents total AED {sum(given, e.ZERO):,.2f} of {whole:,.2f}.' + (' Tick that the rest is kept, and it waits on.' if (rest > 0) == (whole > 0) and abs(rest) < abs(whole) else ''))
+        return split.check(r, parts, rest=True), flipped, added
     if len(parts) == 1:
         raise ValueError('Only one part is given. Add a row for each further part, or keep what is left over as an open line.')
     return split.check(r, parts), flipped, added

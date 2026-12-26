@@ -14,7 +14,7 @@ import re
 COMPUTE = 'compute-start'
 # op: what it is called. Its result can be shown after the screen was left: the bar says it is ready and leads back to it.
 KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-load': 'Loading files', 'upload': 'Loading a file', 'reco-generate': 'Reconciliation', 'reco-all-approve': 'Approving proposals',
-        'reco-approve': 'Approving proposals', 'pool-release': 'Adding months to the pool', 'ar-clear': 'Clearing receivables', 'ar-ccd': 'Breaking up receivables', 'notes-apply': 'Comments and notes',
+        'reco-approve': 'Approving proposals', 'pool-release': 'Adding months to the pool', 'ar-clear': 'Clearing receivables', 'ar-ccd': 'Breaking up receivables', 'manual-take': 'Looking for manual items', 'notes-apply': 'Comments and notes',
         'split-apply': 'Splitting lines', 'tag-apply': 'Accounts on open lines', 'reopen-apply': 'Reopening offset cases', 'part-add': 'Opening lines', 'values-run': 'Computing registers',
         'entry-find': 'Looking for entries in OF', 'dated-save': "Saving today's report", 'workspace-backup': 'Backup', 'period-pack': 'Period files', 'export': 'Excel file of the drafts',
         'export-pool': 'Excel file of the pool', 'export-offsets': 'Excel file of the Offset Pool', 'report-export': 'Report', 'dashboard-export': 'Excel file of the dashboard', 'custom-export': 'Report',

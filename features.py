@@ -258,7 +258,7 @@ OPS = {
     'entry-export': ['entries.export'], 'entry-list-export': ['entries.export'],
     # offset lines and receivables
     'reco-offsets': ['offsets.view'], 'reconciled-detail': ['offsets.view'], 'reconciled-export': ['offsets.export'], 'export-offsets': ['offsets.export'], 'reopen-check': ['offsets.reopen'], 'reopen-apply': ['offsets.reopen'],
-    'ar-pending': ['ar.view'], 'ar-clear': ['ar.breakup'], 'ar-ccd': ['ar.ccd'],
+    'ar-pending': ['ar.view'], 'ar-clear': ['ar.breakup'], 'ar-ccd': ['ar.ccd'], 'manual-take': ['ar.breakup'],
     # looking things up
     '360-search': _document, '360-files': ['doc360.files'], '360-export': ['doc360.export'], '360-pdf': ['doc360.export'],
     'lookup-catalog': ['lookup.run'], 'lookup-file': ['lookup.run'], 'lookup-paste': ['lookup.run'], 'lookup-sheet': ['lookup.run'], 'lookup-list': ['lookup.run'], 'lookup-save': ['lookup.run'], 'lookup-delete': ['lookup.run'],

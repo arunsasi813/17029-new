@@ -109,6 +109,9 @@ def plan(bridge, op, q):
     if op == 'ar-clear':
         subs = [q['sub']] if str(q.get('sub', '')).strip() else _pending_subs(home)
         return _subs(subs), 'Receivables breakup clearing', None, False
+    if op == 'manual-take':
+        import manual_items
+        return _subs(manual_items.subs(home, q.get('sub', ''))), 'Manual items of released months', None, False
     if op == 'reco-approve':
         return _subs(_proposal_subs(home, q.get('key'))), 'Reconciliation', 'reco', False
     if op == 'opening-amend':

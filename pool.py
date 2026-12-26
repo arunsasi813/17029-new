@@ -9,6 +9,7 @@ import closed
 import engine as e
 import datastore
 import generation as g
+import manual_items
 import opening_workbook as ow
 import originals
 import rates
@@ -344,13 +345,13 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
    nonlocal total
    for line in f:
     if not line.startswith(head):continue
-    r=json.loads(line);total+=Decimal(r[11]);pending=r[3]=='Receivables' and not r[4]
+    r=json.loads(line);total+=Decimal(r[11]);manual=r[2]==manual_items.KIND;pending=(r[3]=='Receivables' or manual) and not r[4]
     if len(r)>18 and (r[18] or '').startswith(rates.SOURCE):
      month=r[18][len(rates.SOURCE):];now=fx.get((r[16],month))
      if now is None or now!=Decimal(r[17]):raise ValueError(f'The {r[16]} rate for {month} was {r[17]} when this draft was generated and is now '+(f'{now}' if now else 'no longer loaded')+'. Generate again before releasing.')
     slp_fallback=(r[2]==g.SLP_PLACEHOLDER_TYPE and r[3]=='SLP' and r[4]==g.SLP_PLACEHOLDER)
     notes=r[19:22] if len(r)>21 else ('','','')  # of a month loaded by hand
-    yield sub,p,r[3],'' if slp_fallback else r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else f'SLP document missing: {g.SLP_PLACEHOLDER} display placeholder' if slp_fallback else '',r[15],r[7],*notes
+    yield sub,p,r[3],'' if slp_fallback else r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else f'SLP document missing: {g.SLP_PLACEHOLDER} display placeholder' if slp_fallback else manual_items.NAME if manual else '',r[15],r[7],*notes
   with datastore.open_text(datastore.run_file(folder,'detail.jsonl'),'utf-8') as f:count=insert_all(c,lines(f))
   if total!=generated or count!=summary[4]: raise ValueError('Stored detail does not tie to the run summary.')
   if residual:
@@ -362,13 +363,14 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
   entries.tell(c,sub);manual_month.released(c,home,folder,sub,p)
  return f'{sub} / {p}: {count:,} line{"" if count==1 else "s"} added to the Exception Pool.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
 
-def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account='',order=''):
+def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account='',order='',kind=''):
+ """kind: of the pending lines '' for the receivables, 'manual' for the manual items, 'manual-all' for these with those that have a ticket."""
  import order_codes
  import common_id
  page=max(0,int(page));size=int(size)
  if size not in (10,25,50,100): raise ValueError('Invalid page size.')
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
- sql="state='pending'" if pending else "state IN ('pending','open')";args=[]
+ sql=(manual_items.ALL if kind=='manual-all' else manual_items.WAITING if kind=='manual' else "state='pending' AND "+manual_items.RECEIVABLE) if pending else "state IN ('pending','open')";args=[]
  if sub: sql+=' AND sub=?';args.append(sub)
  if p: sql+=' AND period=?';args.append(p)
  doc=wildcard.clean(doc)
@@ -394,7 +396,10 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
    out['common']=[common_id.of(r['tag'],r['doc']) for r in rr]
    import entries
    said=entries.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]);out['tags']=[said[r['line_uid']] for r in rr]
-  if pending:out['uids']=[r['line_uid'] for r in rr]
+  if pending:
+   out['uids']=[r['line_uid'] for r in rr]
+   if kind:out['docs']=[r['doc'] for r in rr]
+   out['manual']=manual_items.count(c,(' AND sub=?' if sub else sides.only(c)),(sub,) if sub else ())
   codes=order_codes.of(c,[r['line_uid'] for r in rr])
   if codes:out['orders']=[codes.get(r['line_uid'],'') for r in rr]
   if searched: out['aed']=str(e.from_cents(net))
@@ -473,7 +478,7 @@ def clear(home,path,sub='',p=''):
  sha,groups=store(home,path); result={'split':0,'document_rows':0,'pending':0,'inactive':0,'orders':0}
  code=lambda r:r.get(order_codes.NAME,'')
  with closing(db(home)) as c,c:
-  c.execute('BEGIN IMMEDIATE');sql="SELECT i.*,s.active FROM item i JOIN scope s ON s.sub=i.sub WHERE i.state='pending' AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=i.line_uid AND a.entry<>'')";args=[]
+  c.execute('BEGIN IMMEDIATE');sql="SELECT i.*,s.active FROM item i JOIN scope s ON s.sub=i.sub WHERE i.state='pending' AND i."+manual_items.RECEIVABLE+" AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=i.line_uid AND a.entry<>'')";args=[]
   if sub:sql+=' AND i.sub=?';args.append(sub)
   else:sql+=sides.only(c,'i.sub')
   if p:sql+=' AND i.period=?';args.append(p)

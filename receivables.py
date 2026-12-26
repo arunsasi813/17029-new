@@ -40,7 +40,7 @@ def top(c, r):
     """The invoice line of OF that r is the rest of, or r itself."""
     while r['parent']:
         above = c.execute('SELECT * FROM item WHERE id=?', (r['parent'],)).fetchone()
-        if above is None or above['doc'] or above['branch'] != 'Receivables':
+        if above is None or above['doc'] or above['branch'] != r['branch']:
             break
         r = above
     return r
@@ -101,8 +101,9 @@ def suggest(home, uid, allowed=None):
     return dict(parts=[[doc, str(a), str(b), tag, month] for doc, a, b, tag, month in parts], complete=complete, more=max(0, len(parts) - split.LIMIT))
 
 
-def there(home, c, parts):
-    """The documents of parts, as split.check() gives them, that are a receivable of the same sign already, as rows of HEAD."""
+def there(home, c, parts, branch='Receivables'):
+    """The documents of parts, as split.check() gives them, that are a receivable of the same sign already, as rows of HEAD. branch: SLP for a
+    manual item. A ticket is in SLP for other reasons as well, so only a line of the same amount counts there."""
     mine, rows = {}, []
     for n, (doc, inv, _, aed, *_) in enumerate(parts, 1):
         if doc:
@@ -116,9 +117,9 @@ def there(home, c, parts):
         for i in range(0, len(docs), 400):
             some = docs[i:i + 400]
             marks = ','.join('?' * len(some))
-            for r in c.execute(f"SELECT doc,sub,period,inv,aed,line_uid,state FROM item WHERE branch='Receivables' AND state IN ('open','offset') AND (doc IN ({marks}) OR length(doc)>=13 AND substr(doc,-10) IN ({marks})) ORDER BY id", (*some, *some)):
+            for r in c.execute(f"SELECT doc,sub,period,inv,aed,line_uid,state FROM item WHERE branch='{branch}' AND state IN ('open','offset') AND (doc IN ({marks}) OR length(doc)>=13 AND substr(doc,-10) IN ({marks})) ORDER BY id", (*some, *some)):
                 match = mine.get((key(r['doc']), Decimal(r['aed']) > 0))
-                if match:
+                if match and (branch == 'Receivables' or any(Decimal(r['aed']) == x[3] for x in match)):
                     rows.append([r['doc'], ('Open' if r['state'] == 'open' else 'Reconciled') + (', same invoice' if r['inv'] and r['inv'] == match[0][2] else ''), r['sub'], r['period'], r['inv'], r['aed'], r['line_uid']])
     return rows
 
@@ -132,7 +133,7 @@ def split_off(home, uid, parts, reason, accept, actor, allowed=None):
     with closing(offsets.connect(home)) as c:
         r = dict(_waiting(home, c, uid, allowed))
         done = split.check(r, parts, rest=True)
-        found = there(home, c, done)
+        found = there(home, c, done, r['branch'])
     if found and not str(accept or '').strip():
         return dict(duplicates=found[:NAMED], count=len(found), headers=HEAD)
     if found:

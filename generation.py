@@ -10,6 +10,7 @@ import engine as e
 import datastore
 import inputs as line_store
 import linefiles
+import manual_items
 import rates
 import report_style
 import solutions
@@ -276,11 +277,12 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
         return sum(((booked[k][1] if k in booked else e.ZERO)-(covered[k][1] if k in covered else e.ZERO) for k in keys),e.ZERO)
     def row(branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f,line,gl_date='',billing_ccy='',rate=None,rate_source='',kind=''):
         nonlocal total,nout
-        slp_fallback=branch=='SLP' and not doc and not ofdoc and allow_missing_slp_doc
+        manual=kind==manual_items.KIND  # without a ticket it waits for its documents, as a receivable does
+        slp_fallback=branch=='SLP' and not doc and not ofdoc and allow_missing_slp_doc and not manual
         if slp_fallback:
             doc=SLP_PLACEHOLDER
             issue((sub,period,SLP_PLACEHOLDER_WARNING,f['name'],f'Line {line}: missing SLP document; {doc} is a display placeholder only.'))
-        elif not doc and not ofdoc and branch!='Receivables': problem('MISSING_DOCUMENT',f['name'],f'Line {line} has no document reference.')
+        elif not doc and not ofdoc and branch!='Receivables' and not manual: problem('MISSING_DOCUMENT',f['name'],f'Line {line} has no document reference.')
         total+=aed;nout+=1
         emit((sub,period,kind or SLP_PLACEHOLDER_TYPE if kind or slp_fallback else 'SLP' if branch in ('Manual invoice','Spreadsheet') else branch,branch,doc,ofdoc,inv,tag,ccy,charge,billed,aed,f['name'],f['coverage'],str(line),gl_date,billing_ccy,rate,rate_source))
     try:
@@ -358,7 +360,8 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                             tag=('Sale' if v>0 else 'Refund') if r['JV Source']=='PAX Level2' and v else 'Others'
                             key=slp_key(r); fc=e.money(r['Amount'])
                             linked=feeder_dates.get(key,set())
-                            row('SLP',doc,'','',tag,r['Currency Code'],fc,None,v,f,n,next(iter(linked)) if len(linked)==1 else '')
+                            if manual_items.named(r): row('SLP',doc,'' if doc else manual_items.told(r),manual_items.reference(r),tag,r['Currency Code'],fc,None,v,f,n,next(iter(linked)) if len(linked)==1 else '',kind=manual_items.KIND)
+                            else: row('SLP',doc,'','',tag,r['Currency Code'],fc,None,v,f,n,next(iter(linked)) if len(linked)==1 else '')
                             s=covered[key]; s[0]+=fc; s[1]+=v
                     else:
                         for n,r in excel_rows(path,*AUX[role],(EXCHANGE_REF,)):
