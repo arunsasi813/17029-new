@@ -149,6 +149,14 @@ class Installing(unittest.TestCase):
         self.assertEqual(self.run_(), (0, dict(ran='2027.1.1', tidied=True)))
         self.assertEqual([p.name for p in self.pc.iterdir()], ['Project.exe'])
 
+    def test_twice_without_a_new_start(self):
+        self.publish(); self.run_()
+        self.publish('2027.2.1')
+        self.assertEqual(self.run_(self.pc / 'Project 2027.1.1.exe'), (0, dict(ran='2027.2.1', before='2027.1.1', replaced=True)))
+        self.assertEqual(sorted(p.name for p in self.pc.iterdir()), ['Project 2027.1.1.exe', 'Project 2027.2.1.exe', 'Project.exe'])
+        self.assertEqual(self.run_(), (0, dict(ran='2027.2.1', tidied=True)))
+        self.assertEqual([p.name for p in self.pc.iterdir()], ['Project.exe'])
+
     def test_a_version_that_does_not_start(self):
         self.publish(more='sys.exit(3)')
         code, said = self.run_()
@@ -186,6 +194,9 @@ class InTheApp(App):
         s = self.op('coord-status')['service']
         self.assertEqual((s['release']['version'], s['release']['required'], s['release']['notes'], s['installs']), ('2099.1.1', False, ['New', 'Better'], False))
         self.op('pool-list', size='25')
+        self.bridge._desk.updater.state = dict(state='running', text='', part=0)  # nothing is begun that the closing window would cut off
+        self.refused('is being installed', 'remark-add', texts='["x"]'); self.op('pool-list', size='25')
+        self.bridge._desk.updater.state = dict(state='', text='', part=None)
         self.picks(self.given); self.op('release-pick'); self.op('release-publish', version='2099.1.1', notes='New', required='1')
         self.refused('Version 2099.1.1 of the app is required', 'pool-list', size='25')
         self.assertTrue(self.op('coord-status')['service']['release']['required'])

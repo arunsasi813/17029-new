@@ -35,13 +35,14 @@
 
   /* ---- 2. windows ---- */
   let open = null;
+  const shut = () => { const d = open?.d; open = null; d?.close(); };
   function windowOf(key, title, kids, fixed) {
-    if (open?.key === key) return open.d; open?.d.close();
+    if (open?.key === key) return open.d; shut();
     const d = node('dialog', { class: 'service-dialog', 'aria-label': title }, node('h2', { text: title }), ...kids); open = { key, d };
     d.addEventListener('cancel', e => { if (fixed) e.preventDefault(); }); d.addEventListener('close', () => { d.remove(); if (open?.d === d) open = null; });
     document.body.append(d); d.showModal(); return d;
   }
-  const list = notes => node('ul', {}, ...notes.map(t => node('li', { text: t }))), ok = (text, key) => button(text, () => { if (key) void saw(key); open?.d.close(); }, { class: 'primary' });
+  const list = notes => node('ul', {}, ...notes.map(t => node('li', { text: t }))), ok = (text, key) => button(text, () => { if (key) void saw(key); shut(); }, { class: 'primary' });
   function tellMaintenance(m) {
     const key = `${m.phase} ${m.id} ${m.start}`; if (seen.has(key) || m.mine || m.through) return false;
     if (m.phase === 'planned') windowOf(key, 'Maintenance is planned', [node('p', {}, node('strong', { text: span(m) }), ` (in ${longFor(left(m.start))})`), node('p', { text: sentence(m.reason) }),
@@ -52,11 +53,12 @@
     return true;
   }
   /* A new version: what is in it, and one button. A required one cannot be put off. */
+  const keyOf = r => `update ${r.version}${r.required ? ' required' : ''}`;
   function popup(r) {
     const must = r.required, said = node('p', { role: 'status', class: 'sub' }), track = node('div', { class: 'job-track', hidden: true }, node('b')), go = button('Update now', start, { class: 'primary' }), put = button('Save it in another folder', () => work(put, said, 'update-save', {}, x => { if (x) said.textContent = `Saved ${x.name}. Close this app and start the new one from there.`; }), { hidden: true });
-    const not = must ? null : button('Later', () => { void saw('update ' + r.version); open?.d.close(); });
-    const gone = must && admin() ? button('Do not require it', () => work(gone, said, 'release-withdraw', {}, d => { open?.d.close(); take(d); }), { title: 'Takes the version back for everyone' }) : null;
-    windowOf('update ' + r.version, must ? `Version ${r.version} is required` : `Version ${r.version} is available`, [node('p', { text: must ? `This version (${told.version}) cannot be used any more. Your data and settings stay as they are.` : `You have version ${told.version}. Your data and settings stay as they are.` }), r.details ? node('p', { text: r.details }) : null,
+    const not = must ? null : button('Later', () => { void saw('update ' + r.version); shut(); });
+    const gone = must && admin() ? button('Do not require it', () => work(gone, said, 'release-withdraw', {}, d => { shut(); take(d); }), { title: 'Takes the version back for everyone' }) : null;
+    windowOf(keyOf(r), must ? `Version ${r.version} is required` : `Version ${r.version} is available`, [node('p', { text: must ? `This version (${told.version}) cannot be used any more. Your data and settings stay as they are.` : `You have version ${told.version}. Your data and settings stay as they are.` }), r.details ? node('p', { text: r.details }) : null,
       node('h3', { text: 'What is new' }), list(r.notes || []), track, said, node('div', { class: 'pager' }, go, not, put, gone)].filter(Boolean), must);
     async function start() {
       go.disabled = true; if (not) not.disabled = true; put.hidden = true; said.textContent = '';
@@ -68,8 +70,10 @@
   let news = null;
   function tell() {
     const m = told.maintenance, r = told.release; if (told.came) news = told.came;
-    if (r?.required) { if (open?.key !== 'update ' + r.version) popup(r); return; }
-    if (open) { if (open.key.startsWith('running ') && m.phase !== 'running') open.d.close(); else return; }
+    const busy = ['running', 'done'].includes(told.update.state);  // the window shows how far the update is
+    if (open?.key.startsWith('update ') && !busy && (!r || open.key !== keyOf(r))) shut();  // taken back, or offered in another way
+    if (r?.required) { if (!busy && open?.key !== keyOf(r)) popup(r); return; }
+    if (open) { if (open.key.startsWith('running ') && m.phase !== 'running') shut(); else return; }
     if (m.phase && tellMaintenance(m)) return;
     if (news) { const c = news; news = null; return void tellNews(c); }
     if (r && !seen.has('update ' + r.version)) return popup(r);

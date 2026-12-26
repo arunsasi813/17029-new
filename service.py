@@ -68,6 +68,8 @@ class Desk:
         self.look()
         if self.must() and op not in FREE:
             raise ValueError(f'Version {self.release["version"]} of the app is required. Install it to go on: this version ({version.current()}) cannot be used any more.')
+        if writes and op not in LOCAL and self.updater.state['state'] in ('running', 'done'):
+            raise ValueError('The new version is being installed. This window closes when it is open; go on there.')
         self.watch.check(writes and op not in LOCAL)
 
     def told(self):
@@ -101,7 +103,8 @@ def run(b, op, q):
     if op == 'update-state':
         return dict(d.updater.state, notes=list(version.NOTES))
     if op == 'service-seen':
-        d.seen.add(str(q.get('key') or '')[:200])
+        if len(d.seen) < 500:
+            d.seen.add(str(q.get('key') or '')[:200])
         return None
     if op == 'update-save':
         d.look(force=True)

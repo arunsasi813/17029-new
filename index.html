@@ -178,7 +178,11 @@ function besides(host,t,usual,names,hold){
  const wide=widths_=>{let sum=0;cols.forEach((c,j)=>{c.style.width=widths_[j]+'px';sum+=widths_[j];});t.style.setProperty('--more',sum+'px');};
  host.sized=()=>{wide(more.map(()=>40));
   const all=[...t.tBodies[0].rows].filter(r=>!r.classList.contains('detail-expansion')).map(r=>r.querySelectorAll('td.more'));
-  wide(more.map((th,j)=>Math.min(260,Math.max(62,th.scrollWidth,...all.map(c=>c[j]?.scrollWidth||0))+2)));host.fit();};
+  const asks=c=>c?c.scrollWidth+(c.scrollWidth>c.clientWidth?9:2):0;  // the width of a cell that is cut does not count its right padding
+  const need=more.map((th,j)=>Math.min(260,Math.max(64,asks(th),...all.map(c=>asks(c[j])))));
+  // The title above a group can be wider than its columns.
+  let j=0;for(const over of [...first.cells].filter(c=>c.scope==='colgroup')){const title=over.firstChild.offsetWidth+18,n=over.colSpan,has=need.slice(j,j+n).reduce((a,b)=>a+b,0);if(title>has)need[j+n-1]+=title-has;j+=n;}
+  wide(need);host.fit();};
  host.fit=()=>{fit();if(!host.isConnected)return;frame(host);host.style.setProperty('--room',host.clientWidth+'px');
   let at=0;for(const i of held){const th=first.cells[i];if(!th||th.hidden)continue;const left=at;at+=th.offsetWidth;for(const r of t.rows){if(r.classList.contains('detail-expansion')||r===t.tHead.rows[1])continue;const c=r.cells[i];c.classList.add('held');c.style.left=left+'px';c.classList.toggle('edge',i===held.at(-1));}}
   host.style.setProperty('--held',at+'px');};

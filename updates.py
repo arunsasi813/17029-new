@@ -231,10 +231,11 @@ def install(base, release, args=(), say=lambda text, part=None: None):
     place = home()
     if place is None:
         raise ValueError('This app runs from its source files. Only the EXE updates itself.')
-    new = place.with_name(f'{place.stem} {release["version"]}.exe')
+    new, last = place.with_name(f'{place.stem} {release["version"]}.exe'), _read()
+    left = [x for x in {*last.get('left', []), last.get('new')} - {None, str(new)} if os.path.exists(x)]  # of an update after which the app was not started again yet
     fetch(base, release, new, say)
     r = _note(dict(record=str(record()), state='new', version=release['version'], before=version.current(), home=str(place), new=str(new), old=str(own()), pid=os.getpid(), at=now(),
-                   args=list(args), notes=release.get('notes', []), details=release.get('details', '')))
+                   args=list(args), left=left, notes=release.get('notes', []), details=release.get('details', '')))
     say('Starting the new version', .9)
     try:
         started = _start(new, [*args, '--updated', r['record']])
@@ -323,7 +324,8 @@ def tidy():
     new = Path(r['new']) if r.get('new') else None
     if not me or not new or new == me or Path(r.get('home', '')) != me:
         return False
-    if re.fullmatch(re.escape(me.stem) + r' [0-9.]+\.exe', new.name) and new.parent == me.parent and _drop(new, 1.0):
+    ours = [p for p in (new, *map(Path, r.get('left') or [])) if re.fullmatch(re.escape(me.stem) + r' [0-9.]+\.exe', p.name) and p.parent == me.parent]
+    if ours and all([_drop(p, 1.0) for p in ours]):
         record().unlink(missing_ok=True)
         return True
     return False
