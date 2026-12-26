@@ -70,6 +70,8 @@ def told(op, result):
         return f"{r.get('auto', 0):,} groups offset, {r.get('proposed', 0):,} proposals wait for approval."
     if op == 'generate':
         return 'The drafts are ready.'
+    if op == 'manual-take':
+        return f"{r.get('waiting', 0):,} found."
     return 'Finished.'
 
 

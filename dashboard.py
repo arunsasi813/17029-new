@@ -365,7 +365,7 @@ def _cards(c, here, subs, off, by_doc, today):
         n, v = held.get(False, (0, 0))
         card('Receivables pending', n, v, 'invoices', 'ar', 'wait' if n else 'good', 'They wait for their documents' if n else 'None is waiting')
         if True in held:
-            card('Manual items', *held[True], 'lines', 'ar-manual', 'wait', 'PAX Manual in SLP, waiting for documents')
+            card('Manual items', *held[True], 'lines', 'ar-manual', 'wait', 'PAX Manual lines of SLP')
     waits = c.execute(f"SELECT count(*) FROM offset_proposal WHERE state='pending' AND sub IN ({some})").fetchone()[0]
     if zero or waits:
         card('Ready to be reconciled', zero, None, 'documents', 'reco', 'info', 'They net to 0.00' + (f', and {waits:,} proposals to approve' if waits else ''))

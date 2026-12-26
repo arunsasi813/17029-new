@@ -88,7 +88,7 @@
   const TONE = { good: ['✓', 'Fine'], wait: ['!', 'To be looked at'], bad: ['✕', 'Differs'], info: ['→', 'Can be done'] };
   function topCards() {
     const cards = data.cards.map(c => {
-      const page = c.page === 'ar-manual' ? 'ar' : c.page, leads = c.page === 'ar-manual' ? () => { go('ar'); window.showManual?.(); } : () => go(page);
+      const page = c.page === 'ar-manual' ? 'ar' : c.page, leads = c.page === 'ar-manual' ? () => window.openTab('debit', { page: c.page }) : () => go(page);  // SLP is a file of the debit side
       const to = c.items && c.n && window.may('pool.view') ? () => items(c.items) : window.pageOff(page) ? null : leads, part = c.share == null ? null : Math.max(0, Math.min(1, c.share)), tone = TONE[c.tone];
       const many = some(c.n, c.unit.replace(/s$/, ''), c.unit), [first, second] = c.aed == null ? [count(c.n), c.unit] : show.value === 'n' ? [count(c.n), `AED ${amount(c.aed)}`] : [amount(c.aed), many], note = c.note.replace(/\b\d{4}-\d{2}\b/g, month);
       return node(to ? 'button' : 'div', { ...(to ? { type: 'button', onclick: to } : {}), class: 'tile', 'data-tone': c.tone || null },
