@@ -741,6 +741,7 @@ html[data-density] :is(.wide :is(th,td),.sided :is(.more,thead>tr:nth-child(2)>t
 /* table({beside}): the usual columns fill the box as without the others, which come when it is scrolled sideways. */
 .sided>table{width:calc(100% + var(--more,0px));max-width:none}
 .sided .more{overflow:hidden;text-overflow:ellipsis}
+.sided .more .line-link{max-width:none;white-space:nowrap;overflow-wrap:normal;word-break:normal}
 .sided .held{position:sticky}
 .sided.moved tbody .held{z-index:1;background:var(--solid)}
 .sided.moved .edge{border-right:1px solid var(--line-strong)}

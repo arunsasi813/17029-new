@@ -25,11 +25,13 @@
     }));
   }
   async function seen(id) { now = now.filter(j => j.id !== id); draw(); try { now = await route('jobs-now', { seen: id }); draw(); } catch (e) { /* the next look says it */ } }
+  /* The open list of the pool shows the new values, unless somebody is in the middle of something there. */
+  function renew() { if (onPage() === 'pool' && !document.querySelector('#pool-grid .detail-expansion:not([hidden])') && !document.activeElement?.closest('#pool-filter')) void loadLocal('pool', localPages.pool); }
   /* What ended on the screen that is open now needs no place in the bar. */
   function settle() { for (const j of now) if (j.done && j.page === onPage() && j.tab === root.dataset.tab) own.has(j.id) ? void seen(j.id) : void result(j); }
   async function watch() {
     clearTimeout(timer); const mine = ++asked;
-    try { const r = await route('jobs-now', {}); if (mine !== asked) return; now = r; draw(); settle(); } catch (e) { return; }
+    try { const r = await route('jobs-now', {}); if (mine !== asked) return; const ended = r.some(j => j.lane === 'compute' && j.done && now.some(x => x.id === j.id && !x.done)); now = r; draw(); settle(); if (ended) renew(); } catch (e) { return; }
     if (now.some(j => !j.done)) timer = setTimeout(watch, now.some(j => !j.done && worth(j)) ? 900 : 500);
   }
   window.jobBegan = id => { own.add(id); clearTimeout(timer); timer = setTimeout(watch, 350); };

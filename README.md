@@ -21,7 +21,7 @@
 
 ## The bar at the top
 
-Long jobs run beside the other screens: computations, generation, uploads, reconciliation, exports and searches. The bar under the tabs shows the job, its progress and what it is doing, on every screen and on the Dashboard, Debit and Credit tabs. A click on it leads back to the job. When it is finished, **Show** opens its result.
+Long jobs run beside the other screens: computations, generation, uploads, reconciliation, exports and searches. The bar under the tabs shows the job, its progress and what it is doing, on every screen and on the Dashboard, Debit and Credit tabs. A click on it leads back to the job. When it is finished, **Show** opens its result. An open Exception Pool list shows the new values by itself.
 
 One computation run and one other large job can run at the same moment. A second large job is refused with the name of the one that is running, so that the PC is not overloaded. Restoring a backup, closing a year, compacting the data and the archive need the app for themselves: they are refused until the other jobs are finished.
 
