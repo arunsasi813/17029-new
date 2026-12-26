@@ -1,6 +1,6 @@
 # Maintenance, updates from the shared folder, and the Common Line ID
 
-**Hand out version 2026.12.1 or later by hand once.** Copy the EXE to every PC. An administrator starts it first: it marks the shared folder, and an earlier version is refused from then on, because it knows neither maintenance nor updates. Where 2026.12.1 is in use already, publish the next version as described under **Updates of the app**. 2026.12.1 and 2026.12.2 can work on the same shared folder.
+**Hand out version 2026.12.1 or later by hand once.** Copy the EXE to every PC. An administrator starts it first: it marks the shared folder, and an earlier version is refused from then on, because it knows neither maintenance nor updates. Where 2026.12.1 is in use already, publish the next version as described under **Updates of the app**. 2026.12.1 and 2026.12.2 can work on the same shared folder; 2026.12.1 does not show the original ticket that 2026.12.2 computed for the other subnominals, and cannot approve a proposal of Others among themselves.
 
 ## Maintenance
 
