@@ -15,6 +15,7 @@ import re
 
 import archive
 import closed
+import common_id
 import engine as e
 import order_codes
 import datastore
@@ -351,13 +352,14 @@ def paging(page,size):
 def find_document(x,text):
  # temp.doc_found: the groups with a line of this document, also those whose lines were reopened since, with their reconciliation and
  # number in it. Of those a search with a wildcard finds in the files, the first four of each reconciliation: more are not shown.
- c=x.c;items,a=wildcard.pool(text,'i.');groups,b=wildcard.document('g.doc',text)
- if not wildcard.used(text):x.document(text)
+ c=x.c;common=common_id.parse(text);items,a=wildcard.pool(text,'i.');groups,b=('0',[]) if common else wildcard.document('g.doc',text)  # a group has no kind
+ plain=common[1] if common else text
+ if not wildcard.used(text):x.document(plain)
  c.execute(f"""CREATE TEMP TABLE doc_found AS SELECT coalesce(m.code,x.child) AS code,x.child AS child,x.doc AS doc,n.n AS n FROM
   (SELECT i.reco_group AS child,coalesce(nullif(i.doc,''),i.inv) AS doc FROM item i WHERE i.state='offset' AND {items} UNION SELECT g.id,g.doc FROM offset_group g WHERE {groups}) x
   LEFT JOIN offset_batch_member m ON m.child=x.child LEFT JOIN offset_group_number n ON n.child=x.child""",(*a,*b))
  if x.any and wildcard.used(text):
-  items,a=wildcard.pool(text);groups,b=wildcard.document('g_doc',text);x.make(wanted=[('doc',text),('g_doc',text),*wildcard.others(text)])
+  items,a=wildcard.pool(text);groups,b=('false',[]) if common else wildcard.document('g_doc',text);x.make(wanted=[('doc',plain),('g_doc',plain),*wildcard.others(plain)])
   c.executemany('INSERT INTO temp.doc_found VALUES(?,?,?,?)',x.ask(f"""SELECT * FROM (SELECT g_code,reco_group,coalesce(nullif(doc,''),inv) AS doc,g_n FROM closed WHERE near AND {items}
    UNION SELECT g_code,reco_group,g_doc,g_n FROM closed WHERE near AND {groups}) QUALIFY row_number() OVER (PARTITION BY g_code ORDER BY g_n,doc)<=4""",(*a,*b)))
 
@@ -433,9 +435,9 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
     c.create_function('original_of',1,tickets.among(x.lines,c.execute('SELECT count(*) '+where,params).fetchone()[0],(r[0] for r in c.execute('SELECT doc '+where,params))))
     c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
     beside=[] if hide is None else [name for _,some in register_values.columns(hide) for _,name,_ in some];order=pool.in_order(sub,period)
-    heads=ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry','Order code')
+    heads=ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Original Document','Next month','Next month coverage','Next month source','Account','Entry','Order code')
     b.sheet('Exception Pool',(*heads,*beside),lambda cells:cells.rows(c,
-     (*ITEM_KEYS,'reco_group','line_uid','comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),order_codes.SQL.format('item.line_uid')),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
+     (*ITEM_KEYS,'reco_group','line_uid',common_id.sql(),'comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),order_codes.SQL.format('item.line_uid')),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))
@@ -461,11 +463,11 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
     sheet('Offset Groups',GROUP_HEAD+('Common code','Group ID'),lambda cells:both(cells,(*(cells.person('g.'+k,users) if k=='actor' else 'g.'+k for k in closed.GROUP),code,group_ref('g.id')),
      f"FROM main.offset_group g {joined} WHERE 1=1{some(code)}{ours('g.id')}",(*(cells.person(k,users) if k=='g_actor' else k for k in closed.GROUP.values()),'g_code',"printf('G%03d',g_n)"),'WHERE g_first=1',
      (('g.sub',code,'coalesce(n.n,0)','g.id'),('sub','g_code','g_n','reco_group'))))
-    joined,code=held('i.reco_group');more=('line_uid','comment','remarks','notes');lines=f"FROM main.item i {joined} WHERE i.state='offset'{some(code)}{ours('i.reco_group')}{'' if sub else sides.only(c,'i.sub')}"
+    joined,code=held('i.reco_group');more=('comment','remarks','notes');lines=f"FROM main.item i {joined} WHERE i.state='offset'{some(code)}{ours('i.reco_group')}{'' if sub else sides.only(c,'i.sub')}"
     count=c.execute(f"SELECT count(*) {lines} AND ? IN ('',i.sub)",(sub,)).fetchone()[0]+sum(n for _,n in codes);listed,given=linefiles.many(code for code,_ in codes)
     c.create_function('original_of',1,x.originals(count,(r[0] for r in c.execute(f"SELECT i.doc {lines} AND ? IN ('',i.sub)",(sub,))),f'g_code IN (SELECT {listed})'+theirs if codes else None,[given]))
     join,original=tickets.with_original('doc')
     if codes:order_codes.filed(c,x.lines)
-    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Group ID','Original Document','Order code'),lambda cells:both(cells,(*('i.'+k for k in ITEM_KEYS),code,*('i.'+k for k in more),group_ref('i.reco_group'),'original_of(i.doc)',order_codes.SQL.format('i.line_uid')),lines,
-     (*("'offset'" if k=='state' else k for k in ITEM_KEYS),'g_code',*more,"printf('G%03d',g_n)",original,order_codes.FILED.format('closed.line_uid')),join+' WHERE true',(('i.sub',code,'coalesce(n.n,0)','i.id'),('sub','g_code','g_n','id')),whole=[0]))
+    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Group ID','Original Document','Order code'),lambda cells:both(cells,(*('i.'+k for k in ITEM_KEYS),code,'i.line_uid',common_id.sql('i.'),*('i.'+k for k in more),group_ref('i.reco_group'),'original_of(i.doc)',order_codes.SQL.format('i.line_uid')),lines,
+     (*("'offset'" if k=='state' else k for k in ITEM_KEYS),'g_code','line_uid',common_id.sql(),*more,"printf('G%03d',g_n)",original,order_codes.FILED.format('closed.line_uid')),join+' WHERE true',(('i.sub',code,'coalesce(n.n,0)','i.id'),('sub','g_code','g_n','id')),whole=[0]))
  return Path(dest).name

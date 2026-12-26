@@ -67,7 +67,7 @@
   const poolForm = el('pool-filter').elements, tickBar = el('pool-ticks');
   const ticks = new Map();  // Line ID -> [subnominal, document, AED], over all pages; null when the ID was typed
   let every = null;         // in place of ticks: every line of a pool filter, as {filter, lines, aed, sub}
-  const ID = poolHeaders.indexOf('Line ID');
+  const ID = poolHeaders.indexOf('Line ID'), COMMON = 'Common Line ID';
   function poolPicks() {
     remarkPick(poolForm.remark, poolForm.remark.value, 'All final remarks', [['(Blank)', 'Without a final remark']]);
     const value = poolForm.account.value, pairs = [['', 'All lines'], ['NONE', 'Without an account'], ['ANY', 'With an account'], ['ENTRY', 'In an entry'], ...accountPairs()];
@@ -90,8 +90,9 @@
   window.poolTable = (r, original) => {
     const shown = i => r.tags.some(t => t[i]), entry = shown(1), come = shown(2), end = poolHeaders.length;
     const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come ? ['From other subnominals'] : []), ...(r.orders ? ['Order code'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source'];
-    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...(r.orders ? [r.orders[i]] : []), ...x.slice(end)]), next = headers.indexOf('Next month');
+    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...(r.orders ? [r.orders[i]] : []), ...x.slice(end)]), next = headers.indexOf('Next month') + 1;
     const inEntry = new Set(r.rows.filter((x, i) => r.tags[i][1]).map(x => x[ID]));
+    headers.splice(ID + 1, 0, COMMON); rows.forEach((x, i) => x.splice(ID + 1, 0, r.common[i]));  // after the Line ID, so that what comes before keeps its place
     const pick = row => {
       const uid = row[ID]; if (!writes() || inEntry.has(uid)) return '';
       const box = node('input', { type: 'checkbox', class: 'pick', 'aria-label': 'Tick line ' + uid, onchange: () => { box.checked ? ticks.set(uid, [row[1], row[4] || row[5] || row[6], row[9]]) : ticks.delete(uid); drawTicks(); } });
@@ -100,12 +101,24 @@
     queueMicrotask(drawTicks);  // once the table is on the page
     const more = r.groups && window.registersBeside(r, { sub: 1, doc: 4, ccy: 7, fc: 8 });  // what the registers held, to the right of these columns
     const host = table([...headers, ...(more ? more.headers : [])], more ? rows.map(x => [...x, ...more.start(x)]) : rows, {
-      onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry }, ...(more ? { beside: more.beside, cells: more.cells } : {}),
-      give: ['Branch', 'Order code', 'Original ticket', 'Period', 'From other subnominals', 'Next month', 'Entry', 'Final remarks'],
-      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', 'Original ticket', 'Final remarks', 'Account', 'Entry', 'From other subnominals', ...(r.orders ? ['Order code'] : []), ...(rows.some(x => x[next]) ? ['Next month'] : [])] });
+      onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry, [COMMON]: showCommon }, ...(more ? { beside: more.beside, cells: more.cells } : {}),
+      give: ['Branch', 'Order code', 'Original ticket', 'Period', COMMON, 'From other subnominals', 'Next month', 'Entry', 'Final remarks'],
+      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', COMMON, 'Original ticket', 'Final remarks', 'Account', 'Entry', 'From other subnominals', ...(r.orders ? ['Order code'] : []), ...(rows.some(x => x[next]) ? ['Next month'] : [])] });
     more ? more.follow(host) : el('pool-values').replaceChildren();
     return host;
   };
+  /* ---- one text for all lines of a Common Line ID: S, R or O and the document ---- */
+  const commonSaid = line(), commonPlan = node('div'), commonId = input('common', { required: true, maxlength: '60', placeholder: 'e.g. S2858212345', spellcheck: 'false' }), commonSub = input('sub', { placeholder: 'All subnominals', list: 'sub-codes' });
+  const commonRemark = node('select', { name: 'remarks' }), commonComment = node('textarea', { name: 'comment', maxlength: '2000', rows: '2' }), commonNotes = node('textarea', { name: 'notes', maxlength: '2000', rows: '2' }), commonGo = node('button', { class: 'primary', text: 'Check the lines' });
+  const commonForm = node('form', { 'data-write': '', onsubmit: e => {
+    e.preventDefault(); commonPlan.replaceChildren(); const id = commonId.value.trim().toUpperCase(), texts = [['Comment', commonComment.value.trim()], ['Final remarks', commonRemark.value], ['Notes', commonNotes.value.trim()]].filter(t => t[1]);
+    if (!texts.length) { commonSaid.textContent = 'Enter a comment, a final remark or notes. What stays empty is not changed.'; return commonComment.focus(); }
+    work(commonGo, commonSaid, 'notes-paste', { name: `Lines of ${id}`, cells: JSON.stringify([[COMMON, 'Subnominal', ...texts.map(t => t[0])], [id, commonSub.value.trim(), ...texts.map(t => t[1])]]) }, r => window.notePlan(r, commonPlan, commonSaid));
+  } }, node('p', { class: 'sub', text: 'S and the document are all its Sale lines, R its Refund lines, O all others, in every month. The text goes to each open line; empty fields change nothing.' }),
+    node('div', { class: 'forms' }, field(COMMON, commonId), field('Subnominal', commonSub), field('Final remarks', commonRemark)), node('div', { class: 'forms' }, field('Comment', commonComment), field('Notes', commonNotes)), node('div', { class: 'pager' }, commonGo));
+  el('common-box').append(commonForm, commonSaid, commonPlan);
+  for (const x of [commonId, commonSub, commonComment, commonNotes, commonRemark]) x.addEventListener('input', () => commonPlan.replaceChildren());
+  async function showCommon(id) { navigate('pool-notes'); await load(); remarkPick(commonRemark, '', 'Leave as it is'); commonId.value = id; commonPlan.replaceChildren(); commonSaid.textContent = ''; el('common-panel').scrollIntoView({ block: 'start' }); commonComment.focus({ preventScroll: true }); }
   /* The line form of Comments and notes: its final remarks, and what the line is taken to. */
   window.lineShown = async d => {
     await load(); remarkPick(annEdit.elements.remarks, d.remarks);
@@ -566,6 +579,7 @@
   window.toolOpen = id => {
     others(id);
     if (id === 'pool-tags') openTags();
+    if (id === 'pool-notes') load().then(() => remarkPick(commonRemark, commonRemark.value, 'Leave as it is'), () => {});
     if (id === 'pool-gap') { const sub = gapWanted || poolForm.sub.value.trim(); gapWanted = ''; sub ? gapOpen(sub) : gapList(); }
   };
   window.shellOpen = id => {

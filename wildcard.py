@@ -8,6 +8,7 @@ range of texts that start with them, so an index on the column is used.
 """
 import re
 
+import common_id
 import engine as e
 
 LIMIT = 150
@@ -125,7 +126,11 @@ def others(text):
 
 
 def pool(text, at=''):
-    """Lines of the pool whose document, invoice or OF DOC is the text. at: the alias of the item table, with its dot."""
+    """Lines of the pool whose document, invoice or OF DOC is the text, or whose Common Line ID it is. at: the alias of the item table, with its dot."""
+    common = common_id.parse(text)
+    if common:
+        found, args = document(at + 'doc', common[1])
+        return f'({common_id.kind(common[0], at)} AND {found})', args
     found = [document(at + 'doc', text)]
     if used(text):
         found += [match(at + col, pattern) for col, pattern in others(text)]

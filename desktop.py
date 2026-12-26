@@ -326,6 +326,10 @@ class Bridge:
             path=self._dialog(slot='Notes list')
             return self._start(lambda:keep(self.read_list(path,'Annotations'))) if path else None
         if op=='notes-paste':
+            if q.get('cells'):  # written on the screen, for one Common Line ID
+                head,*rows=json.loads(q['cells'])
+                if not head or len(rows)>100 or any(len(r)!=len(head) or not all(isinstance(v,str) for v in r) for r in rows):raise ValueError('Nothing to check.')
+                return keep(dict(name=str(q.get('name') or 'Typed on the screen')[:120],headers=head,rows=rows))
             text=q.get('text','')
             first=text.strip('\r\n').split('\n',1)[0].split('\t')
             named=notes.has_heads(first)

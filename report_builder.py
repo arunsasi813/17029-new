@@ -11,6 +11,7 @@ import time
 import accounts
 import archive
 import closed
+import common_id
 import engine as e
 import offsets
 import related
@@ -27,6 +28,7 @@ import wildcard
 OPEN_FILTER="i.state IN ('open','pending')"
 ITEM_FIELDS='line_uid sub period doc inv ofdoc ccy fc aed state branch tag gl_date comment remarks notes original_ticket next_source next_period reco_group filename line'
 ITEM_EXTRAS={k:'i.'+k for k in ITEM_FIELDS.split()}
+ITEM_EXTRAS['common_id']=common_id.sql('i.')
 ITEM_EXTRAS['next_month']="CASE WHEN i.next_source='' THEN '' ELSE 'Yes' END"
 # The account of a line and the entry it is in (tagging.py, entries.py).
 ACCOUNT_NAME="coalesce((SELECT name FROM account WHERE key=x.account),CASE x.account "+' '.join(f"WHEN '{a['key']}' THEN '{a['name']}'" for a in accounts.DEFAULTS)+" ELSE x.account END)||CASE WHEN x.to_sub='' THEN '' ELSE ' '||x.to_sub END"
@@ -65,7 +67,7 @@ _LINE={**ITEM_EXTRAS,'state':"'offset'",**dict.fromkeys(('account','entry','entr
 CLOSED={'offset':('1=1',_LINE),'opening_lines':(None,_LINE),
  'offset_groups':('i.g_first=1',{**{k:'i.'+v for k,v in closed.GROUP.items()},'code':'i.g_code','group_id':"printf('G%03d',i.g_n)",'reversed':"''"})}
 DOCUMENTS={'doc','inv','ofdoc','original_ticket','ticket','reissued','original','emd','code'}  # Equals takes % and * in these
-LABEL={'account':'Account','order_code':'Order code','comment':'Comment','remarks':'Final remarks','notes':'Notes','coupon':'Coupon','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
+LABEL={'account':'Account','order_code':'Order code','comment':'Comment','remarks':'Final remarks','notes':'Notes','coupon':'Coupon','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','common_id':common_id.NAME,'period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
 TRANSFORMS={'value':'value','trim':'TRIM(value)','upper_trim':'UPPER(TRIM(value))','ticket':'REPLACE(TRIM(value), "-", "")','suffix10':'RIGHT(REPLACE(TRIM(value), "-", ""),10)','month':'LEFT(TRIM(value),7)'}
 REL={
  'opening_scope':('opening_lines','scope','sub','sub'), 'open_scope':('exception','scope','sub','sub'),

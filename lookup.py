@@ -40,7 +40,7 @@ TIME_LIMIT = 600
 # ---- what can be looked up ----------------------------------------------------------------------
 
 LABELS = {
-    'line_uid': 'Line ID', 'order_code': 'Order code', 'remarks': 'Final remarks', 'sub': 'Subnominal', 'period': 'Accounting period', 'doc': 'Document', 'inv': 'Invoice',
+    'line_uid': 'Line ID', 'common_id': 'Common Line ID', 'order_code': 'Order code', 'remarks': 'Final remarks', 'sub': 'Subnominal', 'period': 'Accounting period', 'doc': 'Document', 'inv': 'Invoice',
     'ofdoc': 'OF DOC', 'ccy': 'Currency', 'fc': 'Entered / billed FC', 'aed': 'Accounted AED', 'state': 'State',
     'gl_date': 'OF GL Date', 'original_ticket': 'Original ticket', 'next_source': 'Next month source',
     'next_period': 'Next month period', 'reco_group': 'Reconciliation group', 'filename': 'Source file',

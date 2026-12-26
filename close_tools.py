@@ -10,6 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 import archive
 import closed
+import common_id
 import engine as e
 import order_codes
 import intake
@@ -68,7 +69,7 @@ def release_table(home,summary,allowed):
  return result
 
 COMMON="coalesce((SELECT code FROM offset_batch_member WHERE child=item.reco_group),reco_group)"
-HEAD=o.ITEM_HEAD+('Reconciliation ID','Line ID','Comment','Final remarks','Notes','Original Document','Actual offset date','Group ID','Order code')
+HEAD=o.ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Original Document','Actual offset date','Group ID','Order code')
 
 
 def split_key(key):
@@ -110,7 +111,7 @@ def closed_query(period='',sub='',key='',state='all'):
  return (' AND '.join(sql for sql,_ in found) or 'true',[value for _,value in found]) if state in ('all','offset') else (None,[])
 
 
-LINE=(*('item.'+k for k in o.ITEM_KEYS),COMMON,'line_uid','comment','remarks','notes');DAY='(SELECT day FROM offset_group WHERE id=item.reco_group)'
+LINE=(*('item.'+k for k in o.ITEM_KEYS),COMMON,'line_uid',common_id.sql('item.'),'comment','remarks','notes');DAY='(SELECT day FROM offset_group WHERE id=item.reco_group)'
 
 
 def values(home,c,where,args,archives=False):
@@ -126,7 +127,7 @@ def ready(c,x,cells,where,args,found,more):
  if spans:count+=x.ask(f'SELECT count(*) FROM closed WHERE {found}',more).fetchone()[0]
  c.create_function('original_of',1,x.originals(count,(r[0] for r in c.execute(f'SELECT item.doc FROM main.item AS item WHERE {where}',args)),found,more))
  mine=cells.rows(c,(*LINE,'original_of(item.doc)',DAY,o.group_ref('item.reco_group'),order_codes.SQL.format('item.line_uid')),f'FROM main.item AS item WHERE {where} ORDER BY item.id',args,whole=[0],keys=['item.id'])
- join,original=tickets.with_original('doc');theirs=(*("'offset'" if k=='state' else k for k in o.ITEM_KEYS),'g_code','line_uid','comment','remarks','notes',original,'g_day',"printf('G%03d',g_n)",order_codes.FILED.format('closed.line_uid'))
+ join,original=tickets.with_original('doc');theirs=(*("'offset'" if k=='state' else k for k in o.ITEM_KEYS),'g_code','line_uid',common_id.sql(),'comment','remarks','notes',original,'g_day',"printf('G%03d',g_n)",order_codes.FILED.format('closed.line_uid'))
  if spans:order_codes.filed(c,x.lines)
  return report_style.merged(mine,(r for low,high in spans for r in cells.rows(x.lines,theirs,f'FROM closed {join} WHERE id BETWEEN ? AND ? AND ({found}) ORDER BY id',(low,high,*more),whole=[0],keys=['id'])))
 

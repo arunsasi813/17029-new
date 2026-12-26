@@ -1,7 +1,8 @@
 """Comments, final remarks and notes for many exception lines at once, from Excel or pasted cells.
 
-The list needs a column that says which line is meant (Line ID, document or invoice; subnominal and
-month narrow it down) and one to three text columns. read() takes the list and finds the columns,
+The list needs a column that says which line is meant (Line ID, Common Line ID, document or invoice; subnominal and
+month narrow it down) and one to three text columns. A Common Line ID (common_id.py), a document or an invoice means every
+open line that has it, the first one in every month. read() takes the list and finds the columns,
 check() says what would change without saving anything, and apply() saves exactly what was checked.
 An empty cell leaves the text as it is and [CLEAR] removes it. Every change is kept in the line's
 history like one made on the screen (reports.update).
@@ -12,6 +13,7 @@ import re
 from contextlib import closing
 
 import accounts
+import common_id
 import engine as e
 import order_codes
 import originals
@@ -20,6 +22,7 @@ import reports
 
 FIELDS = {
     'uid': ('Line ID', ('line id', 'lineid', 'line')),
+    'common': (common_id.NAME, ('common line id', 'common id', 'common lineid', 'commonid', 'common line')),
     'doc': ('Document', ('document', 'document number', 'doc', 'ticket', 'ticket number', 'ticket no', 'document no')),
     'inv': ('Invoice', ('invoice', 'invoice number', 'invoice no', 'invoice / credit note', 'invoice/credit note')),
     'ofdoc': ('OF DOC', ('of doc', 'of document')),
@@ -32,7 +35,7 @@ FIELDS = {
     'order': (order_codes.NAME, order_codes.HEADS),
 }
 TEXTS = (*reports.META, 'order')
-KEYS = ('uid', 'doc', 'inv', 'ofdoc')
+KEYS = ('uid', 'common', 'doc', 'inv', 'ofdoc')
 MODES = {'replace': 'Replace the text', 'append': 'Add after the text', 'fill': 'Only fill empty texts'}
 LIMIT = 100_000
 SHOW = 200
@@ -65,6 +68,8 @@ def columns(headers, rows):
                 continue
             if sum(bool(re.fullmatch(r'L[0-9A-Z]{9}|L-[0-9A-F]{32}', v.upper())) for v in values) > len(values) / 2:
                 out['uid'] = i
+            elif sum(bool(re.fullmatch(r'[SRO]&?[0-9]{10}', v.upper())) for v in values) > len(values) / 2:
+                out['common'] = i
             elif sum(bool(re.fullmatch(r'(?:[0-9]{3}-?)?[0-9]{10}', v)) for v in values) > len(values) / 2:
                 out['doc'] = i
             else:
@@ -90,26 +95,43 @@ def _where(row, spot):
     """(SQL condition, arguments, what the row names) of the lines a row is about."""
     get = lambda k: row[spot[k]].strip() if k in spot else ''
     uid = get('uid').upper()
-    if uid:
+    common = common_id.parse(uid or get('common'))
+    if uid and not common:
         if not UID.fullmatch(uid):
             raise ValueError('The Line ID is not valid.')
         return 'i.line_uid=?', [uid], uid
     parts, args, given = [], [], []
-    doc = get('doc')
+    if common:
+        if '%' in common[1] or '*' in common[1]:
+            raise ValueError(f'Write the whole {common_id.NAME}.')
+        given.append(common[0] + common[1]); parts.append(COMMON); args.append(given[0])
+    elif get('common'):
+        raise ValueError(f'The {common_id.NAME} is not valid. It is S, R or O and the document, for example S2858123456.')
+    doc = '' if common else get('doc')  # it is in the ID already
     if doc:
         plain = re.sub(r'[\s-]', '', doc)
         short = plain[-10:] if re.fullmatch(r'[0-9]{10}|[0-9]{13}', plain) else doc
         parts.append('i.doc IN (?,?,?)'); args += [doc, short, plain]; given.append(doc)
-    for k in ('inv', 'ofdoc'):
+    for k in () if common else ('inv', 'ofdoc'):
         if get(k):
             parts.append(f'i.{k}=?'); args.append(get(k).upper() if k == 'inv' else get(k)); given.append(get(k))
     if not parts:
-        raise ValueError('The row has no Line ID, document or invoice.')
+        raise ValueError('The row has no Line ID, Common Line ID, document or invoice.')
     if get('sub'):
         parts.append('i.sub=?'); args.append(e.normalize_sub(get('sub')))
-    if get('period'):
+    if get('period') and not common:  # that ID is meant for every month
         parts.append('i.period=?'); args.append(e.period_key(get('period')))
     return ' AND '.join(parts), args, ' / '.join(given)
+
+
+COMMON = 'i.id IN (SELECT id FROM temp.note_common WHERE common=? COLLATE NOCASE)'
+
+
+def _by_common(c):
+    """The open lines by Common Line ID, for a list of any length."""
+    c.execute('DROP TABLE IF EXISTS temp.note_common')
+    c.execute(f"CREATE TEMP TABLE note_common AS SELECT {common_id.sql()} AS common,id FROM item WHERE state IN ('open','pending') AND doc<>''")
+    c.execute('CREATE INDEX temp.note_common_at ON note_common(common COLLATE NOCASE)')
 
 
 def _by_ofdoc(c):
@@ -137,7 +159,7 @@ def _plan(c, data, spot, mode, allowed):
     spot = {k: int(v) for k, v in spot.items() if k in FIELDS and str(v).isdigit() and int(v) < width}
     texts = [k for k in TEXTS if k in spot]
     if not any(k in spot for k in KEYS):
-        raise ValueError('Choose the column with the Line ID, the document or the invoice.')
+        raise ValueError('Choose the column with the Line ID, the Common Line ID, the document or the invoice.')
     if not texts:
         raise ValueError('Choose the column with the comment, the final remarks, the notes or the order code.')
     if len(set(spot.values())) != len(spot):
@@ -145,7 +167,7 @@ def _plan(c, data, spot, mode, allowed):
     if len(data['rows']) > LIMIT:
         raise ValueError(f'Use at most {LIMIT:,} rows at a time.')
     count, listed = dict(rows=0, lines=0, same=0, missing=0, problems=0, empty=0), {}
-    by_ofdoc = False
+    by_ofdoc = by_common = False
     wanted, first, shown, bad, lines = {}, {}, [], [], {}
     for n, row in enumerate(data['rows'], 2 if data.get('named', True) else 1):
         given = {k: row[spot[k]].strip() for k in texts if row[spot[k]].strip()}
@@ -165,6 +187,9 @@ def _plan(c, data, spot, mode, allowed):
                 if text not in listed:
                     listed[text] = accounts.canonical(c, text)
                 given['remarks'] = listed[text]
+            if where.startswith(COMMON) and not by_common:
+                _by_common(c)
+                by_common = True
             if where.startswith('i.ofdoc=?'):
                 if not by_ofdoc:
                     _by_ofdoc(c)

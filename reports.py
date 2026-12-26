@@ -12,6 +12,7 @@ import re
 
 import accounts
 import closed
+import common_id
 import engine as e
 import offsets
 import order_codes
@@ -21,11 +22,12 @@ import wildcard
 
 META=('comment','remarks','notes')
 WRITE=('Comment','Final remarks','Notes','Order code')
-TEMPLATE=('Line ID','Revision','Subnominal','Period','Document','Invoice','Accounted AED','Current comment','Current final remarks','Current notes',*WRITE[:3],'Current order code',WRITE[3])
+TEMPLATE=('Line ID','Revision',common_id.NAME,'Subnominal','Period','Document','Invoice','Accounted AED','Current comment','Current final remarks','Current notes',*WRITE[:3],'Current order code',WRITE[3])
 HOW=(('Comment, Final remarks, Notes, Order code','Fill in the yellow cells you want to change. An empty cell leaves the text as it is, [CLEAR] removes it. Final remarks takes a text of its list.'),
  ('Line ID, Revision','Say which line it is. Do not change them: the revision prevents overwriting what somebody else entered meanwhile.'),
+ (common_id.NAME,'S, R or O and the document: all Sale, all Refund or all other lines of a document. To write something for all of them, clear the Line ID and the Revision of a row. The text then goes to every open line of the subnominal with this ID, in every month.'),
  ('The other columns','Show what the line is and what it holds now. They are not read.'),
- ('A list of your own','In place of the Line ID a Document, Invoice or OF DOC will do. The text then goes to every open line that has it; a Subnominal and a Period narrow it down.'),
+ ('A list of your own','In place of the Line ID a Common Line ID, Document, Invoice or OF DOC will do. The text then goes to every open line that has it; a Subnominal and a Period narrow it down.'),
  ('Loading it','Exception Pool > Comments and notes > Many lines. The check shows what would change before anything is saved.'))
 BUCKETS=('Up to 3 months','Over 3 to 6 months','Over 6 to 12 months','Over 1 year','Future date','Date unavailable')
 AGE_HEAD=('Subnominal','Ageing bucket','Open lines','Open AED','Period fallback lines')
@@ -211,8 +213,8 @@ def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False
    if not n and not empty:raise ValueError('No open line fits this choice.')
    if n>1048575:raise ValueError('Filter by subnominal and period until the template fits one Excel sheet.')
    at={h:i for i,h in enumerate(TEMPLATE)};write=[at[h] for h in WRITE]
-   rows=((*tuple(r)[:6],Decimal(r['aed']),*tuple(r)[7:10],None,None,None,r[10],None) for r in c.execute(f'SELECT line_uid,annotation_version,sub,period,doc,inv,aed,comment,remarks,notes,{order_codes.SQL.format("item.line_uid")} '+f+' ORDER BY item.id',args))
-   b.sheet('Annotations',TEMPLATE,rows,widths={0:13,1:9,4:16,5:16,6:15,7:28,8:28,9:24,13:18,**dict(zip(write,(42,34,34,22)))},text=write,freeze=1)
+   rows=((*tuple(r)[:7],Decimal(r['aed']),*tuple(r)[8:11],None,None,None,r[11],None) for r in c.execute(f'SELECT line_uid,annotation_version,{common_id.sql()},sub,period,doc,inv,aed,comment,remarks,notes,{order_codes.SQL.format("item.line_uid")} '+f+' ORDER BY item.id',args))
+   b.sheet('Annotations',TEMPLATE,rows,widths={0:13,1:9,2:15,5:16,6:16,7:15,8:28,9:28,10:24,14:18,**dict(zip(write,(42,34,34,22)))},text=write,freeze=1)
    ws=b.book.get_worksheet_by_name('Annotations')
    for i,w in zip(write,(42,34,34,22)):ws.set_column(i,i,w,b.format(bg_color='#FFFBEA',border=1,border_color='#E7E0C8',num_format='@'))
    allowed=[r['text'] for r in accounts.remarks(c)]+['[CLEAR]'];i=at['Final remarks']

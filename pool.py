@@ -364,6 +364,7 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
 
 def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account='',order=''):
  import order_codes
+ import common_id
  page=max(0,int(page));size=int(size)
  if size not in (10,25,50,100): raise ValueError('Invalid page size.')
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
@@ -390,6 +391,7 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
   rows=[[r[k] for k in keys]+([r['original_ticket']] if include_original and not pending else [])+(['Yes' if r['next_source'] else '',r['next_period'],r['next_source']] if include_next and not pending else []) for r in rr]
   out=dict(rows=rows,total=total,page=page)
   if not pending:  # what each line is taken to, its entry, and a transfer from another subnominal
+   out['common']=[common_id.of(r['tag'],r['doc']) for r in rr]
    import entries
    said=entries.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]);out['tags']=[said[r['line_uid']] for r in rr]
   if pending:out['uids']=[r['line_uid'] for r in rr]

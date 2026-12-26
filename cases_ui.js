@@ -340,11 +340,12 @@
   /* ---- comments, final remarks and notes for many lines ---- */
   const noteSaid = line(), notePlan = node('div');
   const noteList = listSteps({
-    op: 'notes-template', said: noteSaid, placeholder: 'Document\tComment\n2858212345\tRefund claimed on 12 Oct',
-    fill: 'Write in the yellow columns Comment, Final remarks and Notes. An empty cell leaves the text as it is, and [CLEAR] removes it. A list of your own is found by Line ID, document, invoice or OF DOC.',
+    op: 'notes-template', said: noteSaid, placeholder: 'Common Line ID\tComment\nS2858212345\tRefund claimed on 12 Oct',
+    fill: 'Write in the yellow columns Comment, Final remarks and Notes. An empty cell leaves the text as it is, and [CLEAR] removes it. A list of your own is found by Line ID, Common Line ID, document, invoice or OF DOC.',
     file: buttons => { notePlan.replaceChildren(); return work(buttons, noteSaid, 'notes-file', {}, notes); }, paste: (buttons, text) => { notePlan.replaceChildren(); return work(buttons, noteSaid, 'notes-paste', { text }, notes); }
   });
-  function notes(r) {
+  /* host, done: for a list that was typed on the screen, whose columns are known. */
+  function notes(r, host = notePlan, done) {
     const spot = Object.fromEntries(Object.entries(r.columns).map(([k, i]) => [i, k])), result = node('div'), status = line();
     const picks = r.headers.map((h, i) => options(node('select', { 'aria-label': 'What the column ' + h + ' holds', onchange: () => result.replaceChildren() }), [['', 'Not used'], ...r.fields], spot[i] || ''));
     const mode = options(node('select', { onchange: () => result.replaceChildren() }), r.modes), check = button('Check the list', examine, { class: 'primary' });
@@ -353,7 +354,7 @@
       for (const [i, s] of picks.entries()) if (s.value) { if (s.value in columns) { status.textContent = `Two columns are chosen as ${s.selectedOptions[0].text}.`; return s.focus(); } columns[s.value] = i; }
       work(check, status, 'notes-check', { columns: JSON.stringify(columns), mode: mode.value }, x => {
         const apply = button(x.lines ? `Save ${some(x.lines, 'line')}` : 'Nothing to save', () => work([apply, check], status, 'notes-apply', { proof: x.proof }, async d => {
-          notePlan.replaceChildren(); noteList.text.value = ''; noteSaid.textContent = `${some(d.lines, 'line')} saved from ${some(d.rows, 'row')}.` + (d.missing + d.problems ? ` ${some(d.missing + d.problems, 'row')} not used.` : ''); lineEdit = null; annEdit.hidden = true;
+          host.replaceChildren(); if (!done) noteList.text.value = ''; (done || noteSaid).textContent = `${some(d.lines, 'line')} saved from ${some(d.rows, 'row')}.` + (d.missing + d.problems ? ` ${some(d.missing + d.problems, 'row')} not used.` : ''); lineEdit = null; annEdit.hidden = true;
         }), { class: 'primary' });
         if (!x.lines) apply.disabled = true;
         result.replaceChildren(node('p', { text: [`${some(x.lines, 'line')} would change.`, x.same ? `${some(x.same, 'line already has', 'lines already have')} the text.` : '', x.missing ? `${some(x.missing, 'row was', 'rows were')} not found in the open pool.` : '', x.problems ? `${some(x.problems, 'row has', 'rows have')} a problem.` : '', x.empty ? `${some(x.empty, 'row has', 'rows have')} no text.` : '', 'Nothing is saved yet.'].filter(Boolean).join(' ') }),
@@ -361,14 +362,15 @@
           ...(x.not_used.length ? [node('details', { open: true }, node('summary', { text: 'Rows not used' }), table(['Row', 'Given', 'Why'], x.not_used.map(b => [b[0], b[1], b[b.length - 1]])))] : []));
       });
     }
-    const ours = 'uid' in r.columns && 'version' in r.columns;  // the template of this screen: its columns are known
-    const what = [node('p', { class: 'sub', text: 'Say what each column holds. A line is found by its Line ID, document, invoice or OF DOC; a subnominal and month narrow it down. Write [CLEAR] in a cell to remove a text.' }),
+    const ours = done || 'uid' in r.columns && 'version' in r.columns;  // the template of this screen: its columns are known
+    const what = [node('p', { class: 'sub', text: 'Say what each column holds. A line is found by its Line ID, Common Line ID, document, invoice or OF DOC; a subnominal and month narrow it down. Write [CLEAR] in a cell to remove a text.' }),
       node('div', { class: 'table-wrap lookup-wrap' }, node('table', { class: 'keep' }, node('thead', {}, node('tr', {}, ...r.headers.map((h, i) => node('th', { scope: 'col' }, h, picks[i])))), node('tbody', {}, ...r.rows.map(row => node('tr', {}, ...r.headers.map((_, i) => node('td', { text: row[i] ?? '' })))))))];
-    notePlan.replaceChildren(node('h3', { text: `${r.name}: ${some(r.count, 'row')}` }), ...(ours ? [node('details', {}, node('summary', { text: 'Columns of the file' }), ...what)] : what),
+    host.replaceChildren(node('h3', { text: done ? r.name : `${r.name}: ${some(r.count, 'row')}` }), ...(done ? [] : ours ? [node('details', {}, node('summary', { text: 'Columns of the file' }), ...what)] : what),
       node('div', { class: 'forms' }, field('When a line already has a text', mode), check), status, result);
     if (ours) examine();
   }
   el('notes-box').append(noteList.box, notePlan);
+  window.notePlan = notes;
 
   /* ---- checks on the open pool ---- */
   const checkSaid = line(), checkGrid = node('div'), checkInfo = node('span'), kinds = [['inter', 'Open in more than one subnominal'], ['conjunction', 'Conjunction tickets (the next number is open too)']];

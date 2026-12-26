@@ -22,6 +22,7 @@ from pathlib import Path
 
 import archive
 import close_tools as ct
+import common_id
 import closed
 import datastore
 import emd
@@ -75,9 +76,12 @@ def _identify(p, c, files, shut, text):
     t = ' '.join(str(text or '').split())
     if not t or len(t) > 150:
         raise ValueError('Enter a ticket, document, invoice, OF DOC, Line ID, EMD number or reconciliation group.')
+    common = common_id.parse(t)
+    if common:
+        t = common[1]
     key = tickets.ticket(t)
     if key:
-        return 'Ticket', [key], [], None
+        return common_id.NAME if common else 'Ticket', [key], [], None
     up = t.upper()
     shut.ids([up] if up[0] == 'L' else [])
     found = p.execute('SELECT doc,inv FROM item WHERE line_uid=?', (up,)).fetchone()
