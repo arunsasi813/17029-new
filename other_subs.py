@@ -13,6 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 import computed
+import coord
 import engine as e
 import linefiles
 import offsets
@@ -102,7 +103,7 @@ def compute(home, sub, actor, save=lambda label, fn: fn(), say=lambda text: None
         with closing(offsets.connect(home)) as p, p:
             p.execute('BEGIN IMMEDIATE')
             if _pack(p, sub) != was or p.execute(f'SELECT 1 FROM {linefiles.CATALOG} WHERE tbl=? AND file=?', (TABLE, pack)).fetchone():
-                raise ValueError('Another computation of the other subnominals was saved at the same moment. Compute again.')
+                raise coord.Later('Another computation of the other subnominals was saved at the same moment. Compute again.')
             if was:
                 linefiles.drop(p, TABLE, was)
             linefiles.enter(p, listed)

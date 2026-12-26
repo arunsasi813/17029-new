@@ -193,7 +193,7 @@ def remove(home, role, ident, reason, actor, say=lambda text: None):
                 if kept:
                     more = f' {kept:,} of them are also in files loaded later and stay with those.'
             elif role == 'Reissue' and count:
-                more = ' If links from this file were used to refresh original tickets, use Recalculate reissues again for those subnominals.'
+                more = ' If links from this file were used to refresh original tickets, run Reissues under Computations again for those subnominals.'
         c.execute(f'DELETE FROM {table} WHERE id=?', (row['id'],))
         if role == 'EMD':
             c.execute('DELETE FROM emd_coupon WHERE file=?', (row['id'],))

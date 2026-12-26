@@ -1,3 +1,74 @@
+# Computations in the background, openings as one line, what is offset without approval
+
+**Update every PC of a shared workspace.** An administrator starts this version first. It marks the shared folder, and a PC with an earlier version is refused from then on: that version knows neither an opening as one line nor the values of other subnominals.
+
+## Computations
+
+**Pools & matching > Computations** works out what stands beside the open lines, one subnominal after another. Tick the subnominals and the computations and select **Run**, or select **Run** in the row of one subnominal.
+
+| Computation | What it finds | What it needs |
+|---|---|---|
+| **Reissues** | The original ticket of each open document | The Reissue Pool |
+| **Next month tagging** | Whether a document is in the files of the next month | CCD and SLP of that month, official or interim |
+| **Registers** | What LG, RAF, Short / Over, Paid Seat and EMD hold for a document and for its related ones | The registers |
+| **Other subnominals** | What other subnominals have open for a document and for its related ones | Nothing else |
+
+- The table shows how each computation of each subnominal stands: **Up to date** with the day and the time, **Out of date** with the reason (12 open lines came later, LG changed, M205 changed), **Not yet**, and during a run **Waiting**, **Running** and **Done**.
+- **Only what is not up to date** is ticked at the start. It leaves out what has not changed since, so a run after a small change is short.
+- You see and run the subnominals you are assigned, and the computations your part in the Admin panel allows. No line is changed, matched or given an account.
+- Each step saves by itself. A step that cannot be done says why, and the run goes on. A subnominal that somebody else is working on is tried again at the end, for a minute. **Stop after this step** ends the run and keeps what is done.
+- **More options:** another coverage month for the tagging, the lines of one accounting month only, and only documents without register values. The calendar icon adds months of earlier years for one run.
+
+## The bar at the top
+
+Long jobs run beside the other screens: computations, generation, uploads, reconciliation, exports and searches. The bar under the tabs shows the job, its progress and what it is doing, on every screen and on the Dashboard, Debit and Credit tabs. A click on it leads back to the job. When it is finished, **Show** opens its result.
+
+One computation run and one other large job can run at the same moment. A second large job is refused with the name of the one that is running, so that the PC is not overloaded. Restoring a backup, closing a year, compacting the data and the archive need the app for themselves: they are refused until the other jobs are finished.
+
+## Other subnominals in the Exception Pool
+
+Scrolled to the right, after the registers, the pool list shows for each document:
+
+- **Document AED, Open in:** the open amount of the same document in other subnominals, and which ones.
+- **Related AED, Open in:** the same for its original and reissued tickets.
+
+These columns are only in the Exception Pool and its Excel files, also in the Excel list of Accounts for entries. They appear when somebody has computed them, and stay as computed until the next computation, as the values of the registers do.
+
+## An opening balance without its breakup
+
+When the open items of a subnominal are not at hand yet, enter the balance as one line: **Setup > Opening & Subnominals > Register opening pool**, fill in the subnominal, the month and the OF closing, and tick **I do not have the breakup yet**. When a file is there but does not add up, **Take the difference as one opening line** registers its documents and one line for what they lack.
+
+Later, under **Documents of an opening** on the same screen:
+
+1. **Download the list to fill in**, or paste cells from Excel. The columns are those of the opening file, with the subnominal in front.
+2. **Load the filled list.** The app shows for each subnominal the documents, their total, the opening line and what stays on it. Nothing is saved yet.
+3. **Add the documents** with a reason. They go into the pool with the month of the opening, and their total comes off the opening line. The balance of the subnominal does not change.
+
+- Upload everything at once or in as many parts as you like. What has no documents yet stays on the line. When everything is there, the line is gone.
+- **Take back** undoes an upload while nothing was done with its lines.
+- The opening line can be reconciled in Manual Reco and carried into the next year. It cannot be split; its documents take that place. It gets one account as a whole.
+
+## What reconciliation offsets without approval
+
+**Reconciliation** handles the documents of a subnominal in two ways:
+
+1. **Without approval:** all Sale lines of a document net within the tolerance, or all Refund lines do. Nothing else can be meant.
+2. **As a proposal:** a Sale or Refund nets only together with a receivable, spreadsheet or manual line. The app cannot be sure that they belong together, so you approve it.
+
+The tolerance and the treatment of the difference apply to both. So with **Create Exchange Impact line** the first way posts one too, for the differences inside the tolerance. **Offset without approval** says how far that goes:
+
+| Choice | Offset at once | Waits for you |
+|---|---|---|
+| **Lines of one type within the tolerance** | Way 1, as before | Way 2 |
+| **Only documents that net to 0.00** | Way 1 without any difference, so nothing is posted | Way 1 with a difference, and way 2 |
+| **Nothing** | Nothing | Everything |
+
+The choice is kept for this PC. The result says how many documents were offset with which difference, and how many proposals wait.
+
+## Measured
+
+150,000 open lines in two subnominals: all four computations take 4 seconds and 210 MB of memory. Other screens answered within 0.1 seconds meanwhile. The values of the other subnominals add about 2 MB. Your PC and the shared drive will differ.
+
 # Financial years
 
 **Update every PC of a shared workspace.** An administrator starts this version first. It marks the shared folder, and a PC with an earlier version is refused from then on: that version does not know the years.
@@ -44,7 +115,7 @@ A financial year goes from April to March. Each year is a workspace of its own i
 
 ## Registers of earlier years for one run
 
-**Recalculate reissues** and **Compute registers** use the files of the current year and the months chosen at the closing. The small calendar icon beside the button adds more months of earlier years for the next run only.
+**Computations** use the files of the current year and the months chosen at the closing. The small calendar icon beside **Run** adds more months of earlier years for the next run only.
 
 **Document 360** has a button for each closed year, and **All**. It then also shows the Offset Pool, reconciliations, registers and files of these years, each marked with its year. **Look in the archive too** covers the months that are in the archive of the year shown.
 
@@ -99,7 +170,7 @@ The bar at the top has three tabs. The app opens on the **Dashboard**.
 
 **At a glance** comes first. It shows the **ageing by final remarks**, the open balance by month and by subnominal, and the largest open items.
 
-**Ageing by final remarks:** one row for each final remark, one column for each age from 0-1 month to over 1 year. A stronger colour is a larger figure. Select a figure, a remark or an age to see its items, with a way to Document 360, to the Exception Pool and to Excel.
+**Ageing by final remarks:** one row for each final remark, one column for each age from 0-1 month to over 1 year. **Ages up to 3 months** shows them as 0-1, 1-2 and 2-3 months, as 0-1 and 1-3 months, or as one column. A stronger colour is a larger figure. Select a figure, a remark or an age to see its items, with a way to Document 360, to the Exception Pool and to Excel.
 
 | Choice | What it does |
 |---|---|
@@ -107,6 +178,7 @@ The bar at the top has three tabs. The app opens on the **Dashboard**.
 | **Style** | Chart, table, tiles, or chart and table. **Show the figures** below a chart opens its table |
 | **Values** | The amount in AED, or how many |
 | **Count by** | **Documents**: the lines of one document number in a subnominal count as one, with their net amount and the month of the oldest. **Lines**: every line by itself |
+| **Ages up to 3 months** | Three columns, two, or one |
 | **Subnominals** | All, debit only, credit only, selected ones, or one selected **with its credit** |
 
 - A ticket is the same document with and without its airline code. A line without a document goes by its invoice.
@@ -218,9 +290,7 @@ Which lines the formulas see is fixed: those of the subnominal and month, and of
 
 # What the registers hold for each exception
 
-**Compute registers once after the update.** The values are then kept, and the same for everybody, until somebody computes them again.
-
-**Exception Pool > Compute registers** finds for every open document what LG, RAF, Short / Over, Paid Seat and EMD hold for it. It is information, as the original ticket is: no line is matched, given an account or changed because of it.
+**Pools & matching > Computations > Registers** finds for every open document what LG, RAF, Short / Over, Paid Seat and EMD hold for it. It is information, as the original ticket is: no line is matched, given an account or changed because of it.
 
 | Columns | | Amounts |
 |---|---|---|
@@ -244,20 +314,19 @@ They are in four places:
 1. **The Exception Pool list**, to the right of the usual columns. Scroll the table to the right to see them, or select **Registers**. The subnominal and the document stay in view. Nothing is read for them before you scroll.
 2. **Download Exception Pool**, always, at the right end.
 3. **The Excel list of Accounts for entries**, always: to see the amounts while you share a line out. These columns are not read when the list comes back.
-4. **Compute registers**, for all documents at once.
+4. **Exception Pool > Register values**, for all documents at once.
 
 **Accounts for entries**, **Split lines** and **Comments and notes** say the same in words when they show a single line.
 
-## Compute registers
+## Register values
 
-The step after **Recalculate reissues**, which leads to it with **Next: Compute registers**. Choose a subnominal or all, and:
+Compute the registers under **Computations**, after the reissues: the app does them in this order. **Exception Pool > Register values** then shows every open document with its values.
 
-- **Compute** works out the values of every open document again. **Only documents without values** adds those that are new since the last time and leaves the others as they are.
-- **Recalculate reissues first** brings the original tickets of the open lines up to date before it computes, for the subnominals you may change.
-- The list shows every open document with its values. The buttons above it show the documents that are in a register, in LG, in RAF and so on, those with a conjunction ticket, and those in no register.
+- The buttons above the list show the documents that are in a register, in LG, in RAF and so on, those with a conjunction ticket, and those in no register.
+- **Compute them again** opens **Computations** with the subnominal and the registers ticked.
 - **Save to Excel** writes what is listed, with every column.
 
-Operators compute the subnominals they are assigned, reviewers and administrators all. Open lines without a ticket number are counted, not listed.
+Open lines without a ticket number are counted, not listed.
 
 ## Coupons of EMD
 
@@ -598,7 +667,7 @@ When the Exchange IT file does not agree with OF, its lines are compared with SL
 
 ## Exception Pool and its options
 
-**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Recalculate reissues**, **Compute registers**, **Accounts for entries**, **Next month tagging**, **Split lines**, **Comments and notes**, **Checks** and **Difference with OF**. Scrolled to the right, the list shows what LG, RAF, Short / Over, Paid Seat and EMD hold for each document. The screens start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
+**Exception Pool** shows only the pool, with filters for subnominal, period and document or invoice. Its options are separate screens, opened from the buttons above the filters: **Computations**, **Register values**, **Accounts for entries**, **Split lines**, **Comments and notes**, **Checks** and **Difference with OF**. Scrolled to the right, the list shows what LG, RAF, Short / Over, Paid Seat and EMD hold for each document. The screens start with the subnominal and period of the filters. **Back to Exception Pool** returns to the same filters, page and place in the list. A click on a Line ID opens **Comments and notes** with that line. Ctrl K also finds each screen.
 
 ## Search with % and *
 
@@ -982,7 +1051,7 @@ The opening importer accepts up to 16 decimal places and 20 digits after redunda
 # Group references, Reissue Pool and report menu
 
 - **Offset Pool:** click a reconciliation code to view all member lines. Enter the code plus the shown Group ID, for example `000001/G002`, to view or export only that group. Group IDs are local to the code; existing codes and line IDs stay valid. Old batches get stable group IDs when first accessed. A batch-level Exchange Impact is still one line, not one per group.
-- **Reissue Pool:** browse or search the existing register by original or reissued ticket and optionally filter by coverage month. Upload monthly CSV/XLSX links using the existing template. In **Exception Pool > Recalculate reissues**, select one authorised active subnominal and optionally one accounting month. This writes only the Original Ticket display field for open or pending lines with a document. It uses the current register and clears a stale value if a match becomes ambiguous or cannot be resolved. It does not offset anything. Existing original-document exports and the original-ticket matching basis still resolve against the current register.
+- **Reissue Pool:** browse or search the existing register by original or reissued ticket and optionally filter by coverage month. Upload monthly CSV/XLSX links using the existing template. Under **Computations** tick **Reissues** and your subnominals, and choose one accounting month if you want only that one. This writes only the Original Ticket display field for open or pending lines with a document. It uses the current register and clears a stale value if a match becomes ambiguous or cannot be resolved. It does not offset anything. Existing original-document exports and the original-ticket matching basis still resolve against the current register.
 - **Reports:** open Period transactions and files, Reconciliation summary, Monthly by Final remarks or Open-item ageing separately. Document 360 replaces the document search. Offset history remains available in Offset Pool.
 - **Verification:** 53 automated tests passed, plus the desktop self-test and JavaScript syntax check. Live Windows WebView2 rendering and the compiled EXE were not tested. The included PostgreSQL foundation remains separate, not a shared deployment. Back up the existing local workspace and run `Run_From_Source.cmd` from the extracted app folder.
 
@@ -1154,7 +1223,7 @@ See [Original tickets and batch reconciliation](docs/ORIGINAL_TICKETS_AND_OFFSET
 
 ### Related files and Next Month Tagging
 - The **Registers** group of the menu contains LG, RAF, Paid Seat, EMD, Reissue and Short / Over. Paid Seat is upload/search only; register an XLSX containing one worksheet with `Tickets` and `Paid Seat (FC)` headers and a coverage month. Use literal amounts and preserve leading zeros as text. Original bytes and row numbers are retained. No currency is inferred and no amounts flow to accounting pools. Duplicate workbook bytes are rejected across months; distinct rows are kept as supplied.
-- Register interim CCD as shared (All) and interim SLP with Include and exactly one subnominal for the intended next coverage month. Then use **Exception Pool > Next month tagging**, enter that active subnominal and month and select **Run next month tagging**. Both feeds are required; for either feed use registered official data instead of interim when available. Rerun to refresh after a source change; existing tags reflect the last successful run, not a live file query. Official exception generation remains separate.
+- Register interim CCD as shared (All) and interim SLP with Include and exactly one subnominal for the intended next coverage month. Then tick **Next month tagging** and that subnominal under **Computations** and select **Run**. The month is the one after the released month unless you choose another one. Both feeds are required; for either feed use registered official data instead of interim when available. Rerun to refresh after a source change; existing tags reflect the last successful run, not a live file query. Official exception generation remains separate.
 - A document in CCD, SLP or both gives `Next month = Yes` on earlier open/pending lines only. An unmatched line is blank. Evidence includes source, coverage and file IDs; the latest run replaces tags in that scope atomically and preserves amounts, posting state and reconciliation history. A newer coverage run cannot be overwritten by an older one. Export the Exception Pool to include Next month, coverage and source.
 - In Reports > Ageing select **Use Next month for tagged lines** if you want those lines in their own report bucket rather than the GL date/period-end buckets. This includes the Excel ageing summary and detail. The setting is report-only.
 - Shared grid details expand beneath the row in full-width sections. Windows WebView2 rendering and production concurrency are not yet verified. This is a local source update; use a backup of the existing local workspace and do not place live SQLite databases on a network share.

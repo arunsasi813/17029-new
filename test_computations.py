@@ -8,9 +8,11 @@ from collections import defaultdict
 from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 import computations
 import computed
+import coord
 import engine as e
 import jobs
 import other_subs
@@ -201,6 +203,22 @@ class Runs(App):
             time.sleep(.01)
         self.assertEqual((r['result']['text'], [s['state'] for s in r['result']['steps']]), ('1 of 2 done, 1 stopped.', ['done', 'stopped']))
         self.assertEqual(self.op('jobs-now'), [])  # its screen took the result
+
+    def test_a_subnominal_somebody_works_on_is_tried_again_at_the_end(self):
+        busy, real, order = [2], computations._step, []
+
+        def step(b, sub, *a):
+            order.append(sub)
+            if sub == 'M164' and busy[0]:
+                busy[0] -= 1
+                raise coord.LeaseBusy('M164 is in use by ana.')
+            return real(b, sub, *a)
+        with patch.object(computations, '_step', step), patch.object(computations, 'PAUSE', .05), patch.object(computations, 'PATIENCE', .4):
+            out = self.op('compute-start', subs='M164,M205', kinds='others')
+            self.assertEqual((out['text'], order), ('2 of 2 done.', ['M164', 'M205', 'M164', 'M164']))
+            busy[0] = 1000
+            out = self.op('compute-start', subs='M164,M205', kinds='others')
+        self.assertEqual([(s['state'], s['text']) for s in out['steps']], [('failed', 'M164 is in use by ana.'), ('done', '1 of 1 documents are open in another subnominal.')])
 
     def test_a_result_nobody_took_stays_until_it_is_seen(self):
         ident = self.bridge.call('reco-generate', {'sub': 'M164', 'tolerance': '0', 'mode': 'no-line', 'from': 'reco debit'})['value']['id']

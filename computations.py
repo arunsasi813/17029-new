@@ -6,8 +6,8 @@
     others      what other subnominals have open for them        other_subs.compute
 
 A run (Run) is a list of steps, a computation of a subnominal each, in this order. It is a job of its own lane (jobs.py), so everything else
-can be used meanwhile. Each step takes the locks of its subnominal and saves by itself: a step that cannot be done, because somebody works on
-the subnominal or a file is missing, says why and the run goes on. It can be stopped after the step that is running.
+can be used meanwhile. Each step takes the locks of its subnominal and saves by itself: a step that cannot be done, because a file is missing,
+says why and the run goes on. A subnominal somebody works on is tried again at the end. The run can be stopped after the step that is running.
 """
 import logging
 import tempfile
@@ -32,6 +32,7 @@ import workspace
 # kind: (name, the part of features.py, the operation whose rights it needs)
 KINDS = {'reissue': ('Reissues', 'pool.reissue', 'ticket-recalculate'), 'next': ('Next month tagging', 'pool.next', 'next-tag'), 'registers': ('Registers', 'pool.compute', 'values-run'),
          'others': ('Other subnominals', 'pool.others', 'compute-list')}
+PATIENCE, PAUSE = 60, 3  # seconds: how long steps are tried again whose subnominal somebody else uses, and how often
 WAITING, RUNNING, DONE, FAILED, STOPPED, NOFILE = 'waiting', 'running', 'done', 'failed', 'stopped', 'nofile'
 
 
@@ -171,36 +172,64 @@ def _step(b, sub, kind, options, say, kept):
     return text + '.' + (f" {r['note']}" if r.get('note') else '')
 
 
+def _done(b, run, step, kept, say):
+    """Do one step and note how it went. False: somebody else was first, and it is to be tried again."""
+    step['state'], step['text'], began, side = RUNNING, '', time.perf_counter(), sides.now()
+    try:
+        sides.use('')  # a subnominal of either tab, whatever the page shows meanwhile
+        step['text'] = _step(b, step['sub'], step['kind'], run.options, say, kept)
+        state = DONE
+    except related.NoFile as exc:
+        step['text'], state = str(exc), NOFILE
+    except coord.Later as exc:
+        step['text'], state = str(exc), WAITING
+    except ValueError as exc:
+        step['text'], state = str(exc), FAILED
+    except Exception:
+        logging.exception('Computation of %s failed: %s', step['sub'], step['kind'])
+        step['text'], state = 'It could not be completed. See desktop.log.', FAILED
+    finally:
+        sides.use(side)
+    step['seconds'] = round(time.perf_counter() - began, 1)
+    step['state'] = state
+    return state != WAITING
+
+
 def work(b, run, busy):
-    """The job of a run. busy(): whether another job of the window runs, so that its memory is left alone."""
-    side = sides.now()
+    """The job of a run. busy(): whether another job of the window runs, so that its memory is left alone.
+
+    A step that finds its subnominal in use goes to the end of the list, and is tried again there for up to PATIENCE seconds."""
+    part = lambda: sum(s['state'] not in (WAITING, RUNNING) for s in run.steps) / len(run.steps)
     with tempfile.TemporaryDirectory(prefix='17029-compute-', ignore_cleanup_errors=True) as folder:
-        kept, total = dict(folder=folder), len(run.steps)
-        for n, step in enumerate(run.steps):
-            if run.stop:
+        kept, todo, until = dict(folder=folder), run.steps, None
+        while todo and not run.stop:
+            again = []
+            for step in todo:
+                if run.stop:
+                    break
+                at = f"{step['sub']}: {KINDS[step['kind']][0]}"
+                say = lambda text='', at=at: b._say(dict(text=at + (f'. {text}' if text else ''), part=part()))
+                say()
+                if not _done(b, run, step, kept, say):
+                    again.append(step)
+                elif not busy():
+                    datastore.give_back()  # what the next subnominal does not need
+            if again and len(again) == len(todo):  # nothing else is left to do meanwhile
+                until = until or time.monotonic() + PATIENCE
+                if time.monotonic() >= until:
+                    for step in again:
+                        step['state'] = FAILED
+                    break
+                b._say(dict(text=f"{again[0]['sub']}: waits. {again[0]['text']}", part=part()))
+                pause = time.monotonic() + PAUSE
+                while time.monotonic() < pause and not run.stop:
+                    time.sleep(.1)
+            else:
+                until = None
+            todo = again
+        for step in run.steps:
+            if step['state'] == WAITING:
                 step['state'] = STOPPED
-                continue
-            at = f"{step['sub']}: {KINDS[step['kind']][0]}"
-            say = lambda text='': b._say(dict(text=at + (f'. {text}' if text else ''), part=n / total))
-            say()
-            step['state'], began = RUNNING, time.perf_counter()
-            try:
-                sides.use('')  # a subnominal of either tab, whatever the page shows meanwhile
-                step['text'] = _step(b, step['sub'], step['kind'], run.options, say, kept)
-                state = DONE
-            except related.NoFile as exc:
-                step['text'], state = str(exc), NOFILE
-            except ValueError as exc:
-                step['text'], state = str(exc), FAILED
-            except Exception:
-                logging.exception('Computation %s failed', at)
-                step['text'], state = 'It could not be completed. See desktop.log.', FAILED
-            finally:
-                sides.use(side)
-            step['seconds'] = round(time.perf_counter() - began, 1)
-            step['state'] = state
-            if not busy():
-                datastore.give_back()  # what the next subnominal does not need
     run.ended = time.time()
     r = run.view()
     stopped = sum(s['state'] == STOPPED for s in run.steps)

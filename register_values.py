@@ -18,7 +18,7 @@ register_value), one set for each subnominal: value_set names it, and value_run 
 month is computed, or only the documents without values, the others keep what they have.
 
 page() has the values for the lines of a page of the pool list, beside() for the lines of an Excel file; summary(), rows() and export() are
-for the screen Compute registers. standing() says what came after a computation. Each register is read once, however many documents are asked
+for the screen Register values. standing() says what came after a computation. Each register is read once, however many documents are asked
 for. Months in the archive are not read.
 """
 import hashlib
@@ -30,6 +30,7 @@ from pathlib import Path
 
 import archive
 import computed
+import coord
 import emd
 import engine as e
 import linefiles
@@ -145,7 +146,7 @@ def note(home, hide=()):
             emd.schema(c)
             late = len(emd.unread(c))
     return ' '.join(filter(None, (archive.notes(home, *(REGISTERS[k][0] for k in ('lg', 'raf', 'paid', 'emd') if k not in hide), *(() if 'reissue' in hide else ['Reissue'])),
-                                  late and f'{late} EMD {"file" if late == 1 else "files"} of an earlier version {"has" if late == 1 else "have"} only totals here until Compute registers reads {"its" if late == 1 else "their"} coupons.')))
+                                  late and f'{late} EMD {"file" if late == 1 else "files"} of an earlier version {"has" if late == 1 else "have"} only totals here. The next computation of the registers reads {"its" if late == 1 else "their"} coupons.')))
 
 
 # ---- the values of some tickets ----------------------------------------------------------------------
@@ -416,7 +417,7 @@ def _compute(home, q, actor, allowed, save, say, more):
         with closing(offsets.connect(home)) as p, p:
             p.execute('BEGIN IMMEDIATE')
             if _packs(p, subs) != was or p.execute('SELECT 1 FROM value_run WHERE id>=?', (run,)).fetchone():
-                raise ValueError('Another computation of the registers was saved at the same moment. Compute again.')
+                raise coord.Later('Another computation of the registers was saved at the same moment. Compute again.')
             for s in gone:
                 linefiles.drop(p, TABLE, was[s])
                 p.execute('DELETE FROM value_set WHERE sub=?', (s,))
@@ -571,7 +572,7 @@ def standing(home, sub='', hide=()):
         return dict(at=rows[-1]['at'], since=min(r['since'] for r in rows), actor=rows[-1]['actor'], later=later, changed=changed, without=sum(r['without'] for r in rows), none=none, others=beyond)
 
 
-# ---- the screen Compute registers --------------------------------------------------------------------
+# ---- the screen Register values --------------------------------------------------------------------
 
 FIXED = (('sub', 'Subnominal'), ('doc', 'Document'), ('lines', 'Lines'), ('money', 'Currency'), ('fc', 'Open FC'), ('aed', 'Open AED'), ('kin', 'Related documents'))
 

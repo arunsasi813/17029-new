@@ -103,7 +103,7 @@ class Registers(unittest.TestCase):
         self.assertIn('with 1 rows', registers.remove(self.home, 'Paid Seat', 1, 'x', 'u')); self.assertEqual(related.paid_search(self.home)['total'], 0)
         tickets.upload(self.home, self.fx('r.csv', 'ORIGINAL TICKET,Document\n1762858263649,1762858263650\n'), '2026-09', 'someone')
         self.assertEqual(registers.files(self.home, 'Reissue')['files'][0]['by'], 'someone')
-        self.assertIn('Recalculate reissues', registers.remove(self.home, 'Reissue', 1, 'x', 'u')); self.assertEqual(tickets.search(self.home)['total'], 0)
+        self.assertIn('run Reissues under Computations', registers.remove(self.home, 'Reissue', 1, 'x', 'u')); self.assertEqual(tickets.search(self.home)['total'], 0)
         rates.upload(self.home, self.fx('one.csv', 'Currency,Rate\nUSD,3.6725\nEUR,4.2\n'), '2026-09', 'u')
         rates.upload(self.home, self.fx('two.csv', 'Currency,Month,Rate\nEUR,2026-09,4.3\nGBP,2026-10,4.9\n'), '', 'u')
         self.assertEqual([(f['name'], f['period'], f['rows']) for f in registers.files(self.home, 'Exchange rates')['files']], [('two.csv', '2026-09 to 2026-10', 2), ('one.csv', '2026-09', 2)])

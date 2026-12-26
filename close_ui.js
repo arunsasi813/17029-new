@@ -232,7 +232,7 @@
       reasoned(`Delete FY ${r.year}`, 'year-delete', {}, async x => { yearSaid.textContent = `FY ${r.year} is deleted and kept as ${x.kept}. FY ${x.year} is open again.`; opened = null; await openYear(''); }, `DELETE ${r.year}`, 'danger'));
   }
 
-  /* ---- 5. earlier years for one run: a small button beside Recalculate and Compute ---- */
+  /* ---- 5. earlier years for one run: a small button beside Run on the screen Computations ---- */
   const KINDS = { registers: ['Reissue', 'LG', 'RAF', 'Paid Seat', 'EMD'] }, extra = {};
   window.yearsFor = key => { const g = extra[key]?.chosen; if (!g) return ''; const out = Object.fromEntries([...g].filter(([, m]) => m.size).map(([k, m]) => [k, [...m]])); return Object.keys(out).length ? JSON.stringify(out) : ''; };
   const ICON = 'M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5 M12 12.500v5 M9.500 15h5';

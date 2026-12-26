@@ -49,7 +49,11 @@ class LeaseLost(ValueError):
     """A change made under a lock is refused because the lock is gone or cannot be confirmed."""
 
 
-class LeaseBusy(ValueError):
+class Later(ValueError):
+    """Somebody else was first, and nothing was changed: the same can be asked again after a moment."""
+
+
+class LeaseBusy(Later):
     """Another live session holds the scope."""
 
     def __init__(self, message, holder=None):

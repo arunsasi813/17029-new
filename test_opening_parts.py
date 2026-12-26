@@ -64,6 +64,20 @@ class Opening(App):
         self.refused('taken back already', 'part-back', id=self.op('part-list')[0]['parts'][0]['id'], reason='again')
         self.assertEqual([r['kind'] for r in self.op('originals')], ['Documents of an opening'] * 3)
 
+    def test_an_account_goes_with_the_opening_line(self):
+        self.one()
+        self.save("INSERT INTO item_account(line_uid,account,actor) SELECT line_uid,'LG','ana' FROM item")
+        self.upload(self.row('2858000001', 400))
+        self.assertEqual(self.sql('SELECT count(*) FROM item_account'), [(1,)])  # it is still for the rest
+        self.upload(self.row('2858000002', 600))
+        self.assertEqual(self.sql('SELECT count(*) FROM item_account'), [(0,)])
+
+    def test_the_opening_line_in_manual_reco(self):
+        self.one()
+        self.item('2858000009', '-1000', sub='M164')
+        r = self.op('manual-search', sub='M164', size='25')
+        self.assertEqual(r['total'], 2)
+
     def test_what_is_refused(self):
         self.one(); self.one('M205', '-50'); self.scope('M692')
         self.book(self.row('2858000001', 1, 'M692'))

@@ -61,6 +61,7 @@ from datetime import datetime, timezone
 from itertools import accumulate
 from pathlib import Path
 
+import coord
 import datastore
 import linefiles
 import people
@@ -69,7 +70,8 @@ import segments
 FORMAT = 1
 APP = 'p17029-data-9'  # data rules of this app version: copies made by another version do not mix
 # Versions that keep their data as this one does, so that nothing is converted. They do not know what is switched off for somebody and what
-# is in the archive (features.py, archive.py), or, for version 7, of financial years, order codes and the short entry IDs: the first administrator who starts this version
+# is in the archive (features.py, archive.py), or, for versions 6 and 7, of financial years, order codes and the short entry IDs, or, for version 8, of an opening as one line
+# (opening_parts.py) and of the values of other subnominals (other_subs.py): the first administrator who starts this version
 # marks the shared folder (mark()), and they are refused there.
 SAME_APPS = ('p17029-data-6', 'p17029-data-7', 'p17029-data-8')
 # Earlier versions, brought to this one by shared_mode.convert(). 2: whole files, lines inside the databases; 3: files in parts, but
@@ -585,7 +587,7 @@ class Sharing:
         except Conflict:
             op['conflict'] = True
             if getattr(self._local, 'op', None) is None:
-                raise ValueError('Another PC saved at the same moment. Nothing was changed. Try again.') from None
+                raise coord.Later('Another PC saved at the same moment. Nothing was changed. Try again.') from None
             raise
         except OSError as exc:
             raise Unshared(f'The shared folder {self.root} cannot be reached, so changes are paused. Nothing was saved. '
@@ -655,7 +657,6 @@ class Sharing:
                              'Try again when it has finished; Users & locks shows when.')
 
     def _take_save_lock(self, label, wait=RETRY_FOR):
-        import coord
         end = time.monotonic() + wait
         while True:
             try:
@@ -946,7 +947,7 @@ class Sharing:
                     raise ValueError('Another PC saved at the same moment, after part of this change was already saved. '
                                      'Check the result, then repeat what is missing.')
                 if time.monotonic() > end:
-                    raise ValueError('Other PCs kept saving at the same moment. Nothing was changed. Try again.')
+                    raise coord.Later('Other PCs kept saving at the same moment. Nothing was changed. Try again.')
                 if attempt >= 2 and self.coordinator is not None and not holding:
                     holding = self._take_save_lock(label, wait=max(1.0, end - time.monotonic()))
                 time.sleep(random.uniform(0.01, min(0.5, 0.05 * attempt)))

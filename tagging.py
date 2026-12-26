@@ -230,7 +230,7 @@ def _help(ask, transfer, ready, info=()):
             ('Comment, Notes', 'Empty cells leave the text as it is. ' + CLEAR + ' removes it. A comment can hold <MONTH>, <ENTRY> or another variable, for example "Reviewed and cleared in <MONTH>": the entry of the line fills them in.'),
             ('Line ID, Revision', 'Do not change them. The revision prevents overwriting what somebody else entered meanwhile.')]
     if info:
-        out.append((f'{info[0]} to {info[-1]}', 'For information, not read when the list is loaded. Registers computed: when the values were computed, on the screen Compute registers. doc: what the register held for the document of the line. '
+        out.append((f'{info[0]} to {info[-1]}', 'For information, not read when the list is loaded. Registers computed: when the values were computed, on the screen Computations. doc: what the register held for the document of the line. '
                     'related: for its original and reissued tickets together, without the document itself.'))
     return out
 

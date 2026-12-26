@@ -196,6 +196,8 @@ def add(home, data, name, reason, actor, allowed=None, proof=None, path=None):
 def _set(c, line, aed):
     """What is left on the opening line. Without an amount it is no longer in the pool."""
     c.execute('UPDATE item SET aed=?,state=?,reason=?,annotation_version=annotation_version+1 WHERE id=?', (str(e.round2(aed)), 'open' if aed else 'opening-retired', WHY if aed else 'Every document of the opening is there', line['id']))
+    if not aed:
+        c.execute('DELETE FROM item_account WHERE line_uid=?', (line['line_uid'],))
 
 
 def _tell(c, sub, period, reason, actor):

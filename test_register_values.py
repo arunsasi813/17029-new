@@ -111,7 +111,7 @@ class Registers:
         return {line: {k: v for k, v in r.items() if at or k != 'at'} for line, r in zip(lines, rows)}
 
     def listed(self, hide=(), at=False, **q):
-        """The same on the screen Compute registers: {(subnominal, ticket): {column: value}}."""
+        """The same on the screen Register values: {(subnominal, ticket): {column: value}}."""
         r = rv.rows(self.home, dict(size=100, **q), hide)
         names = [*r['headers'], *(k for _, some in r['groups'] for k, _, _ in some)]
         return {(x[0], x[1]): {k: v for k, v in zip(names, x) if v is not None and (at or k != 'at')} for x in r['rows']}
@@ -367,7 +367,7 @@ class Values(Registers, Home):
 
 
 class Screen(Registers, App):
-    """The same as the app runs it: the pool list, the Excel files, the screen Compute registers, and who sees what."""
+    """The same as the app runs it: the pool list, the Excel files, the screen Register values, and who sees what."""
 
     def setUp(self):
         with patch('workspace.account', return_value=USER):
@@ -561,7 +561,7 @@ class Screen(Registers, App):
         """Their coupons are not known until they are read again, the first step of Compute."""
         with closing(e.db(self.home)) as c, c:
             c.execute('DELETE FROM emd_coupon')
-        lacks = '1 EMD file of an earlier version has only totals here until Compute registers reads its coupons.'
+        lacks = '1 EMD file of an earlier version has only totals here. The next computation of the registers reads its coupons.'
         self.assertEqual((self.op('values-options')['unread'], self.op('values-run')['note'], self.op('values-summary')['note']), (1, lacks, lacks))
         self.assertEqual(self.op('emd-coupons'), dict(files=1, lost=[]))
         self.assertEqual((self.op('values-options')['unread'], self.op('values-run')['note'], self.op('values-summary')['note'], self.beside()[1]['2858200002']), (0, '', '', self.first))

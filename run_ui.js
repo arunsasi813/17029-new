@@ -107,7 +107,7 @@
   const took = s => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
   function cell(c, step, busy) {
     const told = step && ['failed', 'nofile'].includes(step.state), live_ = step && (busy || told) ? step : null, [text, tone] = live_ && (live_.state !== 'done') ? STEP[live_.state] : STAND[c.state];
-    const under = told ? live_.text : c.state === 'never' ? '' : c.why || c.said;
+    const under = told || live_?.state === 'waiting' && live_.text ? live_.text : c.state === 'never' ? '' : c.why || c.said;
     return node('td', { class: 'stand-cell' }, node('span', { class: 'chip', 'data-tone': tone || null }, tone === 'busy' ? node('i', { class: 'job-mark', 'data-state': 'busy', 'aria-hidden': 'true' }) : null, text),
       c.at && live_?.state !== 'running' ? node('small', { text: stampOf(c.at), title: c.actor ? 'By ' + window.person(c.actor) : null }) : null, under ? node('small', { class: 'why', text: under, title: c.said || null }) : null);
   }
