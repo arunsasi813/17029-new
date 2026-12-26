@@ -67,6 +67,8 @@ def _reasons(kind, sub, r, month, tokens, now, later):
         if changed := [name for k, name in names.items() if uses and uses.get(k, '') != tokens[k]]:
             out.append(f"{', '.join(changed)} changed")
     if kind == 'others':
+        if uses and not uses.pop(other_subs.FORM, 0):
+            out.append('the original ticket is not told apart yet')
         changed = sorted((s for s in {*uses, *now} if s != sub and uses.get(s) != now.get(s)), key=lambda s: (len(s), s))
         if changed:
             out.append(f"{', '.join(changed[:4])}{f' and {len(changed) - 4} more' if len(changed) > 4 else ''} changed")

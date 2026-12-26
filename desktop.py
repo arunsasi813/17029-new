@@ -43,7 +43,7 @@ def valid_size(width,height):
 
 # How the app looks on this PC: preference -> (default, allowed values).
 LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',set(dashboard.KINDS)),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
-      'dash_show':('aed',{'aed','n'}),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'gen_rates':('differ',set(rates.WAYS)),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
+      'dash_show':('aed',{'aed','n'}),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('0',{'0','1'}),'gen_rates':('differ',set(rates.WAYS)),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
 
@@ -829,7 +829,7 @@ class Bridge:
             def links():return tickets.recalculate(self._data,q['sub'],q.get('period',''),allowed,self._actor,q.get('years',''),save,self._say)
             links.saves_itself=True  # a short save at the end
             return self._start(links)
-        if op=='reco-generate':return self._start(offsets.generate,self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'),q.get('at_once') or 'all')
+        if op=='reco-generate':return self._start(offsets.generate,self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'),q.get('at_once') or 'all',q.get('others')=='1')
         if op=='reco-approve':return self._start(offsets.approve,self._data,q['key'].split(',') if isinstance(q['key'],str) and ',' in q['key'] else q['key'],q['mode'],q['reason'],allowed)
         if op=='reco-all-preview':return self._start(offsets.preview_all,self._data,q['sub'],allowed)
         if op=='reco-all-approve':return self._start(offsets.approve,self._data,None,q['mode'],q['reason'],allowed,q['sub'],q['proof'])

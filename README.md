@@ -1,6 +1,6 @@
 # Maintenance, updates from the shared folder, and the Common Line ID
 
-**This is the last version to hand out by hand.** Copy the EXE to every PC once more. An administrator starts it first: it marks the shared folder, and an earlier version is refused from then on, because it knows neither maintenance nor updates. Later versions come through the shared folder.
+**Hand out version 2026.12.1 or later by hand once.** Copy the EXE to every PC. An administrator starts it first: it marks the shared folder, and an earlier version is refused from then on, because it knows neither maintenance nor updates. Where 2026.12.1 is in use already, publish the next version as described under **Updates of the app**. 2026.12.1 and 2026.12.2 can work on the same shared folder.
 
 ## Maintenance
 
@@ -64,7 +64,7 @@ A document can have several Sale, Refund or other lines in different months. The
 | **Reissues** | The original ticket of each open document | The Reissue Pool |
 | **Next month tagging** | Whether a document is in the files of the next month | CCD and SLP of that month, official or interim |
 | **Registers** | What LG, RAF, Short / Over, Paid Seat and EMD hold for a document and for its related ones | The registers |
-| **Other subnominals** | What other subnominals have open for a document and for its related ones | Nothing else |
+| **Other subnominals** | What other subnominals have open for a document, for its original ticket and for its related tickets | The Reissue Pool, for the original and the related tickets |
 
 - The table shows how each computation of each subnominal stands: **Up to date** with the day and the time, **Out of date** with the reason (12 open lines came later, LG changed, M205 changed), **Not yet**, and during a run **Waiting**, **Running** and **Done**.
 - **Only what is not up to date** is ticked at the start. It leaves out what has not changed since, so a run after a small change is short.
@@ -83,7 +83,12 @@ One computation run and one other large job can run at the same moment. A second
 Scrolled to the right, after the registers, the pool list shows for each document:
 
 - **Document AED, Open in:** the open amount of the same document in other subnominals, and which ones.
-- **Related AED, Open in:** the same for its original and reissued tickets.
+- **Original AED, Open in:** the same for its original ticket, the first one of its reissue chain, with the ticket number: `2857990001 in M692`. Empty when the document is the original itself.
+- **Related AED, Open in:** the same for the other tickets of the chain, each with its number and where it is open: `2858000900 in M205 120.00, M692 4,023.21; 2858000901 in M900 75.50`. Up to six tickets are named, then how many more there are. The amount always covers all of them.
+
+The original and the related tickets come from the Reissue Pool, so load it first. A ticket is found with and without its airline code. A conjunction ticket is not part of the chain; it stands in its own columns, with the subnominal when it is open in another one.
+
+Values that an earlier version computed show the original ticket among the related ones. **Computations** marks them as out of date: run **Other subnominals** again.
 
 These columns are only in the Exception Pool and its Excel files, also in the Excel list of Accounts for entries. They appear when somebody has computed them, and stay as computed until the next computation, as the values of the registers do.
 
@@ -107,6 +112,13 @@ Later, under **Documents of an opening** on the same screen:
 
 1. **Without approval:** all Sale lines of a document net within the tolerance, or all Refund lines do. Nothing else can be meant.
 2. **As a proposal:** a Sale or Refund nets only together with a receivable, spreadsheet or manual line. The app cannot be sure that they belong together, so you approve it.
+
+**Also clear Others among themselves** is a tick. Others are all lines that are neither Sale nor Refund: receivables, spreadsheet, manual and SLP lines of type Others. In a credit subnominal every line is one, so there the tick is what makes a reconciliation by document possible.
+
+- With the tick, the Others of a document that net within the tolerance are handled like lines of one type: way 1.
+- Without it they stay open, as before, and the result says how many documents would net within Others.
+- A line without any type could be a Sale or a Refund. When a document nets only together with such a line, the match is proposed and never offset at once.
+- It also works with **Match by: Original ticket**. The choice is kept for this PC.
 
 The tolerance and the treatment of the difference apply to both. So with **Create Exchange Impact line** the first way posts one too, for the differences inside the tolerance. **Offset without approval** says how far that goes:
 

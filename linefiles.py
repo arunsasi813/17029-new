@@ -68,7 +68,7 @@ class Table:
         self.columns = [(c + (None,))[:3] for c in columns]
         self.names = [c[0] for c in self.columns]
         self.key, self.indexes, self.signatures = key, indexes, signatures
-        self.added = added  # amounts that files of earlier versions do not have
+        self.added = added  # amounts and texts that files of earlier versions do not have
 
     def stored(self):
         """SELECT list that turns the lines as they came into the stored columns."""
@@ -198,7 +198,8 @@ TABLES = {
                                              *((k + end, M) for k in ('lg', 'raf', 'short', 'paid') for end in ('', '_r')), *((k + end, V) for k in ('c1', 'c2', 'c3', 'c4', 'emd', 'ccy') for end in ('', '_r')),
                                              ('next', V), ('next_aed', M), ('next_fc', V), ('next_ccy', V)), ('k',), ('k',)),
     # What the other subnominals had open for the open documents of one, when somebody computed it (other_subs.py).
-    'other_value': Table('pool', 'pack', (('pack', I), ('sub', V), ('k', 'BIGINT'), ('oth', M), ('oth_in', V), ('oth_r', M), ('oth_in_r', V)), ('k',), ('k',)),
+    'other_value': Table('pool', 'pack', (('pack', I), ('sub', V), ('k', 'BIGINT'), ('oth', M), ('oth_in', V), ('oth_r', M), ('oth_in_r', V), ('oth_o', M), ('oth_in_o', V)), ('k',), ('k',),
+                         added=('oth_o', 'oth_in_o')),
     'ref_sig': SIGNATURES, 'emd_sig': SIGNATURES,
 }
 
@@ -443,7 +444,7 @@ class Lines:
             return ''
         files = '[' + ','.join(lit(where(self.home, table, r[2])) for r in rows) + ']'
         if added:  # empty where a file does not have them
-            return f"(SELECT * FROM read_parquet({files}, union_by_name=true) UNION ALL BY NAME SELECT {', '.join(f'CAST(NULL AS {M}) AS {n}' for n in added)} WHERE false)"
+            return f"(SELECT * FROM read_parquet({files}, union_by_name=true) UNION ALL BY NAME SELECT {', '.join(f'CAST(NULL AS {kind}) AS {n}' for n, kind, _ in TABLES[table].columns if n in added)} WHERE false)"
         return f'read_parquet({files})'
 
     def view(self, *tables, uploads=None, wanted=(), numbers=False, where='true'):

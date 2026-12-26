@@ -52,9 +52,48 @@ class Others(Home):
         r = other_subs.compute(self.home, 'M164', 'ana')
         self.assertEqual((r['documents'], r['found']), (2, 1))
         self.assertEqual(self.seen('M164', '2858000001', '176-2858000001', '2858000009', 'ABC'),
-                         [dict(oth='4.50', oth_in='M205 5.50, M900 -1.00', oth_r='7.00', oth_in_r='M205 -3.00, M692 10.00'), {}, {}, {}])
+                         [dict(oth='4.50', oth_in='M205 5.50, M900 -1.00', oth_r='7.00', oth_in_r='2858000002 in M692 7.00; 2858000003 in M205 -3.00, M692 3.00'), {}, {}, {}])
         self.assertEqual(self.seen('M205', '2858000001'), [{}])  # that one is not computed yet
         self.assertEqual(register_values.page(self.home, [['M205', '2858000001', 'AED']])[0]['oth_at'], register_values.NEVER)
+
+    def test_the_original_and_the_related_tickets_are_told_apart(self):
+        for doc, sub in (('2858000003', 'M164'), ('2858000001', 'M164'), ('176-2858000001', 'M692'), ('2858000002', 'M205'), ('2858000004', 'M900')):
+            self.item(doc, '5', sub)
+        self.links(('2858000001', '2858000002'), ('2858000002', '2858000003'), ('2858000002', '2858000004'))
+        other_subs.compute(self.home, 'M164', 'ana'); other_subs.compute(self.home, 'M205', 'ana')
+        rest = 'in M205 5.00; 2858000004 in M900 5.00'
+        self.assertEqual(self.seen('M164', '2858000003', '2858000001'), [dict(oth_o='5.00', oth_in_o='1762858000001 in M692', oth_r='10.00', oth_in_r='2858000002 ' + rest),
+                                                                        dict(oth='5.00', oth_in='M692', oth_r='10.00', oth_in_r='2858000002 ' + rest)])
+        self.assertEqual(self.seen('M205', '2858000002'), [dict(oth_o='10.00', oth_in_o='1762858000001 in M164 5.00, M692 5.00', oth_r='10.00', oth_in_r='2858000003 in M164 5.00; 2858000004 in M900 5.00')])
+        # Without the reissue links there is only the document itself.
+        self.assertEqual([k for g, some in register_values.columns({'reissue'}, self.home) if g == 'Other subnominals' for k, _, _ in some], ['oth', 'oth_in', 'oth_at'])
+
+    def test_many_related_tickets(self):
+        docs = [f'28580001{n:02d}' for n in range(9)]
+        self.item('2858000001', '1'); self.links(*((('2858000001', d) for d in docs)))
+        for d in docs:
+            self.item(d, '2', 'M205')
+        other_subs.compute(self.home, 'M164', 'ana')
+        x, = self.seen('M164', '2858000001')
+        self.assertEqual((x['oth_r'], x['oth_in_r'].count('; '), x['oth_in_r'][:23], x['oth_in_r'][-30:]), ('18.00', 5, '2858000100 in M205 2.00', '2858000105 in M205 2.00 and 3 more'[-30:]))
+
+    def test_values_of_an_earlier_version(self):
+        import linefiles
+        self.item('2858000002', '1'); self.item('2858000001', '5', 'M205'); self.links(('2858000001', '2858000002'))
+        # It wrote files without the two columns, and did not say that the original ticket is told apart.
+        table = linefiles.TABLES['other_value']; now = [c for c in table.columns if c[0] not in table.added]; names = [c[0] for c in now]
+        with patch.object(table, 'columns', now), patch.object(table, 'names', names):
+            real = linefiles.Lines.write
+            with patch.object(linefiles.Lines, 'write', lambda me, name, pack, select, **k: real(me, name, pack, f"SELECT {','.join(names[1:])} FROM ({select})", **k)):
+                other_subs.compute(self.home, 'M164', 'ana')
+        file, = linefiles.folder(self.home, 'other_value').rglob('*.parquet')
+        import duckdb
+        self.assertNotIn('oth_o', [r[0] for r in duckdb.sql(f"SELECT name FROM parquet_schema('{file.as_posix()}')").fetchall()])
+        self.save("UPDATE computed SET uses=json_remove(uses,'$.\"Original ticket\"') WHERE kind='others'")
+        self.item('2858000002', '3', 'M692'); other_subs.compute(self.home, 'M692', 'ana')  # both kinds beside each other
+        self.assertEqual(self.seen('M164', '2858000002'), [{}]); self.assertEqual(self.seen('M692', '2858000002')[0]['oth_o'], '5.00')
+        why = {r['sub']: r['cells']['others'] for r in computations.listing(self.home)['rows']}
+        self.assertIn('not told apart', why['M164']['why']); self.assertNotIn('not told', why['M692'].get('why', ''))
 
     def test_against_the_lines(self):
         rnd = random.Random(5)
@@ -77,17 +116,19 @@ class Others(Home):
         self.assertEqual(list(Path(self.home).glob('*.parquet')), [])
         for sub in SUBS:
             for doc in sorted({d for s, d, _ in lines if s == sub}):
-                n, own, rel = ten(doc), defaultdict(D), defaultdict(D)
+                n, own, first, rel = ten(doc), defaultdict(D), defaultdict(D), defaultdict(D)
                 for s, d, v in lines:
                     if s != sub and ten(d) == n:
-                        own[s] += v
+                        own['', s] += v
                     elif s != sub and family(ten(d)) == family(n) and (family(n) != n or n in above.values()):
-                        rel[s] += v
+                        (first if ten(d) == family(n) else rel)[ten(d), s] += v
                 want = {}
-                for key, some in (('oth', own), ('oth_r', rel)):
+                for key, some in (('oth', own), ('oth_o', first), ('oth_r', rel)):
                     if some:
                         want[key] = str(sum(some.values()))
-                        want[key.replace('oth', 'oth_in')] = next(iter(some)) if len(some) == 1 else ', '.join(f'{s} {v:,.2f}' for s, v in sorted(some.items()))
+                        said = {t: ', '.join(s + (f' {v:,.2f}' if len(some) > 1 else '') for (x, s), v in sorted(some.items()) if x == t) for t in sorted({t for t, _ in some})}
+                        full = {t: next((c for c in ('176',) if any(s != sub and ten(d) == t and d.startswith(c) for s, d, _ in lines)), '') for t in said}
+                        want[key.replace('oth', 'oth_in')] = '; '.join((f'{full[t]}{t} in ' if t else '') + x for t, x in said.items())
                 self.assertEqual(self.seen(sub, doc), [want], (sub, doc))
 
     def test_again_after_changes(self):

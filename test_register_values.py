@@ -156,7 +156,7 @@ class Values(Registers, Home):
         self.assertEqual(names[:8], ['LG doc AED', 'LG related AED', 'RAF doc AED', 'RAF related AED', 'Short / Over doc AED', 'Short / Over related AED', 'Paid Seat doc FC', 'Paid Seat related FC'])
         self.assertEqual(names[8:18], [f'EMD {word} {x} FC' for word in ('doc', 'related') for x in ('coupon 1', 'coupon 2', 'coupon 3', 'coupon 4', 'total')])
         self.assertEqual(names[18:21], ['Conjunction ticket', 'Conjunction AED', 'Conjunction FC'])
-        self.assertEqual(names[21:], ['Other subnominals document AED', 'Document open in', 'Other subnominals related AED', 'Related open in', 'Other subnominals computed'])
+        self.assertEqual(names[21:], ['Other subnominals document AED', 'Document open in', 'Other subnominals original ticket AED', 'Original ticket open in', 'Other subnominals related AED', 'Related open in', 'Other subnominals computed'])
         self.assertEqual([name for _, some in rv.columns({'emd', 'raf', 'reissue', 'conjunction', 'others'}) for _, name, _ in some], ['Registers computed', 'LG doc AED', 'Short / Over doc AED', 'Paid Seat doc FC'])
 
     def test_of_the_document_and_of_its_related_documents(self):

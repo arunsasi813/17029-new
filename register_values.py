@@ -80,7 +80,7 @@ def columns(hide=(), home=None):
         out.append(('Conjunction ticket', [('next', 'Conjunction ticket', 'Ticket'), ('next_aed', 'Conjunction AED', 'AED'), ('next_fc', 'Conjunction FC', 'FC')]))
     if 'others' not in hide and (home is None or other_subs.any_kept(home)):
         name, some = other_subs.COLUMNS
-        out.append((name, [x for x in some if not (x[0] in ('oth_r', 'oth_in_r') and 'reissue' in hide)]))
+        out.append((name, [x for x in some if not (x[0] in other_subs.LINKED and 'reissue' in hide)]))
     return out
 
 
@@ -546,7 +546,7 @@ def ready(home, p, cells, start, found, args, hide=(), line=''):
             return
         count = files.db.execute('SELECT count(*) FROM beside_line').fetchone()[0]
         heads = _heads(hide)
-        made, told = cells.made(start, [('x_' + k, False if k in ('at', 'next', 'oth_at', 'oth_in', 'oth_in_r') else None if _emd(k) else True) for k, _ in heads]), ','.join(f'{_told(k)} AS x_{k}' for k, _ in heads)
+        made, told = cells.made(start, [('x_' + k, False if k in ('at', 'next', 'oth_at', 'oth_in', 'oth_in_o', 'oth_in_r') else None if _emd(k) else True) for k, _ in heads]), ','.join(f'{_told(k)} AS x_{k}' for k, _ in heads)
         for first in range(0, count, CHUNK):
             cur = files.db.execute(f'SELECT {made} FROM (SELECT l.n,{told} FROM {source} WHERE l.n BETWEEN {first} AND {first + CHUNK - 1}) ORDER BY n')
             while batch := cur.fetchmany(2000):

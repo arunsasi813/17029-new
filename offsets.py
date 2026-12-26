@@ -209,25 +209,31 @@ def scan(c,home,sub,basis):
 AT_ONCE=dict(all='1',exact='net=0',none='0')
 
 
-def match(c,home,sub,tol,mode,reason,at_once='all'):
+def match(c,home,sub,tol,mode,reason,at_once='all',others=False):
  """Within a save, over temp.scan: offset the Sale lines and the Refund lines of each document that net within the tolerance, and
  leave what can be matched with other lines in temp.pairs. at_once: a key of AT_ONCE; those that are not offset for it are left in
- temp.waits. Returns (reconciliation ID, groups, lines, net AED)."""
+ temp.waits. others: also the lines that are neither, among themselves; what nets only with lines whose type is not known is left in
+ temp.loose. Returns (reconciliation ID, groups, lines, net AED)."""
+ alone="kind IN ('Sale','Refund','Other')" if others else "kind IN ('Sale','Refund')"
  fits='lo<0 AND hi>0 AND abs(net)<=:tol';fils=dict(tol=int(tol*100))
  c.execute('CREATE TEMP TABLE sums AS SELECT key,kind,count(*) AS lines,sum(v) AS net,min(v) AS lo,max(v) AS hi FROM temp.scan GROUP BY key,kind')
  c.execute('CREATE INDEX temp.sums_key ON sums(key)')
- c.execute(f"CREATE TEMP TABLE fits AS SELECT row_number() OVER (ORDER BY key,kind DESC) AS n,key,kind,lines,net FROM temp.sums WHERE kind IN ('Sale','Refund') AND {fits} AND {AT_ONCE[at_once]} ORDER BY 1",fils)
- c.execute(f"CREATE TEMP TABLE waits AS SELECT key,kind,net FROM temp.sums WHERE kind IN ('Sale','Refund') AND {fits} AND NOT ({AT_ONCE[at_once]}) ORDER BY key",fils)
+ c.execute(f"CREATE TEMP TABLE fits AS SELECT row_number() OVER (ORDER BY key,kind DESC) AS n,key,kind,lines,net FROM temp.sums WHERE {alone} AND {fits} AND {AT_ONCE[at_once]} ORDER BY 1",fils)
+ c.execute(f"CREATE TEMP TABLE waits AS SELECT key,kind,net FROM temp.sums WHERE {alone} AND {fits} AND NOT ({AT_ONCE[at_once]}) ORDER BY key",fils)
  groups,moved,net=c.execute('SELECT count(*),coalesce(sum(lines),0),coalesce(sum(net),0) FROM temp.fits').fetchone()
  # One of Sale and Refund is left with other lines, and the type of every line is known: do not choose among competing components or unknown rows.
- c.execute(f"""CREATE TEMP TABLE pairs AS WITH rest AS (SELECT * FROM temp.sums WHERE NOT (kind IN ('Sale','Refund') AND {fits}))
+ c.execute(f"""CREATE TEMP TABLE pairs AS WITH rest AS (SELECT * FROM temp.sums WHERE NOT ({alone} AND {fits}))
   SELECT o.key,s.kind,s.net+o.net AS net FROM rest o CROSS JOIN rest s ON s.key=o.key AND s.kind IN ('Sale','Refund')
   WHERE o.kind='Other' AND NOT EXISTS(SELECT 1 FROM rest x WHERE x.key=o.key AND x.kind NOT IN ('Other',s.kind))
   AND min(s.lo,o.lo)<0 AND max(s.hi,o.hi)>0 AND abs(s.net+o.net)<=:tol ORDER BY o.key""",fils)
+ # A line without a type can be a Sale or a Refund. So it is never offset at once, and not proposed beside one of these that is left.
+ c.execute(f"""CREATE TEMP TABLE loose AS WITH rest AS (SELECT * FROM temp.sums WHERE NOT ({alone} AND {fits})),
+  found AS (SELECT key,sum(net) AS total FROM rest GROUP BY key HAVING max(kind='') AND NOT max(kind IN ('Sale','Refund')) AND min(lo)<0 AND max(hi)>0 AND abs(sum(net))<=:tol)
+  SELECT r.key,r.kind,f.total AS net FROM found f JOIN rest r ON r.key=f.key WHERE {int(others)} ORDER BY r.key""",fils)
  if not groups:return '',0,0,e.ZERO
  code=next_code(c);child=f"'AUTO-{code}'||printf('G%03d',f.n)";money="printf('%.2f',f.net/100.0)"
  c.execute(f'CREATE TEMP TABLE made({",".join(k+" TEXT" for k in closed.GROUP)},n INTEGER,PRIMARY KEY(id)) WITHOUT ROWID')
- c.execute(f"INSERT INTO temp.made SELECT {child},?,f.key,?,?,{money},{money if mode=='exchange' else repr('0')},{repr('0') if mode=='exchange' else f'CASE f.net WHEN 0 THEN 0 ELSE {money} END'},?,?||f.kind,?,f.n FROM temp.fits f",
+ c.execute(f"INSERT INTO temp.made SELECT {child},?,f.key,?,?,{money},{money if mode=='exchange' else repr('0')},{repr('0') if mode=='exchange' else f'CASE f.net WHEN 0 THEN 0 ELSE {money} END'},?,?||CASE f.kind WHEN 'Other' THEN 'Others' ELSE f.kind END,?,f.n FROM temp.fits f",
            (sub,date.today().isoformat(),mode,str(tol),reason,getpass.getuser()))
  c.execute('CREATE TEMP TABLE moved(child TEXT,id INTEGER,PRIMARY KEY(child,id)) WITHOUT ROWID')
  c.execute(f'INSERT INTO temp.moved SELECT {child},s.id FROM temp.fits f CROSS JOIN temp.scan s ON s.key=f.key AND s.kind=f.kind')
@@ -240,15 +246,15 @@ def match(c,home,sub,tol,mode,reason,at_once='all'):
  return code,groups,moved,e.from_cents(net)
 
 
-def generate(home,sub,tolerance,mode,basis='document',at_once='all'):
+def generate(home,sub,tolerance,mode,basis='document',at_once='all',others=False):
  """Match the open lines of a subnominal. Lines of one type, all Sale or all Refund, of a document are offset at once as far as at_once
  says (AT_ONCE); the other matches become proposals: those left out by at_once, and a Sale or Refund that nets only together with a
- receivable, spreadsheet or manual line."""
+ receivable, spreadsheet or manual line. others: these lines are also matched among themselves, in the same way as those of one type."""
  sub=e.normalize_sub(sub);tol=e.typed_money(tolerance,'tolerance')
  if tol<0 or mode not in ('exchange','no-line'):raise ValueError('Use a nonnegative AED tolerance and select a treatment.')
  if basis not in ('document','original','conjunction'):raise ValueError('Invalid reconciliation basis.')
  if at_once not in AT_ONCE:raise ValueError('Choose what is offset without approval.')
- out=dict(auto=0,proposed=0,waiting=0,mixed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO,code='')
+ out=dict(auto=0,proposed=0,waiting=0,others=0,left=0,mixed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO,code='')
  with closing(connect(home)) as c,c:
   c.execute('BEGIN IMMEDIATE');period=active(c,sub);recover_tags(c,home,sub)
   c.execute('DELETE FROM proposal_ticket WHERE id IN (SELECT id FROM offset_proposal WHERE sub=?)',(sub,))
@@ -259,13 +265,17 @@ def generate(home,sub,tolerance,mode,basis='document',at_once='all'):
   scan(c,home,sub,basis)
   if basis=='conjunction':out['proposed'],out['mixed']=conjunctions(c,sub,tol)
   else:
-   out['unclassified']=c.execute("SELECT count(*) FROM temp.scan WHERE kind=''").fetchone()[0]
-   code,out['auto'],out['moved'],net=match(c,home,sub,tol,mode,'Same original ticket and ' if basis=='original' else 'Same document and ',at_once)
-   for kind in ('Sale','Refund') if at_once!='all' else ():  # one after the other: a document can have a proposal for each
+   code,out['auto'],out['moved'],net=match(c,home,sub,tol,mode,'Same original ticket and ' if basis=='original' else 'Same document and ',at_once,others)
+   out['unclassified']=c.execute("SELECT count(*) FROM temp.scan s WHERE kind='' AND NOT EXISTS(SELECT 1 FROM temp.loose l WHERE l.key=s.key)").fetchone()[0]
+   if others:out['others']=c.execute("SELECT count(*) FROM temp.fits WHERE kind='Other'").fetchone()[0]
+   else:out['left']=c.execute("SELECT count(*) FROM temp.sums WHERE kind='Other' AND lo<0 AND hi>0 AND abs(net)<=?",(int(tol*100),)).fetchone()[0]
+   for kind in ('Sale','Refund','Other') if at_once!='all' else ():  # one after the other: a document can have a proposal for each
     out['waiting']+=propose(c,sub,tol,c.execute('''SELECT w.key,w.net,i.id,i.row_token FROM temp.waits w CROSS JOIN temp.scan s ON s.key=w.key AND s.kind=w.kind
       CROSS JOIN item i ON i.id=s.id WHERE w.kind=? ORDER BY w.rowid,s.id''',(kind,)),basis=='original')
    out['proposed']=out['waiting']+propose(c,sub,tol,c.execute("""SELECT p.key,p.net,i.id,i.row_token FROM temp.pairs p CROSS JOIN temp.scan s ON s.key=p.key AND s.kind IN (p.kind,'Other')
      CROSS JOIN item i ON i.id=s.id ORDER BY p.rowid,s.kind='Other',s.id"""),basis=='original')
+   out['proposed']+=propose(c,sub,tol,c.execute('''SELECT l.key,l.net,i.id,i.row_token FROM temp.loose l CROSS JOIN temp.scan s ON s.key=l.key AND s.kind=l.kind
+     CROSS JOIN item i ON i.id=s.id ORDER BY l.key,s.id'''),basis=='original')
    if code:out['code'],out['difference'],out['unrepresented']=code,net,net if mode=='no-line' else e.ZERO
    post_batch(c,code,sub,period,mode,net,groups=out['auto'])
   closed.sweep(c,home)
@@ -328,7 +338,7 @@ def approve(home,key,mode,reason,allowed=None,all_sub=None,proof=None):
    if sub and sub!=r['sub']:raise ValueError('Select proposals for one subnominal only.')
    sub=r['sub'];period=active(c,sub);tol=Decimal(r['tolerance']);net=eligible(rows,tol)
    types={category(x) for x in rows}
-   if (types not in ({'Sale','Other'},{'Refund','Other'},{'Sale'},{'Refund'}) if not paired(r['doc']) else not one_kind(rows)) or net is None or net!=Decimal(r['residual']):raise ValueError('Proposal no longer qualifies. Regenerate the list.')
+   if (not (types<={'Other',''} or types in ({'Sale','Other'},{'Refund','Other'},{'Sale'},{'Refund'})) if not paired(r['doc']) else not one_kind(rows)) or net is None or net!=Decimal(r['residual']):raise ValueError('Proposal no longer qualifies. Regenerate the list.')
    move(c,sub,r['doc'],rows,net,tol,mode,reason.strip(),False,period,batch)
    c.execute('DELETE FROM offset_proposal WHERE id=?',(proposal_key,));c.execute('DELETE FROM proposal_ticket WHERE id=?',(proposal_key,));count+=len(rows);total+=net  # the group has it all
   post_batch(c,batch,sub,period,mode,total)

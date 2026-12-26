@@ -1,8 +1,9 @@
 """What the other subnominals have open for the documents of a subnominal, as somebody computed it.
 
 Information beside the exceptions, like the register values (register_values.py), and read from the Exception Pool only: for each open ticket
-of the subnominal the AED that is open in other subnominals for the ticket itself, and for its related documents, the other tickets of its
-reissue chain, each with the subnominals it is in. Debit and credit subnominals both count.
+of the subnominal the AED that is open in other subnominals for the ticket itself, for its original ticket, and for its related tickets, the
+others of its reissue chain. Each says in which subnominals it is, the original and the related ones also with their numbers. Debit and
+credit subnominals both count.
 
 compute() works them out for one subnominal and keeps them until the next computation, in a line file (linefiles.py, table other_value) that
 other_set names. Only documents that were found elsewhere have a line. computed.py says when it was made, and what every subnominal had open
@@ -24,8 +25,12 @@ TABLE = 'other_value'  # of linefiles
 SPEC = linefiles.TABLES[TABLE]
 OPEN = "state IN ('open','pending')"
 COLUMNS = ('Other subnominals', [('oth', 'Other subnominals document AED', 'Document'), ('oth_in', 'Document open in', 'Open in'),
+                                 ('oth_o', 'Other subnominals original ticket AED', 'Original'), ('oth_in_o', 'Original ticket open in', 'Open in'),
                                  ('oth_r', 'Other subnominals related AED', 'Related'), ('oth_in_r', 'Related open in', 'Open in'), ('oth_at', 'Other subnominals computed', 'Computed')])
 KEYS = tuple(k for k, _, _ in COLUMNS[1])
+LINKED = KEYS[2:6]  # those that come from the reissue links
+NAMED = 6           # tickets that are named in a cell at most
+FORM = 'Original ticket'  # in what a computation used: the original ticket is told apart. An earlier version counted it among the related ones
 
 
 def prepare(c):
@@ -88,14 +93,18 @@ def compute(home, sub, actor, save=lambda label, fn: fn(), say=lambda text: None
         wanted, _ = rv.families(files)
         say('Looking in the other subnominals')
         db.execute(f'CREATE TEMP TABLE hit AS SELECT k%{rv.TEN} AS n,CASE WHEN k>={1000 * rv.TEN} THEN k//{rv.TEN}-1000 END AS code,sub,v FROM {lines} WHERE sub<>{mine} AND k%{rv.TEN} IN {wanted}')
-        db.execute(f'CREATE TEMP TABLE part AS SELECT a.own,a.g,a.n,h.sub,sum(h.v) AS v,count(*) AS lines {rv.matched(db)} GROUP BY 1,2,3,4')
-        # Of the family the part of the document itself is taken off, as in register_values.values().
-        db.execute("""CREATE TEMP TABLE beyond AS SELECT w.k,f.sub,f.v-coalesce(m.v,0) AS v FROM who w JOIN (SELECT g,sub,sum(v) AS v,sum(lines) AS lines FROM part WHERE NOT own GROUP BY g,sub) f ON f.g=w.t
-            LEFT JOIN part m ON NOT m.own AND m.g=w.t AND m.n=w.n AND m.sub=f.sub WHERE f.lines>coalesce(m.lines,0)""")
-        named = lambda: f"CASE WHEN count(*)=1 THEN any_value(sub) ELSE string_agg(sub||' '||{rv.MONEY.format('v')},', ' ORDER BY length(sub),sub) END"
-        both = [f'SELECT {k} AS k,CAST(sum(v) AS BIGINT) AS v,{named()} AS names FROM {name} GROUP BY 1' for k, name in (('g', 'part WHERE own'), ('k', 'beyond'))]
-        select = (f"SELECT {mine} AS sub,coalesce(a.k,b.k) AS k,{rv.AMOUNT.format('a.v')} AS oth,a.names AS oth_in,{rv.AMOUNT.format('b.v')} AS oth_r,b.names AS oth_in_r "
-                  f'FROM ({both[0]}) a FULL JOIN ({both[1]}) b ON b.k=a.k')
+        db.execute(f'CREATE TEMP TABLE part AS SELECT a.own,a.g,a.n,h.sub,max(h.code) AS code,sum(h.v) AS v {rv.matched(db)} GROUP BY 1,2,3,4')
+        # The document itself, the first ticket of its chain, and the others of the chain.
+        first = f'w.t%{rv.TEN}'
+        db.execute(f"""CREATE TEMP TABLE beyond AS SELECT g AS k,'d' AS kind,n,NULL AS code,sub,v FROM part WHERE own
+            UNION ALL SELECT w.k,CASE WHEN p.n={first} THEN 'o' ELSE 'r' END,p.n,p.code,p.sub,p.v FROM who w JOIN part p ON NOT p.own AND p.g=w.t AND p.n<>w.n""")
+        # In words, one entry for each ticket: "1762858000001 in M205 9.30, M692 174.14; 2858000002 in M205 78.64". A place alone needs no amount.
+        ticket = "CASE WHEN kind='d' THEN '' ELSE CASE WHEN max(code) IS NULL THEN '' ELSE lpad(CAST(max(code) AS VARCHAR),3,'0') END||lpad(CAST(n AS VARCHAR),10,'0')||' in ' END"
+        db.execute(f"""CREATE TEMP TABLE told AS SELECT k,kind,CAST(sum(v) AS BIGINT) AS v,array_to_string(list(t ORDER BY n)[1:{NAMED}],'; ')||CASE WHEN count(*)>{NAMED} THEN ' and '||(count(*)-{NAMED})||' more' ELSE '' END AS names
+            FROM (SELECT k,kind,n,sum(v) AS v,{ticket}||string_agg(sub||CASE WHEN many>1 THEN ' '||{rv.MONEY.format('v')} ELSE '' END,', ' ORDER BY length(sub),sub) AS t
+                FROM (SELECT *,count(*) OVER (PARTITION BY k,kind) AS many FROM beyond) GROUP BY k,kind,n) GROUP BY 1,2""")
+        one = lambda kind, end: f"{rv.AMOUNT.format(f'any_value(v) FILTER (kind={linefiles.lit(kind)})')} AS oth{end},any_value(names) FILTER (kind={linefiles.lit(kind)}) AS oth_in{end}"
+        select = f"SELECT {mine} AS sub,k,{one('d', '')},{one('r', '_r')},{one('o', '_o')} FROM told GROUP BY k"
         found = files.write(TABLE, pack, select, to=listed)['rows']
         note = ' '.join(filter(None, (said, archive.note(p, 'Reissue'))))
 
@@ -108,7 +117,7 @@ def compute(home, sub, actor, save=lambda label, fn: fn(), say=lambda text: None
                 linefiles.drop(p, TABLE, was)
             linefiles.enter(p, listed)
             p.execute('INSERT OR REPLACE INTO other_set VALUES(?,?,?,?)', (sub, pack, count, found))
-            computed.note(p, 'others', sub, actor, f"{found:,} of {count:,} document{'' if count == 1 else 's'} open in another subnominal", '', now, last)
+            computed.note(p, 'others', sub, actor, f"{found:,} of {count:,} document{'' if count == 1 else 's'} open in another subnominal", '', {**now, FORM: 1}, last)
     say('Keeping the values')
     save('Values of other subnominals', keep)
     return dict(sub=sub, documents=count, found=found, note=note)

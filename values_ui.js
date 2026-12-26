@@ -55,7 +55,7 @@
       const got = await route('values-page', { lines: JSON.stringify(lines) }); if (!current()) return;
       [...host.querySelectorAll('tbody tr:not(.detail-expansion)')].forEach((tr, i) => {
         const tds = [...tr.querySelectorAll('td.more')].slice(OWN[0][1].length), values = got.rows[i];
-        keys.forEach((k, j) => { const x = values[k] ?? ''; if (x) k === 'next' || k === 'at' || k === 'oth_at' ? tds[j].replaceChildren((k === 'next' ? ticketsOf : dated)(x)) : asMoney(tds[j], x) || (tds[j].textContent = x); });
+        keys.forEach((k, j) => { const x = values[k] ?? ''; if (x) k === 'next' || k === 'at' || k === 'oth_at' ? tds[j].replaceChildren((k === 'next' ? ticketsOf : dated)(x)) : asMoney(tds[j], x) || (k.startsWith('oth_in') ? tds[j].replaceChildren(node('span', { class: 'places', text: x.replaceAll('; ', '\n') })) : (tds[j].textContent = x)); });
         if (values.at === NEVER) tds[0].replaceChildren(dated(NEVER));
       });
       host.sized();
@@ -69,7 +69,7 @@
     const side = (v, key, end) => { const by = key === 'emd' ? COUPONS.flatMap((c, i) => v[c + end] ? [`coupon ${i + 1} ${moneyText(v[c + end])}`] : []) : []; return v[key + end] ? [...by, (by.length ? 'total ' : '') + moneyText(v[key + end])].join(', ') : ''; };
     if (doc && window.may('pool.registers')) route('values-page', { lines: JSON.stringify([[sub, doc, ccy || '']]) }).then(r => {
       const v = r.rows[0], said = REGISTERS.flatMap(([key, name, c]) => { const a = side(v, key, ''), b = side(v, key, '_r'); return a || b ? [`${name} ${c}: ${[a && 'document ' + a, b && 'related ' + b].filter(Boolean).join('; ')}`] : []; });
-      if (v.oth || v.oth_r) said.push(`Other subnominals AED: ${[v.oth && `document ${moneyText(v.oth)} in ${v.oth_in}`, v.oth_r && `related ${moneyText(v.oth_r)} in ${v.oth_in_r}`].filter(Boolean).join('; ')}`);
+      if (v.oth || v.oth_o || v.oth_r) said.push(`Other subnominals AED: ${[v.oth && `document ${moneyText(v.oth)} in ${v.oth_in}`, v.oth_o && `original ticket ${moneyText(v.oth_o)}, ${v.oth_in_o}`, v.oth_r && `related ${moneyText(v.oth_r)}, ${v.oth_in_r}`].filter(Boolean).join('; ')}`);
       if (v.next) said.push(`Conjunction ticket ${v.next}: AED ${moneyText(v.next_aed)}${v.next_fc ? `, FC ${moneyText(v.next_fc)}` : ''}`);
       p.replaceChildren(node('strong', { text: 'In the registers: ' }), said.join(' · '), said.length ? node('small', { text: ` (computed ${when(v.at)})` }) : ''); p.hidden = !said.length;
     }, () => {});

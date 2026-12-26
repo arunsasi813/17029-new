@@ -191,6 +191,87 @@ class AtOnce(App):
         self.refused('without approval', 'reco-generate', sub='M164', tolerance='0', mode='exchange', at_once='x')
 
 
+class Others(App):
+    """The tick that also clears the lines among themselves that are neither Sale nor Refund."""
+    def setUp(self):
+        super().setUp()
+        self.scope('M164')
+
+    def lines(self, doc, *some):
+        for aed, tag, *branch in some:
+            self.item(doc, str(aed), tag=tag, branch=branch[0] if branch else 'SLP')
+
+    def run_(self, **q):
+        return self.op('reco-generate', **dict(dict(sub='M164', tolerance='0.05', mode='exchange'), **q))
+
+    def state(self):
+        return self.sql("SELECT doc,count(*),state FROM item WHERE branch<>'Exchange Impact' GROUP BY doc,state ORDER BY doc,state")
+
+    def test_only_with_the_tick(self):
+        self.lines('2858000001', (10, '', 'Receivables'), (-4, '', 'Spreadsheet'), ('-5.99', 'Others'))
+        self.lines('2858000002', (10, '', 'Receivables'), (-3, '', 'Receivables'))  # it does not net
+        self.lines('2858000003', (7, 'Sale'), (-7, 'Others'), (2, '', 'Manual'), (-2, '', 'Manual'))  # Others with a Sale, as before: a proposal
+        r = self.run_()
+        self.assertEqual((r['auto'], r['proposed'], r['others'], r['left']), (0, 1, 0, 1))
+        r = self.run_(others='1')
+        self.assertEqual((r['auto'], r['moved'], r['proposed'], r['others'], r['left'], r['difference']), (1, 3, 1, 1, 0, '0.01'))
+        self.assertEqual(self.state(), [('2858000001', 3, 'offset'), ('2858000002', 2, 'open'), ('2858000003', 4, 'open')])
+        self.assertEqual(self.sql('SELECT reason FROM offset_group'), [('Same document and Others',)])
+        self.assertEqual(self.sql("SELECT aed FROM item WHERE branch='Exchange Impact'"), [('0.01',)])
+
+    def test_as_proposals(self):
+        self.lines('2858000001', (10, '', 'Receivables'), (-10, '', 'Spreadsheet')); self.lines('2858000002', (10, 'Others'), ('-9.98', 'Others'), (4, 'Sale'), (-4, 'Sale'))
+        r = self.run_(others='1', at_once='exact')
+        self.assertEqual((r['auto'], r['others'], r['proposed'], r['waiting']), (2, 1, 1, 1))
+        p = self.op('reco-all-preview', sub='M164'); self.op('reco-all-approve', sub='M164', proof=p['proof'], mode='no-line', reason='ok')
+        self.assertEqual({s for *_, s in self.state()}, {'offset'})
+
+    def test_a_line_without_a_type_is_only_proposed(self):
+        self.lines('2858000001', (10, ''), (-10, '', 'Receivables')); self.lines('2858000002', (10, ''), (-10, ''))
+        self.lines('2858000003', (10, ''), (-10, 'Others'), (5, 'Sale'))  # it could belong to the Sale
+        some = lambda r: [r[k] for k in ('auto', 'proposed', 'unclassified')]
+        self.assertEqual(some(self.run_()), [0, 0, 4]); self.assertEqual(some(self.run_(others='1')), [0, 2, 1])
+        rows = self.op('reco-proposals', sub='M164', size='25')['rows']; self.assertEqual(len(rows), 2)
+        p = self.op('reco-all-preview', sub='M164'); self.op('reco-all-approve', sub='M164', proof=p['proof'], mode='no-line', reason='seen')
+        self.assertEqual(self.state(), [('2858000001', 2, 'offset'), ('2858000002', 2, 'offset'), ('2858000003', 3, 'open')])
+
+    def test_by_original_ticket_and_in_a_credit_subnominal(self):
+        import tickets
+        path = self.home / 'r.csv'; path.write_text('ORIGINAL TICKET,Document\n2858000001,2858000002\n'); tickets.upload(self.home, path, '2026-08', 'ana')
+        self.op('side-save', sub='M164', to='credit', reason='x')
+        self.lines('2858000001', (10, '', 'Receivables')); self.lines('2858000002', (-10, '', 'Spreadsheet'))
+        self.assertEqual(self.run_(others='1')['auto'], 0)
+        r = self.run_(basis='original', others='1'); self.assertEqual((r['auto'], r['others'], r['moved']), (1, 1, 2))
+
+    def test_against_the_rules_line_by_line(self):
+        import random
+        from collections import defaultdict
+        from decimal import Decimal as D
+        rnd = random.Random(8); kinds = (('Sale', 'SLP'), ('Refund', 'SLP'), ('Others', 'SLP'), ('', 'Receivables'), ('', 'Spreadsheet'), ('', 'SLP'))
+        lines = [(f'28580{rnd.randrange(260):05d}', D(rnd.choice((-300, -200, -100, 100, 200, 300, 101, -102))) / 100, *rnd.choice(kinds)) for _ in range(700)]
+        for doc, aed, tag, branch in lines:
+            self.item(doc, str(aed), tag=tag, branch=branch)
+        of = defaultdict(lambda: defaultdict(list))
+        for doc, aed, tag, branch in lines:
+            of[doc][tag if tag in ('Sale', 'Refund') else 'Other' if tag or branch != 'SLP' else ''].append(aed)
+        fits = lambda x: bool(x) and min(x) < 0 < max(x) and abs(sum(x)) <= D('0.05')
+        gone, wait = {}, set()
+        for doc, by in of.items():
+            rest = {}
+            for kind, x in by.items():
+                if kind and fits(x):
+                    gone[doc, kind] = len(x)
+                else:
+                    rest[kind] = x
+            one = [k for k in ('Sale', 'Refund') if k in rest]
+            if 'Other' in rest and len(one) == 1 and '' not in rest and fits(rest['Other'] + rest[one[0]]) or '' in rest and not one and fits(rest[''] + rest.get('Other', [])):
+                wait.add(doc)
+        r = self.run_(others='1')
+        self.assertEqual((r['auto'], r['moved'], r['others'], r['proposed']), (len(gone), sum(gone.values()), sum(k == 'Other' for _, k in gone), len(wait)))
+        self.assertEqual({d for d, in self.sql('SELECT doc FROM offset_proposal')}, wait); self.assertGreater(r['others'], 5); self.assertGreater(len(wait), 5)
+        self.assertEqual({(d, x.rsplit(' ', 1)[1].replace('Others', 'Other')) for d, x in self.sql('SELECT doc,reason FROM offset_group')}, set(gone))
+
+
 if __name__ == '__main__':
     import unittest
     unittest.main()

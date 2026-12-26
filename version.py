@@ -6,14 +6,11 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.1'
+NUMBER = '2026.12.2'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Common Line ID: one ID for all Sale, all Refund or all other lines of a document in every month, in the Exception Pool and the Offset Pool, with comments, final remarks and notes for all its lines',
-    'Maintenance: an administrator schedules it, everyone is warned, and the other PCs are disconnected from the shared folder while it runs',
-    'Updates: an administrator publishes a new version once, and every PC installs it with one click',
-    'Input Centre: the grid of files shows new subnominals before their opening is registered',
-    'Dashboard: all cards in one row, and long final remarks on one line',
+    'Reconciliation: a tick clears Others among themselves, that is receivables, spreadsheet, manual and all other lines that are neither Sale nor Refund, also in credit subnominals',
+    'Exception Pool, other subnominals: the original ticket has columns of its own, and the original and each related ticket are named with the subnominal they are open in',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

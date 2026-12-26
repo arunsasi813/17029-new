@@ -58,7 +58,7 @@
   document.addEventListener('rights', () => { if (!asked) void watch(); if (onPage() === 'compute' && !table_) void open(); });
 
   /* ---- 2. Computations ---- */
-  const box = el('compute-box'), WHAT = { reissue: 'The original ticket of each open document', next: 'Whether a document is in the files of the next month', registers: 'What LG, RAF, Short / Over, Paid Seat and EMD hold', others: 'What other subnominals have open for it and its related documents' };
+  const box = el('compute-box'), WHAT = { reissue: 'The original ticket of each open document', next: 'Whether a document is in the files of the next month', registers: 'What LG, RAF, Short / Over, Paid Seat and EMD hold', others: 'What other subnominals have open for it, its original ticket and its related tickets' };
   const STAND = { ok: ['Up to date', 'good'], late: ['Out of date', 'wait'], never: ['Not yet', ''] }, STEP = { waiting: ['Waiting', ''], running: ['Running', 'busy'], done: ['Done', 'good'], failed: ['Not possible', 'bad'], nofile: ['No file yet', 'wait'], stopped: ['Stopped', ''] };
   const said = line(), kindsBox = node('div', { class: 'kind-cards' }), late = check('late', 'Only what is not up to date', true, 'Leaves out what was computed and has not changed since'), blank = check('new', 'Registers: only documents without values', false, 'Documents that were computed keep their values');
   const next = input('month', { type: 'month' }), period = input('period', { type: 'month' }), more = node('details', {}, node('summary', { text: 'More options' }), node('div', { class: 'forms' }, field('Next coverage month (blank: the month after the released one)', next), field('Only the lines of the accounting month', period)), blank);
