@@ -204,13 +204,19 @@ def scan(c,home,sub,basis):
  c.execute('CREATE INDEX temp.scan_key ON scan(key,kind,v)')
 
 
-def match(c,home,sub,tol,mode,reason):
+# What is offset without a proposal: every document whose lines of one type net within the tolerance, only those that net to 0.00, or none.
+AT_ONCE=dict(all='1',exact='net=0',none='0')
+
+
+def match(c,home,sub,tol,mode,reason,at_once='all'):
  """Within a save, over temp.scan: offset the Sale lines and the Refund lines of each document that net within the tolerance, and
- leave what can be matched with other lines in temp.pairs. Returns (reconciliation ID, groups, lines, net AED)."""
+ leave what can be matched with other lines in temp.pairs. at_once: a key of AT_ONCE; those that are not offset for it are left in
+ temp.waits. Returns (reconciliation ID, groups, lines, net AED)."""
  fits='lo<0 AND hi>0 AND abs(net)<=:tol';fils=dict(tol=int(tol*100))
  c.execute('CREATE TEMP TABLE sums AS SELECT key,kind,count(*) AS lines,sum(v) AS net,min(v) AS lo,max(v) AS hi FROM temp.scan GROUP BY key,kind')
  c.execute('CREATE INDEX temp.sums_key ON sums(key)')
- c.execute(f"CREATE TEMP TABLE fits AS SELECT row_number() OVER (ORDER BY key,kind DESC) AS n,key,kind,lines,net FROM temp.sums WHERE kind IN ('Sale','Refund') AND {fits} ORDER BY 1",fils)
+ c.execute(f"CREATE TEMP TABLE fits AS SELECT row_number() OVER (ORDER BY key,kind DESC) AS n,key,kind,lines,net FROM temp.sums WHERE kind IN ('Sale','Refund') AND {fits} AND {AT_ONCE[at_once]} ORDER BY 1",fils)
+ c.execute(f"CREATE TEMP TABLE waits AS SELECT key,kind,net FROM temp.sums WHERE kind IN ('Sale','Refund') AND {fits} AND NOT ({AT_ONCE[at_once]}) ORDER BY key",fils)
  groups,moved,net=c.execute('SELECT count(*),coalesce(sum(lines),0),coalesce(sum(net),0) FROM temp.fits').fetchone()
  # One of Sale and Refund is left with other lines, and the type of every line is known: do not choose among competing components or unknown rows.
  c.execute(f"""CREATE TEMP TABLE pairs AS WITH rest AS (SELECT * FROM temp.sums WHERE NOT (kind IN ('Sale','Refund') AND {fits}))
@@ -233,11 +239,15 @@ def match(c,home,sub,tol,mode,reason):
  return code,groups,moved,e.from_cents(net)
 
 
-def generate(home,sub,tolerance,mode,basis='document'):
+def generate(home,sub,tolerance,mode,basis='document',at_once='all'):
+ """Match the open lines of a subnominal. Lines of one type, all Sale or all Refund, of a document are offset at once as far as at_once
+ says (AT_ONCE); the other matches become proposals: those left out by at_once, and a Sale or Refund that nets only together with a
+ receivable, spreadsheet or manual line."""
  sub=e.normalize_sub(sub);tol=e.typed_money(tolerance,'tolerance')
  if tol<0 or mode not in ('exchange','no-line'):raise ValueError('Use a nonnegative AED tolerance and select a treatment.')
  if basis not in ('document','original','conjunction'):raise ValueError('Invalid reconciliation basis.')
- out=dict(auto=0,proposed=0,mixed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO,code='')
+ if at_once not in AT_ONCE:raise ValueError('Choose what is offset without approval.')
+ out=dict(auto=0,proposed=0,waiting=0,mixed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO,code='')
  with closing(connect(home)) as c,c:
   c.execute('BEGIN IMMEDIATE');period=active(c,sub);recover_tags(c,home,sub)
   c.execute('DELETE FROM proposal_ticket WHERE id IN (SELECT id FROM offset_proposal WHERE sub=?)',(sub,))
@@ -249,8 +259,11 @@ def generate(home,sub,tolerance,mode,basis='document'):
   if basis=='conjunction':out['proposed'],out['mixed']=conjunctions(c,sub,tol)
   else:
    out['unclassified']=c.execute("SELECT count(*) FROM temp.scan WHERE kind=''").fetchone()[0]
-   code,out['auto'],out['moved'],net=match(c,home,sub,tol,mode,'Same original ticket and ' if basis=='original' else 'Same document and ')
-   out['proposed']=propose(c,sub,tol,c.execute("""SELECT p.key,p.net,i.id,i.row_token FROM temp.pairs p CROSS JOIN temp.scan s ON s.key=p.key AND s.kind IN (p.kind,'Other')
+   code,out['auto'],out['moved'],net=match(c,home,sub,tol,mode,'Same original ticket and ' if basis=='original' else 'Same document and ',at_once)
+   for kind in ('Sale','Refund') if at_once!='all' else ():  # one after the other: a document can have a proposal for each
+    out['waiting']+=propose(c,sub,tol,c.execute('''SELECT w.key,w.net,i.id,i.row_token FROM temp.waits w CROSS JOIN temp.scan s ON s.key=w.key AND s.kind=w.kind
+      CROSS JOIN item i ON i.id=s.id WHERE w.kind=? ORDER BY w.rowid,s.id''',(kind,)),basis=='original')
+   out['proposed']=out['waiting']+propose(c,sub,tol,c.execute("""SELECT p.key,p.net,i.id,i.row_token FROM temp.pairs p CROSS JOIN temp.scan s ON s.key=p.key AND s.kind IN (p.kind,'Other')
      CROSS JOIN item i ON i.id=s.id ORDER BY p.rowid,s.kind='Other',s.id"""),basis=='original')
    if code:out['code'],out['difference'],out['unrepresented']=code,net,net if mode=='no-line' else e.ZERO
    post_batch(c,code,sub,period,mode,net,groups=out['auto'])
@@ -314,7 +327,7 @@ def approve(home,key,mode,reason,allowed=None,all_sub=None,proof=None):
    if sub and sub!=r['sub']:raise ValueError('Select proposals for one subnominal only.')
    sub=r['sub'];period=active(c,sub);tol=Decimal(r['tolerance']);net=eligible(rows,tol)
    types={category(x) for x in rows}
-   if (types not in ({'Sale','Other'},{'Refund','Other'}) if not paired(r['doc']) else not one_kind(rows)) or net is None or net!=Decimal(r['residual']):raise ValueError('Proposal no longer qualifies. Regenerate the list.')
+   if (types not in ({'Sale','Other'},{'Refund','Other'},{'Sale'},{'Refund'}) if not paired(r['doc']) else not one_kind(rows)) or net is None or net!=Decimal(r['residual']):raise ValueError('Proposal no longer qualifies. Regenerate the list.')
    move(c,sub,r['doc'],rows,net,tol,mode,reason.strip(),False,period,batch)
    c.execute('DELETE FROM offset_proposal WHERE id=?',(proposal_key,));c.execute('DELETE FROM proposal_ticket WHERE id=?',(proposal_key,));count+=len(rows);total+=net  # the group has it all
   post_batch(c,batch,sub,period,mode,total)
@@ -398,8 +411,8 @@ def in_groups(c,rows):
 
 def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None):
  # hide: for the pool, what is left out of the columns with the values of the registers (register_values.columns); None: without these columns.
- import register_values,tagging
- doc=wildcard.clean(doc);more,extra=tagging.condition(remark,account)
+ import other_subs,register_values,tagging
+ hide=other_subs.hidden(home,hide);doc=wildcard.clean(doc);more,extra=tagging.condition(remark,account)
  if doc and kind=='pool':part,args=wildcard.pool(doc);more+=' AND '+part;extra+=args
  sub=e.normalize_sub(sub) if sub.strip() else '';period=e.period_key(period) if period.strip() else ''
  if kind not in ('pool','offsets'):raise ValueError('Invalid pool export.')

@@ -116,7 +116,7 @@ class Figures(App):
             for r in items:
                 r['age'], r['remark'] = short[reports.bucket(r['gl'], r['period'], today, True)[0]], r['remark'] or '(Blank)'
             got = self.read(kind='remark_age', by='line', **q)['ages']
-            heads = [a for a, _ in got['ages']]
+            heads = [a for a, *_ in got['ages']]
             want = {}
             for remark in {r['remark'] for r in items}:
                 own = [r for r in items if r['remark'] == remark]
@@ -134,8 +134,28 @@ class Figures(App):
             # By document: the same amounts, and as many as the documents there are.
             docs = self.read(kind='remark_age', by='doc', **q)['ages']
             self.assertEqual(docs['total'][1], [len(self.items(subs, True)), got['total'][1][1]])
-            self.assertEqual(sum(self.op('dashboard-items', by='doc', age=a, **q)['total'] for a, _ in docs['ages']), docs['total'][1][0])
+            self.assertEqual(sum(self.op('dashboard-items', by='doc', age=a, **q)['total'] for a, *_ in docs['ages']), docs['total'][1][0])
         self.refused('one of the ages', 'dashboard-items', age='Old')
+
+    def test_ages_up_to_three_months_as_one(self):
+        with closing(pool.db(self.home)) as c, c:
+            for n, (ident,) in enumerate(c.execute("SELECT id FROM item WHERE state='open' ORDER BY id LIMIT 90").fetchall()):
+                day = reports.shift(date.today(), -(n % 3)).replace(day=1).isoformat() if n % 3 else date.today().isoformat()
+                c.execute('UPDATE item SET gl_date=? WHERE id=?', (day, ident))
+        read = lambda young: self.read(kind='remark_age', by='line', young=young)['ages']
+        whole = read('split')
+        for young, first in (('split', [['0-1 month', False, 1], ['1-2 months', False, 2], ['2-3 months', False, 3]]), ('half', [['0-1 month', False, 1], ['1-3 months', False, 3]]), ('whole', [['0-3 months', False, 3]])):
+            got, n = read(young), len(first)
+            self.assertEqual(got['ages'], first + [['3-6 months', False, 4], ['6-12 months', True, 5], ['Over 1 year', True, 6]] + [a for a in whole['ages'] if not a[2]])
+            self.assertEqual((got['total'][1], sum(x[0] for x in got['total'][0][:n]), got['total'][0][n:]), (whole['total'][1], sum(x[0] for x in whole['total'][0][:3]), whole['total'][0][3:]))
+            for (name, *_), (count, aed) in zip(got['ages'], got['total'][0]):
+                x = dashboard.items(self.home, dict(by='line', young=young, age=name))
+                self.assertEqual((x['total'], D(x['aed'])), (count, D(aed)))
+                self.assertLessEqual({r[7] for r in x['rows']}, {name})
+            rows = self.read(kind='ageing', by='line', young=young)['rows']
+            self.assertEqual(sum(v[0] for r in rows for v in r[1].values()), whole['total'][1][0])
+        self.assertIn('Up to 3 months', [r[0] for r in self.read(kind='ageing', by='line', young='whole')['rows']])
+        self.refused('listed kinds', 'dashboard', young='x')
 
     def test_many_final_remarks_are_put_together(self):
         with closing(pool.db(self.home)) as c, c:

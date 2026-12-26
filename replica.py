@@ -67,11 +67,11 @@ import people
 import segments
 
 FORMAT = 1
-APP = 'p17029-data-8'  # data rules of this app version: copies made by another version do not mix
+APP = 'p17029-data-9'  # data rules of this app version: copies made by another version do not mix
 # Versions that keep their data as this one does, so that nothing is converted. They do not know what is switched off for somebody and what
 # is in the archive (features.py, archive.py), or, for version 7, of financial years, order codes and the short entry IDs: the first administrator who starts this version
 # marks the shared folder (mark()), and they are refused there.
-SAME_APPS = ('p17029-data-6', 'p17029-data-7')
+SAME_APPS = ('p17029-data-6', 'p17029-data-7', 'p17029-data-8')
 # Earlier versions, brought to this one by shared_mode.convert(). 2: whole files, lines inside the databases; 3: files in parts, but
 # the tables of before compact.py; 4 and 5: lines in the databases of each PC (segments.py). Those two used each other's files.
 PREVIOUS_APPS = ('p17029-data-2', 'p17029-data-3', 'p17029-data-4', 'p17029-data-5')

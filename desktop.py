@@ -27,7 +27,7 @@ import lookup
 import intake, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
-import originals, restore, sides, dashboard
+import originals, restore, sides, dashboard, jobs, computations, opening_parts
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
@@ -42,7 +42,7 @@ def valid_size(width,height):
 
 # How the app looks on this PC: preference -> (default, allowed values).
 LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',set(dashboard.KINDS)),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
-      'dash_show':('aed',{'aed','n'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
+      'dash_show':('aed',{'aed','n'}),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
 
@@ -73,12 +73,12 @@ class Bridge:
         data.mkdir(parents=True,exist_ok=True)
         self._tl=local(); self._top=Path(top or data); self._sharing_now=None; self._years_kept=[]; self._years_seen=0
         self._home=data if top else years.current(data)
-        self._window=None; self._files={}; self._jobs={}; self._steps={}; self._resting=None; self._engines=datastore.engines(); self._lock=Lock()
+        self._window=None; self._files={}; self._jobs={}; self._facts={}; self._run=None; self._steps={}; self._resting=None; self._engines=datastore.engines(); self._lock=Lock()
         if not top: year_ops.link(self)
         if not defer: self._open()
         self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
         self._prefs=read_preferences(self._prefs_path); report_style.use(self._prefs['report_style'])
-        self._pool=ThreadPoolExecutor(max_workers=1)
+        self._lanes={}; self._pool=self._lane('light')  # jobs.py says which job goes where
         # Write locks and presence heartbeat; see coord.py and coord_ops.py.
         root=Path(lock_folder) if lock_folder else data/'coord'
         self._coord=coord.Coordinator(root,self._actor); self._shared_profile=shared_profile
@@ -111,6 +111,18 @@ class Bridge:
         """Work on a shared workspace: saves go through sharing (replica.Sharing), which also catches up in the background."""
         self._sharing_now=sharing; sharing.coordinator=self._coord; self._years_seen=0; year_ops.link(self); sharing.start()
 
+    def _lane(self, name):
+        if name not in self._lanes: self._lanes[name]=ThreadPoolExecutor(max_workers=1,thread_name_prefix=name)
+        return self._lanes[name]
+
+    def _busy(self, but=()):
+        """The facts of the jobs that run. but: lanes that do not count."""
+        return [self._facts[i] for i,j in self._jobs.items() if not j.done() and self._facts[i]['lane'] not in but]
+
+    def _others_busy(self):
+        """Whether a job other than the one of this thread runs."""
+        with self._lock: return any(not j.done() for i,j in self._jobs.items() if i!=getattr(self._tl,'job',None))
+
     def _shrink(self):
         """While the window is open: give back what the closed lines of a month took in the databases. Not worth a message when it cannot."""
         import compact
@@ -132,7 +144,9 @@ class Bridge:
     def _close(self):
         if self._resting: self._resting.cancel()
         if self._sharing_now: self._sharing_now.stop()
-        self._coord.stop(); self._pool.shutdown(cancel_futures=True)
+        if self._run: self._run.stop=True
+        self._coord.stop()
+        for lane in self._lanes.values(): lane.shutdown(cancel_futures=True)
 
     def _write_preferences(self, **changes):
         with self._prefs_lock:
@@ -172,7 +186,7 @@ class Bridge:
             **dict.fromkeys(('Notes list','Split list'),('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',)),
             'Manual month':('Filled template (*.xlsx)',),
             'Balances':('OF balances (*.xlsx;*.xlsm;*.csv;*.txt)',),
-            'Closing lines':('Filled template (*.xlsx)',),
+            'Closing lines':('Filled template (*.xlsx)',), 'Documents of an opening':('Filled template (*.xlsx;*.csv)',),
             'Opening pool':('Opening pool files (*.xlsx;*.csv)',),
             'Receivables breakup':('Receivables workbook (*.xlsx)',),
             'CCD':('CCD4009 files (*.dlt)',),
@@ -205,8 +219,8 @@ class Bridge:
 
     def _start(self, fn, *args):
         with self._lock:
-            if any(not j.done() for j in self._jobs.values()): raise ValueError('Another job is running.')
-            if len(self._jobs)>=10: self._jobs.pop(next(iter(self._jobs)))
+            op=getattr(self._tl,'op','') or ''; lane=jobs.room(op,self._busy())
+            for old in [i for i,j in self._jobs.items() if j.done()][:max(0,len(self._jobs)-9)]: self._jobs.pop(old); self._facts.pop(old,None)
             if self._sharing and not getattr(fn,'saves_itself',False):
                 # A background job runs on the latest shared data and keeps other PCs' saves back once it saves.
                 fn=self._shared_job(fn,getattr(self._tl,'op','') or 'job')
@@ -215,7 +229,9 @@ class Bridge:
                 self._tl.job=ident; self._tl.home=home; sides.use(side)
                 try: return bound(*args)
                 finally: self._tl.job=None; self._tl.home=None; self._steps.pop(ident,None); self._rest(True)
-            self._jobs[ident]=self._pool.submit(job,*args)
+            page,tab=getattr(self._tl,'came','').partition(' ')[::2]
+            self._facts[ident]=dict(op=op,lane=lane,page=page,tab=tab or side or 'dash',at=time.time(),seen=False)
+            self._jobs[ident]=self._lane(lane).submit(job,*args)
         return {'id':ident}
 
     def _say(self, text):
@@ -548,12 +564,13 @@ class Bridge:
     def _call(self, op, q):
         side=str((q or {}).get('side') or '')  # the tab of the page: debit, credit, or '' for both (sides.py)
         fy=str((q or {}).get('fy') or '')  # the financial year it shows, '' for the one that is worked in (year_ops.py)
+        self._tl.came=str((q or {}).get('from') or '')  # the screen that asks, and its tab: a job is found again there
         sides.use(side)
         try:
             if fy and not year_ops.everywhere(op):
                 self._tl.home=year_ops.home_of(self,fy)
                 if self._tl.home: year_ops.allowed(op,years.parse(fy))
-            return self._asked(op,{**{k:v for k,v in (q or {}).items() if k not in ('side','fy')},**({'shows':fy} if fy and op in ('360-search','year-list') else {})})
+            return self._asked(op,{**{k:v for k,v in (q or {}).items() if k not in ('side','fy','from')},**({'shows':fy} if fy and op in ('360-search','year-list') else {})})
         finally: sides.use(''); self._tl.home=None
 
     def _asked(self, op, q):
@@ -564,12 +581,12 @@ class Bridge:
             perms=workspace.permissions(self._data,self._actor)  # another year was opened at this moment
         workspace.authorize(perms,op,q)
         allowed=workspace.scope_set(perms)
-        if sides.now() and op not in ('job','preferences') and not op.startswith(('coord-','settings-')):
+        if sides.now() and op not in ('job','jobs-now','preferences') and not op.startswith(('coord-','settings-')):
             if op not in sides.FREE:
                 for sub in [q.get('sub'),*(re.split(r'[\s,;]+',str(q.get('subs') or '')) if op=='generate' else ())]:sides.check(self._data,sub)
             allowed=sides.allowed(self._data,allowed)
         if op.startswith('coord-'):return coord_ops.panel(self,op,q,perms)
-        if op not in ('job','preferences'):self._coord.touch()
+        if op not in ('job','jobs-now','preferences'):self._coord.touch()
         body=lambda:self._dispatch(op,q,perms,allowed)
         if self._sharing and (op not in workspace.READ or op in SHARED_WRITES) and op!='settings-status':
             # A save is made on the latest shared data and repeated if another PC saved first.
@@ -613,7 +630,7 @@ class Bridge:
             return workspace.feature_save(self._data,self._actor,q.get('scope'),q.get('name',''),changes)
         if op in ('settings-group-save','settings-user-save','settings-folder-save'):
             with self._lock:
-                if any(not j.done() for j in self._jobs.values()):raise ValueError('Wait for the current job to finish.')
+                if self._busy(() if op=='settings-folder-save' else ('compute',)):raise ValueError('Wait for the current job to finish.')
                 if op=='settings-group-save':
                     result=workspace.save_group(self._data,self._actor,q)
                 elif op=='settings-user-save':
@@ -686,6 +703,8 @@ class Bridge:
         if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in (*reports.META,'order') if k in q},allowed)
         if op.startswith('notes-'):return self._notes(op,q,perms,allowed)
         if op in entry_ops.OPS:return entry_ops.run(self,op,q,perms,allowed)
+        if op in computations.OPS:return computations.OPS[op](self,q,perms,allowed)
+        if op in opening_parts.OPS:return opening_parts.OPS[op](self,q,perms,allowed)
         if op.startswith('ccd-diff-'):return self._ccd_diff(op,q)
         if op=='report-summary':return self._start(lambda:features.trim_report(reports.summary(self._data,q.get('sub',''),q.get('age_mode')=='detailed',q.get('age_status')=='next-month'),perms['off']))
         if op=='report-export':
@@ -792,8 +811,12 @@ class Bridge:
         if op.startswith('manual-') and op in ('manual-template','manual-load','manual-add'):return self._manual_month(op,q,perms)
         if op=='paid-search':return related.paid_search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
         if op=='ticket-search':return tickets.search(self._data,q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
-        if op=='ticket-recalculate':return self._start(tickets.recalculate,self._data,q['sub'],q.get('period',''),allowed,self._actor,q.get('years',''))
-        if op=='reco-generate':return self._start(offsets.generate,self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'))
+        if op=='ticket-recalculate':
+            save=self._sharing.run if self._sharing else (lambda label,fn:fn())
+            def links():return tickets.recalculate(self._data,q['sub'],q.get('period',''),allowed,self._actor,q.get('years',''),save,self._say)
+            links.saves_itself=True  # a short save at the end
+            return self._start(links)
+        if op=='reco-generate':return self._start(offsets.generate,self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'),q.get('at_once') or 'all')
         if op=='reco-approve':return self._start(offsets.approve,self._data,q['key'].split(',') if isinstance(q['key'],str) and ',' in q['key'] else q['key'],q['mode'],q['reason'],allowed)
         if op=='reco-all-preview':return self._start(offsets.preview_all,self._data,q['sub'],allowed)
         if op=='reco-all-approve':return self._start(offsets.approve,self._data,None,q['mode'],q['reason'],allowed,q['sub'],q['proof'])
@@ -861,7 +884,7 @@ class Bridge:
             path,sha=picked
             if 'revision' in q and engine.normalize_sub(q['sub'])!=q.get('edit_sub'):
                 raise ValueError('The replacement file must use the selected subnominal.')
-            return self._start(pool.opening,self._data,q['sub'],q['period'],q['closing'],path,sha,q.get('revision'),q.get('reason',''))
+            return self._start(pool.opening,self._data,q['sub'],q['period'],q['closing'],path,sha,q.get('revision'),q.get('reason',''),q.get('rest')=='1')
         if op=='ar-clear':
             slot='Receivables breakup'
             with self._lock: path=self._files.get(slot)
@@ -897,7 +920,15 @@ class Bridge:
         if op=='job':
             with self._lock: f=self._jobs.get(q.get('id'))
             if not f: raise ValueError('Unknown or expired job.')
-            return {'state':'done','result':f.result()} if f.done() else {'state':'running','step':self._steps.get(q.get('id'),'')}
+            if f.done():
+                self._facts[q['id']]['seen']=True
+                return {'state':'done','result':f.result()}
+            step=self._steps.get(q.get('id'),'')
+            return {'state':'running','step':step if isinstance(step,str) else step['text']}
+        if op=='jobs-now':
+            with self._lock:
+                if q.get('seen') in self._facts:self._facts[q['seen']]['seen']=True
+                return jobs.listing(self._facts,self._jobs,self._steps)
         if op=='upload':
             with self._lock: path=self._files.get(q.get('role'))
             if not path: raise ValueError('Choose an input file first.')
@@ -905,7 +936,7 @@ class Bridge:
         if op=='ccd': return self._start(engine.ccd_lookup,self._data,q['invoice'],q['currency'],q['period'],q['expected'])
         if op=='activate':
             with self._lock:
-                if any(not j.done() for j in self._jobs.values()): raise ValueError('Wait for the current job to finish.')
+                if self._busy(('compute',)): raise ValueError('Wait for the current job to finish.')
                 return gen.activate(self._data,int(q['id']))
         if op=='release-options':
             import re

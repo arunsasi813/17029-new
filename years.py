@@ -49,12 +49,12 @@ USUAL = {'LG': 3, 'RAF': 3, 'Paid Seat': 3, 'EMD': 3, 'Reissue': 12, 'CCD': 3}  
 # What each table of the pool is for the next year. test_years.py fails when a table is in none of these.
 EMPTY = ('allocation', 'input_used', 'item_split', 'offset_batch', 'offset_batch_member', 'offset_group', 'offset_group_number', 'offset_proposal', 'proposal_ticket', 'group_reversal', 'group_reversal_item',
          'release', 'variance_release', 'opening_history', 'opening_history_item', 'manual_impact', 'manual_impact_post', 'gap_post', 'next_run', 'report_copy', 'closed_pack', 'closed_sum', 'closed_code', 'closed_out',
-         'closed_shelf', 'original_file', CLOSED)
+         'closed_shelf', 'original_file', 'opening_part', CLOSED)
 OF_LINES = ('item_account', 'order_code', 'annotation_audit')  # by Line ID: of the lines that go over
 OF_ENTRIES = ('entry_transfer', 'entry_seen')
 CARRIED = ('item', 'scope', 'entry', 'of_balance', 'ar_given', 'line_file', 'line_archive', 'fiscal')  # looked at one by one in _pool()
 KEPT = ('account', 'account_audit', 'account_sub', 'entry_column', 'remark', 'gap_limit', 'manual_tolerance', 'sub_credit', 'sub_credit_log', 'subnominal_status', 'subnominal_audit', 'id_registry', 'ticket_file',
-        'reissue_refresh', 'value_run', 'value_set', 'report_relationship', 'report_relationship_audit', 'saved_report', 'saved_lookup', 'archive_log', 'register_audit', 'fiscal_log', 'rounded_to_2_decimals')
+        'reissue_refresh', 'value_run', 'value_set', 'computed', 'other_set', 'report_relationship', 'report_relationship_audit', 'saved_report', 'saved_lookup', 'archive_log', 'register_audit', 'fiscal_log', 'rounded_to_2_decimals')
 
 
 # ---- the calendar ------------------------------------------------------------------------------------

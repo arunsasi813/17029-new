@@ -100,6 +100,9 @@ def _schema(c):
  from balances import prepare as prepare_balances
  from order_codes import prepare as prepare_orders
  from years import prepare as prepare_years
+ from computed import prepare as prepare_computed
+ from other_subs import prepare as prepare_others
+ from opening_parts import prepare as prepare_parts
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -115,6 +118,9 @@ def _schema(c):
  prepare_balances(c)
  prepare_orders(c)
  prepare_years(c)
+ prepare_computed(c)
+ prepare_others(c)
+ prepare_parts(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)
  _index(c)
@@ -175,14 +181,14 @@ def opening_row(n,row):
  doc,inv,ofdoc,ccy,fc,amount,branch,gl,*tags=row
  tag=tags[0].strip().title() if tags else ''
  if tag not in ('','Sale','Refund','Others'):raise ValueError(f'Opening row {n}: use Sale, Refund, Others or blank in Sale / Refund.')
- pending=branch.casefold()=='receivables' and not doc
- if not branch or (not doc and not pending) or (pending and not (inv or ofdoc)):raise ValueError(f'Opening row {n}: invalid reference or branch.')
+ pending=branch.casefold()=='receivables' and not doc;rest=branch.casefold()=='opening balance' and not doc  # the part without documents, see opening_parts.py
+ if not branch or (not doc and not pending and not rest) or (pending and not (inv or ofdoc)):raise ValueError(f'Opening row {n}: invalid reference or branch.')
  if ccy and not re.fullmatch('[A-Za-z]{3}',ccy):raise ValueError(f'Opening row {n}: Currency must be blank or a three-letter code.')
  try:entered=ow.opening_amount(fc) if fc else None
  except ValueError as err:raise ValueError(f'Opening row {n}, Entered Value: {err}') from err
  try:aed=ow.opening_amount(amount)
  except ValueError as err:raise ValueError(f'Opening row {n}, Accounted Value (AED): {err}') from err
- return doc,inv,ofdoc,ccy,entered,aed,'Receivables' if pending else branch,gl,pending,tag
+ return doc,inv,ofdoc,ccy,entered,aed,'Receivables' if pending else 'Opening balance' if rest else branch,gl,pending,tag
 
 
 def opening_annotations(n,row):
@@ -268,8 +274,9 @@ def export_opening(home,sub,revision,path):
   return ow.save(path,status,rows)
 
 
-def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason=''):
- import years
+def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason='',rest=False):
+ """Register the opening of a subnominal from a file. rest: what the file lacks to the balance becomes one line without documents."""
+ import opening_parts,years
  sub=e.normalize_sub(sub);p=e.period_key(p);control=ow.opening_amount(control);total=e.ZERO;count=0
  with closing(db(home)) as c,c,opening_source(path) as (q,rows):
   if path.suffix.lower()=='.xlsx' and not expected_sha:raise ValueError('Preview the opening workbook before registering it.')
@@ -293,10 +300,12 @@ def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason=''):
     doc,inv,ofdoc,ccy,fc,av,branch,gl,pending,tag=opening_row(n,row);total+=av
     yield sub,p,branch,doc,ofdoc,inv,ccy,fc,av,path.name,n,'pending' if pending else 'open','Awaiting breakup' if pending else '',gl,tag,*annotations
   count=insert_all(c,lines())
-  if total!=control:raise ValueError(f'Opening lines total {total}; independent OF closing is {control}.')
+  left=control-total
+  if left and not rest:raise ValueError(f'Opening lines total {total}; independent OF closing is {control}.')
+  if left:opening_parts.enter(c,sub,p,left)
   if expected_sha and ow.digest(path)!=expected_sha:raise ValueError('The opening file changed during registration. No rows were committed.')
   originals.keep(c,home,path,'Opening',sub)
- return f"{sub} opening {'replaced' if revision is not None else 'registered'} through {p}. {count} open item(s); AED {total}."
+ return f"{sub} opening {'replaced' if revision is not None else 'registered'} through {p}. {count} open item(s); AED {total}."+(f' AED {left:,.2f} without documents is one line; upload them later under Documents of an opening.' if left else '')
 
 def release(home,run,sub,p,control=None,mode='exact',reason=''):
  """Add a month to the pool. control: its independent OF balance, by default the one loaded under OF Balances (balances.py)."""

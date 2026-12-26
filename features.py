@@ -51,6 +51,7 @@ FEATURES = (
         ('reissue', 'Recalculate reissues', 'pool.view'),
         ('registers', 'Register values: see LG, RAF, Short / Over, Paid Seat, EMD', 'pool.view'),
         ('compute', 'Register values: compute them', 'pool.registers'),
+        ('others', 'Other subnominals: see and compute what they have open for a document', 'pool.view'),
         ('years', 'Read earlier financial years for one run of reissues or registers', 'pool.view'),
         ('inter', 'Check: tickets open in more than one subnominal', 'pool.view'),
         ('conjunction', 'Check: conjunction tickets', 'pool.view'),
@@ -114,6 +115,7 @@ FEATURES = (
         ('export', 'Save the result to Excel', 'lookup.run'))),
     ('setup', 'Setup', 'What the workspace is set up with', (
         ('opening', 'Opening & Subnominals', ''),
+        ('parts', 'Upload the documents of an opening that was entered as one amount', 'setup.opening'),
         ('accounts', 'Accounts & final remarks', ''))),
     ('years', 'Financial years', 'Closed years, and what is needed to close one', (
         ('open', 'Open a closed year to look at', ''),
@@ -143,8 +145,8 @@ TABLES = {'exception': ('pool.view',), 'opening_lines': ('pool.view',), 'all_ite
 
 # The parts a screen is for: it is offered while one of them is on. The other screens are for everybody, or for administrators.
 PAGES = {'dash': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances|years.balances',
-         'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'pool-next': 'pool.next', 'pool-split': 'pool.split', 'pool-notes': 'pool.notes|pool.bulk',
-         'pool-checks': 'pool.inter|pool.conjunction', 'pool-reissue': 'pool.reissue', 'pool-registers': 'pool.registers', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'offsets': 'offsets.view',
+         'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'compute': 'pool.next|pool.reissue|pool.compute|pool.others', 'pool-split': 'pool.split', 'pool-notes': 'pool.notes|pool.bulk',
+         'pool-checks': 'pool.inter|pool.conjunction', 'pool-registers': 'pool.registers', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'offsets': 'offsets.view',
          'ar': 'ar.view', 'lg': 'lg.view', 'raf': 'raf.view', 'paid': 'paid.view', 'emd': 'emd.view', 'tickets': 'reissue.view', 'short': 'short.view', 'doc360': 'doc360.search',
          'reports': '|'.join(k for k in NAMES if k.startswith('reports.') and k != 'reports.export'), 'lookup': 'lookup.run', 'admin': 'setup.opening', 'accounts': 'setup.accounts'}
 
@@ -193,6 +195,13 @@ def _more(part):
     return lambda q: [part, *(['pool.years'] if q.get('years') else [])]
 
 
+def _computes(q):
+    """Each computation that is asked for, and earlier years."""
+    import computations
+    asked = [k for k in str(q.get('kinds') or '').split(',') if k in computations.KINDS]
+    return [*(computations.KINDS[k][1] for k in asked), *(['pool.years'] if q.get('years') else [])] or ['pool.next|pool.reissue|pool.compute|pool.others']
+
+
 def _balance(q):
     return ['years.balances' if q.get('kind') == 'year' else 'generate.balances']
 
@@ -237,6 +246,7 @@ OPS = {
     **dict.fromkeys(('split-template', 'split-file', 'split-paste', 'split-check', 'split-apply', 'split-back'), ['pool.splits']),
     'split-read': ['pool.split'], 'split-list': ['pool.split'], 'line-split': ['pool.split'], 'line-join': ['pool.split|ar.split'], **dict.fromkeys(('ar-read', 'ar-suggest', 'ar-split'), ['ar.split']), 'next-tag': ['pool.next'], 'ticket-recalculate': _more('pool.reissue'),
     **dict.fromkeys(('values-options', 'values-summary', 'values-list', 'values-export', 'values-page'), ['pool.registers']), 'values-run': _more('pool.compute'), 'emd-coupons': ['pool.compute'],
+    **dict.fromkeys(('compute-list', 'compute-stop'), ['pool.next|pool.reissue|pool.compute|pool.others']), 'compute-start': _computes,
     'open-check': _checked, 'open-check-export': ['pool.inter|pool.conjunction'], 'gap-list': ['pool.gap'], 'gap-read': ['pool.gap'], 'gap-post': ['pool.post'], 'gap-back': ['pool.post'],
     # matching
     'reco-generate': _basis, 'reco-detail': ['|'.join(MATCHES)], 'reco-proposals': ['|'.join(MATCHES)], 'reco-approve': ['reco.approve'], 'reco-all-preview': ['reco.approve'], 'reco-all-approve': ['reco.approve'],
@@ -260,11 +270,12 @@ OPS = {
     'relation-preview': ['reports.relations'], 'relation-save': ['reports.relations'],
     # setup
     'opening-dashboard': ['setup.opening'], 'opening-status': ['setup.opening'], 'accounts-read': ['setup.accounts'],
-    **dict.fromkeys(('opening-amend-template', 'opening-amend-preview', 'opening-amend', 'opening-delete', 'opening-current', 'opening-template', 'opening-preview', 'pool-opening', 'subnominal-save', 'side-save'), ['setup.opening']),
+    **dict.fromkeys(('opening-amend-template', 'opening-amend-preview', 'opening-amend', 'opening-delete', 'opening-current', 'opening-template', 'opening-preview', 'pool-opening', 'subnominal-save', 'side-save', 'opening-total'), ['setup.opening']),
+    **dict.fromkeys(('part-list', 'part-template', 'part-file', 'part-add', 'part-back'), ['setup.parts']),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ['setup.accounts']),
 }
 # The app itself, lists that several screens need, a person's own settings, and what only administrators have.
-ALWAYS = set('open-tab year-list year-follow year-setup year-close year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
+ALWAYS = set('open-tab year-list year-follow year-setup year-close year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
              'coord-status coord-leave coord-request coord-reply coord-force coord-data-share coord-data-copy coord-shared-test coord-shared-save coord-shared-clear '
              'settings-users settings-group-save settings-group-remove settings-user-save settings-user-remove settings-staff-add settings-folder-pick settings-folder-save settings-folder-open settings-history '
              'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean originals-clear restore-pick restore-apply'.split())

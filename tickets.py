@@ -4,6 +4,7 @@ The links are in files (linefiles.py, table ticket_link). load() puts those of s
 temporary table of that name; root(), resolve() and what builds on them read it.
 """
 import csv
+import json
 import re
 import getpass
 from array import array
@@ -12,6 +13,7 @@ from pathlib import Path
 from collections import defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
+from hashlib import sha256
 from itertools import islice
 import archive
 import linefiles
@@ -327,30 +329,46 @@ def search(home,doc='',period='',page=0,size=25):
   return dict(headers=REISSUE_HEAD,total=total,page=page,rows=list(links(home,c,found,(size,page*size))),original=key,note=note)
 
 
-def recalculate(home,sub,period,allowed,actor,more=''):
- """more: months of earlier financial years to read as well, as years.also() has them."""
+def recalculate(home,sub,period,allowed,actor,more='',save=lambda label,fn:fn(),say=lambda text:None):
+ """Give the open lines of a subnominal their original ticket. more: months of earlier financial years to read as well, as years.also() has
+ them. The register is read first; save(label, fn) runs the save, which takes a moment."""
  import years
  with years.reading(home,more) as said:
-  done=_recalculate(home,sub,period,allowed,actor)
+  done=_recalculate(home,sub,period,allowed,actor,save,say)
  return dict(done,note=' '.join(filter(None,(said,done['note']))))
 
 
-def _recalculate(home,sub,period,allowed,actor):
- import engine, offsets
+def _recalculate(home,sub,period,allowed,actor,save,say):
+ import computed, engine, offsets
  sub=engine.normalize_sub(sub);period=engine.period_key(period) if period.strip() else ''
  if allowed is not None and sub not in allowed:raise ValueError('This subnominal is outside your write scope.')
+ query="sub=? AND state IN ('open','pending') AND doc<>''"+(' AND period=?' if period else '')
+ args=(sub,period) if period else (sub,)
  with closing(pool.db(home)) as c,c:
   prepare(c)
   c.execute('CREATE TABLE IF NOT EXISTS reissue_refresh(sub TEXT,period TEXT,actor TEXT,at TEXT,checked INTEGER,matched INTEGER,changed INTEGER)')
-  c.execute('BEGIN IMMEDIATE');offsets.active(c,sub)
-  checked=matched=changed=kept=0;away=archive.aside(c,'Reissue')
-  query="sub=? AND state IN ('open','pending') AND doc<>''"+(' AND period=?' if period else '')
-  args=(sub,period) if period else (sub,)
+  c.execute('BEGIN');offsets.active(c,sub);last=c.execute('SELECT coalesce(max(id),0) FROM item').fetchone()[0]
+  checked=matched=kept=0;away=archive.aside(c,'Reissue');new=[]
+  with linefiles.choosing():uses=used(c)  # what every run has
+  say('Following the reissue links')
   every=lambda lines:Originals(lines,(r[0] for r in c.execute('SELECT DISTINCT doc FROM item WHERE '+query,args)))
-  for (doc,n),original in originals(home,c,c.execute('SELECT doc,count(*) FROM item WHERE '+query+' GROUP BY doc',args),0,every):
+  for (doc,n,low,high,has),original in originals(home,c,c.execute("SELECT doc,count(*),min(original_ticket),max(original_ticket),sum(original_ticket<>'') FROM item WHERE "+query+' GROUP BY doc',args),0,every):
    checked+=n;matched+=n if original else 0
-   if away and not original:  # its link may be in the archive: what was found before stays
-    kept+=c.execute('SELECT count(*) FROM item WHERE '+query+" AND doc=? AND original_ticket<>''",(*args,doc)).fetchone()[0];continue
-   changed+=c.execute('UPDATE item SET original_ticket=? WHERE '+query+' AND doc=? AND original_ticket<>?',(original,*args,doc,original)).rowcount
-  c.execute('INSERT INTO reissue_refresh VALUES(?,?,?,?,?,?,?)',(sub,period,actor,datetime.now(timezone.utc).isoformat(),checked,matched,changed))
-  return dict(sub=sub,period=period,checked=checked,matched=matched,changed=changed,kept=kept,note=archive.note(c,'Reissue'))
+   if away and not original:kept+=has;continue  # its link may be in the archive: what was found before stays
+   if low!=original or high!=original:new.append((original,*args,doc,original))
+  note=archive.note(c,'Reissue')
+ def keep():
+  with closing(pool.db(home)) as c,c:
+   c.execute('BEGIN IMMEDIATE');offsets.active(c,sub)
+   changed=c.executemany('UPDATE item SET original_ticket=? WHERE '+query+' AND doc=? AND original_ticket<>?',new).rowcount if new else 0
+   c.execute('INSERT INTO reissue_refresh VALUES(?,?,?,?,?,?,?)',(sub,period,actor,datetime.now(timezone.utc).isoformat(),checked,matched,changed))
+   computed.note(c,'reissue',sub,actor,f'{matched:,} of {checked:,} open lines have an original ticket',period,dict(reissue=uses),last)
+   return changed
+ say('Saving the original tickets')
+ return dict(sub=sub,period=period,checked=checked,matched=matched,changed=save('Reissue recalculation',keep),kept=kept,note=note)
+
+
+def used(c):
+ """The uploads of the Reissue Pool in use, in short: kept with a computation, so that a screen can say whether they changed later."""
+ ids=linefiles.used(c,'ticket_link',[r[0] for r in c.execute('SELECT id FROM ticket_file')])
+ return sha256(json.dumps(sorted(x for x in ids if x is not None)).encode()).hexdigest()[:12] if ids else ''

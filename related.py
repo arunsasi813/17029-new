@@ -11,6 +11,7 @@ import archive
 import engine as e
 import intake
 import linefiles
+import computed
 import pool
 import datastore
 import operations
@@ -102,6 +103,7 @@ def tag(home, sub, month, actor):
         c.execute("UPDATE item SET next_period='',next_source='' WHERE sub=? AND state IN ('open','pending') AND next_source<>''", (sub,))
         matches = c.execute("UPDATE item SET next_period=?,next_source=CASE (SELECT flags FROM next_seen WHERE doc=item.doc) WHEN 1 THEN 'CCD' WHEN 2 THEN 'SLP' ELSE 'CCD + SLP' END WHERE "+eligible+" AND doc IN (SELECT doc FROM next_seen)", (month,sub,month)).rowcount
         run = c.execute('INSERT INTO next_run(sub,period,actor,evidence,checked,matched) VALUES (?,?,?,?,?,?)', (sub,month,actor,json.dumps(feeds),checked,matches)).lastrowid
+        computed.note(c, 'next', sub, actor, f'{matches:,} of {checked:,} open lines are in the files of {month}', month, {k: [r[0] for r in v] for k, v in feeds.items()})
     return dict(sub=sub, period=month, checked=checked, matched=matches, run=run, sources={k:[f'{r[0]} ({r[1]})' for r in v] for k,v in feeds.items()})
 
 

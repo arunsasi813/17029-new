@@ -1,0 +1,182 @@
+"""An opening that is entered as one amount: its documents come later, in full or in part, and the balance never changes by it."""
+import csv
+import json
+from contextlib import closing
+from decimal import Decimal
+
+from openpyxl import Workbook, load_workbook
+
+import offsets
+import opening_parts as parts
+import pool
+from testkit import App
+
+D = Decimal
+
+
+class Opening(App):
+    def total(self, sub='M164'):
+        return self.sql("SELECT printf('%.2f',sum(aed)) FROM item WHERE sub=? AND state IN ('open','pending')", sub)[0][0]
+
+    def lines(self, sub='M164'):
+        return self.sql("SELECT doc,inv,branch,aed,state,period FROM item WHERE sub=? AND state IN ('open','pending') ORDER BY id", sub)
+
+    def one(self, sub='M164', closing_='1000.00'):
+        return self.op('opening-total', sub=sub, period='2026-08', closing=closing_)
+
+    def book(self, *rows, head=parts.HEAD, name='items.xlsx'):
+        b = Workbook(); b.active.title = parts.SHEET; b.active.append(head)
+        for r in rows:
+            b.active.append(r)
+        path = self.home / name; b.save(path); self.picks(path)
+        return path
+
+    def upload(self, *rows, reason='Papers of August'):
+        self.book(*rows)
+        r = self.op('part-file')
+        return r, self.op('part-add', proof=r['proof'], reason=reason)
+
+    def row(self, doc, aed, sub='M164', inv='', branch='SLP', gl='', tag='Sale', comment='', remark='', notes='', order='', ccy='AED', fc=None):
+        return [sub, doc, inv, '', ccy, fc, aed, branch, gl, tag, comment, remark, notes, order]
+
+    def test_one_line_then_its_documents_in_parts(self):
+        self.assertIn('as one line of AED 1,000.00', self.one())
+        self.assertEqual((self.lines(), self.sql('SELECT last,balance FROM scope')), ([('', '', 'Opening balance', '1000.00', 'open', '2026-08')], [('2026-08', '1000.00')]))
+        self.refused('already registered', 'opening-total', sub='M164', period='2026-08', closing='5')
+        r, done = self.upload(self.row('2858000001', 700, gl='2026-03-04', order='ORD1', comment='c', notes='n'), self.row('2858000002', '-150.50', tag='Refund'), self.row('', 90, inv='INV9', branch='Receivables', tag=''))
+        self.assertEqual(r['rows'], [['M164', 3, '639.50', '1000.00', '360.50', 0]])
+        self.assertEqual((done['added'], self.total(), self.op('ar-pending', size='25')['total']), (3, '1000.00', 1))
+        self.assertEqual(self.lines()[0], ('', '', 'Opening balance', '360.50', 'open', '2026-08'))
+        self.assertEqual(self.sql("SELECT gl_date,comment,notes,(SELECT code FROM order_code o WHERE o.line_uid=i.line_uid) FROM item i WHERE doc='2858000001'"), [('2026-03-04', 'c', 'n', 'ORD1')])
+        # A month is released meanwhile; more than what is left; then the rest: the opening line is gone.
+        self.save("UPDATE scope SET last='2026-09'")
+        self.upload(self.row('2858000003', 400))
+        self.assertEqual((self.lines()[0][3], self.total()), ('-39.50', '1000.00'))
+        x, = self.op('part-list')
+        self.assertEqual((x['opening'], x['uploaded'], x['left'], x['lines'], [p['lines'] for p in x['parts']]), ('1000.00', '1039.50', '-39.50', 4, [1, 3]))
+        self.upload(self.row('2858000004', '-39.50', tag='Refund'))
+        self.assertEqual((self.total(), self.sql("SELECT count(*) FROM item WHERE branch='Opening balance' AND state='open'"), self.op('part-list')[0]['line']), ('1000.00', [(0,)], ''))
+        self.assertEqual({r[5] for r in self.lines()}, {'2026-08'})
+        self.refused('no opening line', 'part-file')
+        # Taken back, the line is there again.
+        self.op('part-back', id=self.op('part-list')[0]['parts'][0]['id'], reason='wrong file')
+        self.assertEqual((self.lines()[0][3], self.total()), ('-39.50', '1000.00'))
+        self.refused('taken back already', 'part-back', id=self.op('part-list')[0]['parts'][0]['id'], reason='again')
+        self.assertEqual([r['kind'] for r in self.op('originals')], ['Documents of an opening'] * 3)
+
+    def test_what_is_refused(self):
+        self.one(); self.one('M205', '-50'); self.scope('M692')
+        self.book(self.row('2858000001', 1, 'M692'))
+        self.refused('M692 has no opening line', 'part-file')
+        self.book(self.row('', 1), self.row('2858000001', 'x'))
+        self.refused(r'Row 2: enter a Document.*Row 3', 'part-file')
+        self.book(self.row('', 5, branch='Opening balance', inv='X'))
+        self.refused('use another Branch', 'part-file')
+        self.book(['M164', 1], head=('Subnominal', 'Total'))
+        self.refused('needs the column Accounted Value', 'part-file')
+        self.book(['M164', *[None] * 13])
+        self.refused('no filled row', 'part-file')
+        # The check is only good for what it saw.
+        self.book(self.row('2858000001', 10)); r = self.op('part-file')
+        self.refused('Check the list first', 'part-add', proof='x', reason='y')
+        self.refused('reason', 'part-add', proof=r['proof'], reason=' ')
+        self.save("UPDATE item SET aed='999.00' WHERE sub='M164'")
+        self.refused('changed after the check', 'part-add', proof=r['proof'], reason='y')
+        # The line itself: not to be split or shared, and not while it is in an entry.
+        uid = self.sql("SELECT line_uid FROM item WHERE sub='M164'")[0][0]
+        self.refused('Upload them under', 'line-split', uid=uid, reason='x', parts=json.dumps([dict(aed='1'), dict(aed='998')]))
+        self.save("INSERT INTO item_account(line_uid,account,to_sub,actor,entry) VALUES(?,'RAF','','ana','E2222')", uid)
+        self.refused('is in the entry E2222', 'part-file')
+
+    def test_taking_back_needs_untouched_lines(self):
+        self.one()
+        self.upload(self.row('2858000001', 10), self.row('2858000001', -10), self.row('2858000002', 5))
+        ident = self.op('part-list')[0]['parts'][0]['id']
+        offsets.generate(self.home, 'M164', '0', 'no-line')
+        self.refused('reconciled, split, changed', 'part-back', id=ident, reason='x')
+        self.assertEqual(self.total(), '1000.00')
+
+    def test_several_subnominals_pasted_and_twice(self):
+        self.one(); self.one('M205', '-50')
+        self.upload(self.row('2858000001', 10))
+        text = 'Subnominal\tDocument Number\tAccounted Value (AED)\nM164\t2858000001\t20\nM205\t2858000009\t-50'
+        r = self.op('part-file', text=text)
+        self.assertEqual(r['rows'], [['M164', 1, '20.00', '990.00', '970.00', 1], ['M205', 1, '-50.00', '-50.00', '0.00', 0]])
+        self.op('part-add', proof=r['proof'], reason='pasted')
+        self.assertEqual((self.total(), self.total('M205'), [x['left'] for x in self.op('part-list')]), ('1000.00', '-50.00', ['970.00', '0.00']))
+
+    def test_the_template(self):
+        self.picks(self.home / 't.xlsx')
+        self.refused('No opening waits', 'part-template')
+        self.one()
+        self.assertEqual(self.op('part-template')['subs'], 1)
+        w = load_workbook(self.home / 't.xlsx')
+        head = [c for r in w[parts.SHEET].iter_rows(values_only=True) for c in r if c]
+        self.assertEqual(tuple(head[:len(parts.HEAD)]), parts.HEAD)
+        ws = w[parts.SHEET]
+        top = next(i for i, r in enumerate(ws.iter_rows(values_only=True), 1) if r[0] == 'Subnominal')
+        ws.cell(top + 1, 2, '2858000001'); ws.cell(top + 1, 7, 1000); w.save(self.home / 't.xlsx')
+        r = self.op('part-file'); self.op('part-add', proof=r['proof'], reason='all of it')
+        self.assertEqual(self.lines(), [('2858000001', '', 'Manual', '1000.00', 'open', '2026-08')])
+
+    def test_a_file_that_does_not_add_up_leaves_the_rest_as_one_line(self):
+        path = self.home / 'o.csv'
+        with path.open('w', newline='') as f:
+            csv.writer(f).writerows([pool.OPEN, ['2858000001', '', '', 'AED', '', '600', 'SLP']])
+        with self.assertRaisesRegex(ValueError, 'Opening lines total 600.00'):
+            pool.opening(self.home, 'M164', '2026-08', '1000', path)
+        self.assertIn('AED 400.00 without documents is one line', pool.opening(self.home, 'M164', '2026-08', '1000', path, rest=True))
+        self.assertEqual([(r[2], r[3]) for r in self.lines()], [('SLP', '600.00'), ('Opening balance', '400.00')])
+        self.assertEqual(self.op('opening-dashboard')[0]['difference'], '0.00')
+        self.upload(self.row('2858000002', 400))
+        self.assertEqual((self.total(), self.op('opening-dashboard')[0]['difference']), ('1000.00', '0.00'))
+
+    def test_a_new_year_takes_the_line_over(self):
+        self.one(); self.save("UPDATE scope SET last='2027-03'")
+        self.op('year-setup', year='2026-27', reason='x'); self.op('balance-paste', kind='year', text='M164\t1000')
+        self.op('year-close', confirm='CLOSE 2026-27', reason='x', registers='{}')
+        self.home, old = self.bridge._home, self.home
+        self.addCleanup(setattr, self, 'home', old)
+        self.upload(self.row('2858000001', 1000))
+        self.assertEqual((self.total(), self.op('part-list')[0]['left']), ('1000.00', '0.00'))
+
+
+class AtOnce(App):
+    """Which matches of a reconciliation wait for approval."""
+    def setUp(self):
+        super().setUp()
+        self.scope('M164')
+        for doc, some in (('2858000001', (10, -10)), ('2858000002', (10, '-9.99')), ('2858000003', (7, ('-7', 'Others')))):
+            for x in some:
+                aed, tag = x if isinstance(x, tuple) else (x, 'Sale')
+                self.item(doc, str(aed), tag=tag)
+
+    def run_(self, **q):
+        return self.op('reco-generate', sub='M164', tolerance='0.05', mode='exchange', **q)
+
+    def approve(self):
+        r = self.op('reco-all-preview', sub='M164')
+        self.op('reco-all-approve', sub='M164', proof=r['proof'], mode='exchange', reason='ok')
+
+    def test_everything_within_the_tolerance(self):
+        r = self.run_()
+        self.assertEqual((r['auto'], r['proposed'], r['waiting'], r['difference']), (2, 1, 0, '0.01'))
+
+    def test_only_what_nets_to_zero(self):
+        r = self.run_(at_once='exact')
+        self.assertEqual((r['auto'], r['proposed'], r['waiting'], r['difference']), (1, 2, 1, '0.00'))
+        self.assertEqual(self.sql("SELECT count(*) FROM item WHERE branch='Exchange Impact'"), [(0,)])
+        self.approve()
+        self.assertEqual(self.sql("SELECT aed FROM item WHERE state='open'"), [('0.01',)])  # now with an approval
+
+    def test_nothing(self):
+        r = self.run_(at_once='none')
+        self.assertEqual((r['auto'], r['proposed'], r['waiting'], r['code']), (0, 3, 2, ''))
+        self.approve()
+        self.assertEqual(self.sql("SELECT count(*) FROM item WHERE state='offset'"), [(6,)])
+        self.refused('without approval', 'reco-generate', sub='M164', tolerance='0', mode='exchange', at_once='x')
+
+
+if __name__ == '__main__':
+    import unittest
+    unittest.main()

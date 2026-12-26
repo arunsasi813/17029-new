@@ -18,6 +18,7 @@ import dashboard
 import datastore
 import linefiles
 import originals
+import other_subs
 import pool
 import register_values
 
@@ -87,8 +88,8 @@ def status(home, days=KEEP_DAYS):
         ('Uploaded files the app works with', where, [datastore.area(home, 'objects'), datastore.area(home, 'receivables-input')]),
         ('Generated runs', where, [datastore.area(home, 'exception-runs')]),
         ('Reports saved as on a date', where, [datastore.area(home, 'saved-reports')]),
-        ('Register lines (LG, RAF, EMD, Paid Seat, Reissue, CCD)', 'data folder', [linefiles.folder(home, t) for t in linefiles.TABLES if t not in (closed.TABLE, register_values.TABLE)]),
-        ('Computed register values', 'data folder', [linefiles.folder(home, register_values.TABLE)]),
+        ('Register lines (LG, RAF, EMD, Paid Seat, Reissue, CCD)', 'data folder', [linefiles.folder(home, t) for t in linefiles.TABLES if t not in (closed.TABLE, register_values.TABLE, other_subs.TABLE)]),
+        ('Computed register values', 'data folder', [linefiles.folder(home, t) for t in (register_values.TABLE, other_subs.TABLE)]),
         ('Closed lines of the Offset Pool', 'data folder', [linefiles.folder(home, closed.TABLE)]),
         ('Input line files', 'data folder', [home / 'inputs']),
         ('Open lines kept for the Dashboard', 'data folder', [home / dashboard.FOLDER]),

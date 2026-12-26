@@ -197,11 +197,13 @@ TABLES = {
     'register_value': Table('pool', 'pack', (('pack', I), ('sub', V), ('k', 'BIGINT'), ('run', I), ('months', V), ('lines', I), ('money', V), ('fc', M), ('aed', M), ('kin', 'BIGINT'), ('kins', I),
                                              *((k + end, M) for k in ('lg', 'raf', 'short', 'paid') for end in ('', '_r')), *((k + end, V) for k in ('c1', 'c2', 'c3', 'c4', 'emd', 'ccy') for end in ('', '_r')),
                                              ('next', V), ('next_aed', M), ('next_fc', V), ('next_ccy', V)), ('k',), ('k',)),
+    # What the other subnominals had open for the open documents of one, when somebody computed it (other_subs.py).
+    'other_value': Table('pool', 'pack', (('pack', I), ('sub', V), ('k', 'BIGINT'), ('oth', M), ('oth_in', V), ('oth_r', M), ('oth_in_r', V)), ('k',), ('k',)),
     'ref_sig': SIGNATURES, 'emd_sig': SIGNATURES,
 }
 
 
-WORDS = dict(register_value='computed register values', ref_line='LG and RAF lines', emd_row='EMD rows', paid_row='Paid Seat rows', ccd='CCD lines', ticket_link='Reissue links', closed='closed offset lines',
+WORDS = dict(register_value='computed register values', other_value='values of other subnominals', ref_line='LG and RAF lines', emd_row='EMD rows', paid_row='Paid Seat rows', ccd='CCD lines', ticket_link='Reissue links', closed='closed offset lines',
              ref_sig='LG and RAF signatures', emd_sig='EMD signatures')
 
 
@@ -431,7 +433,7 @@ class Lines:
             lost = [r for r in rows if not where(self.home, table, r[2]).is_file()]
             if lost:
                 raise ValueError(f'{len(lost)} of the files with {WORDS[table]} are missing from {folder(self.home, table)}, for example {lost[0][2]}. '
-                                 + ('Compute them again.' if table == 'register_value' else 'Restore them from a backup of the workspace.'))
+                                 + ('Compute them again.' if table in ('register_value', 'other_value') else 'Restore them from a backup of the workspace.'))
         return rows
 
     def source(self, table, uploads=None):

@@ -91,6 +91,8 @@ def check(r, parts, rest=False):
         raise ValueError('Only an open line can be split.')
     if r['branch'] == 'Exchange Impact':
         raise ValueError('An Exchange Impact line cannot be split.')
+    if r['branch'] == 'Opening balance' and not r['doc']:
+        raise ValueError('This is an opening without documents. Upload them under Opening & Subnominals > Documents of an opening: they are taken off this line.')
     if not isinstance(parts, list) or not (1 if rest else 2) <= len(parts) <= LIMIT:
         raise ValueError(f'Enter {1 if rest else 2} to {LIMIT:,} parts.')
     out, total = [], Decimal(r['aed'])

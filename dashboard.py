@@ -169,14 +169,16 @@ def _asked(q, off):
     """(kinds the reader may see, the kind, choice of subnominals, those typed, whether documents are counted) of a request."""
     kinds = {k: v for k, v in KINDS.items() if not v[2] or v[2] not in off}
     kind, pick, given = q.get('kind') or 'glance', q.get('pick') or 'all', q.get('subs') or []
-    if kind not in kinds or pick not in PICKS or q.get('by') not in (None, '', 'doc', 'line'):
+    if kind not in kinds or pick not in PICKS or q.get('by') not in (None, '', 'doc', 'line') or (q.get('young') or 'split') not in YOUNG:
         raise ValueError('Choose one of the listed kinds of information.')
     return kinds, kind, pick, given.split(',') if isinstance(given, str) else given, (q.get('by') or 'doc') == 'doc'
 
 
 def read(home, q, off=()):
-    """q: kind (of KINDS), pick (of PICKS), subs (a list, for some and pair), by ('doc' or 'line'). off: parts switched off for the reader."""
+    """q: kind (of KINDS), pick (of PICKS), subs (a list, for some and pair), by ('doc' or 'line'), young (of YOUNG). off: parts switched off for
+    the reader."""
     kinds, kind, pick, given, by_doc = _asked(q, off)
+    young = q.get('young') or 'split'
     menu = [[k, name] for k, (name, _, _) in kinds.items()]
     with sides.whole(), closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN')
@@ -207,16 +209,16 @@ def read(home, q, off=()):
                     rows.add(sub, sub, n, v)
                 out['rows'] = rows.out(subs, lambda k: dict(sub=k))
                 if kind == 'glance':
-                    out['panels'] = _panels(here, by_doc, credit, off, today)
+                    out['panels'] = _panels(here, by_doc, credit, off, today, young)
             elif kind == 'remark_age':
-                out['ages'] = _remark_ages(here, by_doc, today)
+                out['ages'] = _remark_ages(here, by_doc, today, young)
                 out['rows'] = _by_remark(here, by_doc, rows)
             elif kind == 'months':
                 out['rows'] = _by_month(here, by_doc, rows)
             elif kind == 'ageing':
                 for sub, period, gl, n, v in here.by(by_doc, 'sub', 'period', 'gl'):
-                    rows.add(reports.bucket(gl, period, today, True)[0], sub, n, v)
-                out['rows'] = rows.out(list(reports.age_labels(True)))
+                    rows.add(_aged(young, reports.bucket(gl, period, today, True)[0], False), sub, n, v)
+                out['rows'] = rows.out(list(dict.fromkeys(_aged(young, a, False) for a in reports.age_labels(True))))
             elif kind == 'remarks':
                 out['rows'] = _by_remark(here, by_doc, rows)
             elif kind == 'sources':
@@ -258,17 +260,28 @@ BLANK = '(Blank)'
 SHORT = {'Up to 1 month': '0-1 month', 'Over 1 to 2 months': '1-2 months', 'Over 2 to 3 months': '2-3 months', 'Over 3 to 6 months': '3-6 months', 'Over 6 to 12 months': '6-12 months', 'Over 1 year': 'Over 1 year',
          'Future date': 'Future date', 'Date unavailable': 'No date'}
 OLD = ('Over 6 to 12 months', 'Over 1 year')
-AGES = {**{name: (age,) for age, name in SHORT.items()}, 'Older than 6 months': OLD}  # what can be asked for
+# How the ages up to 3 months are shown: split at 1 and 2 months, split at 1 month, or as one. {age: (its name, its short name)}
+_SOME = ('Over 1 to 2 months', 'Over 2 to 3 months')
+YOUNG = {'split': {}, 'half': dict.fromkeys(_SOME, ('Over 1 to 3 months', '1-3 months')), 'whole': dict.fromkeys(('Up to 1 month', *_SOME), ('Up to 3 months', '0-3 months'))}
+AGES = {**{name: (age,) for age, name in SHORT.items()}, '1-3 months': _SOME, '0-3 months': ('Up to 1 month', *_SOME), 'Older than 6 months': OLD}  # what can be asked for
 REMARKS = 14  # shown one by one
 
 
-def _remark_ages(here, by_doc, today):
+def _aged(young, age, short=True):
+    """How an age is called."""
+    return YOUNG[young].get(age, (age, SHORT[age]))[short]
+
+
+def _remark_ages(here, by_doc, today, young='split'):
     """dict(ages, rows, total): for each final remark the open items in each age, [how many, AED], most first. rows: [remark, one for each
-    age, all of it, oldest month]. The ones after the first REMARKS are one row, Others. Ages nothing is in at the end are left out."""
-    ages = list(reports.age_labels(True))
+    age, all of it, oldest month]. The ones after the first REMARKS are one row, Others. An age: [its name, whether that is old, its colour
+    from 1 to 6 or 0]. Those without a date are left out when nothing is in them. young: a key of YOUNG."""
+    labels = list(reports.age_labels(True))
+    steps = {_aged(young, a): n if n <= 6 else 0 for n, a in enumerate(labels, 1)}  # the last of those that go together counts
+    ages, old = list(steps), {_aged(young, a) for a in OLD}
     by, oldest = defaultdict(lambda: {a: [0, 0] for a in ages}), {}
     for remark, period, gl, n, v in here.by(by_doc, 'remark', 'period', 'gl'):
-        x = by[remark or BLANK][reports.bucket(gl, period, today, True)[0]]
+        x = by[remark or BLANK][_aged(young, reports.bucket(gl, period, today, True)[0])]
         x[0] += n
         x[1] += v
         if period:
@@ -278,18 +291,18 @@ def _remark_ages(here, by_doc, today):
         rest = order[REMARKS:]
         by['Others'], order = {a: [sum(by[k][a][i] for k in rest) for i in (0, 1)] for a in ages}, [*order[:REMARKS], 'Others']
         oldest['Others'] = min((oldest[k] for k in rest if k in oldest), default='')
-    ages = [a for a in ages if a in ages[:6] or any(by[k][a][0] for k in order)]
+    ages = [a for a in ages if steps[a] or any(by[k][a][0] for k in order)]
     money = lambda x: [x[0], str(e.from_cents(x[1]))]
     add = lambda some: money([sum(x[i] for x in some) for i in (0, 1)])
     rows = [[k, [money(by[k][a]) for a in ages], add(by[k].values()), oldest.get(k, ''), None if k == 'Others' else dict(remark=k)] for k in order]
-    return dict(ages=[[SHORT[a], a in OLD] for a in ages], rows=rows, total=[[add([by[k][a] for k in order]) for a in ages], add([x for k in order for x in by[k].values()])])
+    return dict(ages=[[a, a in old, steps[a]] for a in ages], rows=rows, total=[[add([by[k][a] for k in order]) for a in ages], add([x for k in order for x in by[k].values()])])
 
 
-def _panels(here, by_doc, credit, off, today):
+def _panels(here, by_doc, credit, off, today, young):
     """What At a glance shows below the cards."""
     out = dict(months=_by_month(here, by_doc, _Rows(credit), 12))
     if 'reports.ageing' not in off and 'reports.remarks' not in off:
-        out['ages'] = _remark_ages(here, by_doc, today)
+        out['ages'] = _remark_ages(here, by_doc, today, young)
     if 'pool.view' not in off:
         out['largest'] = _largest(here, by_doc, credit, 8)['table']
     return out
@@ -405,6 +418,7 @@ def items(home, q, off=(), most=SHOWN):
         c.execute('BEGIN')
         subs, _ = _chosen(c, pick, given)
         today = years.as_at(c)
+        young = q.get('young') or 'split'
         with _Open(_facts(home, c), subs) as here:
             named = {(p, g): reports.bucket(g, p, today, True)[0] for p, g in here.ask('DISTINCT period,gl', by_doc)}
             tail, args = 'WHERE true', []
@@ -415,7 +429,7 @@ def items(home, q, off=(), most=SHOWN):
             source = here.docs if by_doc else here.lines
             total, aed = here.db.execute(f'SELECT count(*),coalesce(sum(v),0) FROM {source} {tail}', args).fetchone()
             rows = here.db.execute(f"SELECT k,sub,period,inv,{'n' if by_doc else '1'},v,remark,gl FROM {source} {tail} ORDER BY abs(v) DESC,sub,k LIMIT {int(most)}", args).fetchall()
-    return dict(headers=ITEMS, rows=[[k, sub, period, inv, n, str(e.from_cents(v)), text or BLANK, SHORT[named[period, gl]]] for k, sub, period, inv, n, v, text, gl in rows], total=total, aed=str(e.from_cents(int(aed))),
+    return dict(headers=ITEMS, rows=[[k, sub, period, inv, n, str(e.from_cents(v)), text or BLANK, _aged(young, named[period, gl])] for k, sub, period, inv, n, v, text, gl in rows], total=total, aed=str(e.from_cents(int(aed))),
                 unit='documents' if by_doc else 'lines')
 
 
@@ -438,7 +452,7 @@ def export(home, q, dest, off=()):
             b.sheet('Figures', ('Figure', 'Value', 'Meaning'), [[x['name'], amount(x['value']) if x['kind'] == 'aed' else x['value'], x['note']] for x in d['cards']], ())
         ages = d.get('ages') or d.get('panels', {}).get('ages')
         if ages:
-            heads = [a for a, _ in ages['ages']]
+            heads = [a for a, *_ in ages['ages']]
             for i, name in ((1, 'Ageing by remark, AED'), (0, f'Ageing by remark, {d["unit"]}')):
                 put = (lambda x: Decimal(x[1])) if i else (lambda x: x[0])
                 b.sheet(name, ('Final remarks', *(f'{h} AED' if i else h for h in heads), 'Total AED' if i else 'Total', 'Oldest month'), [[r[0], *map(put, r[1]), put(r[2]), r[3]] for r in ages['rows']], list(range(1, len(heads) + 2)) if i else ())

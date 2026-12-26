@@ -29,6 +29,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import archive
+import computed
 import emd
 import engine as e
 import linefiles
@@ -64,8 +65,9 @@ OPEN = "i.state IN ('open','pending') AND i.doc<>''"
 
 def columns(hide=(), home=None):
     """The columns beside an exception: [(heading above them, [(key, heading by itself, heading below that one)])]. hide: registers that are
-    left out, 'reissue' for the related documents and 'conjunction' for the conjunction ticket. home: without those that hold nothing and of
-    which nothing is kept."""
+    left out, 'reissue' for the related documents, 'conjunction' for the conjunction ticket and 'others' for the other subnominals
+    (other_subs.py). home: without those that hold nothing and of which nothing is kept."""
+    import other_subs
     hide = {*hide, *(empty(home) - _kept(home) if home else ())}
     out, sides = [('Register values', [('at', 'Registers computed', 'Computed')])], (('', 'doc', 'Document', 'this document'), ('_r', 'related', 'Related', 'related documents'))[:1 if 'reissue' in hide else 2]
     for key, (name, ccy, _) in REGISTERS.items():
@@ -75,6 +77,9 @@ def columns(hide=(), home=None):
             out.append((f'{name} {ccy}', [(key + end, f'{name} {word} {ccy}', short) for end, word, short, _ in sides]))
     if 'conjunction' not in hide:
         out.append(('Conjunction ticket', [('next', 'Conjunction ticket', 'Ticket'), ('next_aed', 'Conjunction AED', 'AED'), ('next_fc', 'Conjunction FC', 'FC')]))
+    if 'others' not in hide and (home is None or other_subs.any_kept(home)):
+        name, some = other_subs.COLUMNS
+        out.append((name, [x for x in some if not (x[0] in ('oth_r', 'oth_in_r') and 'reissue' in hide)]))
     return out
 
 
@@ -129,8 +134,7 @@ def _tokens(c, p):
     """What each register and the Reissue Pool hold, in short: kept with a computation, so that a screen can say which of them changed later."""
     there = _there(c)
     used = {k: [] if k not in there else [r[0] for r in c.execute('SELECT latest FROM soc_account WHERE active=1')] if k == 'short' else _in_use(c, k)[1] for k in REGISTERS}
-    used['reissue'] = linefiles.used(p, 'ticket_link', [r[0] for r in p.execute('SELECT id FROM ticket_file')])
-    return {k: hashlib.sha256(json.dumps(sorted(x for x in ids if x is not None)).encode()).hexdigest()[:12] if ids else '' for k, ids in used.items()}
+    return {**{k: hashlib.sha256(json.dumps(sorted(x for x in ids if x is not None)).encode()).hexdigest()[:12] if ids else '' for k, ids in used.items()}, 'reissue': tickets.used(p)}
 
 
 def note(home, hide=()):
@@ -189,8 +193,38 @@ def values(files, c, keys, chains=True, say=lambda text: None):
 
     What the related documents have is worked out as that of the whole family without the part of the document, so that a family of very many
     tickets, as a wrong file can make one, takes no more than its lines."""
-    db, code = files.db, lambda k: f'CASE WHEN {k}>={1000 * TEN} THEN {k}//{TEN}-1000 END'
+    db = files.db
     _schemas(c)
+    wanted, few = families(files, chains)
+    for key in REGISTERS:
+        found = _hits(files, c, key, wanted, few) if key in keys else ''
+        if found:
+            say(f'Reading {REGISTERS[key][0]}')
+        more = f",{','.join(f'0::BIGINT AS {k}' for k in COUPONS)},'' AS ccy,0::BIGINT AS id" if key == 'emd' else ''
+        db.execute('CREATE OR REPLACE TEMP TABLE hit AS ' + (found or f'SELECT * FROM (SELECT 0::BIGINT AS n,0 AS code,0::BIGINT AS v{more}) WHERE false'))
+        joined = matched(db)
+        if key == 'emd':
+            _emd_values(db, joined)
+            continue
+        db.execute(f'CREATE OR REPLACE TEMP TABLE part AS SELECT a.own,a.g,a.n,sum(h.v) AS v,count(*) AS lines {joined} GROUP BY 1,2,3')
+        db.execute(f"""CREATE OR REPLACE TABLE r_{key} AS SELECT * FROM (SELECT w.k,CAST(o.v AS BIGINT) AS v,CASE WHEN f.lines>coalesce(m.lines,0) THEN CAST(f.v-coalesce(m.v,0) AS BIGINT) END AS v_r FROM who w
+            LEFT JOIN part o ON o.own AND o.g=w.k LEFT JOIN (SELECT g,sum(v) AS v,sum(lines) AS lines FROM part WHERE NOT own GROUP BY g) f ON f.g=w.t LEFT JOIN part m ON NOT m.own AND m.g=w.t AND m.n=w.n) WHERE v IS NOT NULL OR v_r IS NOT NULL""")
+    for name in ('hit', 'unclear', 'number', 'short_open', 'part', 'ask', 'who'):
+        db.execute(f'DROP TABLE IF EXISTS {name}')
+
+
+def matched(db):
+    """SQL from FROM on: the lines of hit(n, code) for what ask() looks for."""
+    # The same ten digits of two airlines: a document without its code does not say which one it means.
+    db.execute('CREATE OR REPLACE TEMP TABLE unclear AS SELECT n FROM hit GROUP BY n HAVING min(code)<>max(code)')
+    return 'FROM ask a JOIN hit h ON h.n=a.n AND (a.code IS NULL OR h.code IS NULL OR a.code=h.code) WHERE NOT (a.code IS NULL AND a.n IN (SELECT n FROM unclear))'
+
+
+def families(files, chains=True):
+    """For the tickets in want(k) of files.db: who(k,n,t), each with its number and the first ticket of its chain; ask(own,g,n,code), the
+    numbers that are looked for, those of the document and those of its family; kin, the related documents. Returns (SQL for the numbers, the
+    numbers themselves when they are not many)."""
+    db, code = files.db, lambda k: f'CASE WHEN {k}>={1000 * TEN} THEN {k}//{TEN}-1000 END'
     if chains:
         db.execute('CREATE OR REPLACE TEMP TABLE asked AS SELECT k FROM want')
         tickets.climb(files, either=True)
@@ -209,24 +243,7 @@ def values(files, c, keys, chains=True, say=lambda text: None):
     few = [r[0] for r in db.execute(f'SELECT DISTINCT n FROM ask LIMIT {FEW + 1}').fetchall()]
     if len(few) > FEW:
         db.execute('CREATE OR REPLACE TEMP TABLE number AS SELECT DISTINCT n FROM ask')
-    wanted, few = ('(SELECT n FROM number)', ()) if len(few) > FEW else ('(' + (','.join(map(str, few)) or 'NULL') + ')', few)
-    for key in REGISTERS:
-        found = _hits(files, c, key, wanted, few) if key in keys else ''
-        if found:
-            say(f'Reading {REGISTERS[key][0]}')
-        more = f",{','.join(f'0::BIGINT AS {k}' for k in COUPONS)},'' AS ccy,0::BIGINT AS id" if key == 'emd' else ''
-        db.execute('CREATE OR REPLACE TEMP TABLE hit AS ' + (found or f'SELECT * FROM (SELECT 0::BIGINT AS n,0 AS code,0::BIGINT AS v{more}) WHERE false'))
-        # The same ten digits of two airlines: a document without its code does not say which one it means.
-        db.execute('CREATE OR REPLACE TEMP TABLE unclear AS SELECT n FROM hit GROUP BY n HAVING min(code)<>max(code)')
-        joined = 'FROM ask a JOIN hit h ON h.n=a.n AND (a.code IS NULL OR h.code IS NULL OR a.code=h.code) WHERE NOT (a.code IS NULL AND a.n IN (SELECT n FROM unclear))'
-        if key == 'emd':
-            _emd_values(db, joined)
-            continue
-        db.execute(f'CREATE OR REPLACE TEMP TABLE part AS SELECT a.own,a.g,a.n,sum(h.v) AS v,count(*) AS lines {joined} GROUP BY 1,2,3')
-        db.execute(f"""CREATE OR REPLACE TABLE r_{key} AS SELECT * FROM (SELECT w.k,CAST(o.v AS BIGINT) AS v,CASE WHEN f.lines>coalesce(m.lines,0) THEN CAST(f.v-coalesce(m.v,0) AS BIGINT) END AS v_r FROM who w
-            LEFT JOIN part o ON o.own AND o.g=w.k LEFT JOIN (SELECT g,sum(v) AS v,sum(lines) AS lines FROM part WHERE NOT own GROUP BY g) f ON f.g=w.t LEFT JOIN part m ON NOT m.own AND m.g=w.t AND m.n=w.n) WHERE v IS NOT NULL OR v_r IS NOT NULL""")
-    for name in ('hit', 'unclear', 'number', 'short_open', 'part', 'ask', 'who'):
-        db.execute(f'DROP TABLE IF EXISTS {name}')
+    return ('(SELECT n FROM number)', ()) if len(few) > FEW else ('(' + (','.join(map(str, few)) or 'NULL') + ')', few)
 
 
 def _emd_values(db, joined):
@@ -406,6 +423,9 @@ def _compute(home, q, actor, allowed, save, say, more):
             p.execute('INSERT INTO value_run VALUES(?,?,?,?,?,?,?)', (run, datetime.now().strftime('%Y-%m-%d %H:%M'), actor, sub, period, count, without))
             linefiles.enter(p, listed)
             p.executemany(f"INSERT INTO value_set VALUES({','.join('?' * 9)})", sets)
+            for s, _, _, _, _, total, _, held, tokens in sets:
+                names = [REGISTERS[k][0] for k in held.split(',') if k]
+                computed.note(p, 'registers', s, actor, f"{total:,} document{'' if total == 1 else 's'}, " + (f"found in {', '.join(names)}" if names else 'in no register'), period, json.loads(tokens), last)
     save('Register values', keep)
     return said
 
@@ -450,6 +470,7 @@ def _shown(value, ccy, own):
 def page(home, lines, hide=()):
     """The values for the few lines of a page, [subnominal, document, currency] each: {key of columns(): value} for each line, only what is
     there. at says when they were computed, or that they were not; a line without a ticket number has nothing."""
+    import other_subs
     keys, tick = [k for _, some in columns(hide) for k, _, _ in some], {}
     for sub, doc, _ in lines[:PAGE]:
         if t := tickets.ticket(str(doc or '')):
@@ -462,17 +483,20 @@ def page(home, lines, hide=()):
             _runs(files, p)
             for sub, k, *r in files.db.execute(f"SELECT v.sub,v.k,{','.join(map(_read, VALUES))} FROM {source} v JOIN value_made r ON r.id=v.run WHERE v.k IN ({','.join(map(str, sorted(set(tick.values()))))})").fetchall():
                 got[sub, k] = dict(zip(VALUES, r))
+        beyond = other_subs.page(files, p, {(sub, tick[str(doc)]) for sub, doc, _ in lines[:PAGE] if str(doc) in tick}) if 'others' not in hide else {}
     out = []
     for sub, doc, ccy in lines:
         k = tick.get(str(doc))
-        mine = got.get((sub, k)) or ({'at': NEVER} if k else {})
+        mine = {**(got.get((sub, k)) or ({'at': NEVER} if k else {})), **beyond.get((sub, k), {})}
         out.append({key: _shown(mine[key], mine.get(_emd(key)), str(ccy or '').strip().upper()) if _emd(key) else mine[key] for key in keys if mine.get(key) is not None})
     return out
 
 
-def _beside(files, p, found, args, line):
+def _beside(files, p, found, args, line, hide=()):
     """Give files.db the lines of an Excel file as l(n,sub,k,ccy), numbered in their order. found, args: SQL on p that lists them, from FROM
-    on; line: how it names the pool. Returns the relation of l with the values that are kept, v, or '' without a line."""
+    on; line: how it names the pool. Returns the relation of l with the values that are kept, v, and those of other subnominals, o, or ''
+    without a line."""
+    import other_subs
     cells = ','.join(f"replace(replace(coalesce({line}{x},''),char(10),' '),char(31),' ')" for x in ('sub', 'doc', 'ccy'))
     text = files.listed('d', (SEP.join((str(n), *r)) for n, r in enumerate(p.execute(f'SELECT {cells} {found}', args))))
     if not text:
@@ -480,11 +504,18 @@ def _beside(files, p, found, args, line):
     _runs(files, p)
     ticket = f"CASE WHEN {TICKET.format('d')} THEN {KEY.format('d')} END"
     files.db.execute(f"CREATE OR REPLACE TABLE beside_line AS SELECT n,sub,ccy,{ticket} AS k FROM (SELECT CAST(p[1] AS BIGINT) AS n,p[2] AS sub,p[3] AS d,upper(trim(p[4])) AS ccy FROM (SELECT string_split(d,'{SEP}') AS p FROM {text}))")
-    return f"beside_line l LEFT JOIN {_source(files, p) or f'(SELECT {SPEC.empty()} WHERE false)'} v ON v.sub=l.sub AND v.k=l.k LEFT JOIN value_made r ON r.id=v.run"
+    more = ''
+    if 'others' not in hide:
+        other_subs.made(files, p)
+        more = f' LEFT JOIN {other_subs.source(files, p)} o ON o.sub=l.sub AND o.k=l.k LEFT JOIN other_made om ON om.sub=l.sub'
+    return f"beside_line l LEFT JOIN {_source(files, p) or f'(SELECT {SPEC.empty()} WHERE false)'} v ON v.sub=l.sub AND v.k=l.k LEFT JOIN value_made r ON r.id=v.run{more}"
 
 
 def _told(key, own='l.ccy'):
     """SQL of a value beside a line, as text: an FC with its currency when that is another one than own."""
+    import other_subs
+    if key in other_subs.KEYS:
+        return other_subs.told(key)
     if key == 'at':
         return f"CASE WHEN l.k IS NOT NULL THEN coalesce(r.made,'{NEVER}') END"
     if ccy := _emd(key):
@@ -499,7 +530,7 @@ def _heads(hide):
 def beside(home, p, found, args, hide=(), line=''):
     """The values of the columns beside the lines of an Excel file, a row for each line. found, args, line: as in _beside()."""
     with linefiles.Lines(home, pool=p) as files:
-        if source := _beside(files, p, found, args, line):
+        if source := _beside(files, p, found, args, line, hide):
             cur = files.db.execute(f"SELECT {','.join(_told(k) for k, _ in _heads(hide))} FROM {source} ORDER BY l.n")
             while batch := cur.fetchmany(2000):
                 yield from batch
@@ -509,12 +540,12 @@ def ready(home, p, cells, start, found, args, hide=(), line=''):
     """The same as cells that are ready, for report_style.Cells.rows(more), the first in column start. They are put together in portions, so
     that very many lines take little memory."""
     with linefiles.Lines(home, pool=p) as files:
-        source = _beside(files, p, found, args, line)
+        source = _beside(files, p, found, args, line, hide)
         if not source:
             return
         count = files.db.execute('SELECT count(*) FROM beside_line').fetchone()[0]
         heads = _heads(hide)
-        made, told = cells.made(start, [('x_' + k, False if k in ('at', 'next') else None if _emd(k) else True) for k, _ in heads]), ','.join(f'{_told(k)} AS x_{k}' for k, _ in heads)
+        made, told = cells.made(start, [('x_' + k, False if k in ('at', 'next', 'oth_at', 'oth_in', 'oth_in_r') else None if _emd(k) else True) for k, _ in heads]), ','.join(f'{_told(k)} AS x_{k}' for k, _ in heads)
         for first in range(0, count, CHUNK):
             cur = files.db.execute(f'SELECT {made} FROM (SELECT l.n,{told} FROM {source} WHERE l.n BETWEEN {first} AND {first + CHUNK - 1}) ORDER BY n')
             while batch := cur.fetchmany(2000):
@@ -578,7 +609,7 @@ def _cell(key):
 
 
 def _listed(home, hide):
-    hide = {*hide, *(empty(home) - _kept(home))}
+    hide = {*hide, 'others', *(empty(home) - _kept(home))}  # this screen is about the registers
     return [x for x in FIXED if x[0] != 'kin' or 'reissue' not in hide], columns(hide)
 
 

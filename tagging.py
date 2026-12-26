@@ -150,6 +150,8 @@ FROM = " FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.l
 def template(home, dest, sub='', period='', doc='', remark='', only='all', chosen=None, account='', hide=None):
     """The open lines as an Excel list with drop-downs; chosen: the accounts that get an amount column. hide: what is left out of the values of
     the registers at its right end (register_values.columns), None: without them."""
+    import other_subs
+    hide = other_subs.hidden(home, hide)
     where, args = _where(sub, period, doc, remark, only, account)
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN')
@@ -434,6 +436,8 @@ def _change(r, w, known, ready):
         return dict(out, kind='whole', parts=[[key, to, str(line), {}]], fields=fields)
     if r['branch'] == 'Exchange Impact':
         raise ValueError('An Exchange Impact line goes to one account as a whole.')
+    if r['branch'] == 'Opening balance' and not r['doc']:
+        raise ValueError('An opening line without documents goes to one account as a whole. Upload its documents to share it.')
     if r['state'] == 'pending' and not r['doc']:
         raise ValueError('The line waits for its breakup into documents (Pending AR). Give the whole line one account, or break it up first.')
     if len(shares) + bool(left) > split.LIMIT:
@@ -642,7 +646,7 @@ def read(home, uid, allowed=None):
         a = c.execute('SELECT account,to_sub,entry,actor,at FROM item_account WHERE line_uid=?', (r['line_uid'],)).fetchone()
         out = {k: r[k] for k in ('line_uid', 'sub', 'period', 'branch', 'doc', 'ofdoc', 'inv', 'ccy', 'aed', 'tag', 'state', 'comment', 'remarks', 'notes')}
         out['given'] = dict(a, name=named(accounts.by_key(c), a['account'], a['to_sub'])) if a else None
-        out['can_share'] = r['branch'] != 'Exchange Impact' and bool(r['state'] == 'open' or r['doc'])
+        out['can_share'] = r['branch'] != 'Exchange Impact' and not (r['branch'] == 'Opening balance' and not r['doc']) and bool(r['state'] == 'open' or r['doc'])
     return out
 
 

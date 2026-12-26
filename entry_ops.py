@@ -180,7 +180,7 @@ def _changes_export(b, q, perms, allowed):
 def hidden(perms):
     """What is left out of the values because this person's screen or part of it is switched off."""
     off = perms['off']
-    return {k for k, r in register_values.REGISTERS.items() if r[2] in off} | {k for k, part in (('reissue', 'reissue.view'), ('conjunction', 'pool.conjunction')) if part in off}
+    return {k for k, r in register_values.REGISTERS.items() if r[2] in off} | {k for k, part in (('reissue', 'reissue.view'), ('conjunction', 'pool.conjunction'), ('others', 'pool.others')) if part in off}
 
 
 def beside(perms):

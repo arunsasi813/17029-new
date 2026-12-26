@@ -5,7 +5,7 @@ subnominal, and a few global locks for workspace-wide inputs, configuration and 
 Viewing, reports, exports, draft generation and single-line comments take no lock.
 """
 import json
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import coord
@@ -16,7 +16,7 @@ import people
 
 # Operations that work on one subnominal named in the request.
 SUB = {
-    'pool-opening': 'Opening register', 'opening-delete': 'Opening delete',
+    'pool-opening': 'Opening register', 'opening-total': 'Opening register', 'opening-delete': 'Opening delete',
     'next-tag': 'Next month tagging', 'ticket-recalculate': 'Reissue recalculation',
     'manual-preview': 'Manual reconciliation', 'manual-commit': 'Manual reconciliation',
     'manual-impact-post': 'Manual reco impact posting',
@@ -99,6 +99,11 @@ def plan(bridge, op, q):
         with closing(pool.db(home)) as c:
             subs = [r[0] for r in c.execute('SELECT sub FROM scope')]
         return sorted({scope for scope, _ in GLOBAL.values()}) + _subs(subs), 'Restoring a backup' if op == 'restore-apply' else 'Financial year', None, False
+    if op == 'part-add':
+        return _subs((bridge._files.get('opening part') or {}).get('subs', ())), 'Documents of an opening', None, False
+    if op == 'part-back':
+        import opening_parts
+        return _subs([opening_parts.sub_of(home, q.get('id'))]), 'Documents of an opening', None, False
     if op == 'year-lines-add':
         return _subs((bridge._files.get('closing lines') or {}).get('subs', ())), 'Exceptions at the closing', None, False
     if op == 'ar-clear':
@@ -155,6 +160,20 @@ def run(bridge, op, q, body):
     if not ticket['moved']:
         bridge._coord.finish(scopes, hold and result is not None)
     return result
+
+
+@contextmanager
+def holding(bridge, scopes, activity):
+    """Hold locks for a step of a job that takes them itself (computations.py)."""
+    try:
+        taken = bridge._coord.acquire(scopes, activity)
+    except OSError as exc:
+        raise ValueError(unreachable(bridge._coord, exc)) from exc
+    try:
+        with datastore.fenced(bridge._coord.guard(taken)):
+            yield
+    finally:
+        bridge._coord.finish(taken, False)
 
 
 def unreachable(c, exc):

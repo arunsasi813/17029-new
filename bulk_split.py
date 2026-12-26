@@ -60,7 +60,7 @@ def template(home, dest, q):
         raise ValueError(f'Choose 1 to {TIMES} rows for each line.')
     times = int(times)
     where, args = tagging._where(q.get('sub', ''), q.get('period', ''), q.get('doc', ''), q.get('remark', ''), 'all', q.get('account', ''))
-    where += " AND i.branch<>'Exchange Impact' AND coalesce(a.entry,'')=''"  # these cannot be split
+    where += " AND i.branch<>'Exchange Impact' AND NOT (i.branch='Opening balance' AND i.doc='') AND coalesce(a.entry,'')=''"  # these cannot be split
     if empty:
         where += ' AND 0'
     with closing(pool.db(home)) as c, c:
