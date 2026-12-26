@@ -73,7 +73,27 @@ class Grid(Home):
         with closing(offsets.connect(self.home)) as c, c:
             c.execute("INSERT INTO release(sub,period,run,net,closing) VALUES('M164','2026-10','r','0','0')")
         g, cells = self.look()
-        self.assertEqual((g['subs'], g['months'][-1], cells[('2026-10', 'M164')]), (['M164'], '2026-10', 'full none none none'))
+        # A new subnominal stays in the grid beside the registered ones, before its opening is registered.
+        self.assertEqual((g['subs'], g['months'][-1], cells[('2026-10', 'M164')], cells[('2026-10', 'M300')]), (['M164', 'M300'], '2026-10', 'full none none none', 'full full none none'))
+        self.slp_file('M777', '2026-11')
+        g, cells = self.look()
+        self.assertEqual((g['subs'], cells[('2026-10', 'M777')], cells[('2026-11', 'M777')]), (['M164', 'M300', 'M777'], 'full off off off', 'none full none none'))
+        self.scope('M777', last='2026-11')
+        self.assertEqual(self.look()[1][('2026-11', 'M777')], 'off full off off')
+        with closing(offsets.connect(self.home)) as c, c:
+            c.execute("UPDATE scope SET active=0 WHERE sub='M777'")
+        self.assertEqual(self.look()[0]['subs'], ['M164', 'M300'])
+
+    def test_new_subnominals_of_each_tab(self):
+        import sides
+        self.scope('M164', last='2026-09'); self.source('OF', '2026-10'); self.slp_file('M300', '2026-10')
+        sides.save(self.home, 'M900', 'credit', 'M164', '', 'its credit', 'ana'); sides.save(self.home, 'M901', 'credit', 'M205', '', 'its credit', 'ana')
+        try:
+            for tab, subs in (('debit', ['M164', 'M205', 'M300']), ('credit', ['M900', 'M901'])):
+                sides.use(tab)
+                self.assertEqual(self.look()[0]['subs'], subs, tab)
+        finally:
+            sides.use('')
 
     def test_removed_files_do_not_count_and_nothing_loaded(self):
         self.assertEqual(loaded.board(self.home, today=TODAY), dict(files=[], grid=dict(months=[], subs=[], registers=[], cells={}, shared={}, sources=loaded.SOURCES), unknown=0))

@@ -98,19 +98,36 @@ def _next(month, by=1):
 
 # ---- which months have them --------------------------------------------------------------------------
 
-def _starts(home):
-    """{active subnominal: the first month it needs files for}: the one after its opening."""
-    if not datastore.exists(home, 'pool'):
-        return {}
-    with closing(datastore.connect(home, 'pool', readonly=True)) as p:
-        if len(p.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('scope','release')").fetchall()) < 2:
-            return {}  # as a read must not make them
-        released = dict(p.execute('SELECT sub,min(period) FROM release GROUP BY sub'))
-        return {r['sub']: min(released.get(r['sub']) or '9999', _next(r['last'])) for r in p.execute('SELECT sub,last FROM scope WHERE active=1' + sides.only(p))}
+def _starts(home, sources):
+    """{subnominal: the first month it needs files for}. A registered one that is active: the month after its opening. A new one, whose
+    opening is not registered yet: the first month of the files that name it, or of OF when it is only declared as credit or debit."""
+    starts, inactive, declared, only = {}, set(), set(), None
+    if datastore.exists(home, 'pool'):
+        with closing(datastore.connect(home, 'pool', readonly=True)) as p:
+            if len(p.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('scope','release')").fetchall()) == 2:  # as a read must not make them
+                released = dict(p.execute('SELECT sub,min(period) FROM release GROUP BY sub'))
+                for r in p.execute('SELECT sub,last,active FROM scope WHERE 1=1' + sides.only(p)):
+                    if r['active']:
+                        starts[r['sub']] = min(released.get(r['sub']) or '9999', _next(r['last']))
+                    else:
+                        inactive.add(r['sub'])
+            credit = sides.credits(p)
+            declared, only = {*credit, *filter(None, credit.values())}, set(credit)
+    here = {'credit': lambda s: s in (only or ()), 'debit': lambda s: s not in (only or ())}.get(sides.now(), lambda s: True)
+    named = {}
+    for f in sources:
+        if f['mode'] == 'include':
+            for s in f['subs']:
+                named[s] = min(named.get(s, '9999'), f['months'][0])
+    first = min((f['months'][0] for f in sources if f['role'] == 'OF'), default='')
+    for s in {*named, *(declared if first else ())} - starts.keys() - inactive:
+        if here(s):
+            starts[s] = named.get(s) or first
+    return starts
 
 
 def grid(home, every, today=None):
-    """Which files each month has, for each active subnominal. every: files().
+    """Which files each month has, for each active subnominal and each new one. every: files().
 
     cells[month][subnominal]: a state for each of SOURCES, shared[month]: one for each of the registers that are used. A state is
     [full | interim | archive | none | off, IDs of the files]. off: nothing is missing, because the month is before the first one of the
@@ -118,10 +135,7 @@ def grid(home, every, today=None):
     now = (today or date.today()).strftime('%Y-%m')
     here = [f for f in every if f['state'] not in ('removed', 'other') and f['kind'] != DIFFERENCE and f['months']]
     sources, kept = [f for f in here if f['role'] in SOURCES], [f for f in here if f['role'] in MONTHLY]
-    starts = _starts(home)
-    if not starts:  # nothing is released yet: the subnominals the files name
-        for s in {s for f in sources if f['mode'] == 'include' for s in f['subs']}:
-            starts[s] = min(m for f in sources if s in f['subs'] and f['mode'] == 'include' for m in f['months'])
+    starts = _starts(home, sources)
     firsts = [*starts.values(), *(f['months'][0] for f in sources if f['role'] != 'CCD')] or [f['months'][0] for f in here]
     if not firsts:
         return dict(months=[], subs=[], registers=[], cells={}, shared={}, sources=SOURCES)
