@@ -425,7 +425,7 @@ class Screen(Registers, App):
     def test_beside_the_lines_of_the_pool(self):
         want = {'2858200002': self.first, '2858200003': dict(next='2858200002', next_aed='367.25', next_fc='100.00'), '2858200005': dict(paid='12.00'), 'INV 1': {}}
         self.assertEqual(self.beside(), (self.HELD, want))
-        self.assertEqual({k: self.values[k] for k in ('actor', 'later', 'changed', 'without', 'none')}, dict(actor=USER, later=0, changed=[], without=0, none=[], others=''))
+        self.assertEqual({k: self.values[k] for k in ('actor', 'later', 'changed', 'without', 'none')}, dict(actor=USER, later=0, changed=[], without=0, none=[]))
         # The values stay; the list says what came after them.
         self.short(('2858200002', '-3.00')); self.slp('LG', ('2858200002', '-5.00'), month='2026-10'); self.item('2858200009', '1.00'); self.item('', '2.00', inv='X')
         heads, got = self.beside()
