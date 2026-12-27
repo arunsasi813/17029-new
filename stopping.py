@@ -13,6 +13,8 @@ import weakref
 from contextlib import contextmanager
 
 _here = threading.local()
+PAUSE = .001  # seconds a job steps aside for a screen, every 50 lines
+_guests, _until, _door = 0, 0.0, threading.Lock()
 
 
 class Stopped(BaseException):
@@ -64,15 +66,30 @@ def check():
         raise Stopped()
 
 
+@contextmanager
+def guest():
+    """Around an answer for the page: a job that reads lines meanwhile lets it go first (checked), for three seconds at most, as an answer
+    can also wait for the person, who picks a file."""
+    global _guests, _until
+    with _door:
+        _guests, _until = _guests + 1, time.monotonic() + 3
+    try:
+        yield
+    finally:
+        with _door:
+            _guests -= 1
+
+
 def checked(rows, every=2000):
-    """rows, with a look now and then whether the job is to stop, and a turn for the other threads: a screen asks many short questions, and
-    without it each could wait seconds while a large file is read."""
+    """rows, with a look now and then whether the job is to stop, and a turn for the other threads. An answer for the page is hundreds of
+    short questions to a database, and after each it waits for Python to be free: without a turn that took seconds while a large file was
+    read. Windows gives it only when the job sleeps, not when it merely offers it."""
     if getattr(_here, 'token', None) is None:
         yield from rows
         return
     for n, row in enumerate(rows):
         if not n % 50:
-            time.sleep(0)
+            time.sleep(PAUSE if _guests and time.monotonic() < _until else 0)
             if not n % every:
                 check()
         yield row

@@ -1033,7 +1033,8 @@ class Bridge:
 
     def call(self, op, q):
         t=perf_counter()
-        try: return self._guard(self._call,op,q)
+        try:
+            with stopping.guest(): return self._guard(self._call,op,q)
         finally: self._rest(perf_counter()-t>.3)
 
 

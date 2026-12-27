@@ -1,0 +1,22 @@
+name: Probe
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install -r requirements-desktop.txt
+      - env:
+          PYTHONUTF8: "1"
+        run: python -W ignore .github/probe.py
