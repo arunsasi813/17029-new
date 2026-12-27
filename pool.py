@@ -310,7 +310,7 @@ def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason='',re
 
 def release(home,run,sub,p,control=None,mode='exact',reason=''):
  """Add a month to the pool. control: its independent OF balance, by default the one loaded under OF Balances (balances.py)."""
- import years
+ import split,years
  if not re.fullmatch('[a-f0-9]{32}',run): raise ValueError('Invalid generation run.')
  sub=e.normalize_sub(sub);p=e.period_key(p)
  if control is None:
@@ -351,7 +351,7 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
      if now is None or now!=Decimal(r[17]):raise ValueError(f'The {r[16]} rate for {month} was {r[17]} when this draft was generated and is now '+(f'{now}' if now else 'no longer loaded')+'. Generate again before releasing.')
     slp_fallback=(r[2]==g.SLP_PLACEHOLDER_TYPE and r[3]=='SLP' and r[4]==g.SLP_PLACEHOLDER)
     notes=r[19:22] if len(r)>21 else ('','','')  # of a month loaded by hand
-    yield sub,p,r[3],'' if slp_fallback else r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open','Awaiting breakup' if pending else f'SLP document missing: {g.SLP_PLACEHOLDER} display placeholder' if slp_fallback else manual_items.NAME if manual else '',r[15],r[7],*notes
+    yield sub,p,r[3],'' if slp_fallback else r[4],r[5],r[6],r[8],r[9],r[11],r[12],r[14],'pending' if pending else 'open',(split.REST if r[2]==g.CCD_REST else 'Awaiting breakup') if pending else f'SLP document missing: {g.SLP_PLACEHOLDER} display placeholder' if slp_fallback else manual_items.NAME if manual else '',r[15],r[7],*notes
   with datastore.open_text(datastore.run_file(folder,'detail.jsonl'),'utf-8') as f:count=insert_all(c,lines(f))
   if total!=generated or count!=summary[4]: raise ValueError('Stored detail does not tie to the run summary.')
   if residual:

@@ -280,6 +280,8 @@ def from_ccd(home, sub, actor, allowed=None, say=lambda text: None):
         waiting = [dict(r) for r in c.execute("SELECT * FROM item WHERE sub=? AND state='pending' AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'') ORDER BY id", (sub,)) if re.fullmatch(r'\d+R', r['inv'] or '') and r['fc'] not in (None, '')]
         for r in waiting:
             r.update(whole=receivables.top(c, r)['fc'], done=receivables.given(c, r))
+        # The CCD lines of an invoice can be in the pool already, taken with the month (generation.py, part): what waits is what was missing then.
+        beside = _beside(home, c, sub, {r['inv'] for r in waiting})
     found, left, seen, claimed = [], [], defaultdict(int), set()
     for r in waiting:
         seen[r['inv'], r['ccy']] += 1
@@ -295,7 +297,14 @@ def from_ccd(home, sub, actor, allowed=None, say=lambda text: None):
             try:
                 if seen[r['inv'], r['ccy']] > 1:
                     raise ValueError('The invoice is on more than one pending line.')
-                matches = g.picked_ccd(ccd.find, by_month, g.ordered(r['period'], files), r['inv'], r['ccy'], Decimal(r['whole']))
+                order, had = g.ordered(r['period'], files), beside.get(r['inv'])
+                if had:
+                    matches = receivables.without(g.every_ccd(ccd.find, by_month, order, r['inv'], r['ccy']), had, lambda m: receivables.key(m[0]['doc']))
+                    more = sum((e.round2(m[0]['billed']) for m in matches), e.ZERO)
+                    if not matches or more != Decimal(r['whole']):
+                        raise ValueError(f"The CCD files have {more:,.2f} {r['ccy']} more than was taken for the invoice, and {Decimal(r['whole']):,.2f} waits.")
+                else:
+                    matches = g.picked_ccd(ccd.find, by_month, order, r['inv'], r['ccy'], Decimal(r['whole']))
                 ids = {m[0]['identity'] for m in matches}
                 if r['done']:  # the rest of an invoice: without the documents split off on the screen
                     matches = receivables.without(matches, r['done'], lambda m: (receivables.key(m[0]['doc']), e.round2(m[0]['billed'])))
@@ -322,6 +331,21 @@ def from_ccd(home, sub, actor, allowed=None, say=lambda text: None):
                 done, tickets = done + 1, tickets + len(parts)
     return dict(sub=sub, checked=len(waiting), done=done, tickets=tickets, left=left[:200], left_count=len(left), note=archive.notes(home, 'CCD') if left else '',
                 left_headers=('Line ID', 'Period', 'Invoice', 'Currency', 'Entered Value', 'Accounted AED', 'Why it stays pending'))
+
+
+def _beside(home, c, sub, invoices):
+    """{invoice: Counter of the documents of its CCD lines in the pools}, those that are offset among them."""
+    from collections import Counter
+    import receivables
+    out, invoices = {}, sorted(x for x in invoices if x)
+    with closed.Closed(home, c) as files:
+        if invoices:
+            files.find(closed.SPEC.among('inv', invoices))
+        for i in range(0, len(invoices), 400):
+            some = invoices[i:i + 400]
+            for inv, doc in c.execute(f"SELECT inv,doc FROM item WHERE sub=? AND branch='CCD' AND state IN ('open','offset') AND doc<>'' AND inv IN ({','.join('?' * len(some))})", (sub, *some)):
+                out.setdefault(inv, Counter())[receivables.key(doc)] += 1
+    return out
 
 
 def _priced(r, matches):

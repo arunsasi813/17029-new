@@ -17,6 +17,7 @@ REVIEW_LIMIT = Decimal('10.00')  # as generation.REVIEW_LIMIT (test_solutions.py
 FIXES = {
     'placeholder': ('Show the lines without a document as 123456789', 'The lines go to the Exception Pool with their own amounts. The document can be written in the notes later.'),
     'ccd': ('Take the invoices as OF booked them', 'Each invoice becomes one line with the OF amounts and waits in Pending AR. Break it up into tickets when the CCD file is loaded, or with a Receivables file.'),
+    'part': ('Take the CCD lines that are there; only the difference waits', 'The CCD lines found for an invoice are used. What OF has more or less becomes one line in Receivables Pending, so what is left is the difference the Input File Review shows. An invoice without any CCD line is taken as OF booked it.'),
     'of-lines': ('Take the difference by SLP reference from OF', 'References that agree keep their SLP lines. Each other reference gets one line for the amount OF has more or less, with the OF DOC, so the month ties.'),
     'repeats': ('Leave the repeated SLP lines out', 'The lines are already left out of this draft. Choose this when the two SLP files overlap.'),
     'interim': ('Use the interim CCD as well', 'A month without its official CCD file is looked up in the interim file loaded for it. The run notes how many invoices it was used for.'),
@@ -31,6 +32,17 @@ TITLES = {
     'INPUT': 'A source file is missing or cannot be used',
     'SCOPE_INPUT': 'The month cannot be generated',
     'OF_TIE_OUT': 'The draft does not agree with OF',
+}
+NOTED = {  # notes of a run, which do not block it
+    'SLP_DOCUMENT_PLACEHOLDER': 'Line without a document, shown as 123456789', 'EXCHANGE_RATE': 'Exchange rate of an invoice', 'TAKEN_FROM_OF': 'Taken from OF', 'SLP_REPEAT_LEFT_OUT': 'Repeated SLP line, left out',
+    'NO_MOVEMENT': 'Month without a posting', 'MANUAL_UPLOAD': 'Uploaded from Excel', 'INTERIM_CCD': 'Interim CCD was used', 'CCD_ROUNDING': 'Difference from rounding, settled',
+}
+DO = {
+    'MISSING_DOCUMENT': 'Replace the SLP file by one with the document, or show the lines as 123456789.',
+    'CCD_ALLOCATION': 'See the sheet Invoices not matched: what OF and CCD have, and what is missing. Load the CCD file, take the CCD lines that are there, or take the invoice as OF booked it.',
+    'OF_CCD_RATE': 'Load the exchange rate file with this currency and month.', 'SLP_OVERLAP': 'Remove the wrong SLP file, or leave the repeated lines out.',
+    'EXCHANGE_TAG': 'Correct PROTYP in the Exchange IT file (S or R) and replace it.', 'INPUT': 'Load the file, then generate again.', 'SCOPE_INPUT': 'Load the OF file of the month, then generate again.',
+    'OF_TIE_OUT': 'Solve the other issues first; the sheet Differences shows what makes up the amount.',
 }
 EXAMPLES = 3
 
@@ -52,6 +64,7 @@ class Tally:
         self.found, self.months = {}, {}
         self.exchange = {}  # (sub, period) -> the way the invoices were converted, {way: (AED, invoices without a rate)} (rates.Differences)
         self.away = {}  # (sub, period) -> the CCD months in the archive, in words
+        self.some, self.gaps = {}, {}  # (sub, period) -> whether CCD has lines of an invoice that does not agree; [OF AED, CCD AED] of these invoices
         self.interim, self.partly, self.loaded = {}, {}, {}  # (sub, period) -> CCD months: interim file only, some lines of an invoice, loaded
 
     def issue(self, row):
@@ -62,6 +75,14 @@ class Tally:
             one['refs'].append(str(ref))
         if len(one['texts']) < 20 and text not in one['texts']:
             one['texts'].append(str(text))
+
+    def invoice(self, row):
+        """A row of generation.INVOICES."""
+        both = self.gaps.setdefault((row[0], row[1]), [0, 0])
+        both[0] += row[8]
+        both[1] += row[9]
+        if row[12]:
+            self.some[row[0], row[1]] = True
 
     def unmatched(self, row):
         """The OF AED behind the invoices CCD could not explain, and the CCD months that are not loaded."""
@@ -113,7 +134,9 @@ class Tally:
                 entry['steps'].append('Some invoices are booked under more than one subnominal in OF. Correct the posting, or take them as booked.')
             if 'Multiple official files' in texts:
                 entry['steps'].append('A month has two official CCD files with the invoice. Remove the wrong one in the Input Centre.')
-            entry['fixes'] = (['interim'] if self.interim.get((sub, period)) else []) + ['ccd']
+            entry['fixes'] = (['interim'] if self.interim.get((sub, period)) else []) + (['part'] if self.some.get((sub, period)) else []) + ['ccd']
+            if (gap := self.gaps.get((sub, period))) and self.some.get((sub, period)):
+                entry['steps'].insert(0, f'OF has AED {gap[0]:,.2f} for these invoices and the CCD files AED {gap[1]:,.2f}: AED {gap[0] - gap[1]:,.2f} is the real difference, as in the Input File Review. An invoice that does not agree is left out as a whole.')
         elif code == 'OF_CCD_RATE':
             entry.update(steps=['Load the exchange rate file with this currency and month.'], fixes=['ccd'], go=[dict(page='rates', role='', month=period, label='Load exchange rates')])
         elif code == 'SLP_OVERLAP':
@@ -147,6 +170,11 @@ class Tally:
             if 'CCD_ALLOCATION' in others or 'OF_CCD_RATE' in others:
                 entry['fixes'].append('ccd')
             entry['fixes'].append('of-lines')
+
+
+def meaning(code):
+    """(what an issue is, what can be done, whether it blocks the month), for the workbook."""
+    return (TITLES[code], DO[code], 'Yes') if code in TITLES else (NOTED.get(code, 'Note'), '', 'No')
 
 
 def wording(fixes):

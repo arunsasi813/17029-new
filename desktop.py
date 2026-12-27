@@ -43,7 +43,7 @@ def valid_size(width,height):
 
 # How the app looks on this PC: preference -> (default, allowed values).
 LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',set(dashboard.KINDS)),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
-      'dash_show':('aed',{'aed','n','both'}),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('0',{'0','1'}),'gen_rates':('differ',set(rates.WAYS)),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
+      'dash_show':('aed',{'aed','n','both'}),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('0',{'0','1'}),'gen_rates':('differ',set(rates.WAYS)),'gen_interim':('0',{'0','1'}),'gen_part':('0',{'0','1'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
 
@@ -971,9 +971,13 @@ class Bridge:
             treat=[t for t in q.get('treat','').split(',') if t]
             if q.get('slp_missing_doc')=='1':treat.append('placeholder')
             if q.get('interim_ccd')=='1':treat.append('interim')
+            if q.get('ccd_part')=='1':treat.append('part')
             def made():return self._advised(gen.batch(self._data,selection,uuid4().hex,treat=treat,way=q.get('rates') or 'differ'))
             made.saves_itself=True
             return self._start(made)
+        if op=='run-issues':
+            dest=self._dialog(save=True,filename='17029_Generation_Issues.xlsx')
+            return self._start(gen.export_issues,self._data,q['run'],self._xlsx_path(dest),self._say) if dest else None
         if op=='export':
             dest=self._dialog(save=True)
             if dest:

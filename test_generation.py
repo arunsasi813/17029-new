@@ -45,7 +45,7 @@ class RawGeneration(unittest.TestCase):
         self.assertIn('2026-10: not uploaded',missing[14])
         path=self.home/'missing.xlsx'; g.export(self.home,before['run'],path)
         book=load_workbook(path,read_only=True)
-        try:self.assertEqual(list(book['Unmatched CCD'].values)[1][13],-40)
+        try:self.assertEqual(list(book['OF lines not matched'].values)[1][13],-40)
         finally:book.close()
         self.ccd('2026-11','10002','40')
         result=g.batch(self.home,g.scopes('M692,M691','2026-10,2026-09'),uuid4().hex)

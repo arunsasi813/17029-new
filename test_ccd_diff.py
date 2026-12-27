@@ -255,7 +255,7 @@ class Difference(Home):
         interim = e.upload(self.home, 'CCD', 'interim', '2026-10', 'interim.dlt', io.BytesIO(text), len(text), {'mode': 'all'})['id']
         blocked = self.generate()
         card = next(a for a in blocked['advice'] if a['code'] == 'CCD_ALLOCATION')
-        self.assertEqual(card['fixes'], ['interim', 'ccd'])
+        self.assertEqual(card['fixes'], ['interim', 'part', 'ccd'])
         self.assertIn('2026-10: not uploaded, interim file loaded', blocked['unmatched'][0][14])
         done = self.generate('interim')
         self.assertEqual(done['summary'][0][2], 'TIED TO OF (draft)', done['issues'])

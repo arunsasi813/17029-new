@@ -16,7 +16,7 @@ COMPUTE = 'compute-start'
 KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-load': 'Loading files', 'upload': 'Loading a file', 'reco-generate': 'Reconciliation', 'reco-all-approve': 'Approving proposals',
         'reco-approve': 'Approving proposals', 'pool-release': 'Adding months to the pool', 'ar-clear': 'Clearing receivables', 'ar-ccd': 'Breaking up receivables', 'manual-take': 'Looking for manual items', 'notes-apply': 'Comments and notes',
         'split-apply': 'Splitting lines', 'tag-apply': 'Accounts on open lines', 'reopen-apply': 'Reopening offset cases', 'part-add': 'Opening lines', 'values-run': 'Computing registers',
-        'entry-find': 'Looking for entries in OF', 'dated-save': "Saving today's report", 'workspace-backup': 'Backup', 'period-pack': 'Period files', 'export': 'Excel file of the drafts',
+        'entry-find': 'Looking for entries in OF', 'dated-save': "Saving today's report", 'workspace-backup': 'Backup', 'period-pack': 'Period files', 'export': 'Excel file of the drafts', 'run-issues': 'Excel file of the issues',
         'export-pool': 'Excel file of the pool', 'export-offsets': 'Excel file of the Offset Pool', 'report-export': 'Report', 'dashboard-export': 'Excel file of the dashboard', 'custom-export': 'Report',
         'release-publish': 'Publishing the new version', 'update-save': 'Saving the new version',
         'values-export': 'Excel file of the registers', 'register-export': 'Excel file of the register', 'lookup-export': 'Excel file of the lookup'}

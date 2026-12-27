@@ -236,7 +236,7 @@ OPS = {
     'rates-search': ['rates.view'], 'ref-codes': _role('view'), 'ref-search': _role('view'), 'ref-configure': _role('view'), 'paid-search': ['paid.view'], 'emd-search': ['emd.view'], 'ticket-search': ['reissue.view'],
     'short-list': ['short.view'], 'short-export': ['short.export'], 'short-preview': ['short.load'], 'short-commit': ['short.load'], 'short-configure': ['short.view'],
     # a month
-    'generate': ['generate.draft'], 'export': ['generate.draft|generate.manual'], 'release-options': ['generate.release'], 'pool-release': ['generate.release'],
+    'generate': ['generate.draft'], 'export': ['generate.draft|generate.manual'], 'run-issues': ['generate.draft|generate.manual'], 'release-options': ['generate.release'], 'pool-release': ['generate.release'],
     **dict.fromkeys(('balance-list', 'balance-template', 'balance-file', 'balance-paste', 'balance-save'), _balance), 'year-status': ['years.balances'], 'year-open': ['years.open'], 'year-lines-template': ['years.balances'],
     'year-lines-file': ['years.balances'], 'year-lines-add': ['years.balances'], 'year-periods': ['pool.years'],
     'manual-template': ['generate.manual'], 'manual-load': ['generate.manual'], 'manual-add': ['generate.manual'],
@@ -280,7 +280,7 @@ ALWAYS = set('update-start update-state update-save service-seen service-detail 
              'settings-users settings-group-save settings-group-remove settings-user-save settings-user-remove settings-staff-add settings-folder-pick settings-folder-save settings-folder-open settings-history '
              'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean originals-clear restore-pick restore-apply'.split())
 # These save a file: files.save has to be on as well.
-SAVES = {op for op in OPS if op.endswith(('-export', '-template', '-pdf', '-pack')) or op in ('export', 'export-pool', 'export-offsets', 'opening-current')}
+SAVES = {op for op in OPS if op.endswith(('-export', '-template', '-pdf', '-pack')) or op in ('export', 'run-issues', 'export-pool', 'export-offsets', 'opening-current')}
 
 
 def wanted(op, q):

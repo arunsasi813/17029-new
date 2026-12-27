@@ -108,7 +108,7 @@
       ...r.advice.map(card), asked && r.advice.some(a => a.fixes.length) ? node('div', { class: 'pager' }, again) : null);
     return box;
   }
-  const TREATED = { interim: 'the interim CCD of a month without its official file', placeholder: 'lines without a document shown as 123456789', ccd: 'invoices taken as OF booked them', 'of-lines': 'the difference taken from OF by SLP reference', repeats: 'repeated SLP lines left out', zero: 'a month without postings taken as no movement' };
+  const TREATED = { interim: 'the interim CCD of a month without its official file', placeholder: 'lines without a document shown as 123456789', part: 'the CCD lines that are there, the difference waiting as one line', ccd: 'invoices taken as OF booked them', 'of-lines': 'the difference taken from OF by SLP reference', repeats: 'repeated SLP lines left out', zero: 'a month without postings taken as no movement' };
   function block(title, headers, rows, note, open) {
     if (!rows.length) return null;
     return node('details', { class: 'run-part', open }, node('summary', { text: `${title} (${rows.length >= 200 ? 'first 200' : count(rows.length)})` }), note ? node('p', { class: 'sub', text: note }) : null, table(headers, rows, doc360));
@@ -121,6 +121,10 @@
   const way = () => every.checked ? 'file' : where.checked ? 'differ' : 'of';
   function setWay(to, keep) { every.checked = to === 'file'; where.checked = to === 'differ'; el('rate-said').textContent = RATES[to]; if (keep) route('save-appearance', { gen_rates: to }).catch(() => {}); }
   every.onchange = () => setWay(every.checked ? 'file' : 'of', true); where.onchange = () => setWay(where.checked ? 'differ' : 'of', true);
+  /* These two stay as they are until somebody changes them, also after the app was closed. */
+  const STAY = { interim_ccd: 'gen_interim', ccd_part: 'gen_part' };
+  for (const [name, key] of Object.entries(STAY)) form.elements[name].onchange = () => route('save-appearance', { [key]: form.elements[name].checked ? '1' : '0' }).catch(() => {});
+  window.generatePrefs = p => { for (const [name, key] of Object.entries(STAY)) form.elements[name].checked = p[key] === '1'; };
   window.ratesWay = to => setWay(RATES[to] ? to : 'differ'); setWay('differ');
   /* The exchange difference of the draft, and what it would be the other ways. */
   function exchange(r) {
@@ -138,6 +142,20 @@
       node('details', { class: 'run-part' }, node('summary', { text: `By currency (${count(x.by.length)})` }), table(x.by_headers, x.by.map(b => b.map((v, i) => i === 3 ? count(v) : v)))),
       x.rows.length ? node('details', { class: 'run-part' }, node('summary', { text: `Invoices with a difference (${x.count > x.rows.length ? `the largest ${count(x.rows.length)} of ${count(x.count)}` : count(x.count)})` }), table(x.headers, x.rows, { ...doc360, primary: ['Subnominal', 'Period', 'Invoice Number', 'Currency', 'Billed amount', 'OF AED', 'Exchange difference (AED)', 'Rate used', 'Rate source'] })) : null);
   }
+  /* The invoices that do not agree with CCD, with what OF and CCD have, and the CCD lines behind them. */
+  const SHORT = ['Subnominal', 'Period', 'Invoice Number', 'Currency', 'OF entered', 'CCD entered', 'OF minus CCD, entered', 'OF AED', 'CCD AED at the OF rate', 'OF minus CCD, AED', 'Result', 'In this draft'];
+  const CARD = ['Invoice Number', 'Document Number', 'Sale/Refund', 'Currency', 'Billed amount (signed)', 'AED at the OF rate', 'CCD month', 'OF entered of the invoice', 'OF AED of the invoice', 'CCD entered of the invoice', 'OF minus CCD, entered'];
+  function unmatchedCCD(r) {
+    if (!r.invoices) return block('Unmatched CCD', r.unmatched_headers, r.unmatched, 'Amounts under Invoice expected, CCD billed found and Still required are invoice totals, repeated for each contributing OF line.');  // a month from Excel
+    const all = r.totals.filter(t => t[6]), told = line(), save = button('Download the issues and CCD details (.xlsx)', () => work(save, told, 'run-issues', { run: r.run }, x => { told.textContent = `Saved ${x.name}.`; }), { class: 'primary', 'data-part': 'files.save' });
+    if (!all.length) return r.issues.length ? node('div', { class: 'pager' }, save, told) : null;
+    const part = (title, headers, rows, primary, of) => node('details', { class: 'run-part', open: title.startsWith('Invoices') }, node('summary', { text: `${title} (${of === Infinity ? `first ${count(rows.length)}` : of > rows.length ? `first ${count(rows.length)} of ${count(of)}` : count(rows.length)})` }), table(headers, rows, { ...doc360, primary }));
+    return node('section', { class: 'exchange', 'aria-label': 'Invoices not matched with CCD' }, node('h2', { text: 'Invoices not matched with CCD' }),
+      ...all.map(t => node('p', {}, node('strong', { text: `${t[0]} ${month(t[1])}: ` }), `${count(t[6])} of ${some(t[2], 'invoice')} ${t[6] === 1 ? 'does' : 'do'} not agree. OF has AED ${amount(t[7])} for ${t[6] === 1 ? 'it' : 'them'}, the CCD files AED ${amount(t[8])}: the difference is `, node('strong', { text: `AED ${amount(t[9])}` }), '.')),
+      node('p', { class: 'sub', text: 'This difference is what the Input File Review shows for the same files, apart from cents of rounding. An invoice that does not agree is left out of the draft as a whole, so the draft can miss much more than this. Tick "Take the CCD lines of an invoice that does not agree" above to have only the difference waiting.' }),
+      node('div', { class: 'pager' }, save, told),
+      part('Invoices, OF beside CCD', r.invoice_headers, r.invoices, SHORT, all.reduce((n, t) => n + t[6], 0)), r.cards.length ? part('CCD lines of these invoices, with the OF value', r.card_headers, r.cards, CARD, r.cards.length < 200 ? r.cards.length : Infinity) : null);
+  }
   function showRun(r) {
     latestRun = r.run; void syncRelease(r.run);
     const edit = r.summary.map(([sub, period]) => [sub + '|' + period, `${sub} ${month(period)}`]), pick = options(node('select', { 'aria-label': 'Month to edit in Excel' }), edit), note = line();
@@ -146,7 +164,7 @@
     out.replaceChildren(node('h2', { text: r.manual ? 'Uploaded month' : 'Run summary' }), table(RUN, r.summary), node('div', { class: 'pager' }, pick, save, note),
       ...[exchange(r), advice(r),
         block('Differences by reference', r.difference_headers, r.differences, 'Where the draft and OF do not agree, reference by reference.', r.differences.length <= 25),
-        block('Unmatched CCD', r.unmatched_headers, r.unmatched, 'Amounts under Invoice expected, CCD billed found and Still required are invoice totals, repeated for each contributing OF line. Export to Excel for the full report.'),
+        unmatchedCCD(r),
         block('Issues', ['Subnominal', 'Period', 'Issue', 'Reference', 'Description'], r.issues)].filter(Boolean),
       ...(r.detail.length ? [node('h2', { text: 'Exception detail' + (r.detail.length >= 200 ? ' (first 200)' : '') }), table(DETAIL, r.detail, { ...doc360, primary: DETAIL_MAIN })] : []));
     toExcel.disabled = false;
@@ -156,7 +174,7 @@
   async function generate(q) {
     let started = false; asked = q; latestRun = null; toExcel.disabled = go.disabled = true; el('release-box').hidden = true; out.replaceChildren();
     try {
-      const j = await route('generate', q); started = true; form.elements.slp_missing_doc.checked = form.elements.interim_ccd.checked = false;
+      const j = await route('generate', q); started = true;
       const r = await poll(j.id, said); showRun(r);
       said.textContent = r.advice.length ? 'Generation finished. See what can be done below, or release a month that ties.' : 'Generation finished. Review it, then release it below.';
       said.scrollIntoView({ block: 'nearest' });

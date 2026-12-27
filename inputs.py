@@ -31,7 +31,7 @@ from pathlib import Path
 import datastore
 import engine as e
 
-VERSION = 1
+VERSION = 2  # 2: an invoice number written with a slash names its owner too
 SETTING = 'PROJECT17029_INPUTS'
 FOLDERS = {'OF': 'of_lines', 'SLP': 'slp_lines'}
 KEYS = {
@@ -92,13 +92,13 @@ def _write_json(path, data):
 
 
 def _of_records(path):
-    from generation import month
+    from generation import invoice_key, month
     for n, r in e.rows(path, 'OF'):
         k_month = month(r['Financial Period']) if r['Nominal'] == '17029' else None
         if k_month is None:
             yield n, (None, None, None), tuple(r.values()), r
             continue
-        inv = r.get('Invoice Number', '').upper()
+        inv = invoice_key(r.get('Invoice Number', ''))
         yield n, (k_month, r['Sub Nominal'].upper(), inv if re.fullmatch(r'\d+R', inv) else None), tuple(r.values()), r
 
 
@@ -198,6 +198,9 @@ class Lines:
                 raise RowError(None, 'read-back check failed')
             try:
                 os.replace(staged, part)
+                for old in folder.glob(f'{sha}-v*.parquet'):  # of an earlier version of the app
+                    if not old.name.startswith(f'{sha}-v{VERSION}-'):
+                        old.unlink(missing_ok=True)
             except OSError:
                 if not part.is_file():
                     raise
