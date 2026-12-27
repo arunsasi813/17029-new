@@ -53,7 +53,7 @@ HANG = ('item', 'offset_batch_member', 'offset_group_number', 'proposal_ticket',
 GENERAL = ('account', 'account_audit', 'entry_column', 'gap_limit', 'id_registry', 'remark', 'manual_tolerance', 'value_run', 'ticket_file', 'fiscal', 'fiscal_log', 'register_audit', 'report_relationship',
            'report_relationship_audit', 'saved_report', 'saved_lookup', 'archive_log', 'rounded_to_2_decimals', 'year_closed', 'erased')
 OF_FILE = {'files': 'id', 'ccd_file_audit': 'file_id', 'intake': 'file', 'intake_archive': 'file', 'source_use': 'file', 'source_audit': 'file', 'active_generation_input': 'file', 'of_entry': 'file', 'of_movement': 'file'}
-INPUTS_GENERAL = ('ccd_difference', 'ccd_replaced', 'emd_coupon', 'emd_file', 'emd_layout', 'fx_file', 'fx_rate', 'line_archive', 'line_file', 'original_file', 'paid_file', 'ref_audit', 'ref_settings', 'ref_upload', 'register_audit',
+INPUTS_GENERAL = ('ccd_difference', 'ccd_replaced', 'emd_coupon', 'emd_file', 'emd_month', 'emd_read', 'emd_layout', 'fx_file', 'fx_rate', 'line_archive', 'line_file', 'original_file', 'paid_file', 'ref_audit', 'ref_settings', 'ref_upload', 'register_audit',
                   'soc_account', 'soc_archive', 'soc_audit', 'soc_batch', 'soc_line', 'review_layout', 'rounded_to_2_decimals', 'archive_log', 'year_closed')
 SOURCES = ('OF', 'SLP', 'Exchange IT')
 RUN = re.compile(r'[0-9a-f]{32}')

@@ -15,6 +15,7 @@ import engine as e
 import generation as g
 import headings
 import rates
+import related
 import ticket360
 
 SOURCES = ('OF', 'SLP', 'CCD', 'Exchange IT')
@@ -34,8 +35,14 @@ def _by_headings(rows, name):
         low = [h.casefold() for h in heads]
         if not headings.lacking(row, g.AUX['Exchange IT']):
             return 'Exchange IT'
-        if 'tickets' in low and 'paid seat (fc)' in low:
+        try:
+            if related.paid_heads(row):
+                return 'Paid Seat'
+        except ValueError:  # it is one, and loading it says what is missing
             return 'Paid Seat'
+        plain = {emd._plain(h) for h in heads}
+        if plain & set(emd.PRORATE) and 'emd' in emd.guess(heads):
+            return 'EMD'
         if 'original ticket' in low and REISSUED & {h.upper() for h in heads}:
             return 'Reissue'
         if set(low) & set(rates.HEADS['ccy']) and set(low) & set(rates.HEADS['rate']) and not any('emd' in h for h in low):
@@ -160,6 +167,8 @@ def identify(home, path):
         from openpyxl import load_workbook
         book = load_workbook(path, read_only=True, data_only=True)
         try:
+            for ws in book.worksheets:
+                ws.reset_dimensions()  # some programs write a wrong size
             role = next((r for r in (_by_headings(ws.iter_rows(max_row=15, values_only=True), path.name) for ws in book.worksheets) if r), '')
         finally:
             book.close()

@@ -277,7 +277,7 @@ class TwoPCs(unittest.TestCase):
         self.b._sharing.sync()
         self.assertEqual(self.run_op(self.b, 'rates-search', {'ccy': 'EUR'})['rows'][0][:3], ['2026-09', 'EUR', '4.3'])
         found = self.run_op(self.b, 'emd-search', {'doc': '176-2400000001'})
-        self.assertEqual([r[:7] for r in found['rows']], [['1768200000001', '1762400000001', '', '2026-10', 'EUR', '11.50', None]])
+        self.assertEqual([[r[0], *r[4:7], r[9]] for r in found['rows']], [['1768200000001', '2026-10', 'EUR', '11.50', '1762400000001']])
         self.load(self.b, 'EMD', (put('late.csv', 'EMD Number,Associated Ticket,Currency,Amount\n176-8200000000,176-2400000000,EUR,10.5\n176-8200000009,,EUR,1\n'), '2026-11'))
         self.a._sharing.sync()
         self.assertEqual(self.run_op(self.a, 'emd-search', {})['total'], 3)
@@ -410,7 +410,7 @@ class TwoPCs(unittest.TestCase):
 
         def seen(b):
             b._sharing.sync()
-            return sorted((r[0][3:].lstrip('0'), r[3], r[7]) for r in self.run_op(b, 'emd-search', {'size': 100})['rows'])
+            return sorted((r[0][3:].lstrip('0'), r[4], r[7]) for r in self.run_op(b, 'emd-search', {'size': 100})['rows'])
         self.load(self.a, 'EMD', (emds('one.csv', 1, 2, 3), '2026-08'), (emds('two.csv', 3, 4), '2026-09'), (emds('three.csv', 5), '2026-10'))
         first = [('1', '2026-08', 'one.csv'), ('2', '2026-08', 'one.csv'), ('3', '2026-08', 'one.csv'), ('4', '2026-09', 'two.csv'), ('5', '2026-10', 'three.csv')]
         self.assertEqual(seen(self.b), first)  # PC B now holds the lines of all three

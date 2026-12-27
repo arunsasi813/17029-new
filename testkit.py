@@ -21,8 +21,9 @@ MONTH = '2026-09'
 
 
 def put_lines(home, table, upload, rows):
-    """Store register lines of an upload as its screen does. rows: the table's columns without the upload."""
+    """Store register lines of an upload as its screen does. rows: the table's columns without the upload; those of Paid Seat may end with the amount."""
     dataset = linefiles.TABLES[table].dataset
+    rows = [(*r, *[None] * (len(linefiles.TABLES[table].names) - 1 - len(r))) for r in rows] if table == 'paid_row' else rows
     with closing(datastore.connect(home, dataset)) as c, c, linefiles.Lines(home, **{dataset: c}) as files:
         linefiles.schema(c)
         return files.write(table, upload, rows)

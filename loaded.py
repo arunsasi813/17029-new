@@ -67,7 +67,7 @@ def files(home, off=()):
                         log=[[_minute(r['stamped']), r['action'], r['reason'], r['actor']] for r in rows if r['action'] != UPLOAD]))
     for role, listed in registers.every(home, [r for r, feature in REGISTERS.items() if feature + '.view' not in off]).items():
         for f in listed:
-            out.append(dict(role=role, id=f['id'], kind='register', name=f['name'], months=_span(f['period']), mode='all', subs=[], lines=f['rows'], audit=None, at=_minute(f['at']), by=f['by'],
+            out.append(dict(role=role, id=f['id'], kind='register', name=f['name'], months=f['months'] or _span(f['period']), mode='all', subs=[], lines=f['rows'], audit=None, at=_minute(f['at']), by=f['by'],
                             state='archive' if f['archived'] else 'kept', log=[]))
     if 'inputs.original' not in off:
         kept = {(r['kind'], r['ref']) for _, r in originals._rows(home)}

@@ -52,11 +52,12 @@ def _audit_table(c):
 def _rows(c, role):
     """The files of a register on a connection to its database, latest first."""
     lines = _tables(role)[1]
+    of = {}  # file: its months, when it has several
     count, away = linefiles.counts(c, lines, archives=True), linefiles.archived(c, lines)
     if role in ('LG', 'RAF'):
         rows = c.execute('SELECT id,period,name,accepted,duplicates,actor,at FROM ref_upload WHERE role=? ORDER BY id DESC', (role,))
     elif role == 'EMD':
-        rows = c.execute('SELECT id,period,name,accepted,duplicates,actor,at FROM emd_file ORDER BY id DESC')
+        rows, of = c.execute('SELECT id,period,name,accepted,duplicates,actor,at FROM emd_file ORDER BY id DESC').fetchall(), emd.months(c)
     elif role == 'Paid Seat':
         rows = ((*r[:3], count.get(r[0], 0), None, *r[3:]) for r in c.execute('SELECT id,period,name,actor,at FROM paid_file ORDER BY id DESC'))
     elif role == 'Reissue':
@@ -64,14 +65,15 @@ def _rows(c, role):
     else:
         rows = c.execute("SELECT f.id,(SELECT CASE WHEN min(period)=max(period) THEN min(period) ELSE min(period)||' to '||max(period) END FROM fx_rate WHERE file=f.id),"
                          'f.name,(SELECT count(*) FROM fx_rate WHERE file=f.id),NULL,f.actor,f.at FROM fx_file f ORDER BY f.id DESC')
-    return [dict(id=r[0], archived=r[0] in away, period=r[1] or '', name=r[2], rows=r[3] or 0, repeated=r[4], by=r[5] or '', at=(r[6] or '')[:16].replace('T', ' ')) for r in rows]
+    said = lambda ident, period: f'{of[ident][0]} to {of[ident][-1]}' if len(of.get(ident, ())) > 1 else period or ''
+    return [dict(id=r[0], archived=r[0] in away, period=said(r[0], r[1]), last=(r[1] or '')[-7:], months=of.get(r[0]), name=r[2], rows=r[3] or 0, repeated=r[4], by=r[5] or '', at=(r[6] or '')[:16].replace('T', ' ')) for r in rows]
 
 
 def _today(home, rows):
     """Without the files of earlier years that this one does not use: they are listed there."""
     import years
     since = years.began(home)
-    return [r for r in rows if not (r['archived'] and r['period'][:7] < since)] if since else rows
+    return [r for r in rows if not (r['archived'] and r['last'] < since)] if since else rows
 
 
 def files(home, role):
@@ -129,6 +131,8 @@ def set_month(home, role, ident, period, reason, actor):
             if len(months) != 1:
                 raise ValueError('This file has rates for several months, taken from its Month column. Correct the file and load it again.')
             before = months[0]
+        elif role == 'EMD' and row['id'] in emd.months(c):
+            raise ValueError('The month of these rows comes from the column Month of Uplift of the file. Correct the file and load it again.')
         else:
             before = row['period']
         if before == period:
@@ -144,9 +148,10 @@ def set_month(home, role, ident, period, reason, actor):
 
 
 def _reread(home, c, role, removed, say):
-    """Later files are stored again, now with the lines they had skipped because the removed file held them. Returns how many lines more."""
+    """Later files are stored again, now with the lines they had skipped because the removed file held them. Returns how many lines more. An
+    earlier EMD file can have left lines to a later one as well, when it was read again after that (emd.read_coupons)."""
     if role == 'EMD':
-        later = c.execute('SELECT * FROM emd_file WHERE id>? AND duplicates>0 ORDER BY id', (removed,)).fetchall()
+        later = c.execute('SELECT * FROM emd_file WHERE id<>? AND duplicates>0 ORDER BY id', (removed,)).fetchall()
     else:
         later = c.execute('SELECT * FROM ref_upload WHERE role=? AND id>? AND duplicates>0 ORDER BY id', (role, removed)).fetchall()
     total, lines = 0, _tables(role)[1]
@@ -158,7 +163,7 @@ def _reread(home, c, role, removed, say):
             raise ValueError(f'The stored original of {f["name"]} is missing, so the lines it shares with this file cannot be kept. Nothing was changed.')
         linefiles.drop(c, lines, f['id'])
         if role == 'EMD':
-            added = emd.reread(home, c, f['id'], f['name'], packed) - held.get(f['id'], 0)
+            added = emd.reread(home, c, f['id'], f['name'], packed)[0] - held.get(f['id'], 0)
             c.execute('UPDATE emd_file SET accepted=accepted+?,duplicates=duplicates-? WHERE id=?', (added, added, f['id']))
         else:
             now, _, unlinked = ticket360.add_lines(home, c, f['id'], packed, role, json.loads(f['codes']))
@@ -196,7 +201,8 @@ def remove(home, role, ident, reason, actor, say=lambda text: None):
                 more = ' If links from this file were used to refresh original tickets, run Reissues under Computations again for those subnominals.'
         c.execute(f'DELETE FROM {table} WHERE id=?', (row['id'],))
         if role == 'EMD':
-            c.execute('DELETE FROM emd_coupon WHERE file=?', (row['id'],))
+            for name in ('emd_coupon', 'emd_read', 'emd_month'):
+                c.execute(f'DELETE FROM {name} WHERE file=?', (row['id'],))
         _note(c, role, row, 'remove', f'Removed from {row.get("period") or "the register"}: {count:,} rows' + (f', {kept:,} kept by later files' if kept else ''), reason, actor)
     return f'{row["name"]} was removed with {count:,} rows.{more} The original file is kept.'
 
@@ -241,11 +247,15 @@ def export(home, role, q, dest):
         opened = lambda c: linefiles.search(home, c, 'ref_line', ('doc',), wildcard.clean(doc), uploads(c))
     elif role == 'EMD':
         tail, args = emd.matching(doc, month)
-        head, money, columns, order, alias = emd.HEAD, (5, 6), emd.COLUMNS, emd.ORDER, 'r'
         uploads, opened = lambda c: emd.newest(c, month), lambda c: emd.opened(home, c, doc, month)
+        with closing(_open(home, role)) as c, opened(c) as found:  # the linked ticket and the AED amount only when there are any
+            has = found.execute("SELECT count(nullif(r.ticket,'')),count(r.aed)" + tail, args).fetchone()
+        keep = [i for i, name in enumerate(emd.HEAD) if name not in emd.SOME or has[emd.SOME.index(name)]]
+        head, columns, order, alias = [emd.HEAD[i] for i in keep], tuple(emd.COLUMNS[i] for i in keep), emd.ORDER, 'r'
+        money = tuple(i for i, name in enumerate(head) if name.startswith('Amount'))
     elif role == 'Paid Seat':
         tail, args = related.paid_matching(doc, month)
-        head, money, columns, order, alias = related.PAID_HEAD, (2,), related.PAID_COLUMNS, related.PAID_ORDER, 'r'
+        head, money, columns, order, alias = related.PAID_HEAD, related.PAID_MONEY, related.PAID_COLUMNS, related.PAID_ORDER, 'r'
         uploads, opened = lambda c: related.paid_uploads(c, month), lambda c: related.paid_opened(home, c, doc, month)
     elif role == 'Reissue':
         head, money = tickets.REISSUE_HEAD, ()

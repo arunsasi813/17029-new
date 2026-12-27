@@ -53,15 +53,23 @@ def named(value):
     return [named(v) for v in value] if isinstance(value, list) else CALLED.get(value, value) if isinstance(value, str) else value
 
 
+EMD = ('EMD number', 'Linked ticket', 'Period', 'Currency', 'Amount FC', 'Amount AED', 'Source file', 'Source line')  # as the earlier versions showed them
+
+
 def with_coupons(found, expected):
-    """Both answers without what changed for EMD and Paid Seat since: EMD has a column for the coupon, and both are added up in FC."""
-    found['EMD'] = [r[:2] + r[3:] for r in found['EMD']]
+    """Both answers without what changed for EMD and Paid Seat since: EMD has the coupon, RFIC and RFIS and its linked ticket at the end, Paid
+    Seat a currency, a status and more amounts, and both are added up in FC."""
+    order = lambda row, places: [row[i] for i in places]
+    found['Paid Seat'] = [order(r, (0, 1, 3, 13, 14)) for r in found['Paid Seat']]
     for view in found['360'].values():
         for s in view['sections']:
             if s['headers'][-1:] == ['Order code']:  # there is one since version 8
                 s.update(headers=s['headers'][:-1], rows=[r[:-1] for r in s['rows']])
             if s['key'] == 'emd':
-                s.update(headers=s['headers'][:3] + s['headers'][4:], rows=[r[:3] + r[4:] for r in s['rows']], money=[k - 1 for k in s['money']])
+                blank, names = {'Linked ticket': ''}, ['Ticket', *EMD]
+                s.update(headers=names, rows=[[dict(blank, **dict(zip(s['headers'], r))).get(n) for n in names] for r in s['rows']], money=[5, 6])
+            if s['key'] == 'paid':
+                s['headers'] = [h.removesuffix(' (OST Amount)') for h in s['headers']]
     for view in (*found['360'].values(), *expected.get('360', {}).values()):
         for s in view['sections']:
             if s['key'] in view360.IN_FC:
@@ -89,7 +97,7 @@ def shown(home):
     out = {role: pages(ticket360.reference, role) for role in ('LG', 'RAF')}
     out['Reissue'] = pages(tickets.search)
     out['Paid Seat'] = pages(related.paid_search)
-    out['EMD'] = pages(emd.search)
+    out['EMD'] = [[dict(zip(first['headers'], r)).get(n) or ('' if n == 'Linked ticket' else None) for n in EMD] for first in [emd.search(home, page=0, size=100)] for r in pages(emd.search)]
     out['Short'] = [short_over.listing(home, dict(view=v))['rows'] for v in ('open', 'archive')]
     out['CCD'] = [list(r) for r in held_lines(home, 'ccd', 'file_id,line,invoice,currency,amount,carrier,doc', order='file_id,line')]
     out['Pool'] = [list(r) for r in pool_sql(home, 'SELECT id,line_uid,sub,period,doc,state,aed FROM item ORDER BY id')]

@@ -177,9 +177,10 @@ TABLES = {
                                          ('refno', V), ('jv', V), ('other', V)), ('doc', 'line'), ('file', 'line'), ('(doc,carrier)',), 'ref_sig',
                       ('ref_upload', 'id,role,period,name')),
     'emd_row': Table('inputs', 'file', (('file', I), ('line', I), ('emd', T), ('ticket', T), ('ccy', V), ('fc', M), ('aed', M, 'fc'),
-                                          ('c1', M, 'fc'), ('c2', M, 'fc'), ('c3', M, 'fc'), ('c4', M, 'fc')), ('emd', 'line'), ('file', 'line'), ('(emd)', '(ticket)'), 'emd_sig',
-                     ('emd_file', 'id,period,name'), added=('c1', 'c2', 'c3', 'c4')),  # c1 to c4: the FC by coupon
-    'paid_row': Table('inputs', 'file', (('file', I), ('line', I), ('ticket', T), ('fc', M)), ('ticket', 'line'), ('file', 'line'), ('(ticket)',), files=('paid_file', 'id,period,name')),
+                                          ('c1', M, 'fc'), ('c2', M, 'fc'), ('c3', M, 'fc'), ('c4', M, 'fc'), ('rfic', V), ('rfis', V), ('uplift', V)), ('emd', 'line'), ('file', 'line'), ('(emd)', '(ticket)'), 'emd_sig',
+                     ('emd_file', 'id,period,name'), added=('c1', 'c2', 'c3', 'c4', 'rfic', 'rfis', 'uplift')),  # c1 to c4: the FC by coupon; uplift: the month the row says itself
+    'paid_row': Table('inputs', 'file', (('file', I), ('line', I), ('ticket', T), ('fc', M), ('ccy', V), ('status', V), ('och', M), ('tax', M), ('cre', M), ('pos', M), ('ho', M), ('loc', M), ('csh', M), ('lcl', M)),
+                      ('ticket', 'line'), ('file', 'line'), ('(ticket)',), files=('paid_file', 'id,period,name'), added=('ccy', 'status', 'och', 'tax', 'cre', 'pos', 'ho', 'loc', 'csh', 'lcl')),  # NULL in a file of tickets and amounts only
     'ccd': Table('inputs', 'file_id', (('file_id', I), ('line', I), ('invoice', V), ('currency', V), ('amount', M), ('carrier', V), ('doc', T), ('charge', M, 'amount'), ('charge_ccy', V), ('tag', V),
                                        ('identity', 'BIGINT')), ('invoice', 'currency', 'line'), ('file_id', 'line'), ('(invoice,currency,file_id)',),
                  files=('files', 'id,role,coverage,kind,name')),
@@ -196,7 +197,8 @@ TABLES = {
     # What the registers held for the open documents when somebody computed it (register_values.py): a set of lines for each subnominal, k the ticket.
     'register_value': Table('pool', 'pack', (('pack', I), ('sub', V), ('k', 'BIGINT'), ('run', I), ('months', V), ('lines', I), ('money', V), ('fc', M), ('aed', M), ('kin', 'BIGINT'), ('kins', I),
                                              *((k + end, M) for k in ('lg', 'raf', 'short', 'paid') for end in ('', '_r')), *((k + end, V) for k in ('c1', 'c2', 'c3', 'c4', 'emd', 'ccy') for end in ('', '_r')),
-                                             ('next', V), ('next_aed', M), ('next_fc', V), ('next_ccy', V)), ('k',), ('k',)),
+                                             ('next', V), ('next_aed', M), ('next_fc', V), ('next_ccy', V), ('pay', V), ('pay_r', V), ('pay_ccy', V), ('pay_ccy_r', V)), ('k',), ('k',),
+                            added=('pay', 'pay_r', 'pay_ccy', 'pay_ccy_r')),  # Paid Seat with its currency; paid has the same without it, for an earlier version
     # What the other subnominals had open for the open documents of one, when somebody computed it (other_subs.py).
     'other_value': Table('pool', 'pack', (('pack', I), ('sub', V), ('k', 'BIGINT'), ('oth', M), ('oth_in', V), ('oth_r', M), ('oth_in_r', V), ('oth_o', M), ('oth_in_o', V)), ('k',), ('k',),
                          added=('oth_o', 'oth_in_o')),

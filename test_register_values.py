@@ -561,7 +561,7 @@ class Screen(Registers, App):
         """Their coupons are not known until they are read again, the first step of Compute."""
         with closing(e.db(self.home)) as c, c:
             c.execute('DELETE FROM emd_coupon')
-        lacks = '1 EMD file of an earlier version has only totals here. The next computation of the registers reads its coupons.'
+        lacks = '1 EMD file of an earlier version has no coupon, RFIC, RFIS or month of uplift here. The next computation of the registers reads it again.'
         self.assertEqual((self.op('values-options')['unread'], self.op('values-run')['note'], self.op('values-summary')['note']), (1, lacks, lacks))
         self.assertEqual(self.op('emd-coupons'), dict(files=1, lost=[]))
         self.assertEqual((self.op('values-options')['unread'], self.op('values-run')['note'], self.op('values-summary')['note'], self.beside()[1]['2858200002']), (0, '', '', self.first))

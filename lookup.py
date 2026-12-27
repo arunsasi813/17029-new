@@ -24,6 +24,7 @@ import closed
 import datastore
 import linefiles
 import order_codes
+import related
 import report_builder as rb
 import report_style
 
@@ -52,7 +53,7 @@ LABELS = {
     'last': 'Latest released month', 'balance': 'Balance AED', 'net': 'Net AED', 'closing': 'Closing AED',
     'residual': 'Residual AED', 'impact': 'Exchange impact AED', 'unrepresented': 'Unrepresented AED',
     'tolerance': 'Tolerance AED', 'amount': 'Amount', 'currency': 'Currency', 'invoice': 'Invoice',
-    'row_count': 'Rows', 'coverage': 'Coverage', 'emd': 'EMD number', 'coupon': 'Coupon', 'rate': 'Rate to AED', 'charge': 'Charge amount',
+    'row_count': 'Rows', 'coverage': 'Coverage', 'emd': 'EMD number', 'coupon': 'Coupon', 'rfic': 'RFIC', 'rfis': 'RFIS', 'refund_status': 'Refund status', **{name: related.PAID_TITLES[k] for k, name in related.PAID_NAMES.items()}, 'rate': 'Rate to AED', 'charge': 'Charge amount',
     'charge_ccy': 'Charge currency', 'tag': 'Tag', 'uploaded': 'Uploaded UTC', 'entry_ref': 'OF reference', 'docs': 'Documents',
     'lines': 'Lines', 'debit': 'Debit AED', 'from_sub': 'From subnominal', 'to_sub': 'To subnominal', 'month': 'Accounting month',
 }
@@ -91,8 +92,8 @@ SOURCES = {
     'raf': _ref('RAF'),
     'reissue': _model('reissue', 'Registers', 'reissued', ident='i.reissued', lines='ticket_link', order='i.reissued'),
     'paid': dict(label='Paid Seat reference rows', group='Registers', frm='paid_row i JOIN feeds.paid_file f ON f.id=i.file',
-                 where='1=1', fields={'ticket': 'i.ticket', 'fc': 'i.fc', 'period': 'f.period', 'source_file': 'f.name',
-                                      'source_line': 'i.line'}, numeric={'fc'}, ident="i.file||'/'||i.line", default='ticket', lines='paid_row',
+                 where='1=1', fields={'ticket': 'i.ticket', 'ccy': 'i.ccy', 'fc': 'i.fc', 'refund_status': 'i.status', **{name: 'i.' + k for k, name in related.PAID_NAMES.items()}, 'period': 'f.period', 'source_file': 'f.name',
+                                      'source_line': 'i.line'}, numeric={'fc', *related.PAID_NAMES.values()}, ident="i.file||'/'||i.line", default='ticket', lines='paid_row',
                  order='i.file, i.line'),
     'short_over': dict(label='Short / Over open lines', group='Registers',
                        frm='feeds.soc_account a JOIN feeds.soc_batch b ON b.id=a.latest JOIN feeds.soc_line i ON i.batch=b.id',

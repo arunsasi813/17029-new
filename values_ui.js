@@ -109,7 +109,7 @@
       turn.show(r); listSaid.textContent = r.total && r.total !== shown.documents ? `${some(r.total, 'document')} with ${some(r.lines, 'line')}, AED ${amount(r.aed)}.` : '';
     });
   }
-  el('registers-box').append(form, results, node('p', { class: 'sub', text: 'Document: the amounts of the ticket itself. Related: those of its original and reissued tickets together, without the ticket itself. LG, RAF and Short / Over are in AED, Paid Seat and EMD in FC as in their files, EMD by coupon. An EMD in another currency than the exception shows its currency. An empty cell: the register did not have the ticket. Everybody sees the same values, here, in the Exception Pool and in its download.' }));
+  el('registers-box').append(form, results, node('p', { class: 'sub', text: 'Document: the amounts of the ticket itself. Related: those of its original and reissued tickets together, without the ticket itself. LG, RAF and Short / Over are in AED, Paid Seat and EMD in FC as in their files. Paid Seat is the OST amount of the refund requests with the status Accepted, EMD the gross prorate value by coupon. An amount in another currency than that of the exception shows its currency. An empty cell: the register did not have the ticket. Everybody sees the same values, here, in the Exception Pool and in its download.' }));
 
   const others = window.toolOpen;
   window.toolOpen = id => {

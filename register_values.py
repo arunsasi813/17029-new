@@ -4,13 +4,15 @@ Information beside the exceptions, as the original ticket is: no line is matched
 
 Each register has two values for a document, that of the document itself and that of its related documents together. Related are the other
 tickets of its reissue chain, as the Reissue Pool linked them then, so these values always come after the reissue links. LG, RAF and Short /
-Over are in AED. Paid Seat and EMD are in FC, EMD by coupon, 1 to 4, and in total. A value is empty where the register has no line.
+Over are in AED. Paid Seat and EMD are in FC, EMD by coupon, 1 to 4, and in total. The number of an EMD is the document number of its
+exception. Of Paid Seat only the requests with the refund status Accepted count, with their OST amount (related.ACCEPTED). A request that
+stands in several files with the same amounts counts once. A value is empty where the register has no line.
 
 Beside them is the conjunction ticket: the next or the previous number, open too and with the other sign, as open_checks.py has it. Of that
 ticket the open AED and FC are shown.
 
 An FC is shown as an amount when it is in the currency of the exception, and with its currency code when it is in another one. Amounts of
-different currencies are never added up: each is named. Paid Seat files do not say a currency.
+different currencies are never added up: each is named. An older Paid Seat file does not say a currency.
 
 compute() works the values out for the open documents of a subnominal or month, or of all, and keeps them. From then on everybody sees these
 values, whatever is loaded into the registers later, until the documents are computed again. They are kept in line files (linefiles.py, table
@@ -86,7 +88,7 @@ def columns(hide=(), home=None):
 
 def _emd(key):
     """Whether a column has FC with a currency, and the column that names it."""
-    return ('ccy_r' if key.endswith('_r') else 'ccy') if key.removesuffix('_r') in (*COUPONS, 'emd') else 'next_ccy' if key == 'next_fc' else ''
+    return ('ccy_r' if key.endswith('_r') else 'ccy') if key.removesuffix('_r') in (*COUPONS, 'emd') else {'next_fc': 'next_ccy', 'paid': 'pay_ccy', 'paid_r': 'pay_ccy_r'}.get(key, '')
 
 
 # ---- which registers there are -----------------------------------------------------------------------
@@ -146,7 +148,7 @@ def note(home, hide=()):
             emd.schema(c)
             late = len(emd.unread(c))
     return ' '.join(filter(None, (archive.notes(home, *(REGISTERS[k][0] for k in ('lg', 'raf', 'paid', 'emd') if k not in hide), *(() if 'reissue' in hide else ['Reissue'])),
-                                  late and f'{late} EMD {"file" if late == 1 else "files"} of an earlier version {"has" if late == 1 else "have"} only totals here. The next computation of the registers reads {"its" if late == 1 else "their"} coupons.')))
+                                  late and f'{late} EMD {"file" if late == 1 else "files"} of an earlier version {"has" if late == 1 else "have"} no coupon, RFIC, RFIS or month of uplift here. The next computation of the registers reads {"it" if late == 1 else "them"} again.')))
 
 
 # ---- the values of some tickets ----------------------------------------------------------------------
@@ -178,8 +180,11 @@ def _hits(files, c, key, wanted, few):
     if key == 'emd':  # by its own number or by the ticket it belongs to
         return ' UNION ALL '.join(f"SELECT {col}_n AS n,{_code(col + '_c')} AS code,{fils['fc']} AS v,{','.join(f'{fils[k]} AS {k}' for k in COUPONS)},coalesce(ccy,'') AS ccy,CAST(file AS BIGINT)*{TEN}+line AS id "
                                   f"FROM {source} WHERE {col}_n IN {wanted}" for col in ('emd', 'ticket'))
-    if key == 'paid':
-        return f"SELECT ticket_n AS n,{_code('ticket_c')} AS code,{fils['fc']} AS v FROM {source} WHERE ticket_n IN {wanted}"
+    if key == 'paid':  # a request that is in several files counts once, with as many rows as the file has that lists it most often
+        more = ','.join(related.PAID_MORE)
+        return (f"SELECT n,code,v*many AS v,ccy FROM (SELECT n,code,v,ccy,max(many) AS many FROM (SELECT file,ticket_n AS n,{_code('ticket_c')} AS code,{fils['fc']} AS v,coalesce(ccy,'') AS ccy,status IS NULL AS old,"
+                f"CASE WHEN status IS NULL THEN line END AS line,{more},count(*) AS many FROM {source} r WHERE ticket_n IN {wanted} AND fc IS NOT NULL AND {related.ACCEPTED} GROUP BY ALL) GROUP BY n,code,v,ccy,old,line,"
+                f"CASE WHEN old THEN file END,{more})")
     return f"SELECT doc_n AS n,{_code('carrier')} AS code,{fils['aed']} AS v FROM {source} WHERE doc_n IN {wanted}"
 
 
@@ -201,11 +206,14 @@ def values(files, c, keys, chains=True, say=lambda text: None):
         found = _hits(files, c, key, wanted, few) if key in keys else ''
         if found:
             say(f'Reading {REGISTERS[key][0]}')
-        more = f",{','.join(f'0::BIGINT AS {k}' for k in COUPONS)},'' AS ccy,0::BIGINT AS id" if key == 'emd' else ''
+        more = f",{','.join(f'0::BIGINT AS {k}' for k in COUPONS)},'' AS ccy,0::BIGINT AS id" if key == 'emd' else ",'' AS ccy" if key == 'paid' else ''
         db.execute('CREATE OR REPLACE TEMP TABLE hit AS ' + (found or f'SELECT * FROM (SELECT 0::BIGINT AS n,0 AS code,0::BIGINT AS v{more}) WHERE false'))
         joined = matched(db)
         if key == 'emd':
             _emd_values(db, joined)
+            continue
+        if key == 'paid':
+            _paid_values(db, joined)
             continue
         db.execute(f'CREATE OR REPLACE TEMP TABLE part AS SELECT a.own,a.g,a.n,sum(h.v) AS v,count(*) AS lines {joined} GROUP BY 1,2,3')
         db.execute(f"""CREATE OR REPLACE TABLE r_{key} AS SELECT * FROM (SELECT w.k,CAST(o.v AS BIGINT) AS v,CASE WHEN f.lines>coalesce(m.lines,0) THEN CAST(f.v-coalesce(m.v,0) AS BIGINT) END AS v_r FROM who w
@@ -247,6 +255,17 @@ def families(files, chains=True):
     return ('(SELECT n FROM number)', ()) if len(few) > FEW else ('(' + (','.join(map(str, few)) or 'NULL') + ')', few)
 
 
+def _paid_values(db, joined):
+    """r_paid of values(): v and v_r, the amount when it is in one currency; pay and pay_r, the amounts as text, each with its currency when
+    there are several, and pay_ccy and pay_ccy_r, that currency, * for several."""
+    db.execute(f'CREATE OR REPLACE TEMP TABLE part AS SELECT a.own,a.g,a.n,h.ccy,sum(h.v) AS v,count(*) AS lines {joined} GROUP BY 1,2,3,4')
+    own = 'SELECT g AS k,ccy,v FROM part WHERE own'
+    related_ = """SELECT w.k,f.ccy,f.v-coalesce(m.v,0) AS v FROM who w JOIN (SELECT g,ccy,sum(v) AS v,sum(lines) AS lines FROM part WHERE NOT own GROUP BY 1,2) f ON f.g=w.t
+        LEFT JOIN part m ON NOT m.own AND m.g=w.t AND m.n=w.n AND m.ccy=f.ccy WHERE f.lines>coalesce(m.lines,0)"""
+    side = lambda found: f"SELECT k,CASE WHEN count(*)=1 THEN any_value(ccy) ELSE '*' END AS ccy,{_mixed('v')} AS pay,CASE WHEN count(*)=1 THEN CAST(any_value(v) AS BIGINT) END AS v FROM ({found}) GROUP BY k"
+    db.execute(f'CREATE OR REPLACE TABLE r_paid AS SELECT coalesce(a.k,b.k) AS k,a.v AS v,b.v AS v_r,a.pay AS pay,b.pay AS pay_r,a.ccy AS pay_ccy,b.ccy AS pay_ccy_r FROM ({side(own)}) a FULL JOIN ({side(related_)}) b ON a.k=b.k')
+
+
 def _emd_values(db, joined):
     """r_emd of values(). An EMD line is found by its own number and by its ticket: it counts once, and with the document when one is that of the document."""
     names = (*COUPONS, 'v')
@@ -270,6 +289,7 @@ def _joined(k):
     """({column: SQL}, joins) that read the tables of values() for the ticket k, as the values are kept."""
     cells = {key + end: AMOUNT.format(f'r_{key}.v{end}') for key in REGISTERS if key != 'emd' for end in ('', '_r')}
     cells.update({('emd' if n == 'v' else n) + end: f'r_emd.{n}{end}' for n in (*COUPONS, 'v', 'ccy') for end in ('', '_r')})
+    cells.update({name + end: f'r_paid.{name}{end}' for name in ('pay', 'pay_ccy') for end in ('', '_r')})
     return cells, ' '.join(f'LEFT JOIN r_{key} ON r_{key}.k={k}' for key in REGISTERS)
 
 
@@ -433,7 +453,7 @@ def _compute(home, q, actor, allowed, save, say, more):
 
 def _has(key):
     """SQL: whether a register has the document or a related one."""
-    return f'{key} IS NOT NULL OR {key}_r IS NOT NULL'
+    return ' OR '.join(f'{name} IS NOT NULL' for x in ((key, 'pay') if key == 'paid' else (key,)) for name in (x, x + '_r'))
 
 
 # ---- what is kept ------------------------------------------------------------------------------------
@@ -453,6 +473,8 @@ def _source(files, p, subs=None):
 
 def _read(name, t='v'):
     """SQL of a value that is kept, as text."""
+    if name in ('paid', 'paid_r'):  # what an earlier version computed has no currency
+        return f'coalesce({t}.pay{name[4:]},CAST({t}.{name} AS VARCHAR))'
     return 'r.made' if name == 'at' else f'CAST({t}.{name} AS VARCHAR)' if next(k for n, k, _ in SPEC.columns if n == name) == linefiles.M else f'{t}.{name}'
 
 
@@ -520,7 +542,7 @@ def _told(key, own='l.ccy'):
     if key == 'at':
         return f"CASE WHEN l.k IS NOT NULL THEN coalesce(r.made,'{NEVER}') END"
     if ccy := _emd(key):
-        return f"CASE WHEN v.{ccy} IN ('','*',{own}) THEN {_read(key)} ELSE v.{ccy}||' '||format('{{:,.2f}}',CAST(v.{key} AS DOUBLE)) END"
+        return f"CASE WHEN coalesce(v.{ccy},'') IN ('','*',{own}) THEN {_read(key)} ELSE v.{ccy}||' '||format('{{:,.2f}}',CAST({_read(key)} AS DOUBLE)) END"
     return _read(key)
 
 
@@ -607,7 +629,7 @@ def _cell(key):
     if key in ('doc', 'kin'):
         return ticket('k') if key == 'doc' else f"{ticket('kin')}||CASE WHEN v.kins>1 THEN ' +'||(v.kins-1) ELSE '' END"
     if ccy := _emd(key):
-        return f"CASE WHEN v.{ccy} IN ('','*',coalesce(v.money,'')) THEN {_read(key)} ELSE v.{ccy}||' '||format('{{:,.2f}}',CAST(v.{key} AS DOUBLE)) END"
+        return f"CASE WHEN coalesce(v.{ccy},'') IN ('','*',coalesce(v.money,'')) THEN {_read(key)} ELSE v.{ccy}||' '||format('{{:,.2f}}',CAST({_read(key)} AS DOUBLE)) END"
     return _read(key)
 
 
@@ -624,9 +646,10 @@ def summary(home, q, hide=()):
     with closing(pool.db(home)) as p, linefiles.Lines(home, pool=p) as files:
         source = _source(files, p, {sub} if sub else sides.mine(p))
         if source:
-            some = [x if 'reissue' not in hide else 'NULL' for k in keys for x in (k + '_r',)]
+            held = lambda k, end: f'coalesce(pay{end},CAST(paid{end} AS VARCHAR))' if k == 'paid' else k + end
+            some = [held(k, '_r') if 'reissue' not in hide else 'NULL' for k in keys]
             count, lines, aed, found, pairs, *held = files.db.execute(f"SELECT count(*),coalesce(sum(lines),0),coalesce(sum(aed),0),count(*) FILTER ({_some(keys)}),count(next)"
-                                                                       f"{''.join(f',count({k}),count({r}),count(*) FILTER ({_has(k)})' for k, r in zip(keys, some))} FROM {source} WHERE {where}", args).fetchone()
+                                                                       f"{''.join(f',count({held(k, str())}),count({r}),count(*) FILTER ({_has(k)})' for k, r in zip(keys, some))} FROM {source} WHERE {where}", args).fetchone()
             out.update(documents=count, lines=int(lines), aed=str(aed), any=found, pairs=None if 'conjunction' in hide else pairs,
                        held=[dict(key=k, name=REGISTERS[k][0], doc=held[3 * i], related=held[3 * i + 1], either=held[3 * i + 2]) for i, k in enumerate(keys)])
             out['note'] = p.execute(f"SELECT r.note FROM value_run r JOIN value_set s ON s.run=r.id WHERE ? IN ('',s.sub){'' if sub else sides.only(p, 's.sub')} ORDER BY r.id DESC", (sub,)).fetchone()[0]

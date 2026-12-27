@@ -33,6 +33,7 @@ import intake
 import linefiles
 import offsets
 import people
+import related
 import report_style
 import short_over
 import tagging
@@ -288,9 +289,9 @@ def _sections(home, p, c, shut, invoices, also, variants, carriers, archives=Fal
             for r in ticket360.reader(c, role, " AND l.doc IN (SELECT doc FROM family_reference) AND EXISTS (SELECT 1 FROM family_reference k WHERE k.doc=l.doc AND k.carrier IN (l.carrier,''))"):
                 yield [r[1] + r[0] if (r[1] + r[0]) in carriers else r[0], *r]
         yield role.lower(), f'{role} pool', ('Ticket', 'Document', *ticket360.REF_HEAD[1:]), refs(), (7, 8), (None, 8)
-    yield 'paid', 'Paid Seat', ('Ticket', 'Stored ticket', 'Month', 'Paid Seat FC', 'Source file', 'Source line'), (list(r) for r in c.execute(
-        'SELECT k.ticket,r.ticket,f.period,r.fc,f.name,r.line FROM family_lookup k JOIN paid_row r ON r.ticket=k.raw JOIN paid_file f ON f.id=r.file ORDER BY r.file,r.line')), (3,), None
-    yield 'emd', 'EMD', ('Ticket', *emd.HEAD), emd.matched(c), (6, 7), None
+    yield 'paid', 'Paid Seat', ('Ticket', 'Stored ticket', *related.PAID_HEAD[:1], *related.PAID_HEAD[2:]), (list(r) for r in c.execute(
+        f"SELECT k.ticket,r.ticket,{','.join(x for x in related.PAID_COLUMNS if x != 'r.ticket')} FROM family_lookup k JOIN paid_row r ON r.ticket=k.raw JOIN paid_file f ON f.id=r.file ORDER BY r.file,r.line")), tuple(i + 1 for i in related.PAID_MONEY), None
+    yield 'emd', 'EMD', ('Ticket', *emd.HEAD), emd.matched(c), (7, 11), None
     yield 'reissue', 'Reissue register', ('Ticket', 'Direct original', 'Month', 'Source file', 'Uploaded by', 'Uploaded'), (list(r) for r in p.execute(
         "SELECT l.reissued,l.original,t.period,t.name,t.actor,replace(substr(t.at,1,16),'T',' ') FROM ticket_link l JOIN ticket_file t ON t.id=l.file JOIN family_lookup f ON l.reissued=f.raw WHERE f.ticket=l.reissued ORDER BY l.original,l.reissued")), (), None
     yield 'short', 'Short / Over Collection', ('Ticket', *short_over.HEAD), (list(r) for r in short_over.matched(c)), (6,), (None, 6)
@@ -317,7 +318,8 @@ def _notes(p, uids, args):
     return [[*r[:4], text(r[4]), text(r[5])] for r in sorted(rows, key=order)]
 
 
-IN_FC = {'paid': (None, 3), 'emd': (5, 6)}  # section: the columns of its currency and its amount
+IN_FC = {'paid': (3, 4), 'emd': (6, 7)}  # section: the columns of its currency and its amount
+SOME = {'emd': emd.SOME, 'paid': ('Currency', 'Refund status', *related.PAID_HEAD[5:13])}  # section: columns that are left out when no row has them
 MATCH_HEAD = ('Document', 'Type', 'Found in', 'Open lines', 'Open AED')
 
 
@@ -384,6 +386,18 @@ def _find(home, text, hide, archives, older):
 
 def _ccy(row, columns):
     return '' if columns[0] is None else row[columns[0]] or ''
+
+
+def _counts(key, row):
+    """Whether the amount of a line belongs to the total of its section: of Paid Seat only the accepted refunds."""
+    return key != 'paid' or row[5] is None or row[5].casefold() == 'accepted'
+
+
+def _filled(key, head, rows, money):
+    """(headings, rows, amount columns) without the columns of SOME that no row fills."""
+    drop = {i for i, name in enumerate(head) if name in SOME.get(key, ()) and not any(r[i] for r in rows)}
+    keep = [i for i in range(len(head)) if i not in drop]
+    return ([head[i] for i in keep], [[r[i] for i in keep] for r in rows], [keep.index(i) for i in money if i not in drop]) if drop else (list(head), rows, list(money))
 
 
 def _fc_text(fc):
@@ -475,7 +489,7 @@ def _collect(home, text, hide, archives, older):
         for key, title, head, rows, money, amount in _sections(home, p, c, shut, invoices, also, variants, set(everyone), archives):
             if key in hide:
                 continue
-            kept, own, others, total, money_of = [], 0, 0, e.ZERO, IN_FC.get(key)
+            kept, own, others, apart, total, money_of = [], 0, 0, 0, e.ZERO, IN_FC.get(key)
             in_fc = defaultdict(lambda: e.ZERO)  # by currency
             for r in rows:
                 if len(kept) < MAX_ROWS:
@@ -488,14 +502,18 @@ def _collect(home, text, hide, archives, older):
                         cell[1] = (cell[1] or e.ZERO) + aed
                     if money_of:
                         cell[1] = cell[1] or defaultdict(lambda: e.ZERO)
-                        cell[1][_ccy(r, money_of)] += Decimal(r[money_of[1]] or 0)
+                        if _counts(key, r):
+                            cell[1][_ccy(r, money_of)] += Decimal(r[money_of[1]] or 0)
                 if head[0] == 'Ticket' and r[0] in near:
                     others += 1
                 else:
                     own += 1
                     total += aed or e.ZERO
                     if money_of:
-                        in_fc[_ccy(r, money_of)] += Decimal(r[money_of[1]] or 0)
+                        if _counts(key, r):
+                            in_fc[_ccy(r, money_of)] += Decimal(r[money_of[1]] or 0)
+                        else:
+                            apart += 1
                 if key in ('open', 'offset'):
                     at = lines[key, r[0], r[1]]
                     at[0] += 1
@@ -503,7 +521,8 @@ def _collect(home, text, hide, archives, older):
                     at[2][r[8] or ''] = at[2].get(r[8] or '', e.ZERO) + Decimal(r[9] or 0)
                     found.add(r[7] or '')
             if own or others:
-                one = dict(key=key, title=title, headers=list(head), rows=kept, count=own, others=others, money=list(money))
+                head, kept, money = _filled(key, head, kept, money)
+                one = dict(key=key, title=title, headers=head, rows=kept, count=own, others=others, money=money, **({'apart': apart} if apart else {}))
                 sections.append(dict(one, aed=str(total)) if amount else dict(one, fc=_fc_text(in_fc)) if money_of else one)
         found = sorted(found - {''})[:40]
     out = dict(searched=str(text).strip(), kind=kind, original=original, cut=cut,
@@ -571,7 +590,7 @@ def _position(out, lines, near, hide=()):
         if s['key'] == 'transfers':
             say += [f'{r[2]} took entry {r[1]} that moves AED {Decimal(r[5]):,.2f} to {r[3]}' + (f' (OF {r[6]}).' if r[6] else '. Its OF reference is not entered yet.') for r in s['rows'][:5] if r[7] != 'Cancelled' and r[0] not in near]
         if s['key'] in ('lg', 'raf', 'short', *IN_FC) and s['count']:
-            say.append(f'{s["title"]}: {count(s["count"], "line")}, ' + (f'FC {s["fc"]}.' if 'fc' in s else f'AED {Decimal(s["aed"]):,.2f}.'))
+            say.append(f'{s["title"]}: {count(s["count"], "line")}, ' + ((f'FC {s["fc"]}' if s['fc'] else '') + _not_counted(s, ' (', ')') + '.' if 'fc' in s else f'AED {Decimal(s["aed"]):,.2f}.'))
     if len(out['airlines']) > 1:
         say.append(f'The number is stored with the airline codes {", ".join(out["airlines"])}: all are included. Enter the 13-digit ticket to see one of them.')
     if out['cut']:
@@ -798,9 +817,17 @@ def member_table(view):
     return head, rows, tuple(money)
 
 
+def _not_counted(s, before, after):
+    """The refund requests of a section that are not in its amount."""
+    n = s.get('apart', 0)
+    return '' if not n else f'{before}{n:,} not accepted, not counted{after}' if s['fc'] else 'not accepted, so not counted'
+
+
 def counted(s):
     """How many lines a section has and their amount; those of the neighbouring numbers are counted apart."""
     text = f'{s["count"]:,} line{"" if s["count"] == 1 else "s"}' + (f', AED {Decimal(s["aed"]):,.2f}' if 'aed' in s else f', FC {s["fc"]}' if s.get('fc') else '')
+    if s.get('apart'):
+        text += ' (' + _not_counted(s, '', '') + ')'
     return text + (f'; {s["others"]:,} more of the next or previous number' if s['others'] else '')
 
 

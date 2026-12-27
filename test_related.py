@@ -47,6 +47,6 @@ class RelatedTests(unittest.TestCase):
  def test_paid_search_and_duplicate(self):
   path=self.home/'paid.xlsx';w=Workbook();w.active.append(['Tickets','Paid Seat (FC)']);w.active.append(['0000000123','-12.34']);w.active.append([1760000000124,25]);w.save(path);w.close()
   self.assertEqual(related.paid_upload(self.home,path,'2026-10',self.actor)['rows'],2)
-  self.assertEqual(related.paid_search(self.home,'0000000123','2026-10')['rows'][0][:3],['2026-10','0000000123','-12.34'])
+  self.assertEqual(related.paid_search(self.home,'0000000123','2026-10')['rows'][0][:5],['2026-10','0000000123',None,'-12.34',None])
   with self.assertRaisesRegex(ValueError,'already registered'):related.paid_upload(self.home,path,'2026-11',self.actor)
   self.assertEqual(related.paid_search(self.home)['total'],2)

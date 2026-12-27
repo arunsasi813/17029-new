@@ -1,4 +1,44 @@
-# Reconciliation confirmed first, the Jobs screen, and one subnominal by itself (version 2026.12.4)
+# The EMD file and the Paid Seat file (version 2026.12.5)
+
+Both are loaded in **Input Centre > Load files** or on their own screens. Columns are found by their headings, in any order and on any sheet. Other columns do not matter.
+
+## EMD
+
+| Column of the file | What it is in the app |
+|---|---|
+| Document | EMD number, which is the document number of the exception |
+| Coupon No | Coupon 1 to 4. An EMD has a row for each coupon |
+| Prorate currency | Currency |
+| Gross prorate value | Amount FC |
+| RFIC, RFIS | Stored and shown |
+| Month of Uplift | Month of the row |
+
+- No linked ticket and no AED amount are needed. Files that have them can still be loaded.
+- The month is not asked for when the file has it. It can be written as 2026-09, 202609, SEP-26, 09/2026 or a date. A file can hold several months: each row is found under its own one. The file itself stands under the last one, also in the archive. A row without a month gets the last month of the file.
+- A coupon that an earlier file has too, with the same amount, month, RFIC and RFIS, is not added twice.
+- Rows without a document number, for example a total, are left out and counted. An 11- or 12-digit number is taken as one that lost its leading zeros in Excel. If most numbers are not 10 or 13 digits long, the file is refused.
+- If a heading is not recognised, choose the column when you load the file. The choice is remembered for files with the same headings.
+- A coupon can also stand behind the number (176-8200000001-2), or there can be a column with the amount of each coupon (Coupon 1 to Coupon 4).
+
+**EMD files loaded with an earlier version** have no RFIC, RFIS and month of uplift, some also no coupon. The next computation of the registers reads them again from their stored originals, once. Until then the screens say so. A file whose original is no longer there keeps its rows without them.
+
+## Paid Seat
+
+| Column of the file | What it is in the app |
+|---|---|
+| Requested Refund Document | Document |
+| Refund currency | Currency |
+| OST Amount | Amount FC for the reconciliation |
+| Refund status | Only Accepted counts in the values beside the exceptions |
+| OCH, Tax, CRE, POS, HO CCD, Local CCD and CSH Amount, Total Refund in LCL | Stored and shown, for later use |
+
+- The first four columns are needed. The others are taken when they are there.
+- The month is chosen when the file is loaded, or taken from its name.
+- Every request is stored with its status. The message after loading says how many are accepted and which others there are.
+- All amounts are in the register, its Excel file, Document 360, Bulk Lookup and custom reports.
+- **On a shared folder, update every PC.** Version 2026.12.4 and earlier do not know the refund status: registers computed there count all requests.
+
+# Reconciliation confirmed first, the Jobs screen, and one subnominal by itself
 
 ## The figures before a reconciliation
 
@@ -435,7 +475,9 @@ Which lines the formulas see is fixed: those of the subnominal and month, and of
 
 - **Document** is the total of the ticket itself, over all months that are loaded. **Related** is the total of its original and reissued tickets together, without the ticket itself. The Reissue Pool says which tickets belong together, always as it is now.
 - The amounts have the sign they have in the register. An empty cell means that the register does not have the ticket; 0.00 that its lines net to zero. A document without its airline code also stays empty when the register has the same ten digits for two airlines: a click on it opens **Document 360**, which shows both.
-- FC is in the currency of the exception. An EMD in another currency shows it: USD 120.00. Two currencies are never added up: EUR 10.00 + USD 20.00. Paid Seat files do not say a currency.
+- FC is in the currency of the exception. An EMD in another currency shows it: USD 120.00. Two currencies are never added up: EUR 10.00 + USD 20.00.
+- **Paid Seat** is the OST amount of the refund requests with the refund status **Accepted**. Requests with another status are stored and shown in the register, but do not count here. A request that stands in several files with the same amounts counts once. Older files with only Tickets and Paid Seat (FC) have no status and no currency: all their rows count.
+- **EMD** is the gross prorate value. The EMD number is the document number of the exception.
 - An EMD row without a coupon, or with another one than 1 to 4, counts in the total only.
 - **Conjunction ticket** is the previous or the next number when it is open too and has the opposite sign, with its open AED and FC. When it is open in another subnominal, that one is named.
 - Months in the archive are not in the amounts, and the list says so. A register nothing is loaded for has no columns.
@@ -460,12 +502,6 @@ Compute the registers under **Computations**, after the reissues: the app does t
 - **Save to Excel** writes what is listed, with every column.
 
 Open lines without a ticket number are counted, not listed.
-
-## Coupons of EMD
-
-The EMD register keeps the coupon of each row. A file can say it in a column (Coupon, Coupon number, CPN), behind the number (176-8200000001-2), or have a column with the amount of each coupon (Coupon 1 to Coupon 4). If a heading is not recognised, choose it when you load the file; the choice is remembered.
-
-Files loaded with an earlier version have only totals at first. **Compute** reads their coupons once from the stored originals.
 
 ## Measured
 
@@ -849,7 +885,7 @@ In **Offset Pool**, tick groups or enter their codes (`000001, 000004/G002`; a c
 
 - its original and reissued tickets, and the previous and next number when they have data too;
 - open, offset and split lines in every subnominal, reconciliations, reopenings and changes of the notes;
-- LG, RAF, Paid Seat, EMD, Reissue, Short / Over and CCD lines, with the totals of each ticket: EMD and Paid Seat in FC, the others in AED;
+- LG, RAF, Paid Seat, EMD, Reissue, Short / Over and CCD lines, with the totals of each ticket: EMD and Paid Seat in FC (of Paid Seat only the accepted refunds), the others in AED;
 - the lines of the uploaded OF, SLP, CCD and Exchange IT files, when **Also look inside the uploaded files** is ticked;
 - the months in the archive, when **Look in the archive too** is ticked.
 
@@ -893,7 +929,7 @@ The menu is grouped by task and can be reduced to icons. The magnifier in the to
 - A file whose headings are not known can still be loaded: choose its type.
 - The register screens have their own **Load** button for one kind of file. The earlier form, with All, Include and Exclude, is under **Register a source by hand** in Input Centre.
 
-**EMD.** No sample of an EMD file was available when this was built, so the columns are recognised by their headings (EMD number, linked ticket, currency, amount FC, amount AED, coupon). If a heading is not recognised, choose the column on the screen; the choice is remembered for files with the same headings. EMD rows are reference only: they are shown in Ticket 360, Bulk Lookup and custom reports, and nothing is posted.
+**EMD and Paid Seat.** What the files look like and what is kept of them is described under "The EMD file and the Paid Seat file". Both are for information: they are shown in Document 360, Bulk Lookup, custom reports and the register values, and nothing is posted from them.
 
 ## Correct a loaded file, export a register
 
@@ -1372,7 +1408,7 @@ See [Original tickets and batch reconciliation](docs/ORIGINAL_TICKETS_AND_OFFSET
 
 
 ### Related files and Next Month Tagging
-- The **Registers** group of the menu contains LG, RAF, Paid Seat, EMD, Reissue and Short / Over. Paid Seat is upload/search only; register an XLSX containing one worksheet with `Tickets` and `Paid Seat (FC)` headers and a coverage month. Use literal amounts and preserve leading zeros as text. Original bytes and row numbers are retained. No currency is inferred and no amounts flow to accounting pools. Duplicate workbook bytes are rejected across months; distinct rows are kept as supplied.
+- The **Registers** group of the menu contains LG, RAF, Paid Seat, EMD, Reissue and Short / Over. Paid Seat is upload and search only. Original bytes and row numbers are retained, and no amounts flow to accounting pools. Duplicate workbook bytes are rejected across months; distinct rows are kept as supplied.
 - Register interim CCD as shared (All) and interim SLP with Include and exactly one subnominal for the intended next coverage month. Then tick **Next month tagging** and that subnominal under **Computations** and select **Run**. The month is the one after the released month unless you choose another one. Both feeds are required; for either feed use registered official data instead of interim when available. Rerun to refresh after a source change; existing tags reflect the last successful run, not a live file query. Official exception generation remains separate.
 - A document in CCD, SLP or both gives `Next month = Yes` on earlier open/pending lines only. An unmatched line is blank. Evidence includes source, coverage and file IDs; the latest run replaces tags in that scope atomically and preserves amounts, posting state and reconciliation history. A newer coverage run cannot be overwritten by an older one. Export the Exception Pool to include Next month, coverage and source.
 - In Reports > Ageing select **Use Next month for tagged lines** if you want those lines in their own report bucket rather than the GL date/period-end buckets. This includes the Excel ageing summary and detail. The setting is report-only.

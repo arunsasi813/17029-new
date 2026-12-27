@@ -229,6 +229,7 @@ def _sheets(path):
     book = load_workbook(path, read_only=True, data_only=True)
     try:
         for ws in book.worksheets:
+            ws.reset_dimensions()  # some programs write a wrong size
             yield ws.title, enumerate(ws.iter_rows(values_only=True), 1)
     finally:
         book.close()

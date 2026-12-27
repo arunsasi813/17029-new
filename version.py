@@ -6,17 +6,13 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.4'
+NUMBER = '2026.12.5'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Reconciliation: the figures and an Excel file are shown first; nothing is offset and no Exchange Impact is posted before you confirm',
-    'Ready to be reconciled counts what a reconciliation really takes, and leads to it by subnominal',
-    'Generate Exceptions: invoices are matched with CCD as in the Input File Review; the interim CCD tick stays; what does not agree is listed with OF and CCD values and can be downloaded',
-    'Jobs: a screen with running and finished jobs, and a button to stop one',
-    'Uploads: columns that are not needed are ignored, in any order; the Exchange IT workbook may have any sheet name',
-    'Dashboard: smaller cards, and a choice which ones are shown, or none',
-    'Administrators can delete a subnominal or start it again, also only its pools or only its files; the space on the shared folder is given back',
-    'Administrators can leave a subnominal out of reconciliation, dashboard, overview or reports',
+    'EMD: Document is the EMD number, with Coupon No, Gross prorate value and Prorate currency; RFIC and RFIS are kept; no linked ticket and no AED amount are asked for',
+    'EMD: the month of each row comes from Month of Uplift, also when a file has several months; files loaded earlier are read again when the registers are computed',
+    'Paid Seat: the refund requests with document, currency, OST amount, refund status and the other amounts',
+    'Paid Seat in the Exception Pool: only requests with the refund status Accepted, in their currency',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

@@ -360,6 +360,8 @@
     ['Exchange IT', 'Exchange IT', { several: true }], ['Exchange rates', 'Exchange rates', {}], ['LG', 'LG', {}], ['RAF', 'RAF', {}], ['Paid Seat', 'Paid Seat', {}], ['EMD', 'EMD', {}], ['Reissue', 'Reissue', {}]];
   // A rate file has its months in a column, or takes one here. Until its headings are known (offer), both are possible.
   const kindOf = r => {
+    // An EMD file has its months in a column too, unless that column is taken off below.
+    if ((r.kind ? r.kind.value : role) === 'EMD') return { optional: !!(r.optional && r.map?.month?.value) };
     if (!r.kind) return { optional: r.optional };
     if (r.kind.value === 'Exchange rates') return r.known === 'Exchange rates' ? { optional: r.optional } : { optional: true, offer: true };
     return (KINDS.find(k => k[0] === r.kind.value) || [])[2];
@@ -385,7 +387,7 @@
     r.map = {};
     const box = node('div', { class: 'files-columns' });
     for (const [key, label] of f.fields) {
-      const s = node('select', { onchange: refresh }, new Option(key === 'emd' ? 'Choose a column' : 'Not in this file', ''), ...f.headers.map(h => new Option(h, h)));
+      const s = node('select', { onchange: () => { r.shape?.(); refresh(); } }, new Option(key === 'emd' ? 'Choose a column' : 'Not in this file', ''), ...f.headers.map(h => new Option(h, h)));
       s.value = f.columns[key] || ''; r.map[key] = s; box.append(node('label', {}, label, s));
     }
     const known = Object.values(f.columns).filter(Boolean).length;
@@ -412,12 +414,13 @@
         const k = kindOf(r) || {}, value = r.month.value || f.period || '';
         r.month.type = k.several ? 'text' : 'month'; r.month.placeholder = k.several ? '2026-09, 2026-10' : '';
         r.month.value = k.several ? value : value.split(',')[0].trim();
+        if (f.optional && map) r.note.textContent = k.optional ? f.note[0].toUpperCase() + f.note.slice(1) : 'Choose the month';
         when.replaceChildren(k.optional && !k.offer ? node('span', { text: 'From the file' }) : r.month, ...(k.offer ? [node('small', { text: 'Only if the file has no Month column' })] : []));
         if (any && k.subs) { r.subs.placeholder = k.must ? 'M164' : 'All subnominals'; when.append(r.subs); }
         if (map) map.hidden = any && r.kind.value !== 'EMD';
         refresh();
       }
-      shape();
+      r.shape = shape; shape();
       r.row = node('tr', { 'data-state': f.problem ? 'failed' : null }, node('td', {}, r.use), info, any ? node('td', {}, r.kind) : null, node('td', { text: size(f.size) }), when);
       tb.append(r.row); return r;
     });
@@ -437,7 +440,7 @@
       const job = await route('files-pick', { role });
       if (!job) return;
       heading.textContent = role === 'Any' ? 'Load files' : `Load ${ROLES[role].name} files`;
-      lead.textContent = role === 'Any' ? 'Each file is recognised by its content. Check its type and month, then load them together.' : role === 'Exchange rates' ? 'A file with a Month column needs no month here.' : 'Check the month of each file, then load them together. The month is taken from the file name where it has one.';
+      lead.textContent = role === 'Any' ? 'Each file is recognised by its content. Check its type and month, then load them together.' : role === 'Exchange rates' ? 'A file with a Month column needs no month here.' : role === 'EMD' ? 'The month of each row is taken from the column Month of Uplift. A file without it needs a month here.' : 'Check the month of each file, then load them together. The month is taken from the file name where it has one.';
       body.replaceChildren(node('p', { class: 'sub', text: 'Reading the files…' })); rows = []; status.textContent = ''; refresh();
       if (!files.open) files.showModal();
       drawFiles((await poll(job.id, status)).files);
@@ -485,7 +488,8 @@
         page = r.page; const per = Number(el('page-size').value);
         info.textContent = r.total ? `${count(page * per + 1)} to ${count(page * per + r.rows.length)} of ${count(r.total)}` : 'No matching rows';
         el(key + '-prev').disabled = !page; el(key + '-next').disabled = (page + 1) * per >= r.total;
-        el(key + '-grid').replaceChildren(table(r.headers, r.rows)); window.archiveNote(info.closest('.pager'), r.note); if (after) after(r);
+        const made = table(r.headers, r.rows); if (key === 'emd') made.querySelector('table')?.classList.add('snug');  // several short codes beside a long file name
+        el(key + '-grid').replaceChildren(made); window.archiveNote(info.closest('.pager'), r.note); if (after) after(r);
       } catch (e) { if (mine === turn) info.textContent = e.message; }
     }
     form.onsubmit = e => { e.preventDefault(); query = Object.fromEntries(new FormData(form)); load(0); };

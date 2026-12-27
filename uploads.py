@@ -28,7 +28,7 @@ MAX_FILES = 60
 ROLES = {
     'LG': ('LG and RAF files (*.txt;*.dlt)', '{inserted:,} lines added, {duplicates:,} already registered, {unlinked:,} without a ticket'),
     'RAF': ('LG and RAF files (*.txt;*.dlt)', '{inserted:,} lines added, {duplicates:,} already registered, {unlinked:,} without a ticket'),
-    'Paid Seat': ('Excel workbooks (*.xlsx)', '{rows:,} rows added'),
+    'Paid Seat': ('Paid Seat files (*.xlsx;*.csv;*.txt;*.tsv)', '{rows:,} rows added'),
     'Reissue': ('Ticket lists (*.xlsx;*.csv)', '{added:,} links added, {duplicates:,} already registered'),
     'EMD': ('EMD files (*.xlsx;*.csv;*.txt;*.dlt;*.tsv)', '{inserted:,} rows added, {duplicates:,} already registered, {skipped:,} without an EMD number left out'),
     'Exchange rates': ('Exchange rate files (*.xlsx;*.csv)', '{added:,} rates added, {changed:,} changed, {same:,} unchanged'),
@@ -119,7 +119,9 @@ def look(home, role, path):
     try:
         out['size'] = path.stat().st_size
         if role == 'EMD':
-            out.update(emd.inspect(home, path))
+            out.update(found := emd.inspect(home, path))
+            if found.get('optional'):  # the file says its months itself
+                out.update(period='', note=f"Month from the column {found['monthly']}, for example {found['first']}")
         elif role == 'Exchange rates':
             try:
                 found = rates.read(path)
@@ -166,7 +168,7 @@ def load(home, role, path, period, actor, columns=None, subs='', kind='official'
         return load_source(home, role, path, period, actor, subs, kind)
     if role not in ROLES:
         raise ValueError('Choose a listed file type.')
-    if not period and role != 'Exchange rates':
+    if not period and role not in ('Exchange rates', 'EMD'):
         raise ValueError('Choose the month.')
     if role in ticket360.DEFAULT:
         try:
@@ -184,6 +186,13 @@ def load(home, role, path, period, actor, columns=None, subs='', kind='official'
     else:
         result = rates.upload(home, path, period, actor)
     text = ROLES[role][1].format(**result)
+    if role == 'Paid Seat':
+        text += related.paid_said(result)
+    if role == 'EMD':
+        if result['first']:
+            text += f" (the first is {result['first']})"
+        if result['months']:
+            text += '; ' + ', '.join(f'{m}: {n:,}' for m, n in result['months'].items()) + (' row' if sum(result['months'].values()) == 1 else ' rows')
     if result.get('changes'):
         text += ': ' + '; '.join(result['changes'][:5]) + (' and more' if len(result['changes']) > 5 else '')
     return text + '.'
