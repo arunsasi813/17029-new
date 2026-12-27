@@ -166,17 +166,15 @@ class Figures(App):
             for n, (ident,) in enumerate(c.execute("SELECT id FROM item WHERE state='open' ORDER BY id LIMIT 60").fetchall()):
                 c.execute('UPDATE item SET remarks=? WHERE id=?', (f'Remark {n % 30}', ident))
         got = self.read(kind='remark_age', by='line')['ages']
-        self.assertEqual((len(got['rows']), got['rows'][-1][0], got['rows'][-1][4]), (dashboard.REMARKS + 1, 'Others', None))
+        self.assertEqual((len(got['rows']), got['rows'][-1][0], got['rows'][-1][4]), (dashboard.REMARKS + 1, dashboard.REST, None))
         self.assertEqual(sum(r[2][0] for r in got['rows']), len(self.lines))
         self.assertEqual(sum(D(r[2][1]) for r in got['rows']), sum(D(r['aed']) for r in self.lines))
 
     def test_at_a_glance(self):
         r = self.read(by='line')
-        self.assertEqual((r['kind'], sorted(r['panels'])), ('glance', ['ages', 'largest', 'months']))
+        self.assertEqual((r['kind'], sorted(r['panels'])), ('glance', ['ages']))
         self.assertEqual(r['panels']['ages'], self.read(kind='remark_age', by='line')['ages'])
         self.assertEqual(r['rows'], self.read(kind='subs', by='line')['rows'])
-        self.assertEqual(sum(x[0] for m in r['panels']['months'] for x in m[1].values()), len(self.lines))
-        self.assertEqual(r['panels']['largest']['rows'], self.read(kind='largest', by='line')['table']['rows'][:8])
 
     def test_debit_with_credit(self):
         r = self.read(kind='pairs')
@@ -226,7 +224,7 @@ class Figures(App):
         got = dashboard.read(self.home, {}, ('reports.ageing', 'pool.view', 'ar.view', 'pool.gap', 'entries.view'))
         self.assertFalse({'ageing', 'largest'} & {k for k, _ in got['kinds']})
         self.assertFalse({'Receivables pending', 'Differ from OF', 'Entries waiting for OF', 'Older than 3 months', 'Older than 6 months'} & {x['name'] for x in got['cards']})
-        self.assertEqual(sorted(got['panels']), ['months'])
+        self.assertEqual(got['panels'], {})
         with self.assertRaisesRegex(ValueError, 'listed kinds'):
             dashboard.read(self.home, dict(kind='ageing'), ('reports.ageing',))
 

@@ -6,11 +6,13 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.7'
+NUMBER = '2026.12.8'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Dashboard, Impact: the open balance by what explains it: next month, RAF, LG, other subnominals, Short / Over, Paid Seat with EMD; the rest is a possible P&L impact',
-    'Impact: a variance % you can change, for all or by register; every document in one class only; ageing, by subnominal, documents behind each figure, Excel',
+    'Dashboard as slides: one kind of information at a time, in the size of the window, without scrolling; go on with the arrows, the arrow keys or the names',
+    'Ageing by impact: like the ageing by final remarks, but by what probably clears the balance: next month, RAF, LG, other subnominals, Short / Over, Paid Seat; the rest is a possible P&L impact',
+    'Impact: a variance % you can change, for all or by register; every document in one class only; by subnominal; Excel',
+    'Every figure of the Dashboard opens the list behind it, with its own Excel file',
     'Next month: linked tickets, the original and the reissued ones, are looked for as well and stand in a column of their own',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them

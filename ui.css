@@ -275,11 +275,116 @@ td .link-cell:hover,th .link-cell:hover{background:none;filter:none;transform:no
 .stand::before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:var(--good)}
 .stand[data-tone=wait]::before{border-radius:1px;background:var(--warn);transform:rotate(45deg)}
 .stand[data-tone=off]::before{background:none;border:1.5px solid var(--sub)}
-.dash-asks{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:end;margin:0 0 14px}
+/* The Dashboard is a row of slides that take the window as it is: nothing scrolls. In a very small window the page does. */
+@media(min-width:700px) and (min-height:440px){
+  main:has(>#page-dash:not([hidden])){display:flex;flex-direction:column;height:calc(100vh - var(--top));padding-block:10px 12px;overflow:hidden}
+  #page-dash:not([hidden]){flex:1;min-height:0;display:flex;flex-direction:column;padding:10px 14px 12px}
+  #dash-box{flex:1;min-height:0;display:flex;flex-direction:column}
+  .deck-stage{flex:1;min-height:0;display:flex;overflow:hidden}
+  .deck-slide{flex:1;min-width:0;min-height:0;overflow:hidden}
+  .deck-body{overflow:hidden}
+}
+#page-dash>.intro{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0;padding:0;border:0}
+.deck-bar{display:flex;align-items:center;gap:8px;margin:0 0 9px}
+.deck-turn{flex:none;width:34px;height:30px;min-height:0;padding:0 0 3px!important;font-size:21px;line-height:1}
+.deck-names{flex:1;min-width:0;display:flex;gap:3px;overflow:hidden}
+html[data-density] .deck-names button{flex:none;min-height:0;padding:5px 9px!important;border:1px solid transparent;border-radius:var(--r-pill);background:none;box-shadow:none;color:var(--sub);font-size:12.2px;font-weight:550;white-space:nowrap}
+html[data-density] .deck-names button:hover{background:var(--accent-06);color:var(--ink);filter:none;transform:none}
+html[data-density] .deck-names button[aria-pressed=true]{border-color:var(--accent-45);background:var(--accent-soft);color:var(--accent-ink)}
+.deck-bar select{display:none;flex:1;max-width:340px}
+.deck-bar.tight select{display:block}
+.deck-bar.tight .deck-names{visibility:hidden;height:0;position:absolute;inset-inline:60px}
+.deck-place{flex:none;min-width:52px;text-align:right;font-size:12.2px;color:var(--sub);font-variant-numeric:tabular-nums}
+.deck-bar.tight .deck-place{margin-left:auto}
+.dash-asks{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;margin:0 0 9px}
 .dash-asks label{min-width:0;flex:0 1 auto}
-.dash-asks label.wide{flex:0 1 250px}
+@media(min-width:900px){.dash-asks{flex-wrap:nowrap}.dash-asks .pager{flex:none}.dash-asks select{width:100%;min-width:84px}}
+.dash-which{height:33px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 html[data-density] .dash-asks .pager{margin:0 0 0 auto}
 html[data-density] .dash-asks .pager button{height:33px}
+.dash-asks .status{margin:0;max-width:330px;font-size:12.2px}
+.impact-asks{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;margin:0 0 9px;font-size:12.6px}
+.impact-asks[hidden]{display:none}
+.impact-asks .impact-pct{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--ink)}
+.impact-asks .impact-pct input{width:76px;padding:4px 8px!important;font-weight:650;border-color:var(--accent-45)}
+html[data-density] .impact-asks>button{min-height:0;padding:4px 11px!important;font-size:12.2px}
+.deck-stage.busy .deck-slide{opacity:.55}
+.deck-slide{display:flex;flex-direction:column;margin:0!important;padding:11px 14px 12px!important}
+.deck-slide[data-way=on]{animation:slide-on .2s ease-out}
+.deck-slide[data-way=back]{animation:slide-back .2s ease-out}
+html[data-effects=off] .deck-slide{animation:none}
+@keyframes slide-on{from{opacity:.2;translate:46px}}
+@keyframes slide-back{from{opacity:.2;translate:-46px}}
+.deck-head{flex:none;display:flex;align-items:center;gap:6px 18px;margin:0 0 9px}
+.deck-head>div:first-child{flex:1;min-width:0}
+.deck-head h2{margin:0!important;font-size:16px;line-height:1.3}
+.deck-head p{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub);font-size:12.2px;line-height:1.45}
+.deck-head .chip-row{flex:none;margin:0}
+.deck-head .legend{flex:none}
+.deck-rows{flex:none;font-size:12.2px;color:var(--sub);font-variant-numeric:tabular-nums}
+.deck-body{flex:1;min-height:0;display:flex;flex-direction:column;--row:0px}
+.deck-body>*{flex:none;min-width:0}
+.deck-body .table-wrap{margin:0}
+.deck-empty{display:grid;gap:10px;justify-items:start}
+[hidden].bar-row,.deck-body [hidden]{display:none!important}
+/* rows: as high as the slide lets them be */
+html[data-density] .deck-body .heat :is(thead,tbody,tfoot) :is(th,td){height:auto;padding:3px 9px;font-size:12.5px;line-height:1.35;vertical-align:middle}
+html[data-density] .deck-body .heat tbody :is(th,td){height:var(--row)}
+html[data-density] .deck-body .heat tbody th,html[data-density] .deck-body .heat tbody th>*{min-width:0;font-size:12px!important;white-space:nowrap}
+.deck-body .heat{table-layout:auto}
+.deck-body .heat thead th{position:static}
+.deck-body .fig{min-height:0;padding:0!important;border:0;border-radius:4px;background:none;box-shadow:none;color:inherit;font:inherit;font-size:inherit!important;text-align:inherit;letter-spacing:inherit}
+.deck-body .fig:is(:hover,:focus-visible){filter:none;transform:none;text-decoration:underline;text-underline-offset:3px;color:var(--accent-ink)}
+.deck-body .heat tbody th>*{display:block;max-width:min(430px,32vw);overflow:hidden;text-overflow:ellipsis}
+.deck-body .heat th .fig{text-overflow:ellipsis;font-weight:600;color:var(--accent-ink);text-align:left}
+.deck-body .heat .num .fig{display:block;width:100%;text-align:right}
+html[data-density] .deck-body .heat tbody td[style]{padding:0!important}
+html[data-density] .deck-body .heat tbody td[style]>*{display:grid;align-content:center;width:100%;height:100%;min-height:max(100%,var(--row));padding:3px 9px!important;border-radius:0}
+.deck-body .heat .part{color:var(--sub);font-weight:400}
+.deck-body .below-it{display:block;font-size:.84em;line-height:1.25;opacity:.85}
+html[data-density] .deck-body[data-size=more] .heat :is(thead,tbody,tfoot) :is(th,td),html[data-density] .deck-body[data-size=more] .heat tbody th>*{font-size:13.6px!important}
+html[data-density] .deck-body[data-size=less] .heat :is(thead,tbody,tfoot) :is(th,td),html[data-density] .deck-body[data-size=less] .heat tbody th>*{font-size:11.6px!important;padding-inline:6px!important}
+html[data-density] .deck-body[data-size=least] .heat :is(thead,tbody,tfoot) :is(th,td),html[data-density] .deck-body[data-size=least] .heat tbody th>*{font-size:10.8px!important;padding-inline:4px!important}
+html[data-density] .deck-body:is([data-size=less],[data-size=least]) .heat tbody :is(td[style],th):not(#x){padding-inline:0}
+.deck-body :is([data-size=less],[data-size=least]) .heat thead th{white-space:normal}
+.deck-body .bars .bar-row{min-height:var(--row);padding-block:2px!important}
+.deck-body[data-size=more] .bars{font-size:14px}
+.deck-body[data-size=more] .bars .bar-line b:only-child{height:20px}
+.deck-body>.dash-chart{margin:0}
+.deck-body>.month-chart{flex:1;min-height:0;grid-template-rows:minmax(0,1fr) auto;padding-top:8px}
+.deck-body .month-chart :is(.month-axis,.month-plot){height:100%;min-height:60px}
+.deck-body .dash-tiles{grid-auto-rows:minmax(var(--row),max-content);gap:8px;margin:0}
+.deck-body .dash-tiles .tile{align-content:center}
+.deck-body .age-all{margin:0 0 9px}
+.deck-body .age-legend{margin-top:5px}
+.age-strip i.open,.age-bars .age-strip i{cursor:pointer}
+/* At a glance: the cards share the slide */
+.deck-body[data-kind=glance]{gap:14px}
+.deck-body[data-kind=glance] .dash-cards{flex:1;min-height:0;grid-auto-rows:minmax(0,1fr);gap:10px;margin:0}
+.deck-body .dash-cards .tile{align-content:center;gap:3px;padding:10px 16px 13px!important}
+.deck-body .dash-cards .tile>span{font-size:13px}
+.deck-body .dash-cards .tile b{font-size:clamp(17px,11cqi,28px)}
+.deck-body .dash-cards .tile>small{font-size:12.4px}
+.deck-body .dash-cards .rest{display:block}
+.deck-body .dash-cards .tone{top:12px;right:12px;width:18px;height:18px;font-size:11px}
+.deck-ages h3{margin:0 0 7px;font-size:13px}
+.deck-ages .age-strip{height:24px}
+.deck-ages .age-all{margin:0!important}
+.impact-warning{display:flex;gap:9px;align-items:center;margin:0 0 9px;padding:4px 6px 4px 10px;border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);border-radius:9px;background:var(--warn-14);color:var(--ink-strong);font-size:12.2px}
+.impact-warning>i{flex:none;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--warn);color:var(--solid);font:700 11.5px/1 var(--display)}
+.impact-warning>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+html[data-density] .impact-warning>button{flex:none;min-height:0;padding:3px 10px!important;font-size:12px}
+.impact-rules{margin:6px 0 14px;padding-left:20px;display:grid;gap:5px;font-size:12.8px;line-height:1.5}
+.bars.impact-bars{grid-template-columns:minmax(0,max-content) minmax(120px,1fr) max-content max-content}
+.bars.impact-bars .bar-row>span{display:grid;gap:1px;max-width:520px;white-space:normal}
+.impact-bars .bar-row>span b{font-weight:600;color:var(--ink-strong)}
+.bars.impact-bars .bar-row>span small{margin:0;font-size:11.4px;line-height:1.35;color:var(--sub)}
+.impact-bars u{text-decoration:none}
+.impact-bars u:hover{text-decoration:underline;color:var(--accent-ink)}
+.bars.impact-bars .bar-line b{background:var(--mark)}
+.bars.impact-bars [data-class=pl] .bar-line b{background:var(--danger)}
+.bars.impact-bars :is([data-class=open],[data-class=zero]) .bar-line b{background:var(--line-strong)}
+.impact-bars .of-all{min-width:56px;text-align:right;padding-left:12px;font-size:11.8px;color:var(--sub);font-variant-numeric:tabular-nums}
 .dash-cards{grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:8px;margin:0 0 12px}
 .dash-cards .tile{position:relative;container-type:inline-size;grid-template-columns:minmax(0,1fr);gap:1px;padding:8px 11px 9px!important;overflow:hidden}
 .dash-cards .tile:first-child{grid-column:span var(--first,1)}
@@ -302,10 +407,6 @@ html[data-density] .dash-asks .pager button{height:33px}
 .meter>div{flex:1;height:6px;border-radius:3px;background:color-mix(in srgb,var(--ink) 11%,transparent);overflow:hidden}
 .meter i{display:block;height:100%;min-width:1px;border-radius:3px;background:var(--mark)}
 .meter small{min-width:28px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.dash-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0}
-.dash-two>.panel{margin:0}
-.dash-head+.table-wrap{margin-top:12px}
-@media(max-width:1080px){.dash-two{grid-template-columns:minmax(0,1fr)}}
 .age-all{margin:14px 0 16px}
 .age-strip{display:flex;gap:2px;height:16px;border-radius:4px;overflow:hidden}
 .age-strip i{flex:0 1 0;min-width:3px}
@@ -335,51 +436,18 @@ html[data-density] .heat tbody th>button{display:block;width:100%;white-space:no
 .age-bars .bar-row>span{max-width:420px;font-size:11.8px}
 .heat tfoot :is(th,td){font-weight:650;color:var(--ink-strong);background:var(--soft);border-bottom:0;text-align:left;padding:8px 9px}
 .heat tfoot .num{text-align:right}
-.dash-views{margin:0 0 14px}
-.impact-asks{display:flex;flex-wrap:wrap;gap:10px 26px;align-items:end;margin:0 0 14px}
-.impact-asks[hidden]{display:none}
-.impact-asks fieldset,html[data-density] .impact-asks fieldset{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;margin:0;padding:0;border:0;min-width:0;background:none;box-shadow:none}
-.impact-asks legend{padding:0 0 7px;font-size:12.4px;font-weight:600;color:var(--ink)}
-.impact-asks fieldset label{width:auto;min-width:0;white-space:nowrap}
-.impact-asks fieldset input{width:104px;min-width:0}
-.impact-asks fieldset label:last-of-type input{width:128px}
-.impact-asks fieldset label:first-of-type input{border-color:var(--accent-45);font-weight:650}
-.impact-ticks{display:grid;gap:7px}
-.impact-warning{display:flex;gap:12px;align-items:center;margin:0 0 12px;padding:11px 14px;border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);border-radius:12px;background:var(--warn-14);color:var(--ink)}
-.impact-warning>i{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--warn);color:var(--solid);font:700 13px/1 var(--display)}
-.impact-warning>div{display:grid;gap:3px;min-width:0;flex:1;font-size:12.6px;line-height:1.45}
-.impact-warning strong{font-weight:650;color:var(--ink-strong)}
-.impact-warning small{font-size:11.8px;color:var(--ink)}
-.bars.impact-bars{grid-template-columns:minmax(0,max-content) minmax(120px,1fr) max-content max-content;margin-top:8px}
-.bars.impact-bars .bar-row{padding:6px 8px!important}
-.bars.impact-bars .bar-row>span{display:grid;gap:1px;max-width:440px;white-space:normal}
-.impact-bars .bar-row>span b{font-weight:600;color:var(--ink-strong)}
-.bars.impact-bars .bar-row>span small{margin:0;font-size:11.4px;line-height:1.35;color:var(--sub)}
-.bars.impact-bars .bar-line b{background:var(--mark)}
-.bars.impact-bars [data-class=pl] .bar-line b{background:var(--danger)}
-.bars.impact-bars :is([data-class=open],[data-class=zero]) .bar-line b{background:var(--line-strong)}
-.impact-bars .of-all{min-width:56px;text-align:right;padding-left:12px;font-size:11.8px;color:var(--sub);font-variant-numeric:tabular-nums}
-html[data-density] .heat.by-sub tbody th,html[data-density] .heat.by-sub tbody th>button{min-width:64px}
-.heat tr[data-class=pl] th,.heat tr[data-class=pl] th>button{color:var(--danger)!important}
-.impact-rules summary{font-weight:600}
-.impact-rules ol{margin:10px 0 2px;padding-left:20px;display:grid;gap:5px;font-size:12.6px;line-height:1.5;color:var(--ink)}
-@media(max-width:760px){.impact-warning{flex-wrap:wrap}}
+.heat tr[data-class=pl] th,.deck-body .heat tr[data-class=pl] th .fig{color:var(--danger)}
 .form-dialog.wide-dialog{width:min(1080px,94vw)}
 .form-dialog.wide-dialog[open]{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
 .wide-dialog .dialog-body{flex:1;overflow:auto}
 .wide-dialog :is(.dialog-head,.dialog-foot){flex:none}
-.dash-subs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-4px 0 14px}
-.dash-subs>span{font-size:12.4px;font-weight:600;color:var(--sub);margin-right:3px}
+.dash-subs{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .dash-subs button{padding:4px 11px!important;border-radius:var(--r-pill);font-size:12.3px}
 .dash-subs button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink);box-shadow:none}
 .dash-subs button i,.legend i{display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:3px;background:var(--debit)}
 .dash-subs button i[data-side=credit],.legend i[data-side=credit]{background:var(--credit)}
-.dash-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 18px}
-.dash-head h2{margin:0!important}
-.dash-head p{flex:1 0 100%;margin:0;color:var(--sub);font-size:12.8px}
 .legend{display:flex;gap:16px;font-size:12.5px;color:var(--sub)}
 .dash-chart{position:relative;margin-top:14px}
-.dash-chart+.table-wrap{margin-top:14px}
 .month-plot .month-bar b[data-side]{background:var(--debit)}
 .month-plot .month-bar b[data-side=credit]{background:var(--credit)}
 .month-plot .month-bar.two b{width:min(20px,36%)}
@@ -399,8 +467,8 @@ html[data-density] .heat.by-sub tbody th,html[data-density] .heat.by-sub tbody t
 .bars .bar-line b.below{border-radius:4px 0 0 4px}
 .bars .bar-line b:not(:only-child){height:9px}
 .dash-tiles .tile{border-left:4px solid var(--debit)}
-.dash-tiles .tile[data-side=credit]{border-left-color:var(--credit)}
-.dash-tiles .tile[data-side=both]{border-left-color:var(--line-strong)}
+.dash-tiles .tile[data-of=credit]{border-left-color:var(--credit)}
+.dash-tiles .tile[data-of=both]{border-left-color:var(--line-strong)}
 .dash-tiles .tile b{font-size:20px}
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:12px}
 .step{grid-template-columns:auto minmax(0,1fr);column-gap:11px;align-items:center}

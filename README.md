@@ -1,10 +1,30 @@
-# Impact on the Dashboard, and linked tickets in the next month (version 2026.12.7)
+# The Dashboard as slides, Impact, and linked tickets in the next month (version 2026.12.8)
 
-## Impact
+## The Dashboard as slides
 
-**Dashboard > Impact** shows where the open balance of the chosen subnominals probably goes, and what may be left as a P&L impact.
+The Dashboard shows one kind of information at a time, as a slide in the size of the window. **Nothing scrolls.**
 
-**This is not based on actual tagging.** The app works it out from what **Computations** found: next month, registers and other subnominals. No line is tagged, posted or moved. The same warning is on the page and in the Excel file, with the time of the computations and what is missing or out of date.
+- **Go through them** with the arrows ‹ and ›, the arrow keys, or the names at the top. In a narrow window the names are a drop-down.
+- **What does not fit** goes to the next page of the same slide. The arrows go through the pages first. Rows become higher or closer with the room there is. Only in a very small window, less than 700 by 440, does the page scroll.
+- **Every figure opens the list behind it**: amounts, counts, percentages, bars, tiles, totals and cards. The list shows the 200 largest and saves all of them to Excel. A document in it opens Document 360. Lists of open items also lead to the Exception Pool, and cards to their screen.
+- **Table, Chart, Tiles** at the top right of a slide choose how it is shown.
+- **Slides** chooses which slides the arrows go through, and which cards **At a glance** has. All of it is remembered on this PC.
+
+| Slide | What it shows |
+|---|---|
+| At a glance | The cards, and the ages of the open documents |
+| **Ageing by impact** | How long the open balance stands, by what probably clears it |
+| Impact by subnominal | The same classes for each subnominal |
+| Ageing by final remarks | How long the open items of each final remark stand |
+| By accounting month, By subnominal, Ageing, Final remarks, Accounts, Sources | The open balance by each of them |
+| Largest open items | The 25 largest net amounts |
+| Debit with credit, Monthly close, Reconciled by month | As before |
+
+## Ageing by impact
+
+It is the ageing table by final remarks, with these rows instead of the remarks: **Next month, RAF, LG, Other subnominals, Short / Over, Paid Seat and Possible P&L impact**. It covers the subnominals you choose: all, debit, credit or selected ones.
+
+**This is not based on actual tagging.** The app works it out from what **Computations** found: next month, registers and other subnominals. No line is tagged, posted or moved. The same warning is on the slide and in the Excel file. **Details** beside it says when each part was computed, what is missing or out of date, and the rules.
 
 Each open document of a subnominal is in **one class only**, with its net amount:
 
@@ -19,17 +39,17 @@ Each open document of a subnominal is in **one class only**, with its net amount
 | Not computed yet | The registers were not computed for it |
 | Possible P&L impact | All the rest, also what has no ticket number |
 
-- **Variance:** the difference as a % of the open amount, 10 at first. Change it for all, or for one register. The figures follow at once, and the app remembers the choice on this PC.
+- **Variance %:** the difference as a % of the open amount, 10 at first. Change it for all, or for one register under **By register**. The figures follow at once.
 - **In several registers:** the match with the smallest difference wins, alone or together. At the same difference fewer registers win. So no document is counted twice.
 - **Sign:** the sign of a register does not matter. For other subnominals it does, because only the opposite sign can be cleared by a transfer.
 - **EMD** is in FC. It is compared with the open FC of the document. With another currency it is converted with the latest exchange rate loaded under **Exchange Rates**, or else with the usual rate of the open lines. Without any rate it does not match.
-- **Count linked tickets of the next month as Next month** also takes documents of which only an original or reissued ticket is there.
+- **Linked tickets count as Next month** also takes documents of which only an original or reissued ticket is there.
 - **Paid Seat also where EMD has another amount** also takes documents that are in the Paid Seat file while EMD has them outside the variance. Without the tick they are a possible P&L impact.
-- **Subnominals, values, count:** choose all, debit, credit or selected subnominals; amount, how many, or both; documents or lines.
-- **Ageing** shows each class by age. **By subnominal** shows the classes of each one. Select a figure to see its documents, with what they were compared with and the variance.
+- **Values and count:** amount, how many, or both; documents or lines.
+- **Chart** shows what each class is made of. The list behind a figure has what each document was compared with and the variance.
 - **Save to Excel** has the classes, both tables, and every document with the amounts of all registers.
 
-An administrator can switch the view off in the Admin panel (**Reports > Dashboard, Impact**). A register that is switched off for a person is not used for that person, and the page says so.
+An administrator can switch these slides off in the Admin panel (**Reports > Dashboard, Impact**). A register that is switched off for a person is not used for that person, and the page says so.
 
 Measured with 200,000 open documents in four subnominals: 0.9 seconds after each change, 2.2 the first time.
 

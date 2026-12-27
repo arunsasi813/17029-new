@@ -1,8 +1,8 @@
-"""The figures of the Dashboard for the subnominals that are chosen, counted by document or by line: the cards at the top, and one kind of
-information, or At a glance, which puts the most useful ones side by side.
+"""The figures of the Dashboard for the subnominals that are chosen, counted by document or by line. Each kind of information is a slide of
+the page, and At a glance has the cards.
 
 read() answers a request with rows of the same form for every kind, so that the page can show each of them as a chart, a table or tiles:
-rows: [name, {side: [how many, AED]}, where a click leads]. side: debit or credit, see sides.py. The ageing by final remark is a table of its
+rows: [name, {side: [how many, AED]}, where they are in the Exception Pool]. What is behind a figure comes from dash_items.py. side: debit or credit, see sides.py. The ageing by final remark is a table of its
 own: _remark_ages().
 
 By document, the open lines of one document number in a subnominal count as one, with their net amount and the month of the oldest. A
@@ -34,20 +34,21 @@ import years
 
 # kind: (name, what it says, the part of the app a person needs for it)
 KINDS = {
-    'glance': ('At a glance', 'How long the open items stand by final remark, and where they are', ''),
+    'glance': ('At a glance', 'What is open and what waits', ''),
+    'impact': ('Ageing by impact', 'How long the open balance stands, by what probably clears it: next month, RAF, LG, other subnominals, Short / Over and Paid Seat. The rest is a possible P&L impact', 'reports.impact'),
     'remark_age': ('Ageing by final remarks', 'How long the open items of each final remark stand', 'reports.ageing'),
-    'subs': ('By subnominal', 'Open balance of each subnominal', ''),
     'months': ('By accounting month', 'Open balance by the month the lines came from', ''),
+    'subs': ('By subnominal', 'Open balance of each subnominal', ''),
     'ageing': ('Ageing', 'How long the open balance stands', 'reports.ageing'),
     'remarks': ('Final remarks', 'Open balance by final remark', 'reports.remarks'),
     'accounts': ('Accounts', 'Open balance by the account it is to go to', 'entries.accounts'),
     'sources': ('Sources', 'Open balance by where the lines came from', ''),
     'largest': ('Largest open items', 'The largest net amounts', 'pool.view'),
     'pairs': ('Debit with credit', 'Each credit subnominal beside its debit one, and the documents open on both sides', ''),
-    'impact': ('Impact', 'Where the open balance probably goes, and what may be left as a P&L impact', 'reports.impact'),
     'close': ('Monthly close', 'Where the close of each subnominal stands', ''),
     'matched': ('Reconciled by month', 'Reconciliations by the month they were made in', 'offsets.view'),
 }
+SLIDES = {*KINDS, 'impact_subs'}  # the page has one more, made of the figures of impact
 PICKS = ('all', 'debit', 'credit', 'some', 'pair')
 TOP, MOST = 25, 24  # largest items; months shown one by one
 OPEN = "state IN ('open','pending')"
@@ -152,23 +153,29 @@ class _Open:
         return [(*r[:-1], int(r[-1] or 0)) for r in self.ask(f'{names},count(*),sum(v)', by_doc, f'GROUP BY {names}')]
 
 
+_READY = """WITH kinds_ AS (SELECT sub,k,kind,held,sum(v) AS v,min(v) AS lo,max(v) AS hi,count(*) AS n,coalesce(sum(v) FILTER (v>0),0) AS plus FROM {0} WHERE NOT pending AND kind<>'-' GROUP BY ALL),
+    one_ AS (SELECT sub,k,kind,n,plus FROM kinds_ WHERE NOT held AND kind<>'' AND v=0 AND lo<0 AND hi>0),
+    rest_ AS (SELECT sub,k,sum(v) AS v,min(lo) AS lo,max(hi) AS hi,sum(n) AS n,sum(plus) AS plus,bool_or(kind='Sale') AS s,bool_or(kind='Refund') AS r,bool_or(kind='Other') AS o,bool_or(kind='') AS u
+        FROM kinds_ x WHERE NOT held AND NOT EXISTS(SELECT 1 FROM one_ WHERE one_.sub=x.sub AND one_.k=x.k AND one_.kind=x.kind) GROUP BY sub,k),
+    left_ AS (SELECT sub,k,n,plus,o AND NOT u AND s<>r AS pair FROM rest_ WHERE v=0 AND lo<0 AND hi>0),
+    wait_ AS (SELECT sub,k,sum(n) AS n,sum(plus) AS plus FROM kinds_ GROUP BY sub,k HAVING sum(v)=0 AND min(lo)<0 AND max(hi)>0 AND bool_or(held)),
+    ready_ AS (SELECT sub,k,CASE kind WHEN 'Other' THEN 'others' ELSE 'one' END AS what,n,plus FROM one_ UNION ALL SELECT sub,k,CASE WHEN pair THEN 'pairs' ELSE 'types' END,n,plus FROM left_
+        UNION ALL SELECT sub,k,'held',n,plus FROM wait_ w WHERE NOT EXISTS(SELECT 1 FROM one_ WHERE one_.sub=w.sub AND one_.k=w.k)) """
+
+
 def ready(here):
     """What a reconciliation by document would take now, of what nets to 0.00 exactly: {subnominal: dict(one: documents of one type, all Sale or
     all Refund; others: Others among themselves; pairs: a Sale or a Refund with Others, for approval; types: those that net only with a Sale
     against a Refund or a line without a type, for Manual Reco; held: in an entry that waits for its posting)}."""
-    rows = here.db.execute(f"""WITH kinds_ AS (SELECT sub,k,kind,held,sum(v) AS v,min(v) AS lo,max(v) AS hi FROM {here.lines} WHERE NOT pending AND kind<>'-' GROUP BY ALL),
-        one_ AS (SELECT sub,k,kind FROM kinds_ WHERE NOT held AND kind<>'' AND v=0 AND lo<0 AND hi>0),
-        rest_ AS (SELECT sub,k,sum(v) AS v,min(lo) AS lo,max(hi) AS hi,bool_or(kind='Sale') AS s,bool_or(kind='Refund') AS r,bool_or(kind='Other') AS o,bool_or(kind='') AS u
-            FROM kinds_ x WHERE NOT held AND NOT EXISTS(SELECT 1 FROM one_ WHERE one_.sub=x.sub AND one_.k=x.k AND one_.kind=x.kind) GROUP BY sub,k),
-        left_ AS (SELECT sub,k,o AND NOT u AND s<>r AS pair FROM rest_ WHERE v=0 AND lo<0 AND hi>0),
-        wait_ AS (SELECT sub,k FROM kinds_ GROUP BY sub,k HAVING sum(v)=0 AND min(lo)<0 AND max(hi)>0 AND bool_or(held))
-        SELECT sub,'one',count(*) FROM one_ WHERE kind<>'Other' GROUP BY 1 UNION ALL SELECT sub,'others',count(*) FROM one_ WHERE kind='Other' GROUP BY 1
-        UNION ALL SELECT sub,CASE WHEN pair THEN 'pairs' ELSE 'types' END,count(*) FROM left_ GROUP BY 1,2
-        UNION ALL SELECT sub,'held',count(*) FROM wait_ w WHERE NOT EXISTS(SELECT 1 FROM one_ WHERE one_.sub=w.sub AND one_.k=w.k) GROUP BY 1""").fetchall()
     out = {}
-    for sub, what, n in rows:
+    for sub, what, n in here.db.execute(_READY.format(here.lines) + 'SELECT sub,what,count(*) FROM ready_ GROUP BY 1,2').fetchall():
         out.setdefault(sub, dict(one=0, others=0, pairs=0, types=0, held=0))[what] = n
     return out
+
+
+def ready_documents(here):
+    """[(subnominal, document, one of the kinds of ready(), lines, their debit, their credit, both in fils)], the largest first."""
+    return [(*r[:4], int(r[4]), -int(r[4])) for r in here.db.execute(_READY.format(here.lines) + 'SELECT sub,k,what,CAST(n AS INTEGER),plus FROM ready_ ORDER BY plus DESC,sub,k,what').fetchall()]
 
 
 def ready_list(home, allowed=None):
@@ -207,9 +214,12 @@ class _Rows:
 
 
 class Hidden:
-    """The cards a person does not want, as one text: their names with | between them."""
+    """The cards or the slides a person does not want, as one text: their names with | between them."""
+    def __init__(self, slides=False):
+        self.slides = slides
+
     def __contains__(self, text):
-        return not text or set(text.split('|')) <= set(CARDS)
+        return not text or set(text.split('|')) <= (SLIDES if self.slides else set(CARDS))
 
 
 def _asked(q, off):
@@ -260,7 +270,7 @@ def read(home, q, off=()):
                     rows.add(sub, sub, n, v)
                 out['rows'] = rows.out(subs, lambda k: dict(sub=k))
                 if kind == 'glance':
-                    out['panels'] = _panels(here, by_doc, credit, off, today, young)
+                    out['panels'] = dict(ages=_remark_ages(here, by_doc, today, young)) if not {'reports.ageing', 'reports.remarks'} & set(off) else {}
             elif kind == 'remark_age':
                 out['ages'] = _remark_ages(here, by_doc, today, young)
                 out['rows'] = _by_remark(here, by_doc, rows)
@@ -316,8 +326,10 @@ PAST = {'Older than 3 months': ('Over 3 to 6 months', *OLD), 'Older than 6 month
 # How the ages up to 3 months are shown: split at 1 and 2 months, split at 1 month, or as one. {age: (its name, its short name)}
 _SOME = ('Over 1 to 2 months', 'Over 2 to 3 months')
 YOUNG = {'split': {}, 'half': dict.fromkeys(_SOME, ('Over 1 to 3 months', '1-3 months')), 'whole': dict.fromkeys(('Up to 1 month', *_SOME), ('Up to 3 months', '0-3 months'))}
-AGES = {**{name: (age,) for age, name in SHORT.items()}, '1-3 months': _SOME, '0-3 months': ('Up to 1 month', *_SOME), **PAST}  # what can be asked for
+_YOUNGEST = ('Up to 1 month', *_SOME)
+AGES = {**{name: (age,) for pair in SHORT.items() for age in pair[:1] for name in pair}, '1-3 months': _SOME, 'Over 1 to 3 months': _SOME, '0-3 months': _YOUNGEST, 'Up to 3 months': _YOUNGEST, **PAST}  # what can be asked for
 REMARKS = 14  # shown one by one
+REST = 'All others'  # the ones after them, as one row
 
 
 def _aged(young, age, short=True):
@@ -327,7 +339,7 @@ def _aged(young, age, short=True):
 
 def _remark_ages(here, by_doc, today, young='split'):
     """dict(ages, rows, total): for each final remark the open items in each age, [how many, AED], most first. rows: [remark, one for each
-    age, all of it, oldest month]. The ones after the first REMARKS are one row, Others. An age: [its name, whether that is old, its colour
+    age, all of it, oldest month]. The ones after the first REMARKS are one row, REST. An age: [its name, whether that is old, its colour
     from 1 to 6 or 0]. Those without a date are left out when nothing is in them. young: a key of YOUNG."""
     labels = list(reports.age_labels(True))
     steps = {_aged(young, a): n if n <= 6 else 0 for n, a in enumerate(labels, 1)}  # the last of those that go together counts
@@ -342,23 +354,13 @@ def _remark_ages(here, by_doc, today, young='split'):
     order = sorted(by, key=lambda k: (-sum(x[0] for x in by[k].values()), k))
     if len(order) > REMARKS + 1:
         rest = order[REMARKS:]
-        by['Others'], order = {a: [sum(by[k][a][i] for k in rest) for i in (0, 1)] for a in ages}, [*order[:REMARKS], 'Others']
-        oldest['Others'] = min((oldest[k] for k in rest if k in oldest), default='')
+        by[REST], order = {a: [sum(by[k][a][i] for k in rest) for i in (0, 1)] for a in ages}, [*order[:REMARKS], REST]
+        oldest[REST] = min((oldest[k] for k in rest if k in oldest), default='')
     ages = [a for a in ages if steps[a] or any(by[k][a][0] for k in order)]
     money = lambda x: [x[0], str(e.from_cents(x[1]))]
     add = lambda some: money([sum(x[i] for x in some) for i in (0, 1)])
-    rows = [[k, [money(by[k][a]) for a in ages], add(by[k].values()), oldest.get(k, ''), None if k == 'Others' else dict(remark=k)] for k in order]
+    rows = [[k, [money(by[k][a]) for a in ages], add(by[k].values()), oldest.get(k, ''), None if k == REST else dict(remark=k)] for k in order]
     return dict(ages=[[a, a in old, steps[a]] for a in ages], rows=rows, total=[[add([by[k][a] for k in order]) for a in ages], add([x for k in order for x in by[k].values()])])
-
-
-def _panels(here, by_doc, credit, off, today, young):
-    """What At a glance shows below the cards."""
-    out = dict(months=_by_month(here, by_doc, _Rows(credit), 12))
-    if 'reports.ageing' not in off and 'reports.remarks' not in off:
-        out['ages'] = _remark_ages(here, by_doc, today, young)
-    if 'pool.view' not in off:
-        out['largest'] = _largest(here, by_doc, credit, 8)['table']
-    return out
 
 
 def _few(rows, go=lambda k: None, most=14):
@@ -369,10 +371,10 @@ def _few(rows, go=lambda k: None, most=14):
     other = _Rows(rows.credit)
     for name, by, _ in listed[most:]:
         for side, (n, v) in by.items():
-            x = other.by['Others'][side]
+            x = other.by[REST][side]
             x[0] += n
             x[1] += int(Decimal(v) * 100)
-    return listed[:most] + other.out(['Others'])
+    return listed[:most] + other.out([REST])
 
 
 def _close(c, subs, credit, rows, out):
@@ -398,7 +400,7 @@ def _cards(c, here, subs, off, by_doc, today):
 
     def card(name, n, v, unit, page, tone='', note='', share=None, items=None, side=''):
         out.append(dict(name=name, side=side, n=n, aed=None if v is None else str(e.from_cents(int(v))), unit=unit, note=note, page=page, tone=tone, share=share if count else None, items=items))
-    card('Open balance', count, aed, unit, 'pool', note=' '.join(filter(None, (f'{lines:,} lines' if by_doc else f'{docs:,} documents', oldest and f'from {oldest}'))))
+    card('Open balance', count, aed, unit, 'pool', items={}, note=' '.join(filter(None, (f'{lines:,} lines' if by_doc else f'{docs:,} documents', oldest and f'from {oldest}'))))
     if 'reports.ageing' not in off:
         past = {name: [0, 0] for name in PAST}
         for period, gl, n, v in here.by(by_doc, 'period', 'gl'):
@@ -415,29 +417,29 @@ def _cards(c, here, subs, off, by_doc, today):
     if 'ar.view' not in off:
         held = {bool(r[0]): r[1:] for r in c.execute(f"SELECT branch='SLP',count(*),sum({e.cents('aed')}) FROM item WHERE state='pending' AND sub IN ({some}) GROUP BY 1")}
         n, v = held.get(False, (0, 0))
-        card('Receivables pending', n, v, 'invoices', 'ar', 'wait' if n else 'good', 'They wait for their documents' if n else 'None is waiting')
+        card('Receivables pending', n, v, 'invoices', 'ar', 'wait' if n else 'good', 'They wait for their documents' if n else 'None is waiting', items=dict(what='waiting'))
         if True in held:
-            card('Manual items', *held[True], 'lines', 'ar-manual', 'wait', 'PAX Manual lines of SLP')
+            card('Manual items', *held[True], 'lines', 'ar-manual', 'wait', 'PAX Manual lines of SLP', items=dict(what='manual'))
     waits = c.execute(f"SELECT count(*) FROM offset_proposal WHERE state='pending' AND sub IN ({some})").fetchone()[0]
     takes, credit = {s: x for s, x in ready(here).items() if s not in sides.off(c, 'reco')}, sides.credits(c)
     now, among, pairs, types = (sum(x[k] for x in takes.values()) for k in ('one', 'others', 'pairs', 'types'))
     where = {'credit' if s in credit else 'debit' for s, x in takes.items() if x['one'] or x['others'] or x['pairs']}
     if now or among or pairs or waits:
         said = [f'{n:,} {text}' for n, text in ((among, 'among Others'), (pairs, 'with a receivable, for approval'), (waits, 'proposals to approve'), (types, 'more only by Manual Reco')) if n]
-        card('Ready to be reconciled', now + among + pairs, None, 'documents', 'reco-ready', 'info', ', '.join(said) or 'They net to 0.00', side=where.pop() if len(where) == 1 else '')
+        card('Ready to be reconciled', now + among + pairs, None, 'documents', 'reco-ready', 'info', ', '.join(said) or 'They net to 0.00', side=where.pop() if len(where) == 1 else '', items=dict(what='ready' if now + among + pairs else 'proposals'))
     if 'pool.gap' not in off:
         gap = [x['closing'] - x['open'] for s, x in of_gap.figures(c).items() if s in subs]
         if n := sum(map(bool, gap)):
-            card('Differ from OF', n, sum(gap, e.ZERO) * 100, 'subnominals', 'pool-gap', 'bad', f'Of {len(subs):,} subnominals')
+            card('Differ from OF', n, sum(gap, e.ZERO) * 100, 'subnominals', 'pool-gap', 'bad', f'Of {len(subs):,} subnominals', items=dict(what='gap'))
     if 'entries.view' not in off:
         n, seen = c.execute(f"SELECT count(*),coalesce(sum(ref<>''),0) FROM entry WHERE {entries.WAITS} AND sub IN ({some})").fetchone()
         if n:
-            card('Entries waiting for OF', n, None, 'entries', 'entries', 'info', f'{seen:,} seen in an OF file, not cleared yet' if seen else 'Not seen in OF yet')
+            card('Entries waiting for OF', n, None, 'entries', 'entries', 'info', f'{seen:,} seen in an OF file, not cleared yet' if seen else 'Not seen in OF yet', items=dict(what='entries'))
     if 'generate.balances' not in off:
         have = balances.held(c)
         due = [r['sub'] for r in c.execute(f'SELECT sub,last FROM scope WHERE active=1 AND sub IN ({some})') if (r['sub'], pool.next_month(r['last'])) not in have]
         if due:
-            card('OF balance missing', len(due), None, 'subnominals', 'balances', 'wait', 'Without one for their next month')
+            card('OF balance missing', len(due), None, 'subnominals', 'balances', 'wait', 'Without one for their next month', items=dict(what='balances'))
     return out
 
 
@@ -471,37 +473,10 @@ def _pairs(here, pairs, by_doc):
     return dict(rows=rows, sides=['debit', 'credit'], table=dict(headers=('Debit', 'Credit', 'Debit open AED', 'Credit open AED', 'Together AED', 'Documents open on both sides', 'Net AED of these'), rows=table))
 
 
-ITEMS = ('Document', 'Subnominal', 'Oldest month', 'Invoice', 'Lines', 'AED', 'Final remarks', 'Age')
-SHOWN = 200
-
-
-def items(home, q, off=(), most=SHOWN):
-    """The open items behind a figure of the ageing: dict(headers, rows, total, aed), the largest first. q: as read(), with remark (one of them,
-    BLANK, or '' for all) and age (one of AGES, or '' for all)."""
-    _, kind, pick, given, by_doc = _asked(q, off)
-    if kind == 'impact':
-        with _impact(home, q, off) as (files, today, young, _):
-            return impact.items(files, q, today, young, most)
-    remark, age = q.get('remark') or '', q.get('age') or ''
-    if age and age not in AGES:
-        raise ValueError('Choose one of the ages.')
-    with sides.whole(), closing(offsets.connect(home)) as c, c:
-        c.execute('BEGIN')
-        subs, _ = _chosen(c, pick, given)
-        today = years.as_at(c)
-        young = q.get('young') or 'split'
-        with _Open(_facts(home, c), subs) as here:
-            named = {(p, g): reports.bucket(g, p, today, True)[0] for p, g in here.ask('DISTINCT period,gl', by_doc)}
-            tail, args = 'WHERE true', []
-            if remark:
-                tail, args = tail + ' AND remark=?', ['' if remark == BLANK else remark]
-            if age:
-                tail, args = tail + ' AND period||chr(31)||gl IN (SELECT unnest(CAST(? AS VARCHAR[])))', [*args, [f'{p}\x1f{g}' for (p, g), a in named.items() if a in AGES[age]]]
-            source = here.docs if by_doc else here.lines
-            total, aed = here.db.execute(f'SELECT count(*),coalesce(sum(v),0) FROM {source} {tail}', args).fetchone()
-            rows = here.db.execute(f"SELECT k,sub,period,inv,{'n' if by_doc else '1'},v,remark,gl FROM {source} {tail} ORDER BY abs(v) DESC,sub,k LIMIT {int(most)}", args).fetchall()
-    return dict(headers=ITEMS, rows=[[k, sub, period, inv, n, str(e.from_cents(v)), text or BLANK, _aged(young, named[period, gl])] for k, sub, period, inv, n, v, text, gl in rows], total=total, aed=str(e.from_cents(int(aed))),
-                unit='documents' if by_doc else 'lines')
+def items(home, q, off=(), most=None):
+    """What is behind a figure: see dash_items.py."""
+    import dash_items
+    return dash_items.items(home, q, off, most or dash_items.SHOWN)
 
 
 @contextmanager
@@ -517,16 +492,13 @@ def _impact(home, q, off):
 
 def export(home, q, dest, off=()):
     """What the dashboard shows, as an Excel file: the figures of its chart, and its table where it has one. With items='1' the items behind
-    one figure, as items() has them, all of them."""
+    one figure, all of them."""
     import report_style
     if q.get('kind') == 'impact':
         return _export_impact(home, q, dest, off)
     if q.get('items') == '1':
-        r = items(home, q, off, 1_000_000)
-        facts = [('Final remarks', q.get('remark') or 'All'), ('Age', q.get('age') or 'All'), ('Open items', f'{r["total"]:,} {r["unit"]}'), ('AED', Decimal(r['aed']))]
-        with report_style.Book(dest, 'Open items', facts) as b:
-            b.sheet('Open items', r['headers'], [[*x[:5], Decimal(x[5]), *x[6:]] for x in r['rows']], (5,))
-        return Path(dest).name
+        import dash_items
+        return dash_items.export(home, q, dest, off)
     d = read(home, q, off)
     amount = lambda v: Decimal(v) if isinstance(v, str) and v else v
     facts = [('Information', d['title']), ('Subnominals', ', '.join(d['subs']) or 'None'), ('Counted by', 'Document' if d['by'] == 'doc' else 'Line'), ('Population', 'Open and pending lines now')]

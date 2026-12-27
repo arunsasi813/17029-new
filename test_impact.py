@@ -191,6 +191,13 @@ class AtRandom(Base):
                     self.assertEqual(money([r[2] for r in x['rows']]), money([x['total'][1]])); self.assertEqual(money(x['total'][0]), money([x['total'][1]])); self.assertEqual(money([s[2][''] for s in x['subs']]), money([x['total'][1]]))
                     for r in x['rows']:
                         self.assertEqual(money(r[1]), money([r[2]])); self.assertEqual(money([s[2].get(r[4], [0, '0']) for s in x['subs']]), money([r[2]]))
+                    if seed < 2:  # and so does the list behind it
+                        told = lambda **q: (lambda r: [r['total'], r['aed']])(dashboard.items(self.home, dict(Q, pct=pct, by=by, **q)))
+                        for r in x['rows']:
+                            self.assertEqual(told(cat=r[4]), r[2]); self.assertEqual([told(cat=r[4], age=a[0]) for a in x['ages']], r[1])
+                            self.assertEqual([told(cat=r[4], **(dict(mask=p) if p.isdigit() else dict(part=p))) for p, *_ in r[6]], [y[2:] for y in r[6]])
+                        for s, _, cells in x['subs']:
+                            self.assertEqual({k: told(of=s, **(dict(cat=k) if k else {})) for k in cells}, cells)
 
 
 if __name__ == '__main__':

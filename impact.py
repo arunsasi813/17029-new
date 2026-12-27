@@ -158,10 +158,11 @@ def classify(files, p, c, facts, subs, ask):
     next_ = 'v.next OR v.linked' if ask.linked else 'v.next'
     paid = 'v.paid IS NOT NULL' + ('' if ask.emdpaid else ' AND v.emd_said IS NULL')
     db.execute(f"""CREATE TABLE doc_class AS SELECT x.*,CASE cat WHEN 'next' THEN CASE WHEN next THEN 'own' ELSE 'linked' END WHEN 'paid' THEN CASE WHEN fits THEN 'emd' ELSE 'file' END
-            WHEN 'pl' THEN CASE WHEN t IS NULL THEN 'noticket' WHEN paid IS NOT NULL THEN 'emdpaid' WHEN mask IS NOT NULL OR emd_said IS NOT NULL THEN 'far' ELSE 'none' END ELSE '' END AS part
+            WHEN 'pl' THEN CASE WHEN t IS NULL THEN 'noticket' WHEN paid IS NOT NULL THEN 'emdpaid' WHEN mask IS NOT NULL OR emd_said IS NOT NULL THEN 'far' ELSE 'none' END ELSE '' END AS part,v AS whole
         FROM (SELECT v.*,b.mask,b.total,b.diff,coalesce(b.fits,false) AS fits,CASE WHEN v.v=0 THEN 'zero' WHEN {next_} THEN 'next' WHEN v.t IS NOT NULL AND NOT v.computed THEN 'open'
             WHEN b.fits THEN CASE b.mask WHEN 1 THEN 'raf' WHEN 2 THEN 'lg' WHEN 4 THEN 'short' WHEN 8 THEN 'paid' WHEN 16 THEN 'others' ELSE 'both' END WHEN {paid} THEN 'paid' ELSE 'pl' END AS cat
             FROM val v LEFT JOIN best b ON b.sub=v.sub AND b.k=v.k) x""")
+    db.execute(f'CREATE TEMP VIEW open_line AS SELECT * FROM read_parquet({linefiles.lit(str(facts[0]))})')
     for name in ('d', 'reg', 'rate', 'emd', 'oth', 'val', 'best'):
         db.execute(f'DROP TABLE {name}')
 
@@ -174,6 +175,10 @@ def _where(q):
             if q[name] not in known:
                 raise ValueError('Choose one of the listed classes.')
             sql, args = sql + f' AND {name}=?', [*args, q[name]]
+    if q.get('mask'):
+        if q['mask'] not in {str(n) for n in range(1, 16)}:
+            raise ValueError('Choose one of the listed classes.')
+        sql, args = sql + ' AND mask=?', [*args, int(q['mask'])]
     if q.get('of'):
         sql, args = sql + ' AND sub=?', [*args, e.normalize_sub(q['of'])]
     return sql, args
@@ -228,7 +233,7 @@ def figures(files, facts, by_doc, aged, credit):
     add = lambda some: money([sum(x[i] for x in some) for i in (0, 1)])
     keys = [k for k in CLASSES if k not in RARE or k in by]
     words = lambda part: ' + '.join(NAMES[k] for k, b in BITS.items() if part & b) if isinstance(part, int) else PARTS[part]
-    told = lambda cat: [[part if isinstance(part, str) else '', words(part), *money(x)] for part, x in sorted(parts[cat].items(), key=lambda y: (-y[1][0], str(y[0]))) if words(part)] if cat in parts else []
+    told = lambda cat: [[str(part), words(part), *money(x)] for part, x in sorted(parts[cat].items(), key=lambda y: (-y[1][0], str(y[0]))) if words(part)] if cat in parts else []
     return dict(ages=ages, by=by, keys=keys, cell=money, add=add, oldest=oldest, parts={k: told(k) for k in keys}, signs={k: [str(e.from_cents(x)) for x in signs.get(k, (0, 0))] for k in keys},
                 subs={s: {k: money(x) for k, x in found.items()} | {'': add(found.values())} for s, found in subs.items()}, sides={k: {s: money(x) for s, x in sides[k].items()} for k in keys})
 
@@ -264,7 +269,7 @@ _MONEY = "CASE WHEN {0} IS NOT NULL THEN CAST(CAST(CAST({0} AS DECIMAL(20,2))/10
 _FOUND = "CASE WHEN cat='next' AND part='linked' THEN 'Linked ticket' WHEN cat='next' THEN 'Next month' WHEN cat='paid' AND part='file' THEN 'Paid Seat' WHEN mask IS NULL THEN '' ELSE array_to_string(list_filter([" \
          + ','.join(f"CASE WHEN mask&{b}>0 THEN '{NAMES[k]}' END" for k, b in BITS.items()) + "],x->x IS NOT NULL),' + ') END"
 _MATCH = f"CASE WHEN cat IN ('raf','lg','short','both','others','pl') OR part='emd' THEN {_MONEY.format('total')} END"
-_VARY = "CASE WHEN mask IS NOT NULL AND v<>0 AND (cat IN ('raf','lg','short','both','others','pl') OR part='emd') THEN printf('%.2f',100.0*diff/abs(v)) END"
+_VARY = "CASE WHEN mask IS NOT NULL AND whole<>0 AND (cat IN ('raf','lg','short','both','others','pl') OR part='emd') THEN printf('%.2f',100.0*diff/abs(whole)) END"
 CLASS = 'CASE cat ' + ' '.join(f'WHEN {linefiles.lit(k)} THEN {linefiles.lit(name)}' for k, (name, _) in CLASSES.items()) + ' END'
 WHY = 'CASE part ' + ' '.join(f'WHEN {linefiles.lit(k)} THEN {linefiles.lit(name[:1].upper() + name[1:])}' for k, name in PARTS.items() if name) + " ELSE '' END"
 # heading: SQL on doc_class; the first ones are on the screen, all of them in the Excel file. {age}: a function of the period and GL date.
@@ -274,24 +279,28 @@ COLUMNS = (('Document', 'k'), ('Subnominal', 'sub'), ('Class', CLASS), ('Oldest 
 SCREEN = 11
 
 
-def _ages(files, today, young):
+def _ages(files, today, young, there):
     """The table age(p,g,a) of files.db: how old each month and GL date is."""
     import dashboard
-    pairs = files.db.execute('SELECT DISTINCT period,gl FROM doc_class').fetchall()
+    pairs = files.db.execute(f'SELECT DISTINCT period,gl FROM {there}').fetchall()
     names = [dashboard._aged(young, reports.bucket(g, p, today, True)[0]) for p, g in pairs]
-    files.db.execute('CREATE TABLE age AS SELECT unnest(?::VARCHAR[]) AS p,unnest(?::VARCHAR[]) AS g,unnest(?::VARCHAR[]) AS a', [[p for p, _ in pairs], [g for _, g in pairs], names])
+    files.db.execute('CREATE OR REPLACE TABLE age AS SELECT unnest(?::VARCHAR[]) AS p,unnest(?::VARCHAR[]) AS g,unnest(?::VARCHAR[]) AS a', [[p for p, _ in pairs], [g for _, g in pairs], names])
 
 
 def _source(q, today, young, files):
-    """(relation, condition, arguments) of the documents behind a figure."""
+    """(relation, condition, arguments) of the documents behind a figure, or of their lines when lines are counted."""
     import dashboard
-    _ages(files, today, young)
+    there = 'doc_class'
+    if q.get('by') == 'line':  # each with its own month and amount, as figures() adds them up
+        there = 'line_class'
+        files.db.execute('CREATE OR REPLACE TEMP VIEW line_class AS SELECT c.* REPLACE (l.period AS period,l.gl AS gl,l.v AS v,1 AS n,l.inv AS inv,l.remark AS remark) FROM open_line l JOIN doc_class c ON c.sub=l.sub AND c.k=l.k')
+    _ages(files, today, young, there)
     where, args = _where(q)
     if q.get('age'):
         if q['age'] not in dashboard.AGES:
             raise ValueError('Choose one of the ages.')
         where, args = where + ' AND a=?', [*args, q['age']]
-    return '(SELECT c.*,age.a FROM doc_class c JOIN age ON age.p=c.period AND age.g=c.gl)', where, args
+    return f'(SELECT c.*,age.a FROM {there} c JOIN age ON age.p=c.period AND age.g=c.gl)', where, args
 
 
 def items(files, q, today, young, most):
@@ -300,15 +309,15 @@ def items(files, q, today, young, most):
     total, aed = files.db.execute(f'SELECT count(*),CAST(coalesce(sum(v),0) AS BIGINT) FROM {source} WHERE {where}', args).fetchone()
     some = [(h, sql.replace('{age}', 'a').replace('{found}', f"coalesce(nullif({_FOUND},''),{WHY})")) for h, sql in COLUMNS[:SCREEN] if h != 'Class' or not q.get('cat')]
     rows = files.db.execute(f"SELECT {','.join(sql for _, sql in some)} FROM {source} WHERE {where} ORDER BY abs(v) DESC,sub,k LIMIT {int(most)}", args).fetchall()
-    return dict(headers=[h for h, _ in some], rows=[list(r) for r in rows], total=total, aed=str(e.from_cents(aed)), unit='documents')
+    return dict(headers=[h for h, _ in some], rows=[list(r) for r in rows], total=total, aed=str(e.from_cents(aed)), unit='lines' if q.get('by') == 'line' else 'documents')
 
 
-def sheet(book, files, q, today, young, name='Documents'):
+def sheet(book, files, q, today, young):
     """Every document behind a figure, or all, as a sheet."""
     source, where, args = _source(q, today, young, files)
     heads = [h for h, _ in COLUMNS]
     money = [i for i, h in enumerate(heads) if 'AED' in h or h == 'Variance %']
-    book.sheet(name, heads, lambda cells: cells.rows(files.db.cursor(), [sql.replace('{age}', 'a').replace('{found}', _FOUND) for _, sql in COLUMNS], f'FROM {source} WHERE {where} ORDER BY abs(v) DESC,sub,k', args, whole=[heads.index('Lines')]), money)
+    book.sheet('Lines' if q.get('by') == 'line' else 'Documents', heads, lambda cells: cells.rows(files.db.cursor(), [sql.replace('{age}', 'a').replace('{found}', _FOUND) for _, sql in COLUMNS], f'FROM {source} WHERE {where} ORDER BY abs(v) DESC,sub,k', args, whole=[heads.index('Lines')]), money)
 
 
 def facts_of(d):
