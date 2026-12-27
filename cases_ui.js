@@ -202,7 +202,7 @@
     work([monthLoad, monthTemplate], monthSaid, 'manual-load', { reason: monthForm.elements.reason.value }, r => {
       if (!r.extra) { asked = null; showRun(r); monthSaid.textContent = `${r.manual} is loaded as a draft. Check it against OF below, then release it like a generated month.`; said.textContent = ''; return; }
       const add = button(`Add ${some(r.rows, 'line')}`, () => work(add, monthSaid, 'manual-add', { sha: r.sha, confirm: '1' }, x => { monthConfirm.hidden = true; monthSaid.textContent = `${some(x.added, 'line')} added to ${x.sub} ${month(x.period)}.`; }), { class: 'primary' });
-      monthConfirm.replaceChildren(node('p', { text: `${r.sub} ${month(r.period)} is already released. The ${some(r.rows, 'line')} of ${r.name} total 0.00, so they can be added to the Exception Pool without changing its balance.` }), node('div', { class: 'pager' }, add, button('Cancel', () => { monthConfirm.hidden = true; })));
+      monthConfirm.replaceChildren(node('p', { text: `${r.sub} ${month(r.period)} is already released. The ${some(r.rows, 'line')} of ${r.name} total 0.00, so they can be added to the Exception Pool without changing its balance.${r.unread || ''}` }), node('div', { class: 'pager' }, add, button('Cancel', () => { monthConfirm.hidden = true; })));
       monthConfirm.hidden = false;
     });
   };

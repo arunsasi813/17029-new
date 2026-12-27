@@ -75,7 +75,7 @@ class Home(unittest.TestCase):
     def exchange(self, period=MONTH, rows=()):
         book = Workbook()
         ws = book.active
-        ws.title, head = g.AUX['Exchange IT']
+        head = g.AUX['Exchange IT']
         ws.append(head)
         for r in rows:
             ws.append(r)

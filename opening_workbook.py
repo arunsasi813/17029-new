@@ -4,8 +4,8 @@ from datetime import date
 from zipfile import BadZipFile
 import hashlib
 
-import accounts
 import engine as e
+import headings
 import report_style
 
 HEADERS=('Document Number','Invoice Number','OF DOC','Currency','Entered Value','Accounted Value (AED)','Branch','OF GL Date')
@@ -86,24 +86,21 @@ def read(path):
     try:w=load_workbook(path,read_only=True,data_only=False,keep_links=False)
     except (BadZipFile,KeyError,OSError) as err:raise ValueError('Choose a readable opening pool .xlsx workbook.') from err
     try:
-        if not {'Setup','Opening Items'}<=set(w.sheetnames):raise ValueError('Keep the Setup and Opening Items sheets from the downloaded template.')
-        setup=w['Setup'];q={}
+        setup=headings.setup(w,LABELS[0],4,'of the opening');q={}
         for n,(k,label) in enumerate(zip(KEYS,LABELS),4):
             cell=setup[f'B{n}'];value=cell.value
-            if setup[f'A{n}'].value!=label or cell.data_type in ('f','e'):raise ValueError('Keep the Setup labels and enter plain values, not formulas.')
+            if headings.plain(setup[f'A{n}'].value)!=headings.plain(label) or cell.data_type in ('f','e'):raise ValueError('Keep the Setup labels and enter plain values, not formulas.')
             q[k]=value.strftime('%Y-%m') if k=='period' and isinstance(value,date) else text(value)
         q=fields(q,required=True)
-        data=w['Opening Items'];data.reset_dimensions();it=data.iter_rows();h=next(it,())
-        names=tuple(c.value for c in h)
-        while names and names[-1] is None:names=names[:-1]
-        width=len(names)
-        if names[:8]!=HEADERS or accounts.headings(names[8:])!=EXTRA[:width-8]:raise ValueError('Keep the Opening Items headers from the template.')
+        data,top,at=headings.sheet(w,HEADERS,EXTRA,('Opening Items',))
+        read_=[at.get(k) for k in (*HEADERS,*EXTRA)]  # other columns do not matter
+        q['unread']=headings.unread(next(data.iter_rows(min_row=top,max_row=top,values_only=True)),at)
         if setup['B15'].value is not None:q['revision']=text(setup['B15'].value)
         def rows():
-            for n,cells in enumerate(it,2):
-                if not any(c.value is not None for c in cells):continue
-                if any(c.data_type in ('f','e') for c in cells) or any(c.value is not None for c in cells[width:]):raise ValueError(f'Opening Items row {n}: use plain values in the template columns.')
-                vals=[text(c.value) for c in cells[:width]]
-                yield n,tuple(vals+['']*(13-len(vals)))
+            for n,line in enumerate(data.iter_rows(min_row=top+1),top+1):
+                cells=[line[i] if i is not None and i<len(line) else None for i in read_]
+                if not any(c is not None and c.value is not None for c in cells):continue
+                if any(c is not None and c.data_type in ('f','e') for c in cells):raise ValueError(f'Opening Items row {n}: use plain values in the template columns.')
+                yield n,tuple('' if c is None else text(c.value) for c in cells)
         yield q, rows()
     finally:w.close()

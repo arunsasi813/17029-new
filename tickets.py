@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from itertools import islice
 import archive
+import headings
 import linefiles
 import originals as uploaded_files
 import pool
@@ -207,14 +208,27 @@ def resolve_any(c,doc):
  return resolve(c,doc,True)
 
 
+def target(row):
+ """The places of the original and of the reissued ticket in a row of headings, or None."""
+ heads=[headings.plain(x) for x in row];new=[k for k in ('document','reissued ticket','reissued document') if k in heads]
+ if not new or 'original ticket' not in heads:return None
+ if len(new)>1 or heads.count(new[0])!=1 or heads.count('original ticket')!=1:raise ValueError('The reissued ticket is there in two columns. Use ORIGINAL TICKET and Document (legacy reissued header is also accepted, but not both).')
+ return heads.index('original ticket'),heads.index(new[0])
+
+
 def pairs(path):
+ """The number of the row with the headings, then that row and those below it."""
  if path.suffix.lower()=='.xlsx':
   from openpyxl import load_workbook
   w=load_workbook(path,read_only=True,data_only=False)
-  try:yield from w.active.iter_rows(values_only=True)
+  try:
+   for ws in w.worksheets:  # the sheet with the headings, whatever it is called and wherever they stand
+    ws.reset_dimensions();heads=next((n for n,r in enumerate(ws.iter_rows(max_row=15,values_only=True),1) if target(r)),None)
+    if heads:yield heads;yield from ws.iter_rows(min_row=heads,values_only=True);return
+   yield 1;yield ()
   finally:w.close()
  elif path.suffix.lower()=='.csv':
-  with path.open(encoding='utf-8-sig',newline='') as f:yield from csv.reader(f)
+  with path.open(encoding='utf-8-sig',newline='') as f:yield 1;yield from csv.reader(f)
  else:raise ValueError('Select a CSV or XLSX file.')
 
 
@@ -223,13 +237,12 @@ def upload(home,path,period,actor=''):
  path=Path(path);period=engine.period_key(period);stamp=datetime.now(timezone.utc).isoformat()
  with closing(pool.db(home)) as c,c,linefiles.Lines(home,pool=c,archives=True) as lines,closing(pairs(path)) as data:  # a link in the archive is not added again
   prepare(c)
-  headers=[str(x or '').strip().upper() for x in next(data,())]
-  target=[k for k in ('DOCUMENT','REISSUED TICKET','REISSUED DOCUMENT') if k in headers]
-  if len(target)!=1 or headers.count(target[0])!=1 or headers.count('ORIGINAL TICKET')!=1:raise ValueError('Use ORIGINAL TICKET and Document (legacy reissued header is also accepted, but not both).')
-  a,b=headers.index('ORIGINAL TICKET'),headers.index(target[0]);wrong=''
+  top=next(data);found=target(next(data,()))
+  if not found:raise ValueError('Use ORIGINAL TICKET and Document (legacy reissued header is also accepted, but not both).')
+  (a,b),wrong=found,''
   def read():
    nonlocal wrong
-   for line,row in enumerate(data,2):
+   for line,row in enumerate(data,top+1):
     if not any(row) and all(x is None or x=='' for x in row):continue
     orig=ticket(row[a]) if a<len(row) else ''; re=ticket(row[b]) if b<len(row) else ''
     if not orig or not re or orig==re:wrong=f'Line {line}: enter two distinct valid ticket numbers as text.';return  # told once the lines above it are checked

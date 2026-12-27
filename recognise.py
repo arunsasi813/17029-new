@@ -13,11 +13,11 @@ import datastore
 import emd
 import engine as e
 import generation as g
+import headings
 import rates
 import ticket360
 
 SOURCES = ('OF', 'SLP', 'CCD', 'Exchange IT')
-SHEET = g.AUX['Exchange IT'][0]
 REISSUED = {'DOCUMENT', 'REISSUED TICKET', 'REISSUED DOCUMENT'}
 
 
@@ -32,6 +32,8 @@ def _by_headings(rows, name):
     for row in rows:
         heads = [' '.join(str(v if v is not None else '').split()) for v in row]
         low = [h.casefold() for h in heads]
+        if not headings.lacking(row, g.AUX['Exchange IT']):
+            return 'Exchange IT'
         if 'tickets' in low and 'paid seat (fc)' in low:
             return 'Paid Seat'
         if 'original ticket' in low and REISSUED & {h.upper() for h in heads}:
@@ -45,15 +47,15 @@ def _by_headings(rows, name):
 
 def _scan(path, role, fields):
     """Count the combinations of fields over all lines of a text source; quick, without checking the lines."""
-    sep, required = e.SPECS[role]
+    sep = e.SPECS[role][0]
     out, at = Counter(), None
     with datastore.open_text(path) as f:
         for line in f:
             cols = line.rstrip('\r\n').split(sep)
             if at is None:
-                heads = [c.strip().removeprefix('\ufeff').removeprefix('\\uFEFF') for c in cols]
-                if required.issubset(heads):
-                    at = [heads.index(x) for x in fields]
+                found = e.heading([c.strip().removeprefix('\ufeff').removeprefix('\\uFEFF') for c in cols], role)
+                if found:
+                    at = [found[1][found[0].index(x)] for x in fields]
                 continue
             try:
                 out[tuple(cols[i].strip() for i in at)] += 1
@@ -68,7 +70,7 @@ def _source_of(path):
         for n, line in enumerate(f):
             line = line.strip('\r\n').removeprefix('\ufeff').removeprefix('\\uFEFF')
             for role, (sep, required) in e.SPECS.items():
-                if required.issubset({c.strip() for c in line.split(sep)}):
+                if sep in line and not headings.lacking(line.split(sep), required):
                     return role
             if n >= 30:
                 return ''
@@ -139,7 +141,7 @@ def _ccd(path):
 
 def _exchange(path):
     months, n = Counter(), 0
-    for _, row in g.excel_rows(path, *g.AUX['Exchange IT']):
+    for _, row in g.excel_rows(path, g.AUX['Exchange IT']):
         n += 1
         try:
             months[g.month(row['FTNDAT'])] += 1
@@ -158,10 +160,7 @@ def identify(home, path):
         from openpyxl import load_workbook
         book = load_workbook(path, read_only=True, data_only=True)
         try:
-            if SHEET in book.sheetnames:
-                role = 'Exchange IT'
-            else:
-                role = next((r for r in (_by_headings(ws.iter_rows(max_row=15, values_only=True), path.name) for ws in book.worksheets) if r), '')
+            role = next((r for r in (_by_headings(ws.iter_rows(max_row=15, values_only=True), path.name) for ws in book.worksheets) if r), '')
         finally:
             book.close()
         if role == 'Exchange IT':

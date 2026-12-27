@@ -270,9 +270,9 @@ def read(path, period=''):
                 if n > 15:
                     break
                 names = [' '.join(str(x if x is not None else '').split()).casefold() for x in row]
-                spot = {k: [i for i, x in enumerate(names) if x in options] for k, options in HEADS.items()}
+                spot = {k: [names.index(x) for x in options if x in names] for k, options in HEADS.items()}  # the usual name comes first
                 if spot['ccy'] and spot['rate']:
-                    if any(len(v) > 1 for v in spot.values()):
+                    if any(names.count(names[v[0]]) > 1 for v in spot.values() if v):
                         raise ValueError('The currency, month and rate columns must each appear once.')
                     columns = {k: v[0] for k, v in spot.items() if v}
                     if 'month' not in columns and not period:

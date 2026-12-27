@@ -60,8 +60,9 @@ class ManualMonth(Home):
         self.scope('M164', last='2026-08'); pool.release(self.home, r['run'], 'M164', MONTH, '10')
         self.assertEqual(self.sql('SELECT doc,remarks FROM item'), [('0000000001', 'Seen')])
         w = load_workbook(path); w['Exceptions'].cell(1, at).value = 'Remark'; w.save(path); w.close()
-        with self.assertRaisesRegex(ValueError, 'Keep the column names'):
+        with self.assertRaisesRegex(ValueError, 'already released'):  # what it does not know is not read, and it says so
             mm.load(self.home, path, 'x', WHO)
+        self.assertIn('Columns that were not read: Remark.', mm._read(path)[0]['unread'])
 
     def test_mistakes_are_named_with_their_row(self):
         path = self.book([self.row('', 1), self.row('1', 'abc'), self.row('1', 2, **{'Sale / Refund': 'both'}), self.row('1', 2, Branch='Exchange Impact')], net='1')

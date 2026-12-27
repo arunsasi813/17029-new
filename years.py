@@ -33,6 +33,7 @@ import archive
 import balances
 import datastore
 import engine as e
+import headings
 import intake
 import linefiles
 import pool
@@ -353,12 +354,15 @@ def _lines(c, path):
     import manual_month
     import order_codes
     data = lookup.read_file(path, 'Exceptions')
-    names = [' '.join(str(h).split()).casefold() for h in data['headers']]
-    if [h.casefold() for h in LINE_HEAD[:-1]] != names[:len(LINE_HEAD) - 1]:
-        raise ValueError('Keep the column names of the Exceptions sheet as in the template.')
+    at = headings.places(data['headers'], LINE_HEAD[:8], LINE_HEAD[8:], 'The list')
+    if at is None:
+        raise ValueError(f"The list lacks the column {', '.join(headings.lacking(data['headers'], LINE_HEAD[:8]))}. Use the template.")
+    read_ = [at.get(h) for h in LINE_HEAD]  # other columns do not matter
     out, wrong = [], []
     for n, row in enumerate(data['rows'], 2):
-        cells = [str(x) for x in (*row, *[''] * len(LINE_HEAD))[:len(LINE_HEAD)]]
+        cells = [str(row[i]) if i is not None and i < len(row) else '' for i in read_]
+        if not any(cells):
+            continue
         try:
             sub = e.normalize_sub(cells[0])
             _, doc, inv, ofdoc, ccy, fc, aed, branch, tag, comment, remark, order = cells

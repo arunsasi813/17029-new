@@ -28,6 +28,7 @@ import ccd_diff
 import datastore
 import engine as e
 import generation
+import headings
 import intake
 import linefiles
 import loaded
@@ -172,15 +173,15 @@ def _cell(value):
 def _sheet(path):
     """(columns, rows of (line, texts)) of an Exchange IT workbook, with every column that has a heading and the month of FTNDAT."""
     from openpyxl import load_workbook
-    name, needed = generation.AUX['Exchange IT']
+    needed = generation.AUX['Exchange IT']
     with datastore.read_original(path) as stream:
         book = load_workbook(stream, read_only=True, data_only=True)
         try:
-            lines = book[name].iter_rows(values_only=True)
-            first = [str(x or '').strip() for x in next(lines, ())]
+            ws, top, places = headings.sheet(book, needed, prefer=('Select slpmoptrn',))
+            lines = ws.iter_rows(min_row=top, values_only=True)
+            first, own = [str(x or '').strip() for x in next(lines, ())], {i: h for h, i in places.items()}
+            first = [own.get(i, h) for i, h in enumerate(first)]
             at = {h: i for i, h in reversed([*enumerate(first)]) if h}
-            if set(needed) - set(at):
-                raise ValueError(f"{name}: the columns {', '.join(sorted(set(needed) - set(at)))} are missing.")
             heads = [h for h in dict.fromkeys(first) if h]
 
             def month(value):
@@ -188,7 +189,7 @@ def _sheet(path):
                     return generation.month(value)
                 except ValueError:
                     return ''
-            rows = [(n, *(_cell(r[at[h]]) if at[h] < len(r) else '' for h in heads), month(r[at['FTNDAT']] if at['FTNDAT'] < len(r) else None)) for n, r in enumerate(lines, 2) if any(x is not None for x in r)]
+            rows = [(n, *(_cell(r[at[h]]) if at[h] < len(r) else '' for h in heads), month(r[at['FTNDAT']] if at['FTNDAT'] < len(r) else None)) for n, r in enumerate(lines, top + 1) if any(x is not None for x in r)]
         finally:
             book.close()
     return [*heads, 'FTN month'], rows
@@ -231,12 +232,20 @@ class Desk:
         """A text file read by DuckDB, about ten times as quick. None when it cannot be sure to read the same as engine.rows() did when the
         file was loaded: another number of lines, or empty lines between them."""
         import duckdb
+        sep, start, found = e.SPECS[f['role']][0], 0, None
         rows = e.rows(source, f['role'])
         first = next(rows, None)
         rows.close()
         if first is None:
             return None
-        start, heads = first[0], [*first[1]]
+        start = first[0]
+        with datastore.open_text(source) as text:
+            for line in text:
+                if found := e.heading([c.strip() for c in line.strip('\r\n').removeprefix('\ufeff').removeprefix('\\uFEFF').split(sep)], f['role']):
+                    break
+        if not found:
+            return None
+        heads, keep, width, _ = found
         with datastore.read_original(source) as stream:  # the line ends of the whole file
             ends, last = 0, b''
             while block := stream.read(4 << 20):
@@ -244,8 +253,8 @@ class Desk:
         if ends + (last != b'\n') - (start - 1) != f['lines']:
             return None
         # Taking off a list of characters is slow, and hardly any cell has one of them at an end.
-        cells = ','.join(f"CASE WHEN regexp_matches(c{i},'^[\\x09-\\x0d\\x1c-\\x20]|[\\x09-\\x0d\\x1c-\\x20]$|[^\\x00-\\x7f]') THEN trim(c{i},{linefiles.lit(BLANKS)}) ELSE c{i} END AS c{i}" for i in range(len(heads)))
-        reader = (f"read_csv({linefiles.lit(source)}, header=false, skip={start - 1}, delim='{e.SPECS[f['role']][0]}', quote='', escape='', columns={{{','.join(f'c{i}: {chr(39)}VARCHAR{chr(39)}' for i in range(len(heads)))}}}, "
+        cells = ','.join(f"CASE WHEN regexp_matches(c{i},'^[\\x09-\\x0d\\x1c-\\x20]|[\\x09-\\x0d\\x1c-\\x20]$|[^\\x00-\\x7f]') THEN trim(c{i},{linefiles.lit(BLANKS)}) ELSE c{i} END AS c{j}" for j, i in enumerate(keep))
+        reader = (f"read_csv({linefiles.lit(source)}, header=false, skip={start - 1}, delim='{e.SPECS[f['role']][0]}', quote='', escape='', columns={{{','.join(f'c{i}: {chr(39)}VARCHAR{chr(39)}' for i in range(width))}}}, "
                   f"auto_detect=false, strict_mode=true, null_padding=false, nullstr='\\x00\\x00', compression='{'gzip' if datastore.is_packed(source) else 'none'}', max_line_size=2000000)")
         try:
             db.execute(f"COPY (SELECT row_number() OVER ()+{start - 1} AS line,{cells} FROM {reader}) TO {linefiles.lit(target)} (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 30000)")
@@ -795,7 +804,9 @@ def _heads(path, role):
     with datastore.read_original(path) as stream:
         book = load_workbook(stream, read_only=True)
         try:
-            return [h for h in dict.fromkeys(str(x or '').strip() for x in next(book[generation.AUX[role][0]].iter_rows(max_row=1, values_only=True), ())) if h]
+            ws, top, places = headings.sheet(book, generation.AUX[role], prefer=('Select slpmoptrn',))
+            own = {i: h for h, i in places.items()}
+            return [h for h in dict.fromkeys(own.get(i, str(x or '').strip()) for i, x in enumerate(next(ws.iter_rows(min_row=top, max_row=top, values_only=True), ()))) if h]
         finally:
             book.close()
 

@@ -289,7 +289,7 @@ el('opening-preview').addEventListener('click',async()=>{
  for(const k of openingFields)openingForm.elements[k].readOnly=false;
  try{const job=await call('opening-preview');if(!job)return;const p=await poll(job.id,status);openingPreview=p;
  for(const k of openingFields)if(p.setup[k]){openingForm.elements[k].value=p.setup[k];openingForm.elements[k].readOnly=true;}
- info.textContent=`${p.filename} | ${p.rows} open item(s) | AED ${p.total}`+(p.difference===null?' | Enter the independent closing above.':` | Difference AED ${p.difference}`);
+ info.textContent=`${p.filename} | ${p.rows} open item(s) | AED ${p.total}`+(p.difference===null?' | Enter the independent closing above.':` | Difference AED ${p.difference}`)+(p.unread?' |'+p.unread:'');
  status.textContent=p.difference!==null && Number(p.difference)!==0?'Correct the workbook and upload it again, or take the difference as one line. No items registered.':'Review the setup and totals before registering. No items registered.';
  }catch(err){status.textContent=err.message;}finally{b.disabled=false;checkOpening();}
 });

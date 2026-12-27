@@ -8,12 +8,14 @@ from datetime import date, datetime
 from decimal import Decimal
 import engine as e
 import datastore
+import headings
 import inputs as line_store
 import linefiles
 import manual_items
 import rates
 import report_style
 import solutions
+import stopping
 
 PROFILE='shared-append-v6'  # v6: exchange rate file used when the OF rate does not tie; older runs must be regenerated
 REVIEW_LIMIT=Decimal('10.00')
@@ -22,26 +24,21 @@ SUMMARY = ('Subnominal','Period','Status','OF rows','Detail rows','Net OF Accoun
 ISSUES = ('Subnominal','Period','Issue','Reference','Description')
 
 
-def excel_rows(path, sheet, fields, also=()):
-    # also: columns that may be missing; their cells are None then.
+def excel_rows(path, fields, also=(), prefer=('Select slpmoptrn',)):
+    """(row number, {column: value}) of the sheet that has these columns, whatever it is called and whatever else is in it. also: columns that
+    may be missing; their cells are None then."""
     from openpyxl import load_workbook
-    with open(path,'rb') as stream:
+    with datastore.read_original(path) as stream:
         book=load_workbook(stream, read_only=True, data_only=True)
         try:
-            if sheet not in book.sheetnames: raise ValueError(f'Workbook requires sheet {sheet!r}.')
-            ws=book[sheet]
-            it=ws.iter_rows(values_only=True)
-            header=[str(x or '').strip() for x in next(it,())]
-            if not set(fields).issubset(header) or any(header.count(f)!=1 for f in fields):
-                raise ValueError(f'{sheet}: required headers: '+', '.join(fields))
-            positions={f:header.index(f) for f in (*fields,*(f for f in also if header.count(f)==1))}
-            for i,line in enumerate(it,2):
+            ws,at,positions=headings.sheet(book,fields,also,prefer)
+            for i,line in enumerate(stopping.checked(ws.iter_rows(min_row=at+1,values_only=True)),at+1):
                 if any(x is not None for x in line):
                     yield i,dict.fromkeys(also)|{f:line[j] if j<len(line) else None for f,j in positions.items()}
         finally: book.close()
 
 EXCHANGE=('PROTYP','DOCNUM','EXCAMT','ACCCOD','FTNDAT')
-AUX={'Exchange IT':('Select slpmoptrn',EXCHANGE)}
+AUX={'Exchange IT':EXCHANGE}  # the columns of a workbook that is a source of a month
 EXCHANGE_REF='EXCFTNNUM'  # of an Exchange IT line: the Reference No of the PGE Invoice line in SLP it belongs to
 
 
@@ -404,7 +401,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                             else: row('SLP',doc,'','',tag,r['Currency Code'],fc,None,v,f,n,next(iter(linked)) if len(linked)==1 else '')
                             s=covered[key]; s[0]+=fc; s[1]+=v
                     else:
-                        for n,r in excel_rows(path,*AUX[role],(EXCHANGE_REF,)):
+                        for n,r in excel_rows(path,AUX[role],(EXCHANGE_REF,)):
                             if str(r['ACCCOD'] or '').strip()!='17029-'+sub[1:] or month(r['FTNDAT'])!=period: continue
                             kind=str(r['PROTYP'] or '').strip().upper();v=money(r['EXCAMT'])
                             if kind not in ('R','S'): told('EXCHANGE_TAG',str(n),'Expected S or R in PROTYP.');continue

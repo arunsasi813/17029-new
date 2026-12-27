@@ -726,7 +726,7 @@ def _search_files(home, view, say):
             try:
                 if f['role'] == 'Exchange IT':
                     if _in_workbook(path, terms):
-                        for line, r in g.excel_rows(path, *g.AUX['Exchange IT']):
+                        for line, r in g.excel_rows(path, g.AUX['Exchange IT']):
                             doc = str(r['DOCNUM'] or '').strip()
                             hit = next((t for t in names if t and (doc == t or doc.replace('-', '').endswith(t) and len(t) == 10)), None)
                             if hit:

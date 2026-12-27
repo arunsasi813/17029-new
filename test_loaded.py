@@ -62,7 +62,7 @@ class Grid(Home):
     def exchange_for(self, month, mode, subs):
         from openpyxl import Workbook
         import generation
-        w = Workbook(); w.active.title, head = generation.AUX['Exchange IT']; w.active.append(head); out = io.BytesIO(); w.save(out)
+        w = Workbook(); head = generation.AUX['Exchange IT']; w.active.append(head); out = io.BytesIO(); w.save(out)
         return e.upload(self.home, 'Exchange IT', 'official', month, 'it.xlsx', io.BytesIO(out.getvalue()), len(out.getvalue()), dict(mode=mode, subs=subs), 'corp\\ana')
 
     def test_released_months_and_no_subnominal_yet(self):

@@ -7,6 +7,7 @@ from functools import lru_cache
 from json.encoder import encode_basestring as quoted
 from pathlib import Path
 import datastore
+import headings
 import linefiles
 import stopping
 
@@ -99,7 +100,24 @@ def record(r):
  """json.dumps(r, sort_keys=True, ensure_ascii=False, separators=(',',':')) of a line of rows(), several times faster."""
  return '{'+','.join([head+quoted(r[k]) for k,head in _keys(tuple(r))])+'}'
 
+_CANON={role:{headings.plain(k):k for k in needed} for role,(_,needed) in SPECS.items()}
+
+
+def heading(cols,role):
+ """(names of the columns that are read, their places, how many the line has, place of the last one needed) when a line of a text file holds
+ the headings, else None. Columns without a name, or with one that was there before, are left out (headings.py)."""
+ needed=SPECS[role][1]
+ if not needed.issubset(cols):
+  cols=[_CANON[role].get(headings.plain(c),c) for c in cols]
+  if not needed.issubset(cols): return None
+ for k in needed:
+  if cols.count(k)>1: raise ValueError(f'{role}: the column "{k}" is there twice. Keep the right one and load the file again.')
+ keep=[i for i,c in enumerate(cols) if c and cols.index(c)==i]
+ return [cols[i] for i in keep],keep,len(cols),max(map(cols.index,needed))
+
+
 def rows(path,role):
+ """(line number, {heading: value}) of a text file. Columns that are not needed do not matter: see heading()."""
  sep,required=SPECS[role]; header=None; one=min(required)
  with datastore.open_text(path) as f:
   for n,raw in enumerate(stopping.checked(f),1):
@@ -108,15 +126,17 @@ def rows(path,role):
    if not line or line.isspace(): continue
    cols=[c.strip() for c in line.split(sep)]
    if header is None:
-    if required.issubset(cols):
-     if len(cols)!=len(set(cols)): raise ValueError(f'{role}: repeated column header')
-     header=cols
-    elif n>=30: raise ValueError(f'{role}: required header not found')
+    if found:=heading(cols,role):
+     header,keep,width,last=found; keep=None if len(keep)==width else keep
+    elif n>=30: raise ValueError(f'{role}: required header not found. The file needs the columns '+', '.join(sorted(required)))
     continue
-   if len(cols)!=len(header): raise ValueError(f'{role}: invalid column count at line {n}')
+   if len(cols)!=width:
+    if len(cols)>width and not any(cols[width:]): cols=cols[:width]
+    elif width>len(cols)>last+(raw[-1:]!='\n'): cols+=['']*(width-len(cols))  # the empty cells at the end were left out; not a file that was cut off
+    else: raise ValueError(f'{role}: invalid column count at line {n}: {len(cols)} values for {width} headings')
    if one in cols and required.issubset(cols): raise ValueError(f'{role}: repeated header at line {n}')
-   yield n,dict(zip(header,cols))
- if header is None: raise ValueError(f'{role}: required header not found')
+   yield n,dict(zip(header,cols if keep is None else [cols[i] for i in keep]))
+ if header is None: raise ValueError(f'{role}: required header not found. The file needs the columns '+', '.join(sorted(required)))
 
 def db(home):
  return datastore.prepared(home,'inputs',_schema)
@@ -219,7 +239,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
    dates=CcdAudit(coverage); audit=None; feed=of_feed.Feed()
    def checked():
     nonlocal count,of_in_coverage
-    for n,r in (excel_rows(temp,*AUX[role]) if role in AUX else rows(temp,role)):
+    for n,r in (excel_rows(temp,AUX[role]) if role in AUX else rows(temp,role)):
      count+=1
      try:
       if role=='CCD':

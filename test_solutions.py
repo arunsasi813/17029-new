@@ -104,7 +104,7 @@ class Solutions(Home):
         gaps = self.invoices()
         import intake
         intake.remove(self.home, self.sources("SELECT id FROM files WHERE role='Exchange IT'"), 'without references')
-        w = Workbook(); w.active.title, head = g.AUX['Exchange IT']; w.active.append([*head, 'EXCFTNNUM'])
+        w = Workbook(); head = g.AUX['Exchange IT']; w.active.append([*head, 'EXCFTNNUM'])
         for kind, doc, amount, ref in (('R', '0000000005', 3, 10109), ('S', '0000000006', 9, '010110'), ('S', '0000000008', 1, 10777)):
             w.active.append([kind, doc, amount, '17029-164', datetime.date(2026, 9, 5), ref])
         out = io.BytesIO(); w.save(out)

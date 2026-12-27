@@ -142,11 +142,11 @@ def _table(path):
         raise ValueError('The file is empty.')
     score = [(len(guess(r)) if 'emd' in guess(r) else 0, len([x for x in r if x])) for _, r in top]
     best = max(range(len(top)), key=lambda i: (score[i][0], score[i][1] if not any(s[0] for s in score) else 0, -i))
-    heads = top[best][1]
-    names = [h for h in heads if h]
-    if len(set(names)) != len(names):
-        rows.close()
-        raise ValueError(f'Row {top[best][0]}: two columns have the same heading.')
+    heads, seen = list(top[best][1]), {}
+    for i, h in enumerate(heads):  # a heading that comes again gets a number, so that each can be chosen
+        seen[h] = seen.get(h, 0) + 1
+        if h and seen[h] > 1:
+            heads[i] = f'{h} ({seen[h]})'
 
     def below():
         try:

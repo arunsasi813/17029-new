@@ -28,7 +28,7 @@ import report_builder as rb
 import report_style
 
 MAX_ROWS = 200_000
-MAX_COLUMNS = 60
+MAX_COLUMNS = 250
 MAX_CELL = 1000
 MAX_LINES = 500_000       # matching lines kept when every match is shown
 MAX_COUNTED = 3_000_000   # matching lines counted when only the first match is shown

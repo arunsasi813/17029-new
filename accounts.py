@@ -17,6 +17,7 @@ from contextlib import closing
 from datetime import date
 
 import engine as e
+import headings as columns_of
 import pool
 
 VARIABLES = {
@@ -433,9 +434,8 @@ def subs_from_of(home, actor, say=lambda text: None):
             for line in f:
                 cells = line.rstrip('\r\n').split('\t')
                 if head is None:
-                    names = [x.strip() for x in cells]
-                    if 'Nominal' in names and 'Sub Nominal' in names:
-                        head = names.index('Nominal'), names.index('Sub Nominal')
+                    if found := columns_of.places(cells, ('Nominal', 'Sub Nominal')):
+                        head = found['Nominal'], found['Sub Nominal']
                     continue
                 if len(cells) > max(head) and cells[head[0]].strip() == '17029':
                     sub = cells[head[1]].strip().upper()

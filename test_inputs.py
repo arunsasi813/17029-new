@@ -42,7 +42,7 @@ def register_raw(home, role, period, values):
 
 
 def workbook(home, role, period, values):
-    b = Workbook(); ws = b.active; ws.title, head = g.AUX[role]; ws.append(head)
+    b = Workbook(); ws = b.active; head = g.AUX[role]; ws.append(head)
     for r in values:
         ws.append(r)
     f = io.BytesIO(); b.save(f); put(home, role, period, f.getvalue(), '.xlsx')

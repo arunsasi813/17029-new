@@ -21,6 +21,7 @@ import accounts
 import datastore
 import engine as e
 import generation as g
+import headings
 import inputs as line_store
 import opening_workbook as ow
 import originals
@@ -152,33 +153,27 @@ def _read(path):
     except (BadZipFile, KeyError, OSError) as exc:
         raise ValueError('Choose the filled template (.xlsx).') from exc
     try:
-        if not {'Setup', 'Exceptions'} <= set(book.sheetnames):
-            raise ValueError('Keep the Setup and Exceptions sheets of the downloaded template.')
-        setup, q = book['Setup'], {}
+        setup, q = headings.setup(book, SETUP[0][1], 4, 'of the month'), {}
         for n, (key, label, _) in enumerate(SETUP, 4):
-            if setup[f'A{n}'].value != label:
+            if headings.plain(setup[f'A{n}'].value) != headings.plain(label):
                 raise ValueError('Keep the Setup labels of the template.')
             value = setup[f'B{n}'].value
             q[key] = value.strftime('%Y-%m') if key == 'period' and hasattr(value, 'strftime') else _text(setup[f'B{n}'], label)
         if not q['sub'] or not q['period']:
             raise ValueError('Complete Subnominal and Month in the Setup sheet.')
         q.update(sub=e.normalize_sub(q['sub']), period=e.period_key(q['period']), net=ow.opening_amount(q['net']) if q['net'] else None)
-        sheet = book['Exceptions']
-        sheet.reset_dimensions()
-        lines = sheet.iter_rows()
-        names = [c.value for c in next(lines, ())]
-        while names and names[-1] is None:
-            names.pop()
-        if accounts.headings(names) != HEADERS:
-            raise ValueError('Keep the column names of the Exceptions sheet as in the template.')
+        sheet, top, at = headings.sheet(book, HEADERS[:7], HEADERS[7:], ('Exceptions',))
+        read_ = [at.get(k) for k in HEADERS]  # other columns do not matter
+        q['unread'] = headings.unread(next(sheet.iter_rows(min_row=top, max_row=top, values_only=True)), at)
         rows, problems = [], []
-        for n, cells in enumerate(lines, 2):
-            if not any(c.value is not None for c in cells):
+        for n, line in enumerate(sheet.iter_rows(min_row=top + 1), top + 1):
+            cells = [line[i] if i is not None and i < len(line) else None for i in read_]
+            if not any(c is not None and c.value is not None for c in cells):
                 continue
             if len(rows) >= LIMIT:
                 raise ValueError(f'Load at most {LIMIT:,} rows at a time.')
             try:
-                rows.append(_row(n, [_text(c, 'The row') for c in cells[:len(HEADERS)]] + [''] * (len(HEADERS) - len(cells))))
+                rows.append(_row(n, [_text(c, 'The row') for c in cells]))
             except ValueError as exc:
                 problems.append(f'Row {n}: {exc}')
                 if len(problems) >= 10:
@@ -267,7 +262,7 @@ def load(home, path, reason, actor, say=lambda text: None):
             raise ValueError(f'{sub} {period} is already released. Lines can be added to it only when they total 0.00, so the pool keeps agreeing with OF; these total {total:,.2f}.')
         if not rows:
             raise ValueError('The Exceptions sheet has no rows.')
-        return dict(extra=True, sub=sub, period=period, rows=len(rows), sha=sha)
+        return dict(extra=True, sub=sub, period=period, rows=len(rows), sha=sha, unread=q['unread'])
     say(f'Reading the OF movement of {sub} {period}')
     of = of_movement(home, sub, period)
     issues = []
@@ -281,7 +276,7 @@ def load(home, path, reason, actor, say=lambda text: None):
             raise ValueError(f'No OF file is loaded for {period}. Enter the net OF movement in the Setup sheet, or load the OF file first.')
         net, count, basis = q['net'], 0, 'the amount typed in the workbook (no OF file is loaded)'
     delta = total - net
-    note = f'{len(rows):,} lines loaded from {path.name} by {actor}. Net OF movement {net:,.2f} from {basis}. Reason: {reason}'
+    note = f'{len(rows):,} lines loaded from {path.name} by {actor}. Net OF movement {net:,.2f} from {basis}. Reason: {reason}{"." if q["unread"] and reason[-1:] != "." else ""}{q["unread"]}'
     issues.append((sub, period, g.MANUAL_NOTE, path.name, note))
     if delta:
         issues.append((sub, period, 'OF_TIE_OUT', sub, f'Loaded lines minus net OF AED: {delta}.'))

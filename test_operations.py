@@ -11,7 +11,7 @@ class Operations(unittest.TestCase):
   tmp=TemporaryDirectory();self.addCleanup(tmp.cleanup);self.home=Path(tmp.name)
  def test_scoped_exchange_and_replacement(self):
   def put(value,options):
-   w=Workbook();w.active.title,header=g.AUX['Exchange IT'];w.active.append(header);w.active.append([value]);b=io.BytesIO();w.save(b);raw=b.getvalue()
+   w=Workbook();header=g.AUX['Exchange IT'];w.active.append(header);w.active.append([value]);b=io.BytesIO();w.save(b);raw=b.getvalue()
    return e.upload(self.home,'Exchange IT','official','2026-09,2026-10','exchange.xlsx',io.BytesIO(raw),len(raw),options)
   opts=dict(mode='exclude',subs='M164');put('first',opts)
   with closing(e.db(self.home)) as c:

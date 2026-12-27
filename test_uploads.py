@@ -266,7 +266,7 @@ class AnyKind(Home):
 
     def exchange(self, name, *days):
         import generation as g
-        w = Workbook(); sheet, head = g.AUX['Exchange IT']; w.active.title = sheet; w.active.append(head)
+        w = Workbook(); head = g.AUX['Exchange IT']; w.active.title = 'Anything'; w.active.append(head)
         for d in days: w.active.append(['X', '1', 5, '17029-164', d])
         w.save(self.base / name); return self.base / name
 

@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile
 from pathlib import Path
 import datastore
 import engine
+import headings
 import tickets
 import offsets
 import originals
@@ -64,14 +65,14 @@ def parse(path,n,s):
     r=csv.reader(io.TextIOWrapper(io.BytesIO(raw),encoding=code,newline=''),strict=True)
     result={};other=0
     try:
-        head=[x.strip() for x in next(r,[])]; low=[x.casefold() for x in head]
-        if not all(head) or len(set(low))!=len(low) or not set(x.casefold() for x in REQUIRED)<=set(low):
-            raise ValueError('CSV must contain unique headers: '+', '.join(REQUIRED)+'.')
-        cols=[low.index(x.casefold()) for x in REQUIRED]
+        head=[x.strip() for x in next(r,[])]
+        at=headings.places(head,REQUIRED,what='The CSV')
+        if at is None:raise ValueError('The CSV lacks the column '+', '.join(headings.lacking(head,REQUIRED))+'.')
+        cols=[at[x] for x in REQUIRED]
         for row in r:
             line=r.line_num
             if not row or not any(x.strip() for x in row):continue
-            if len(row)!=len(head):raise ValueError(f'CSV line {line}: wrong number of columns.')
+            if len(row)<=max(cols) or any(x.strip() for x in row[len(head):]):raise ValueError(f'CSV line {line}: wrong number of columns.')
             an,sub,ref,code,amount=[row[i].strip() for i in cols]
             if account(an,sub)!=(n,s):other+=1;continue
             if not ref or len(ref)>160 or ref in result:raise ValueError(f'CSV line {line}: missing, overlong or duplicate System Ref No.')

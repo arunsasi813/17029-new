@@ -9,6 +9,7 @@ import closed
 import engine as e
 import datastore
 import generation as g
+import headings
 import manual_items
 import opening_workbook as ow
 import originals
@@ -168,12 +169,12 @@ def opening_source(path):
   with ow.read(path) as result:yield result
  elif path.suffix.lower()=='.csv':
   with path.open(encoding='utf-8-sig',newline='') as f:
-   reader=csv.DictReader(f,strict=True)
-   if tuple(reader.fieldnames or ())!=OPEN: raise ValueError('Opening CSV headers must match the README, in order.')
+   reader=csv.reader(f,strict=True);head=next(reader,[]);at=headings.places(head,OPEN)
+   if at is None:raise ValueError('The opening CSV lacks the column '+', '.join(headings.lacking(head,OPEN))+'.')
    def records():
     for n,r in enumerate(reader,2):
-     if None in r or None in r.values():raise ValueError(f'Invalid opening line {n}.')
-     yield n,tuple(r[k].strip() for k in OPEN)+('',)
+     if len(r)<=max(at.values()) or any(len(r)>i>=len(head) and x.strip() for i,x in enumerate(r)):raise ValueError(f'Invalid opening line {n}.')
+     yield n,tuple(r[at[k]].strip() for k in OPEN)+('',)
    yield {},records()
  else:raise ValueError('Choose an opening pool .xlsx workbook or legacy .csv file.')
 
@@ -203,8 +204,8 @@ def preview_opening(path):
  with opening_source(path) as (q,rows):
   for n,row in rows:total+=opening_row(n,row)[5];opening_annotations(n,row);count+=1
  if ow.digest(path)!=sha:raise ValueError('Opening file changed while it was being read. Choose it again.')
- delta=total-ow.opening_amount(q['closing']) if q else None
- return dict(setup=q,rows=count,total=str(total),difference=str(delta) if delta is not None else None,sha=sha)
+ delta=total-ow.opening_amount(q['closing']) if q else None;unread=q.pop('unread','')
+ return dict(setup=q,unread=unread,rows=count,total=str(total),difference=str(delta) if delta is not None else None,sha=sha)
 
 
 def opening_management(c,sub):
@@ -426,16 +427,12 @@ def store(home,path):
   with temp.open('rb') as f:
    b=load_workbook(f,read_only=True,data_only=True)
    try:
-    ws=b['Sheet1'] if 'Sheet1' in b.sheetnames else b.active
-    it=ws.iter_rows(values_only=True); head=[str(x or '').strip() for x in next(it,())]
-    if any(head.count(k)!=1 for k in FIELDS) or head.count(AED)>1: raise ValueError('Expected one column for each of: '+', '.join(FIELDS))
-    idx={k:head.index(k) for k in (*FIELDS,AED) if k in head};groups=defaultdict(list)
-    orders=[i for i,k in enumerate(head) if order_codes.is_head(k)]
-    if len(orders)>1:raise ValueError('The file has more than one column with an order code.')
+    ws,top,idx=headings.sheet(b,FIELDS,(AED,),('Sheet1',b.active.title));groups=defaultdict(list)
+    it=ws.iter_rows(min_row=top,values_only=True);orders=[i for i,k in enumerate(next(it,())) if order_codes.is_head(str(k or '').strip())]
     if orders:idx[order_codes.NAME]=orders[0]
-    for n,row in enumerate(it,2):
+    for n,row in enumerate(it,top+1):
      if not any(v is not None for v in row):continue
-     vs={k:row[j] for k,j in idx.items()};inv=str(vs[FIELDS[0]] or '').strip().upper()
+     vs={k:row[j] if j<len(row) else None for k,j in idx.items()};inv=str(vs[FIELDS[0]] or '').strip().upper()
      if not inv: raise ValueError(f'Invoice/Credit Note is missing on row {n}.')
      if orders:
       try:vs[order_codes.NAME]=order_codes.clean(vs[order_codes.NAME])

@@ -366,7 +366,7 @@ class Kept(Files):
         from openpyxl import Workbook
         import generation
         ids = dict(slp=self.table('SLP', MONTH, [self.slp('010109', '-3', source='PGE Invoice'), self.slp('010110', '9', source='PGE Invoice'), self.slp('010110', '1', source='PGE Invoice'), self.slp('010111', '4', source='PGE Invoice'), self.slp('010112', '70')])['id'])
-        w = Workbook(); w.active.title, head = generation.AUX['Exchange IT']; w.active.append([*head, 'EXCFTNNUM'])
+        w = Workbook(); head = generation.AUX['Exchange IT']; w.active.append([*head, 'EXCFTNNUM'])
         for r in (['R', '5', 3, '17029-164', '2026-09-05', 10109], ['S', '6', 7.5, '17029-164', '2026-09-05', '010110'], ['S', '7', 2, '17029-164', '2026-09-05', 10110.0], ['S', '8', 4.5, '17029-164', '2026-09-05', 10113]):
             w.active.append(r)
         out = io.BytesIO(); w.save(out)

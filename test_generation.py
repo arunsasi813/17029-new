@@ -18,7 +18,7 @@ class RawGeneration(unittest.TestCase):
         blob='\n'.join([sep.join(cols)]+[sep.join(row.get(k,'') for k in cols) for row in values]).encode()
         return self.put(role,period,blob,{'OF':'.tsv','SLP':'.txt','CCD':'.dlt'}[role])
     def aux(self,role,period,values):
-        b=Workbook(); ws=b.active;ws.title,head=g.AUX[role];ws.append(head)
+        b=Workbook(); ws=b.active;head=g.AUX[role];ws.append(head)
         for r in values:ws.append(r)
         f=io.BytesIO(); b.save(f); self.put(role,period,f.getvalue(),'.xlsx')
     def ccd(self,period,doc,amount):

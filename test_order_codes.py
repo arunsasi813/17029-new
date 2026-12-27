@@ -59,13 +59,14 @@ class Orders(App):
         self.assertEqual({k: v for k, v in self.codes().items() if k > '2858000009'}, {'2858000011': 'OWN', '2858000012': 'X3'})
         self.assertEqual(self.op('ar-pending')['orders'], ['X3'])  # what is left of the invoice
 
-    def test_two_columns_or_a_long_code_are_refused(self):
+    def test_two_columns_and_a_long_code(self):
         self.pending('A1', '30')
         path = self.home / 'ar.xlsx'
-        for head, row, why in (((*HEAD, 'Order code', 'Order no'), ('A1', 'AED', '1', 30, 'a', 'b'), 'more than one column'), ((*HEAD, 'Order code'), ('A1', 'AED', '1', 30, 'x' * 61), 'Row 2: An order code has at most 60')):
+        for head, row, why in (((*HEAD, 'Order code'), ('A1', 'AED', '1', 30, 'x' * 61), 'Row 2: An order code has at most 60'), ((*HEAD, 'Order code', 'Order no'), ('A1', 'AED', '2858000001', 30, 'a', 'b'), '')):
             b = Workbook(); b.active.append(head); b.active.append(row); b.save(path)
             self.bridge._files['Receivables breakup'] = path
-            self.refused(why, 'ar-clear')
+            self.refused(why, 'ar-clear') if why else self.assertEqual(self.op('ar-clear')['split'], 1)
+        self.assertEqual(self.codes()['2858000001'], 'A')  # the first column counts, the other one is not read
 
     def test_lists_line_editor_search_and_undo(self):
         a, b = self.item('2858000021', '10'), self.item('2858000022', '20', 'M900')

@@ -122,7 +122,7 @@ class Generation(unittest.TestCase):
         self.put('CCD', [line | {'Invoice/Credit Note': f'10000{i}/26-27', 'Document Number': str(i), 'Billed Amount': a, 'Charge Amount': a, 'Payment Reference Number': str(i)} for i, a in ((1, '100'), (2, '10'))], '.dlt')
         slp = {'Account Code': '17029-164', 'JV Source': 'PGE Invoice', 'Other Reference': 'X', 'Currency Code': 'AED', 'Amount': '0', 'Amount in Default Currency': '0'}
         self.put('SLP', [slp], '.txt')
-        w = Workbook(); w.active.title, head = g.AUX['Exchange IT']; w.active.append(head); f = io.BytesIO(); w.save(f)
+        w = Workbook(); head = g.AUX['Exchange IT']; w.active.append(head); f = io.BytesIO(); w.save(f)
         e.upload(self.home, 'Exchange IT', 'official', '2026-10', 'x.xlsx', io.BytesIO(f.getvalue()), len(f.getvalue()))
         before = g.batch(self.home, g.scopes('M164', '2026-10'), uuid4().hex)
         self.assertEqual(before['summary'][0][7], '7.25')
