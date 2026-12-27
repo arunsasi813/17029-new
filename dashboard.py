@@ -72,16 +72,20 @@ def _chosen(c, pick, given):
 # ---- the open lines as one small file ----------------------------------------------------------------
 
 SEP, ROWS = '\x1f', 50_000
+# As offsets.category(); - for what a reconciliation never takes by document.
+KIND = ("CASE WHEN trim(coalesce(doc,''))='' OR branch='Exchange Impact' THEN '-' WHEN lower(trim(coalesce(branch,''))) IN ({0}) OR lower(trim(coalesce(tag,''))) IN ({0}) THEN 'Other' "
+        "WHEN lower(trim(coalesce(branch,''))) IN ({1}) AND lower(trim(coalesce(tag,''))) IN ('sale','refund') THEN upper(substr(trim(tag),1,1))||lower(substr(trim(tag),2)) ELSE '' END").format(*(','.join(f"'{x}'" for x in sorted(some)) for some in (offsets.OTHER, offsets.SAFE_BRANCH)))
 _CELLS = '||char(31)||'.join(('sub', f"replace({DOCUMENT},char(10),' ')", "coalesce(period,'')", "coalesce(gl_date,'')", "coalesce(branch,'')", "replace(coalesce(inv,''),char(10),' ')",
-                              "replace(trim(coalesce(remarks,'')),char(10),' ')", '{account}', "(state='pending')", e.cents('aed')))
+                              "replace(trim(coalesce(remarks,'')),char(10),' ')", '{account}', "(state='pending')", e.cents('aed'), KIND, '{held}'))
 
 
 def _texts(c):
     """The open lines, many in each text, for DuckDB to take apart."""
     account = "coalesce((SELECT account FROM item_account a WHERE a.line_uid=item.line_uid),'')" if c.execute('SELECT 1 FROM item_account LIMIT 1').fetchone() else "''"
+    held = "EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')" if account != "''" else '0'
     last = 0
     while True:
-        rows, last = c.execute(f'SELECT group_concat(t,char(10)),max(id) FROM (SELECT id,{_CELLS.format(account=account)} AS t FROM item WHERE id>? AND +{OPEN} ORDER BY id LIMIT {ROWS})', (last,)).fetchone()
+        rows, last = c.execute(f'SELECT group_concat(t,char(10)),max(id) FROM (SELECT id,{_CELLS.format(account=account, held=held)} AS t FROM item WHERE id>? AND +{OPEN} ORDER BY id LIMIT {ROWS})', (last,)).fetchone()
         if rows is None:
             return
         yield rows
@@ -97,7 +101,7 @@ def _facts(home, c):
     s = replica.state(c)
     key = f'{s["shared"][:12]}-{s["version"]}' if s else datastore.version(home, 'pool')
     folder = Path(home) / FOLDER
-    names = lines, docs = folder / f'open-{key}.parquet', folder / f'docs-{key}.parquet'
+    names = lines, docs = folder / f'open2-{key}.parquet', folder / f'docs2-{key}.parquet'
     with _making:
         if docs.is_file() and lines.is_file():
             return names
@@ -109,7 +113,7 @@ def _facts(home, c):
             source = f"(SELECT string_split(d,'{SEP}') AS p FROM {found})" if found else "(SELECT CAST([] AS VARCHAR[]) AS p WHERE false)"
             files.db.execute('SET threads=2')
             files.db.execute('SET preserve_insertion_order=false')  # nothing is kept to put the lines back in their order
-            save(files, f"SELECT p[1] AS sub,p[2] AS k,p[3] AS period,p[4] AS gl,p[5] AS branch,p[6] AS inv,p[7] AS remark,p[8] AS account,p[9]='1' AS pending,CAST(p[10] AS BIGINT) AS v FROM {source}")
+            save(files, f"SELECT p[1] AS sub,p[2] AS k,p[3] AS period,p[4] AS gl,p[5] AS branch,p[6] AS inv,p[7] AS remark,p[8] AS account,p[9]='1' AS pending,CAST(p[10] AS BIGINT) AS v,p[11] AS kind,p[12]='1' AS held FROM {source}")
             os.replace(tmp, lines)
             save(files, _DOCS.format(linefiles.lit(str(lines))))
             os.replace(tmp, docs)
@@ -144,6 +148,39 @@ class _Open:
         return [(*r[:-1], int(r[-1] or 0)) for r in self.ask(f'{names},count(*),sum(v)', by_doc, f'GROUP BY {names}')]
 
 
+def ready(here):
+    """What a reconciliation by document would take now, of what nets to 0.00 exactly: {subnominal: dict(one: documents of one type, all Sale or
+    all Refund; others: Others among themselves; pairs: a Sale or a Refund with Others, for approval; types: those that net only with a Sale
+    against a Refund or a line without a type, for Manual Reco; held: in an entry that waits for its posting)}."""
+    rows = here.db.execute(f"""WITH kinds_ AS (SELECT sub,k,kind,held,sum(v) AS v,min(v) AS lo,max(v) AS hi FROM {here.lines} WHERE NOT pending AND kind<>'-' GROUP BY ALL),
+        one_ AS (SELECT sub,k,kind FROM kinds_ WHERE NOT held AND kind<>'' AND v=0 AND lo<0 AND hi>0),
+        rest_ AS (SELECT sub,k,sum(v) AS v,min(lo) AS lo,max(hi) AS hi,bool_or(kind='Sale') AS s,bool_or(kind='Refund') AS r,bool_or(kind='Other') AS o,bool_or(kind='') AS u
+            FROM kinds_ x WHERE NOT held AND NOT EXISTS(SELECT 1 FROM one_ WHERE one_.sub=x.sub AND one_.k=x.k AND one_.kind=x.kind) GROUP BY sub,k),
+        left_ AS (SELECT sub,k,o AND NOT u AND s<>r AS pair FROM rest_ WHERE v=0 AND lo<0 AND hi>0),
+        wait_ AS (SELECT sub,k FROM kinds_ GROUP BY sub,k HAVING sum(v)=0 AND min(lo)<0 AND max(hi)>0 AND bool_or(held))
+        SELECT sub,'one',count(*) FROM one_ WHERE kind<>'Other' GROUP BY 1 UNION ALL SELECT sub,'others',count(*) FROM one_ WHERE kind='Other' GROUP BY 1
+        UNION ALL SELECT sub,CASE WHEN pair THEN 'pairs' ELSE 'types' END,count(*) FROM left_ GROUP BY 1,2
+        UNION ALL SELECT sub,'held',count(*) FROM wait_ w WHERE NOT EXISTS(SELECT 1 FROM one_ WHERE one_.sub=w.sub AND one_.k=w.k) GROUP BY 1""").fetchall()
+    out = {}
+    for sub, what, n in rows:
+        out.setdefault(sub, dict(one=0, others=0, pairs=0, types=0, held=0))[what] = n
+    return out
+
+
+def ready_list(home, allowed=None):
+    """ready() of each subnominal somebody works on, with its proposals that wait: for the screen Reconciliation."""
+    with closing(offsets.connect(home)) as c, c:
+        c.execute('BEGIN')
+        here_ = {r[0] for r in c.execute('SELECT sub FROM scope WHERE active=1' + sides.only(c))}
+        subs = [r[0] for r in c.execute('SELECT sub FROM scope WHERE active=1 ORDER BY length(sub),sub') if allowed is None or r[0] in allowed]
+        waits = dict(c.execute("SELECT sub,count(*) FROM offset_proposal WHERE state='pending' GROUP BY sub").fetchall())
+        with _Open(_facts(home, c), subs) as here:
+            found = ready(here)
+    none = dict(one=0, others=0, pairs=0, types=0, held=0)
+    return dict(rows=[dict(sub=s, waits=waits.get(s, 0), **found.get(s, none)) for s in subs if s in here_ and (s in found or waits.get(s))],
+                beyond=sum(x[k] for s, x in found.items() if s not in here_ for k in ('one', 'others', 'pairs')))
+
+
 def _tail(months):
     """The latest months one by one, and the ones before them together."""
     late = set(sorted(months)[-MOST:])
@@ -163,6 +200,12 @@ class _Rows:
     def out(self, order=None, go=lambda name: None):
         names = order if order is not None else sorted(self.by, key=lambda k: -abs(sum(x[1] for x in self.by[k].values())))
         return [[k, {s: [n, str(e.from_cents(v))] for s, (n, v) in sorted(self.by[k].items(), reverse=True)}, go(k)] for k in names if k in self.by]
+
+
+class Hidden:
+    """The cards a person does not want, as one text: their names with | between them."""
+    def __contains__(self, text):
+        return not text or set(text.split('|')) <= set(CARDS)
 
 
 def _asked(q, off):
@@ -203,7 +246,7 @@ def read(home, q, off=()):
             with _Open(facts, sorted({s for d, some, _ in pairs for s in (d, *some) if s})) as here:
                 out.update(_pairs(here, pairs, by_doc))
         with _Open(facts, subs) as here:
-            out['cards'] = _cards(c, here, subs, off, by_doc, today)
+            out['cards'] = _cards(c, here, subs, off, by_doc, today) if q.get('cards') != '0' else None  # None: not asked for
             if kind in ('glance', 'subs'):
                 for sub, n, v in [*here.by(by_doc, 'sub'), *((s, 0, 0) for s in subs)]:  # one with nothing open is there too
                     rows.add(sub, sub, n, v)
@@ -260,6 +303,7 @@ BLANK = '(Blank)'
 SHORT = {'Up to 1 month': '0-1 month', 'Over 1 to 2 months': '1-2 months', 'Over 2 to 3 months': '2-3 months', 'Over 3 to 6 months': '3-6 months', 'Over 6 to 12 months': '6-12 months', 'Over 1 year': 'Over 1 year',
          'Future date': 'Future date', 'Date unavailable': 'No date'}
 OLD = ('Over 6 to 12 months', 'Over 1 year')
+CARDS = ('Open balance', 'Older than 3 months', 'Older than 6 months', 'Without a final remark', 'Receivables pending', 'Manual items', 'Ready to be reconciled', 'Differ from OF', 'Entries waiting for OF', 'OF balance missing')
 PAST = {'Older than 3 months': ('Over 3 to 6 months', *OLD), 'Older than 6 months': OLD}  # the cards at the top
 # How the ages up to 3 months are shown: split at 1 and 2 months, split at 1 month, or as one. {age: (its name, its short name)}
 _SOME = ('Over 1 to 2 months', 'Over 2 to 3 months')
@@ -340,12 +384,12 @@ def _cards(c, here, subs, off, by_doc, today):
     import balances
     some, unit = ','.join(map(_lit, subs)) or 'NULL', 'documents' if by_doc else 'lines'
     lines, aed = here.db.execute(f'SELECT count(*),coalesce(sum(v),0) FROM {here.lines}').fetchone()
-    docs, zero, oldest = here.db.execute(f'SELECT count(*),count(*) FILTER (v=0),min(period) FROM {here.docs}').fetchone()
+    docs, oldest = here.db.execute(f'SELECT count(*),min(period) FROM {here.docs}').fetchone()
     count = docs if by_doc else lines
     out = []
 
-    def card(name, n, v, unit, page, tone='', note='', share=None, items=None):
-        out.append(dict(name=name, n=n, aed=None if v is None else str(e.from_cents(int(v))), unit=unit, note=note, page=page, tone=tone, share=share if count else None, items=items))
+    def card(name, n, v, unit, page, tone='', note='', share=None, items=None, side=''):
+        out.append(dict(name=name, side=side, n=n, aed=None if v is None else str(e.from_cents(int(v))), unit=unit, note=note, page=page, tone=tone, share=share if count else None, items=items))
     card('Open balance', count, aed, unit, 'pool', note=' '.join(filter(None, (f'{lines:,} lines' if by_doc else f'{docs:,} documents', oldest and f'from {oldest}'))))
     if 'reports.ageing' not in off:
         past = {name: [0, 0] for name in PAST}
@@ -367,8 +411,12 @@ def _cards(c, here, subs, off, by_doc, today):
         if True in held:
             card('Manual items', *held[True], 'lines', 'ar-manual', 'wait', 'PAX Manual lines of SLP')
     waits = c.execute(f"SELECT count(*) FROM offset_proposal WHERE state='pending' AND sub IN ({some})").fetchone()[0]
-    if zero or waits:
-        card('Ready to be reconciled', zero, None, 'documents', 'reco', 'info', 'They net to 0.00' + (f', and {waits:,} proposals to approve' if waits else ''))
+    takes, credit = ready(here), sides.credits(c)
+    now, among, pairs, types = (sum(x[k] for x in takes.values()) for k in ('one', 'others', 'pairs', 'types'))
+    where = {'credit' if s in credit else 'debit' for s, x in takes.items() if x['one'] or x['others'] or x['pairs']}
+    if now or among or pairs or waits:
+        said = [f'{n:,} {text}' for n, text in ((among, 'among Others'), (pairs, 'with a receivable, for approval'), (waits, 'proposals to approve'), (types, 'more only by Manual Reco')) if n]
+        card('Ready to be reconciled', now + among + pairs, None, 'documents', 'reco-ready', 'info', ', '.join(said) or 'They net to 0.00', side=where.pop() if len(where) == 1 else '')
     if 'pool.gap' not in off:
         gap = [x['closing'] - x['open'] for s, x in of_gap.figures(c).items() if s in subs]
         if n := sum(map(bool, gap)):

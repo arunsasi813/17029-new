@@ -249,7 +249,7 @@ OPS = {
     **dict.fromkeys(('compute-list', 'compute-stop'), ['pool.next|pool.reissue|pool.compute|pool.others']), 'compute-start': _computes,
     'open-check': _checked, 'open-check-export': ['pool.inter|pool.conjunction'], 'gap-list': ['pool.gap'], 'gap-read': ['pool.gap'], 'gap-post': ['pool.post'], 'gap-back': ['pool.post'],
     # matching
-    'reco-generate': _basis, 'reco-detail': ['|'.join(MATCHES)], 'reco-proposals': ['|'.join(MATCHES)], 'reco-approve': ['reco.approve'], 'reco-all-preview': ['reco.approve'], 'reco-all-approve': ['reco.approve'],
+    'reco-generate': _basis, 'reco-check': _basis, 'reco-ready': ['|'.join(MATCHES)], 'reco-check-export': ['|'.join(MATCHES) + '|manual.match'], 'reco-approve-check': ['reco.approve'], 'manual-check': ['manual.match'], 'reco-detail': ['|'.join(MATCHES)], 'reco-proposals': ['|'.join(MATCHES)], 'reco-approve': ['reco.approve'], 'reco-all-preview': ['reco.approve'], 'reco-all-approve': ['reco.approve'],
     'manual-search': ['manual.match'], 'manual-preview': ['manual.match'], 'manual-commit': ['manual.match'], 'manual-impact-list': ['manual.impact'], 'manual-impact-post': ['manual.impact'],
     # accounts and entries
     **dict.fromkeys(('tag-template', 'tag-file', 'tag-paste', 'tag-check', 'tag-apply', 'tag-give', 'tag-count', 'tag-read', 'tag-summary'), ['entries.accounts']),
@@ -365,7 +365,7 @@ def _all_parts(op):
         return {f'{r}.{x}' for r in ROLES.values() for x in (['view'] if op in ('register-files', 'ref-codes', 'ref-search', 'ref-configure') else ['export'] if op == 'register-export' else ['correct'])} & set(NAMES)
     if op.startswith('files-'):
         return set(LOADS.split('|'))
-    return {'reco-generate': set(MATCHES[:3]), 'open-check': {'pool.inter', 'pool.conjunction'}, 'report-export': {'pool.bulk', 'reports.export', *VIEWS.values()}, '360-search': {'doc360.search', 'doc360.files', 'doc360.archive', 'doc360.years'},
+    return {'reco-generate': set(MATCHES[:3]), 'reco-check': set(MATCHES[:3]), 'open-check': {'pool.inter', 'pool.conjunction'}, 'report-export': {'pool.bulk', 'reports.export', *VIEWS.values()}, '360-search': {'doc360.search', 'doc360.files', 'doc360.archive', 'doc360.years'},
             **dict.fromkeys(('balance-list', 'balance-template', 'balance-file', 'balance-paste', 'balance-save'), {'years.balances', 'generate.balances'}),
             'compute-start': {'pool.next', 'pool.reissue', 'pool.compute', 'pool.others', 'pool.years'}, 'ticket-recalculate': {'pool.reissue', 'pool.years'}, 'values-run': {'pool.compute', 'pool.years'},
             'lookup-run': {'lookup.run'}, 'lookup-export': {'lookup.run', 'lookup.export'}, 'custom-run': {'reports.custom'}, 'custom-export': {'reports.custom', 'reports.export'}}[op]

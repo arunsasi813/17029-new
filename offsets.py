@@ -187,13 +187,26 @@ def conjunctions(c,sub,tol):
  return count,mixed
 
 
+TEN="CASE WHEN length({0}) IN (13,14) AND substr({0},-10) NOT GLOB '*[^0-9]*' AND replace(substr({0},1,length({0})-10),'-','') GLOB '[0-9][0-9][0-9]' THEN substr({0},-10) ELSE {0} END"
+
+
+def ten(doc):
+ """A ticket without its airline code, any other document as it is: TEN in Python."""
+ m=re.fullmatch(r'[0-9]{3}-?([0-9]{10})',doc or '')
+ return m[1] if m else doc
+
+
 def scan(c,home,sub,basis):
  # temp.scan: the open lines to match, with what they are matched by (key), their type and AED in fils. A snapshot, so changing their state does not disturb it.
  c.execute(f"""CREATE TEMP TABLE found AS SELECT id,doc,tag,branch,{e.cents('aed')} AS v FROM item WHERE sub=? AND state='open' AND trim(doc)<>'' AND branch<>'Exchange Impact'
   AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')""",(sub,))
  c.execute('CREATE TEMP TABLE kinds(tag TEXT,branch TEXT,kind TEXT)')
  c.executemany('INSERT INTO temp.kinds VALUES(?,?,?)',[(r['tag'],r['branch'],category(r)) for r in c.execute('SELECT DISTINCT tag,branch FROM temp.found')])
- key,roots='f.doc',''
+ # A ticket is the same with and without its airline code, unless the subnominal has it open of two airlines.
+ c.execute(f"CREATE TEMP TABLE ticket AS SELECT DISTINCT doc,{TEN.format('doc')} AS ten FROM temp.found")
+ c.execute('CREATE TEMP TABLE named(doc TEXT PRIMARY KEY,key TEXT NOT NULL) WITHOUT ROWID')
+ c.execute("""INSERT INTO temp.named SELECT t.doc,CASE WHEN t.ten IN (SELECT ten FROM temp.ticket WHERE doc<>ten GROUP BY ten HAVING count(DISTINCT substr(doc,1,3))>1) THEN t.doc ELSE t.ten END FROM temp.ticket t""")
+ key,roots='n.key',' JOIN temp.named n ON n.doc=f.doc'
  if basis=='original':
   c.execute('CREATE TEMP TABLE roots(doc TEXT PRIMARY KEY,root TEXT NOT NULL) WITHOUT ROWID')
   c.executemany('INSERT INTO temp.roots VALUES(?,?)',((d,original) for (d,),original in tickets.originals(home,c,c.execute('SELECT DISTINCT doc FROM temp.found'),0,
@@ -209,18 +222,17 @@ def scan(c,home,sub,basis):
 AT_ONCE=dict(all='1',exact='net=0',none='0')
 
 
-def match(c,home,sub,tol,mode,reason,at_once='all',others=False):
- """Within a save, over temp.scan: offset the Sale lines and the Refund lines of each document that net within the tolerance, and
- leave what can be matched with other lines in temp.pairs. at_once: a key of AT_ONCE; those that are not offset for it are left in
- temp.waits. others: also the lines that are neither, among themselves; what nets only with lines whose type is not known is left in
- temp.loose. Returns (reconciliation ID, groups, lines, net AED)."""
+def plan(c,tol,at_once='all',others=False):
+ """Within a save, over temp.scan: what is matched. temp.fits: the Sale lines and the Refund lines of each document that net within the
+ tolerance and are offset without a question. at_once: a key of AT_ONCE; those that are not offset for it are in temp.waits. temp.pairs: what
+ can be matched with other lines. others: also the lines that are neither Sale nor Refund, among themselves; what nets only with lines whose
+ type is not known is in temp.loose."""
  alone="kind IN ('Sale','Refund','Other')" if others else "kind IN ('Sale','Refund')"
  fits='lo<0 AND hi>0 AND abs(net)<=:tol';fils=dict(tol=int(tol*100))
  c.execute('CREATE TEMP TABLE sums AS SELECT key,kind,count(*) AS lines,sum(v) AS net,min(v) AS lo,max(v) AS hi FROM temp.scan GROUP BY key,kind')
  c.execute('CREATE INDEX temp.sums_key ON sums(key)')
  c.execute(f"CREATE TEMP TABLE fits AS SELECT row_number() OVER (ORDER BY key,kind DESC) AS n,key,kind,lines,net FROM temp.sums WHERE {alone} AND {fits} AND {AT_ONCE[at_once]} ORDER BY 1",fils)
  c.execute(f"CREATE TEMP TABLE waits AS SELECT key,kind,net FROM temp.sums WHERE {alone} AND {fits} AND NOT ({AT_ONCE[at_once]}) ORDER BY key",fils)
- groups,moved,net=c.execute('SELECT count(*),coalesce(sum(lines),0),coalesce(sum(net),0) FROM temp.fits').fetchone()
  # One of Sale and Refund is left with other lines, and the type of every line is known: do not choose among competing components or unknown rows.
  c.execute(f"""CREATE TEMP TABLE pairs AS WITH rest AS (SELECT * FROM temp.sums WHERE NOT ({alone} AND {fits}))
   SELECT o.key,s.kind,s.net+o.net AS net FROM rest o CROSS JOIN rest s ON s.key=o.key AND s.kind IN ('Sale','Refund')
@@ -230,6 +242,11 @@ def match(c,home,sub,tol,mode,reason,at_once='all',others=False):
  c.execute(f"""CREATE TEMP TABLE loose AS WITH rest AS (SELECT * FROM temp.sums WHERE NOT ({alone} AND {fits})),
   found AS (SELECT key,sum(net) AS total FROM rest GROUP BY key HAVING max(kind='') AND NOT max(kind IN ('Sale','Refund')) AND min(lo)<0 AND max(hi)>0 AND abs(sum(net))<=:tol)
   SELECT r.key,r.kind,f.total AS net FROM found f JOIN rest r ON r.key=f.key WHERE {int(others)} ORDER BY r.key""",fils)
+
+
+def offset(c,home,sub,tol,mode,reason):
+ """Within a save, after plan(): offset temp.fits. Returns (reconciliation ID, groups, lines, net AED)."""
+ groups,moved,net=c.execute('SELECT count(*),coalesce(sum(lines),0),coalesce(sum(net),0) FROM temp.fits').fetchone()
  if not groups:return '',0,0,e.ZERO
  code=next_code(c);child=f"'AUTO-{code}'||printf('G%03d',f.n)";money="printf('%.2f',f.net/100.0)"
  c.execute(f'CREATE TEMP TABLE made({",".join(k+" TEXT" for k in closed.GROUP)},n INTEGER,PRIMARY KEY(id)) WITHOUT ROWID')
@@ -246,26 +263,38 @@ def match(c,home,sub,tol,mode,reason,at_once='all',others=False):
  return code,groups,moved,e.from_cents(net)
 
 
-def generate(home,sub,tolerance,mode,basis='document',at_once='all',others=False):
+def proof(c,sub,*asked):
+ """What a run would offset and propose, as a short text: the same again only when nothing changed. After plan() and the proposals."""
+ digest=sha256(json.dumps([sub,*map(str,asked)]).encode())
+ for r in c.execute("SELECT f.key,f.kind,f.lines,f.net,sum(s.id) FROM temp.fits f CROSS JOIN temp.scan s ON s.key=f.key AND s.kind=f.kind GROUP BY f.n ORDER BY f.n") if asked[2]!='conjunction' else ():digest.update(repr(tuple(r)).encode())
+ for r in c.execute("SELECT p.doc,p.residual,sum(json_extract(m.value,'$[0]')) FROM offset_proposal p,json_each(p.members) m WHERE p.sub=? AND p.state='pending' GROUP BY p.id ORDER BY p.doc,p.residual,3",(sub,)):digest.update(repr(tuple(r)).encode())
+ return digest.hexdigest()
+
+
+def generate(home,sub,tolerance,mode,basis='document',at_once='all',others=False,checked=None,look=None):
  """Match the open lines of a subnominal. Lines of one type, all Sale or all Refund, of a document are offset at once as far as at_once
  says (AT_ONCE); the other matches become proposals: those left out by at_once, and a Sale or Refund that nets only together with a
- receivable, spreadsheet or manual line. others: these lines are also matched among themselves, in the same way as those of one type."""
+ receivable, spreadsheet or manual line. others: these lines are also matched among themselves, in the same way as those of one type.
+ checked: the proof() of the check the user confirmed; when something changed since, nothing is done. look: a function that is given
+ (connection, result, proof) once everything is worked out; then nothing is saved, and what it returns is the result (reco_check.py)."""
  sub=e.normalize_sub(sub);tol=e.typed_money(tolerance,'tolerance')
  if tol<0 or mode not in ('exchange','no-line'):raise ValueError('Use a nonnegative AED tolerance and select a treatment.')
  if basis not in ('document','original','conjunction'):raise ValueError('Invalid reconciliation basis.')
  if at_once not in AT_ONCE:raise ValueError('Choose what is offset without approval.')
+ asked=(tol,mode,basis,at_once,others)
  out=dict(auto=0,proposed=0,waiting=0,others=0,left=0,mixed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO,code='')
  with closing(connect(home)) as c,c:
-  c.execute('BEGIN IMMEDIATE');period=active(c,sub);recover_tags(c,home,sub)
+  c.execute('BEGIN IMMEDIATE');period=active(c,sub);subs_off(c,sub);recover_tags(c,home,sub)
   c.execute('DELETE FROM proposal_ticket WHERE id IN (SELECT id FROM offset_proposal WHERE sub=?)',(sub,))
   c.execute('DELETE FROM offset_proposal WHERE sub=?',(sub,))  # this run makes new ones
   # Lines in an entry wait for its posting: those that arrived are offset first, the others are left alone.
   import entries,operations
   done=entries.clear_all(c,sub,period,min(tol,operations.maximum(c)))
+  out['entries']=done['entries'];out['entry_docs']=done['docs'];out['entry_codes']=', '.join(done['codes']);out['entry_lines']=done['lines'];out['entry_difference']=done['difference']
   scan(c,home,sub,basis)
   if basis=='conjunction':out['proposed'],out['mixed']=conjunctions(c,sub,tol)
   else:
-   code,out['auto'],out['moved'],net=match(c,home,sub,tol,mode,'Same original ticket and ' if basis=='original' else 'Same document and ',at_once,others)
+   plan(c,tol,at_once,others)
    out['unclassified']=c.execute("SELECT count(*) FROM temp.scan s WHERE kind='' AND NOT EXISTS(SELECT 1 FROM temp.loose l WHERE l.key=s.key)").fetchone()[0]
    if others:out['others']=c.execute("SELECT count(*) FROM temp.fits WHERE kind='Other'").fetchone()[0]
    else:out['left']=c.execute("SELECT count(*) FROM temp.sums WHERE kind='Other' AND lo<0 AND hi>0 AND abs(net)<=?",(int(tol*100),)).fetchone()[0]
@@ -276,12 +305,23 @@ def generate(home,sub,tolerance,mode,basis='document',at_once='all',others=False
      CROSS JOIN item i ON i.id=s.id ORDER BY p.rowid,s.kind='Other',s.id"""),basis=='original')
    out['proposed']+=propose(c,sub,tol,c.execute('''SELECT l.key,l.net,i.id,i.row_token FROM temp.loose l CROSS JOIN temp.scan s ON s.key=l.key AND s.kind=l.kind
      CROSS JOIN item i ON i.id=s.id ORDER BY l.key,s.id'''),basis=='original')
+  out['note']=archive.note(c,'Reissue') if basis=='original' else ''
+  if look or checked is not None:
+   now=proof(c,sub,*asked)
+   if look:
+    try:return look(c,out,now)
+    finally:c.rollback()
+   if now!=checked:raise ValueError('The open lines or the choices changed since the check. Nothing was offset; check again.')
+  if basis!='conjunction':
+   code,out['auto'],out['moved'],net=offset(c,home,sub,tol,mode,'Same original ticket and ' if basis=='original' else 'Same document and ')
    if code:out['code'],out['difference'],out['unrepresented']=code,net,net if mode=='no-line' else e.ZERO
    post_batch(c,code,sub,period,mode,net,groups=out['auto'])
   closed.sweep(c,home)
-  out['entries']=done['entries'];out['entry_docs']=done['docs'];out['entry_codes']=', '.join(done['codes'])
-  out['note']=archive.note(c,'Reissue') if basis=='original' else ''
  return {k:str(v) if isinstance(v,Decimal) else v for k,v in out.items()}
+
+
+def subs_off(c,sub):
+ """Refuse a subnominal whose reconciliation is switched off."""
 
 
 def proposal(c,key,links=None):
@@ -291,7 +331,7 @@ def proposal(c,key,links=None):
  rows=[]
  for ident,token in json.loads(r['members']):
   item=c.execute("SELECT * FROM item WHERE id=? AND row_token=? AND state='open' AND sub=?",(ident,token,r['sub'])).fetchone()
-  if not item or (item['doc'] not in paired(r['doc']) if paired(r['doc']) else (tickets.resolve(links or c,item['doc']) if by_ticket else item['doc'])!=r['doc']):raise ValueError('Proposal items changed. Regenerate the list before approval.')
+  if not item or (item['doc'] not in paired(r['doc']) if paired(r['doc']) else (tickets.resolve(links or c,item['doc'])!=r['doc'] if by_ticket else ten(item['doc'])!=ten(r['doc']))):raise ValueError('Proposal items changed. Regenerate the list before approval.')
   rows.append(item)
  return r,rows
 

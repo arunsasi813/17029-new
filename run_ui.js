@@ -39,7 +39,7 @@
   /* Whether the page may be loaded anew: not while a job runs whose result only this page can use, such as a preview. */
   window.mayLeave = async () => { try { now = await route('jobs-now', {}); } catch (e) { return !window.running; } return !now.some(j => !j.done && !j.kept && own.has(j.id)); };
   /* Back to the screen of a job. When the page was loaded anew since, its result is asked for and drawn there. */
-  const DRAWN = { generate: 'runDrawn', 'reco-generate': 'recoDrawn' };  // as the screens name them
+  const DRAWN = { generate: 'runDrawn', 'reco-generate': 'recoDrawn', 'reco-check': 'recoCheckDrawn' };  // as the screens name them
   async function result(j) {
     try { const r = await route('job', { id: j.id }); if (r.state !== 'done') return; if (j.op === 'compute-start') void load(); else if (DRAWN[j.op]) window[DRAWN[j.op]](r.result); else window.toast?.(`${j.name}: ${j.step}`); } catch (e) { window.toast?.(`${j.name}: ${e.message}`); }
     void seen(j.id);

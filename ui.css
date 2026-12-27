@@ -280,16 +280,17 @@ td .link-cell:hover,th .link-cell:hover{background:none;filter:none;transform:no
 .dash-asks label.wide{flex:0 1 250px}
 html[data-density] .dash-asks .pager{margin:0 0 0 auto}
 html[data-density] .dash-asks .pager button{height:33px}
-.dash-cards{grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));grid-auto-rows:1fr;gap:10px;margin-bottom:14px}
-.dash-cards .tile{container-type:inline-size;grid-template-rows:auto auto auto 1fr;gap:3px;padding:13px 15px!important}
+.dash-cards{grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:8px;margin:0 0 12px}
+.dash-cards .tile{position:relative;container-type:inline-size;gap:1px;padding:8px 12px 9px!important;overflow:hidden}
 .dash-cards .tile:first-child{grid-column:span var(--first,1)}
-.dash-cards .tile>span{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;font-size:13px;line-height:1.3}
-.dash-cards .tile>span>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dash-cards .tile b{font-size:clamp(17px,12.5cqi,27px);line-height:1.25;white-space:nowrap}
-.dash-cards .tile em{font-style:normal;font-size:12.6px;color:var(--ink);font-variant-numeric:tabular-nums}
-.dash-cards .tile>small{align-self:end;padding-top:6px;font-size:12px;line-height:1.35;color:var(--sub)}
-.dash-cards .meter{align-self:end;min-width:0;padding-top:8px}
-.dash-cards .tone{flex:none;width:18px;height:18px;font-size:10.5px}
+.dash-cards .tile>span{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;line-height:1.35}
+.dash-cards .tile>span>span,.dash-cards .tile>small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dash-cards .tile b{font-size:clamp(14.5px,10cqi,18px);line-height:1.3;white-space:nowrap}
+.dash-cards .tile>small{font-size:11.6px;line-height:1.35;color:var(--sub);font-variant-numeric:tabular-nums}
+.dash-cards .tile em{font-style:normal;color:var(--ink)}
+.dash-cards .tone{flex:none;width:15px;height:15px;font-size:9.5px}
+.dash-cards .share{position:absolute;left:0;bottom:0;height:3px;background:var(--accent);opacity:.7}
+.card-ticks>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:9px 16px}
 .dash-cards .tile[data-tone=wait] b{color:var(--ink-strong)}
 .below-it{display:block;font-size:.84em;font-weight:500;line-height:1.3;color:color-mix(in srgb,var(--ink) 92%,transparent);font-variant-numeric:tabular-nums}
 .tone{display:grid;place-items:center;flex:none;width:19px;height:19px;border-radius:50%;font:700 11px/1 var(--display);background:var(--accent-soft);color:var(--accent-ink)}

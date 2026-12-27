@@ -13,10 +13,10 @@
   const kind = node('select', { name: 'kind' }), style = options(node('select', { name: 'style' }), STYLES), by = options(node('select', { name: 'by' }), [['doc', 'Documents'], ['line', 'Lines']]);
   const show = options(node('select', { name: 'show' }), [['aed', 'Amount (AED)'], ['n', 'How many'], ['both', 'Amount and how many']]), young = options(node('select', { name: 'young' }), [['split', '0-1, 1-2, 2-3 months'], ['half', '0-1, 1-3 months'], ['whole', '0-3 months as one']]), pick = options(node('select', { name: 'pick' }), PICKS);
   const said = line(), subs = node('div', { class: 'dash-subs', hidden: true }), out = node('div');
-  let chosen = new Set(), data = null, turn = 0;
-  const wish = () => ({ kind: kind.value || 'glance', by: by.value, pick: pick.value, subs: [...chosen].join(','), young: young.value });
+  let chosen = new Set(), data = null, turn = 0, shown = true, hidden = new Set();
+  const wish = () => ({ kind: kind.value || 'glance', by: by.value, pick: pick.value, subs: [...chosen].join(','), young: young.value, ...(shown ? {} : { cards: '0' }) });
   const excel = button('Save to Excel', () => work(excel, said, 'dashboard-export', wish(), x => { said.textContent = `Saved ${x}.`; }), { 'data-part': 'files.save' });
-  el('dash-box').append(node('div', { class: 'dash-asks' }, field('Information', kind), field('Style', style), field('Values', show), field('Count by', by), field('Ages up to 3 months', young), field('Subnominals', pick), node('div', { class: 'pager' }, excel, button('Refresh', () => load()))), subs, said, out);
+  el('dash-box').append(node('div', { class: 'dash-asks' }, field('Information', kind), field('Style', style), field('Values', show), field('Count by', by), field('Ages up to 3 months', young), field('Subnominals', pick), node('div', { class: 'pager' }, button('Cards', () => whichCards(), { 'aria-haspopup': 'dialog', title: 'Which cards stand at the top, or none' }), excel, button('Refresh', () => load()))), subs, said, out);
   kind.parentElement.classList.add('wide');
   const keep = changes => { route('save-appearance', changes).catch(() => { /* only the next start does not know it */ }); };
   kind.onchange = () => { keep({ dash_kind: kind.value }); load(); };
@@ -67,7 +67,7 @@
     if (!data) return;
     el('dash-note').textContent = `${data.subs.length ? some(data.subs.length, 'subnominal') : 'No subnominal'}${data.sides.length === 2 ? ', debit and credit' : data.sides.length ? ', ' + data.sides[0] : ''}. ${data.kind === 'matched' ? 'Reconciliations made in the app.' : `Open and pending lines${data.by === 'doc' ? ', counted by document number' : ''}.`}`;
     style.parentElement.hidden = data.kind === 'glance'; young.parentElement.hidden = !(data.kind === 'ageing' || data.ages || data.panels?.ages);
-    const parts = [topCards()], missing = emptyNote();
+    const parts = shown && data.cards?.some(c => !hidden.has(c.name)) ? [topCards()] : [], missing = emptyNote();
     if (missing) parts.push(missing); else if (data.kind === 'glance') parts.push(...glance()); else {
       const s = style.value, ages = data.kind === 'remark_age', body = [headOf(data.title, `${data.note}. ${ages ? `${unitName()}, ages on ${dayOf(data.today)}` : what().replace(/^./, x => x.toUpperCase())}.`, !ages || s === 'tiles')];
       if (ages && s !== 'tiles') {
@@ -84,22 +84,34 @@
   }
   const headOf = (title, text, sides) => node('div', { class: 'dash-head' }, node('h2', { text: title }), sides && data.sides.length === 2 ? node('div', { class: 'legend' }, ...data.sides.map(s => node('span', {}, node('i', { 'data-side': s, 'aria-hidden': 'true' }), NAME[s]))) : null, node('p', { text }));
   const unitName = () => show.value === 'n' ? data.unit.replace(/^./, x => x.toUpperCase()) : show.value === 'both' ? `AED and ${data.unit}` : 'AED', dayOf = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  /* The cards that can stand at the top: all of them on or off, and each by itself. Kept for this PC. */
+  const CARDS = ['Open balance', 'Older than 3 months', 'Older than 6 months', 'Without a final remark', 'Receivables pending', 'Manual items', 'Ready to be reconciled', 'Differ from OF', 'Entries waiting for OF', 'OF balance missing'];
+  function whichCards() {
+    const tick = (name, on, act) => { const box = node('input', { type: 'checkbox', autocomplete: 'off', onchange: () => act(box.checked) }); box.checked = on; return [box, node('label', { class: 'inline-switch' }, box, node('span', { text: name }))]; };
+    const each = CARDS.map(name => tick(name, !hidden.has(name), on => { on ? hidden.delete(name) : hidden.add(name); keep({ dash_hide: CARDS.filter(x => hidden.has(x)).join('|') }); draw(); }));
+    const usable = () => each.forEach(([box]) => { box.disabled = !shown; });
+    const [, all] = tick('Show the cards', shown, on => { shown = on; keep({ dash_cards: on ? '1' : '0' }); usable(); on && !data?.cards ? load() : draw(); });
+    const shut = button('Close', () => d.close(), { class: 'primary' }), d = node('dialog', { class: 'form-dialog', 'aria-label': 'Cards at the top', onclose: () => d.remove() }, node('div', { class: 'dialog-head' }, node('div', {}, node('h2', { text: 'Cards at the top' }), node('p', { text: 'One without anything to say is left out by itself.' }))),
+      node('div', { class: 'dialog-body card-ticks' }, all, node('div', {}, ...each.map(x => x[1]))), node('div', { class: 'dialog-foot' }, shut));
+    usable(); document.body.append(d); d.showModal();
+  }
   /* The cards at the top. The mark says how it stands: done, to be looked at, wrong. */
   const TONE = { good: ['✓', 'Fine'], wait: ['!', 'To be looked at'], bad: ['✕', 'Differs'], info: ['→', 'Can be done'] };
   function topCards() {
-    const cards = data.cards.map(c => {
-      const page = c.page === 'ar-manual' ? 'ar' : c.page, leads = c.page === 'ar-manual' ? () => window.openTab('debit', { page: c.page }) : () => go(page);  // SLP is a file of the debit side
+    const cards = data.cards.filter(c => !hidden.has(c.name)).map(c => {
+      const page = { 'ar-manual': 'ar', 'reco-ready': 'reco' }[c.page] || c.page, leads = c.page === 'ar-manual' ? () => window.openTab('debit', { page: c.page }) : () => go(page, c.side);  // SLP is a file of the debit side
       const to = c.items && c.n && window.may('pool.view') ? () => items(c.items) : window.pageOff(page) ? null : leads, part = c.share == null ? null : Math.max(0, Math.min(1, c.share)), tone = TONE[c.tone];
       const many = some(c.n, c.unit.replace(/s$/, ''), c.unit), [first, second] = c.aed == null ? [count(c.n), c.unit] : show.value === 'n' ? [count(c.n), `AED ${amount(c.aed)}`] : [amount(c.aed), many], note = c.note.replace(/\b\d{4}-\d{2}\b/g, month);
-      return node(to ? 'button' : 'div', { ...(to ? { type: 'button', onclick: to } : {}), class: 'tile', 'data-tone': c.tone || null },
-        node('span', {}, node('span', { text: c.name, title: c.name }), tone ? node('i', { class: 'tone', title: tone[1], 'aria-label': tone[1], role: 'img', text: tone[0] }) : null), node('b', { text: first }), node('em', { text: second }),
-        part == null ? node('small', { text: note, title: note }) : node('div', { class: 'meter', title: `${(part * 100).toFixed(1)}% of all` }, node('div', {}, node('i', { style: `width:${(part * 100).toFixed(1)}%` })), node('small', { text: (part && part < 0.01 ? 'under 1' : Math.round(part * 100)) + '%' })));
+      const rest = part == null ? note : (part && part < 0.01 ? 'under 1' : Math.round(part * 100)) + '% of all';
+      return node(to ? 'button' : 'div', { ...(to ? { type: 'button', onclick: to } : {}), class: 'tile', 'data-tone': c.tone || null, title: [c.name, rest].filter(Boolean).join(': ') },
+        node('span', {}, node('span', { text: c.name }), tone ? node('i', { class: 'tone', 'aria-label': tone[1], role: 'img', text: tone[0] }) : null), node('b', { text: first }), node('small', {}, node('em', { text: second }), rest ? ' · ' + rest : ''),
+        part == null ? null : node('i', { class: 'share', 'aria-hidden': 'true', style: `width:${(part * 100).toFixed(1)}%` }));
     });
     const box = node('div', { class: 'tiles dash-cards' }, ...cards); widths.disconnect(); widths.observe(box); return box;
   }
   /* The cards always take the whole width: one row while each has room, else rows of the same length. The first card takes what would be left empty. */
-  const ROOM = 172, widths = new ResizeObserver(([x]) => {
-    const box = x.target, n = box.children.length, gap = 10, most = Math.max(2, Math.floor((x.contentRect.width + gap) / (ROOM + gap))), rows = Math.ceil(n / Math.min(n, most)), cols = Math.ceil(n / rows);
+  const ROOM = 158, widths = new ResizeObserver(([x]) => {
+    const box = x.target, n = box.children.length, gap = 8, most = Math.max(2, Math.floor((x.contentRect.width + gap) / (ROOM + gap))), rows = Math.ceil(n / Math.min(n, most)), cols = Math.ceil(n / rows);
     box.style.setProperty('--cols', cols); box.style.setProperty('--first', 1 + cols * rows - n);
   });
   /* At a glance: the ageing by final remark across, months and subnominals side by side, the largest items. */
@@ -150,7 +162,7 @@
       list.replaceChildren(r.rows.length ? listing(r, () => d.close()) : node('p', { class: 'sub', text: 'Nothing is open there any more.' }));
     } catch (e) { note.textContent = e.message; }
   }
-  const go = page => { const side = data.sides.length === 1 ? data.sides[0] : root.dataset.side; side === root.dataset.side ? navigate(page) : window.openTab(side, { page }); };
+  const go = (page, at) => { const side = at || (data.sides.length === 1 ? data.sides[0] : root.dataset.side); side === root.dataset.side ? navigate(page) : window.openTab(side, { page }); };
   function emptyNote() {
     const setup = () => node('div', { class: 'pager' }, button('Opening & Subnominals', () => navigate('admin')));
     const text = !data.every.length ? 'No subnominal has an opening pool yet. Register one under Opening & Subnominals.' : data.pick === 'credit' && !data.subs.length || data.kind === 'pairs' && !data.rows.length ? 'No credit subnominal is declared yet, or none for this choice. Declare and link them under Opening & Subnominals.' : !data.rows.length ? 'Nothing is open here.' : '';
@@ -261,6 +273,7 @@
   window.shellPreferences = async p => {
     if (p.dash_kind) options(kind, [[p.dash_kind, '']], p.dash_kind);
     for (const [select, key] of [[style, 'dash_style'], [by, 'dash_by'], [show, 'dash_show'], [young, 'dash_young'], [pick, 'dash_pick']]) if (p[key]) select.value = p[key];
+    shown = p.dash_cards !== '0'; hidden = new Set((p.dash_hide || '').split('|').filter(Boolean));
     ready = true; start();
     await prefs(p);
   };

@@ -27,7 +27,7 @@ import lookup
 import intake, manual_items, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
-import originals, restore, sides, dashboard, jobs, computations, opening_parts
+import originals, reco_check, restore, sides, dashboard, jobs, computations, opening_parts
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
@@ -43,7 +43,7 @@ def valid_size(width,height):
 
 # How the app looks on this PC: preference -> (default, allowed values).
 LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',set(dashboard.KINDS)),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
-      'dash_show':('aed',{'aed','n','both'}),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('0',{'0','1'}),'gen_rates':('differ',set(rates.WAYS)),'gen_interim':('0',{'0','1'}),'gen_part':('0',{'0','1'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
+      'dash_show':('aed',{'aed','n','both'}),'dash_cards':('1',{'0','1'}),'dash_hide':('',dashboard.Hidden()),'dash_young':('split',set(dashboard.YOUNG)),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('1',{'0','1'}),'reco_mode':('exchange',{'exchange','no-line'}),'gen_rates':('differ',set(rates.WAYS)),'gen_interim':('0',{'0','1'}),'gen_part':('0',{'0','1'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
 
@@ -593,7 +593,7 @@ class Bridge:
             self._tl.op=op
             try:return service.run(self,op,q)
             finally:self._tl.op=None
-        allowed=workspace.scope_set(perms)
+        allowed=self._tl.reach=workspace.scope_set(perms)  # reach: also what is in the other tab
         if sides.now() and op not in ('job','jobs-now','preferences') and not op.startswith(('coord-','settings-')):
             if op not in sides.FREE:
                 for sub in [q.get('sub'),*(re.split(r'[\s,;]+',str(q.get('subs') or '')) if op=='generate' else ())]:sides.check(self._data,sub)
@@ -830,7 +830,22 @@ class Bridge:
             def links():return tickets.recalculate(self._data,q['sub'],q.get('period',''),allowed,self._actor,q.get('years',''),save,self._say)
             links.saves_itself=True  # a short save at the end
             return self._start(links)
-        if op=='reco-generate':return self._start(offsets.generate,self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'),q.get('at_once') or 'all',q.get('others')=='1')
+        if op=='reco-generate':return self._start(lambda:offsets.generate(self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'),q.get('at_once') or 'all',q.get('others')=='1',q.get('proof') or None))
+        if op=='reco-ready':return dashboard.ready_list(self._data,self._tl.reach)
+        if op in ('reco-check','reco-approve-check','manual-check'):
+            def look():
+                kept=(reco_check.run(self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'),q.get('at_once') or 'all',q.get('others')=='1') if op=='reco-check' else
+                      reco_check.manual(self._data,q['sub'],json.loads(q.get('ids') or '[]'),q.get('tolerance'),allowed) if op=='manual-check' else
+                      reco_check.approval(self._data,q['mode'],json.loads(q['keys']) if q.get('keys') else None,q.get('sub',''),allowed))
+                with self._lock:old=self._files.get('reco check');self._files['reco check']=kept
+                if old:old.close()
+                return kept.stats
+            return self._start(look)
+        if op=='reco-check-export':
+            with self._lock:kept=self._files.get('reco check')
+            if not kept or kept.stats['proof']!=q.get('proof',''):raise ValueError('Check again before saving the details.')
+            dest=self._dialog(save=True,filename=f"17029_Reconciliation_{kept.stats['sub']}_to_confirm.xlsx")
+            return self._start(reco_check.export,self._data,kept,self._xlsx_path(dest)) if dest else None
         if op=='reco-approve':return self._start(offsets.approve,self._data,q['key'].split(',') if isinstance(q['key'],str) and ',' in q['key'] else q['key'],q['mode'],q['reason'],allowed)
         if op=='reco-all-preview':return self._start(offsets.preview_all,self._data,q['sub'],allowed)
         if op=='reco-all-approve':return self._start(offsets.approve,self._data,None,q['mode'],q['reason'],allowed,q['sub'],q['proof'])

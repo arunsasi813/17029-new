@@ -96,10 +96,11 @@ class Figures(App):
             items = self.items(subs, by == 'doc')
             cards = {x['name']: x for x in self.read(by=by)['cards']}
             blank = [r for r in items if not r['remark']]
-            waits, manual = ([D(r['aed']) for r in self.lines if r['state'] == 'pending' and (r['branch'] == 'SLP') == slp] for slp in (False, True)); zero = sum(not r['v'] for r in docs)
+            waits, manual = ([D(r['aed']) for r in self.lines if r['state'] == 'pending' and (r['branch'] == 'SLP') == slp] for slp in (False, True))
             self.assertEqual([(cards[k]['n'], cards[k]['aed']) for k in ('Open balance', 'Without a final remark', 'Receivables pending', 'Manual items')],
                              [(len(items), str(sum(D(r['aed']) for r in self.lines))), (len(blank), str(sum(D(r['v']) for r in blank))), (len(waits), str(sum(waits, D('0.00')))), (len(manual), str(sum(manual)))])
-            self.assertEqual(cards.get('Ready to be reconciled', {}).get('n', 0), zero)  # there only when there is something
+            # What it says is what a reconciliation of these subnominals takes (test_reco_check has it with every kind of line).
+            self.assertEqual(cards.get('Ready to be reconciled', {}).get('n', 0), sum(x[k] for x in dashboard.ready_list(self.home)['rows'] for k in ('one', 'others', 'pairs')))
             for name in ('Older than 3 months', 'Older than 6 months'):
                 r = self.op('dashboard-items', by=by, age=name); self.assertEqual((r['total'], r['aed']), (cards[name]['n'], cards[name]['aed']))
             self.assertEqual(cards['Open balance']['note'], (f'{len(self.lines):,} lines' if by == 'doc' else f'{len(docs):,} documents') + f' from {min(r["period"] for r in self.lines)}')
@@ -194,7 +195,7 @@ class Figures(App):
         folder = self.home / dashboard.FOLDER
         self.read()
         first = sorted(folder.iterdir())
-        self.assertEqual([p.name.split('-')[0] for p in first], ['docs', 'open'])
+        self.assertEqual([p.name.split('-')[0] for p in first], ['docs2', 'open2'])
         self.read(kind='months'); self.op('pool-list', size='25')
         self.assertEqual(sorted(folder.iterdir()), first)
         with closing(pool.db(self.home)) as c, c:

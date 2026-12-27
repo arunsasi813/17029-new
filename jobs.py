@@ -13,14 +13,14 @@ import re
 
 COMPUTE = 'compute-start'
 # op: what it is called. Its result can be shown after the screen was left: the bar says it is ready and leads back to it.
-KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-load': 'Loading files', 'upload': 'Loading a file', 'reco-generate': 'Reconciliation', 'reco-all-approve': 'Approving proposals',
+KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-load': 'Loading files', 'upload': 'Loading a file', 'reco-generate': 'Reconciliation', 'reco-check': 'Checking the reconciliation', 'reco-all-approve': 'Approving proposals',
         'reco-approve': 'Approving proposals', 'pool-release': 'Adding months to the pool', 'ar-clear': 'Clearing receivables', 'ar-ccd': 'Breaking up receivables', 'manual-take': 'Looking for manual items', 'notes-apply': 'Comments and notes',
         'split-apply': 'Splitting lines', 'tag-apply': 'Accounts on open lines', 'reopen-apply': 'Reopening offset cases', 'part-add': 'Opening lines', 'values-run': 'Computing registers',
         'entry-find': 'Looking for entries in OF', 'dated-save': "Saving today's report", 'workspace-backup': 'Backup', 'period-pack': 'Period files', 'export': 'Excel file of the drafts', 'run-issues': 'Excel file of the issues',
         'export-pool': 'Excel file of the pool', 'export-offsets': 'Excel file of the Offset Pool', 'report-export': 'Report', 'dashboard-export': 'Excel file of the dashboard', 'custom-export': 'Report',
         'release-publish': 'Publishing the new version', 'update-save': 'Saving the new version',
         'values-export': 'Excel file of the registers', 'register-export': 'Excel file of the register', 'lookup-export': 'Excel file of the lookup'}
-HEAVY = frozenset(('generate', 'files-load', 'upload', 'reco-generate', 'reco-all-approve', 'pool-release', 'ar-clear', 'ar-ccd', 'notes-apply', 'split-apply', 'tag-apply', 'reopen-apply', 'part-add', 'values-run',
+HEAVY = frozenset(('generate', 'files-load', 'upload', 'reco-generate', 'reco-check', 'reco-all-approve', 'pool-release', 'ar-clear', 'ar-ccd', 'notes-apply', 'split-apply', 'tag-apply', 'reopen-apply', 'part-add', 'values-run',
                    'ccd-diff-load', 'entry-find', 'emd-coupons', 'ticket-recalculate', 'next-tag'))
 ALONE = {'restore-apply': 'Restoring a backup', 'year-close': 'Closing the year', 'year-delete': 'Deleting a year', 'year-mend': 'Opening a year again', 'year-follow': 'Opening the current year',
          'storage-compact': 'Compacting the data', 'storage-clean': 'Cleaning up', 'archive-put': 'Archive', 'archive-back': 'Archive', 'settings-folder-save': 'Changing the data folder'}
@@ -66,6 +66,8 @@ def told(op, result):
         return r.get('text', '')
     if op == 'files-load':
         return f"{r.get('loaded', 0)} loaded" + (f", {r['failed']} not loaded" if r.get('failed') else '') + '.'
+    if op == 'reco-check':
+        return f"{r['done']['documents']:,} documents to offset, difference AED {r['done']['difference']}. Confirm it."
     if op == 'reco-generate':
         return f"{r.get('auto', 0):,} groups offset, {r.get('proposed', 0):,} proposals wait for approval."
     if op == 'generate':
