@@ -1,4 +1,48 @@
-# Files of any size (version 2026.12.6)
+# Impact on the Dashboard, and linked tickets in the next month (version 2026.12.7)
+
+## Impact
+
+**Dashboard > Impact** shows where the open balance of the chosen subnominals probably goes, and what may be left as a P&L impact.
+
+**This is not based on actual tagging.** The app works it out from what **Computations** found: next month, registers and other subnominals. No line is tagged, posted or moved. The same warning is on the page and in the Excel file, with the time of the computations and what is missing or out of date.
+
+Each open document of a subnominal is in **one class only**, with its net amount:
+
+| Class | When a document is in it |
+|---|---|
+| Next month | It is in the CCD or SLP of the next month |
+| RAF, LG, Short / Over | The amount in that register matches within the variance |
+| Registers combined | The amounts of several registers together match best, for example RAF 60 and LG 38 for an open 100 |
+| Other subnominals | Another subnominal has it open with the opposite sign, within the variance |
+| Paid Seat | The EMD value matches within the variance. Or the document is not in EMD and has an accepted refund in the Paid Seat file, whatever the amount |
+| Nets to 0.00 | Its lines cancel out, so it has no balance |
+| Not computed yet | The registers were not computed for it |
+| Possible P&L impact | All the rest, also what has no ticket number |
+
+- **Variance:** the difference as a % of the open amount, 10 at first. Change it for all, or for one register. The figures follow at once, and the app remembers the choice on this PC.
+- **In several registers:** the match with the smallest difference wins, alone or together. At the same difference fewer registers win. So no document is counted twice.
+- **Sign:** the sign of a register does not matter. For other subnominals it does, because only the opposite sign can be cleared by a transfer.
+- **EMD** is in FC. It is compared with the open FC of the document. With another currency it is converted with the latest exchange rate loaded under **Exchange Rates**, or else with the usual rate of the open lines. Without any rate it does not match.
+- **Count linked tickets of the next month as Next month** also takes documents of which only an original or reissued ticket is there.
+- **Paid Seat also where EMD has another amount** also takes documents that are in the Paid Seat file while EMD has them outside the variance. Without the tick they are a possible P&L impact.
+- **Subnominals, values, count:** choose all, debit, credit or selected subnominals; amount, how many, or both; documents or lines.
+- **Ageing** shows each class by age. **By subnominal** shows the classes of each one. Select a figure to see its documents, with what they were compared with and the variance.
+- **Save to Excel** has the classes, both tables, and every document with the amounts of all registers.
+
+An administrator can switch the view off in the Admin panel (**Reports > Dashboard, Impact**). A register that is switched off for a person is not used for that person, and the page says so.
+
+Measured with 200,000 open documents in four subnominals: 0.9 seconds after each change, 2.2 the first time.
+
+## Linked tickets in the next month
+
+Until now only the document itself was looked for in the CCD and SLP of the next month. Now the tickets linked to it in the Reissue Pool are looked for too: its original ticket and the others of the same chain.
+
+- **Next month** stays as it was: the document itself.
+- **Next month linked ticket** is a new column in the Exception Pool, its download, custom reports and Bulk Lookup. It names the tickets and where they are, for example 1762858000009 in CCD.
+- **Computations > Next month tagging** works out both. It shows a subnominal as not up to date until this was done once, and when the Reissue Pool has changed since.
+- **On a shared folder, update every PC.** When an earlier version tags a subnominal again, the new column is empty until this version does it.
+
+# Files of any size
 
 There is no limit any more to the size of a file that is loaded: OF, SLP3209, CCD4009 and its difference, Exchange IT, LG, RAF, EMD, Paid Seat, Reissue, Short / Over, receivables, openings and exchange rates. Lists for Bulk Lookup, comments and notes, accounts, splits and a manual month can have any number of rows, and any number of files can be picked at once. An Excel sheet itself ends at 1,048,576 rows; more than that needs a text or CSV file.
 
@@ -186,7 +230,7 @@ A document can have several Sale, Refund or other lines in different months. The
 | Computation | What it finds | What it needs |
 |---|---|---|
 | **Reissues** | The original ticket of each open document | The Reissue Pool |
-| **Next month tagging** | Whether a document is in the files of the next month | CCD and SLP of that month, official or interim |
+| **Next month tagging** | Whether a document, or a ticket linked to it, is in the files of the next month | CCD and SLP of that month, official or interim, and the Reissue Pool |
 | **Registers** | What LG, RAF, Short / Over, Paid Seat and EMD hold for a document and for its related ones | The registers |
 | **Other subnominals** | What other subnominals have open for a document, for its original ticket and for its related tickets | The Reissue Pool, for the original and the related tickets |
 

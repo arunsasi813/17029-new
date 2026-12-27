@@ -368,6 +368,7 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
  """kind: of the pending lines '' for the receivables, 'manual' for the manual items, 'manual-all' for these with those that have a ticket."""
  import order_codes
  import common_id
+ import related
  page=max(0,int(page));size=int(size)
  if size not in (10,25,50,100): raise ValueError('Invalid page size.')
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
@@ -395,6 +396,8 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
   out=dict(rows=rows,total=total,page=page)
   if not pending:  # what each line is taken to, its entry, and a transfer from another subnominal
    out['common']=[common_id.of(r['tag'],r['doc']) for r in rr]
+   linked=dict(c.execute(f"SELECT id,{related.LINKED.format('item.')} FROM item WHERE id IN ({','.join('?'*len(rr))})",[r['id'] for r in rr])) if include_next else {}
+   if any(linked.values()):out['linked']=[linked[r['id']] or '' for r in rr]
    import entries
    said=entries.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]);out['tags']=[said[r['line_uid']] for r in rr]
   if pending:

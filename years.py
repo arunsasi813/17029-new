@@ -49,7 +49,7 @@ USUAL = {'LG': 3, 'RAF': 3, 'Paid Seat': 3, 'EMD': 3, 'Reissue': 12, 'CCD': 3}  
 
 # What each table of the pool is for the next year. test_years.py fails when a table is in none of these.
 EMPTY = ('allocation', 'input_used', 'item_split', 'offset_batch', 'offset_batch_member', 'offset_group', 'offset_group_number', 'offset_proposal', 'proposal_ticket', 'group_reversal', 'group_reversal_item',
-         'release', 'variance_release', 'opening_history', 'opening_history_item', 'manual_impact', 'manual_impact_post', 'gap_post', 'next_run', 'report_copy', 'closed_pack', 'closed_sum', 'closed_code', 'closed_out',
+         'release', 'variance_release', 'opening_history', 'opening_history_item', 'manual_impact', 'manual_impact_post', 'gap_post', 'next_run', 'next_linked', 'next_linked_run', 'report_copy', 'closed_pack', 'closed_sum', 'closed_code', 'closed_out',
          'closed_shelf', 'original_file', 'opening_part', CLOSED)
 OF_LINES = ('item_account', 'order_code', 'annotation_audit')  # by Line ID: of the lines that go over
 OF_ENTRIES = ('entry_transfer', 'entry_seen')

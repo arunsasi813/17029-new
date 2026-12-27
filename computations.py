@@ -61,6 +61,10 @@ def _reasons(kind, sub, r, month, tokens, now, later):
     uses, out = json.loads(r['uses'] or '{}'), []
     if kind == 'next' and (r['month'] or '') < month:
         out.append(f'{month} comes next')
+    if kind == 'next' and 'reissue' not in uses:
+        out.append('linked tickets are not looked for yet')
+    elif kind == 'next' and uses['reissue'] != tokens['reissue']:
+        out.append('Reissue Pool changed')
     if kind == 'reissue' and uses and uses.get('reissue', '') != tokens['reissue']:
         out.append('Reissue Pool changed')
     if kind == 'registers':
@@ -163,9 +167,9 @@ def _step(b, sub, kind, options, say, kept):
             with closing(pool.db(home)) as c:
                 month = options['month'] or pool.next_month(c.execute('SELECT last FROM scope WHERE sub=?', (sub,)).fetchone()[0])
             say(f'Reading the files of {month}')
-            tag = lambda: related.tag(home, sub, month, actor)
+            tag = lambda: related.tag(home, sub, month, actor, more, say)
             r = b._sharing.run('Next month tagging', tag, long=True) if b._sharing else tag()
-            text = f"{r['matched']:,} of {r['checked']:,} open lines are in the files of {month}"
+            text = f"{r['matched']:,} of {r['checked']:,} open lines are in the files of {month}{r['more']}"
         elif kind == 'registers':
             r = register_values.compute(home, dict(sub=sub, period=options['period'], new=options['new'], years=more), actor, None, save, say)
             text = f"{r['documents']:,} documents computed" if r['documents'] or not options['new'] else 'Every open document has values already'

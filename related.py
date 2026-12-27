@@ -1,4 +1,10 @@
-"""Presence-only tagging and Paid Seat reference intake for the local workspace."""
+"""Whether the open lines are in the files of the next month, and the Paid Seat register.
+
+tag() looks for each open document of a subnominal in the CCD and the SLP of a month: next_period and next_source of a line say so. For the
+linked tickets, the original and the reissued ones of the same chain in the Reissue Pool, it says which of them are there: LINKED, a column of
+its own. Those of a document are kept in next_linked, and next_linked_run names the run of next_run they belong to: an earlier version that
+tags a subnominal anew says nothing of them, and then they are not shown any more.
+"""
 import hashlib
 import json
 import re
@@ -16,6 +22,7 @@ import pool
 import datastore
 import operations
 import originals
+import tickets
 import wildcard
 
 class NoFile(ValueError):
@@ -29,6 +36,15 @@ def prepare_tags(c):
             c.execute(f"ALTER TABLE item ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
     c.execute("CREATE TABLE IF NOT EXISTS next_run(id INTEGER PRIMARY KEY,sub TEXT,period TEXT,actor TEXT,evidence TEXT,checked INTEGER,matched INTEGER,at TEXT DEFAULT CURRENT_TIMESTAMP)")
     c.execute('CREATE INDEX IF NOT EXISTS next_run_scope ON next_run(sub,period)')
+    c.execute('CREATE TABLE IF NOT EXISTS next_linked(sub TEXT NOT NULL,doc TEXT NOT NULL,said TEXT NOT NULL,PRIMARY KEY(sub,doc)) WITHOUT ROWID')
+    c.execute('CREATE TABLE IF NOT EXISTS next_linked_run(sub TEXT PRIMARY KEY,run INTEGER NOT NULL,period TEXT NOT NULL,found INTEGER NOT NULL) WITHOUT ROWID')
+
+
+# SQL of what is said of the linked tickets of a line, NULL when none is in the next month: "1762858000009 in CCD". {0}: how the line is named, with its point.
+LINKED = ("(SELECT l.said FROM next_linked l JOIN next_linked_run r ON r.sub=l.sub WHERE l.sub={0}sub AND l.doc={0}doc AND {0}period<r.period AND {0}state IN ('open','pending') "
+          "AND r.run=(SELECT max(n.id) FROM next_run n WHERE n.sub=l.sub))")
+LINKED_NAME = 'Next month linked ticket'
+NAMED = 6  # tickets that are named for a document at most
 
 
 def sources(c, sub, month):
@@ -53,7 +69,44 @@ def sources(c, sub, month):
     return result
 
 
-def tag(home, sub, month, actor):
+def _linked(files, c, eligible, args):
+    """{document: what is said of its linked tickets that are in next_seen}, for the open lines eligible says. files: line files of the pool on c."""
+    db = files.db
+    found = files.listed('d', (r[0] for r in c.execute(f'SELECT DISTINCT doc FROM item WHERE {eligible}', args)))
+    if not found:
+        return {}
+    db.execute(f"CREATE TEMP TABLE mine AS SELECT d AS doc,CAST('1'||replace(trim(d),'-','') AS BIGINT) AS k FROM {found} WHERE regexp_full_match(trim(d),'([0-9]{{3}}-?)?[0-9]{{10}}')")
+    db.execute('CREATE OR REPLACE TEMP TABLE asked AS SELECT DISTINCT k FROM mine')
+    tickets.climb(files, either=True)
+    tickets.below(files)
+    # Which tickets of the chains the files of the month have. SQLite holds the files, so the tickets go there.
+    c.execute('CREATE TEMP TABLE next_asked(m INTEGER PRIMARY KEY)')
+    cur = db.execute('SELECT DISTINCT m FROM family WHERE t IN (SELECT t FROM family GROUP BY t HAVING count(*)>1)')
+    while batch := cur.fetchmany(20000):
+        c.executemany('INSERT INTO next_asked VALUES(?)', batch)
+    hits = c.execute('SELECT a.m,s.flags FROM next_asked a JOIN next_seen s ON s.doc=substr(a.m,2)').fetchall()
+    c.execute('DROP TABLE next_asked')
+    if not hits:
+        return {}
+    db.execute('CREATE TEMP TABLE hit AS SELECT unnest(?::BIGINT[]) AS m,unnest(?::INTEGER[]) AS flags', [[r[0] for r in hits], [r[1] for r in hits]])
+    ten, words = tickets.TEN, "CASE flags WHEN 1 THEN 'CCD' WHEN 2 THEN 'SLP' ELSE 'CCD + SLP' END"
+    # Of a chain the first ones that are there are enough: a wrong file can make one of very many tickets.
+    db.execute(f"""CREATE TEMP TABLE there AS SELECT t,n,substr(CAST(m AS VARCHAR),2)||' in '||{words} AS said,row_number() OVER (PARTITION BY t ORDER BY n) AS i,count(*) OVER (PARTITION BY t) AS many
+        FROM (SELECT f.t,f.m%{ten} AS n,max(f.m) AS m,bit_or(h.flags) AS flags FROM family f JOIN hit h ON h.m=f.m GROUP BY 1,2)""")
+    return dict(db.execute(f"""SELECT doc,array_to_string(list(said ORDER BY n)[1:{NAMED}],'; ')||CASE WHEN any_value(others)>{NAMED} THEN ' and '||(any_value(others)-{NAMED})||' more' ELSE '' END
+        FROM (SELECT d.doc,h.n,h.said,h.many-CASE WHEN o.n IS NULL THEN 0 ELSE 1 END AS others FROM mine d JOIN top p ON p.k=d.k JOIN there h ON h.t=p.t AND h.i<={NAMED + 1} AND h.n<>d.k%{ten}
+            LEFT JOIN there o ON o.t=p.t AND o.n=d.k%{ten}) GROUP BY doc""").fetchall())
+
+
+def tag(home, sub, month, actor, more='', say=lambda text: None):
+    """Look for the open lines of a subnominal in the files of a month. more: months of earlier financial years whose reissues are read as well."""
+    import years
+    with years.reading(home, more) as said:
+        out = _tag(home, sub, month, actor, say)
+    return dict(out, note=' '.join(filter(None, (said, out['note']))))
+
+
+def _tag(home, sub, month, actor, say):
     import workspace
     sub, month = e.normalize_sub(sub), e.period_key(month)
     def guard(c):
@@ -94,6 +147,13 @@ def tag(home, sub, month, actor):
         with ccd:
             c.executemany('INSERT INTO next_seen VALUES (?,?) ON CONFLICT(doc) DO UPDATE SET flags=flags|excluded.flags', tokens())
         c.commit()
+        # Preserve closed and unreleased detail. The next feed can contain older carry-forward items.
+        eligible = "sub=? AND period<? AND state IN ('open','pending') AND doc<>''"
+        say('Following the reissue links')
+        with linefiles.Lines(home, pool=c) as files:
+            linked = _linked(files, c, eligible, (sub, month))
+        note, chains = archive.note(c, 'Reissue'), tickets.used(c)
+        c.commit()
         c.execute('BEGIN IMMEDIATE')
         guard(c)
         if sources(c, sub, month) != feeds:
@@ -101,14 +161,18 @@ def tag(home, sub, month, actor):
         latest = c.execute('SELECT max(period) FROM next_run WHERE sub=?', (sub,)).fetchone()[0]
         if latest and month < latest:
             raise ValueError(f'A newer tagging month ({latest}) is already recorded.')
-        # Preserve closed and unreleased detail. The next feed can contain older carry-forward items.
-        eligible = "sub=? AND period<? AND state IN ('open','pending') AND doc<>''"
         checked = c.execute('SELECT count(*) FROM item WHERE '+eligible, (sub,month)).fetchone()[0]
         c.execute("UPDATE item SET next_period='',next_source='' WHERE sub=? AND state IN ('open','pending') AND next_source<>''", (sub,))
         matches = c.execute("UPDATE item SET next_period=?,next_source=CASE (SELECT flags FROM next_seen WHERE doc=item.doc) WHEN 1 THEN 'CCD' WHEN 2 THEN 'SLP' ELSE 'CCD + SLP' END WHERE "+eligible+" AND doc IN (SELECT doc FROM next_seen)", (month,sub,month)).rowcount
         run = c.execute('INSERT INTO next_run(sub,period,actor,evidence,checked,matched) VALUES (?,?,?,?,?,?)', (sub,month,actor,json.dumps(feeds),checked,matches)).lastrowid
-        computed.note(c, 'next', sub, actor, f'{matches:,} of {checked:,} open lines are in the files of {month}', month, {k: [r[0] for r in v] for k, v in feeds.items()})
-    return dict(sub=sub, period=month, checked=checked, matched=matches, run=run, sources={k:[f'{r[0]} ({r[1]})' for r in v] for k,v in feeds.items()})
+        held = dict(c.execute('SELECT doc,said FROM next_linked WHERE sub=?', (sub,)).fetchall())
+        c.executemany('DELETE FROM next_linked WHERE sub=? AND doc=?', [(sub, d) for d in held if d not in linked])
+        c.executemany('INSERT OR REPLACE INTO next_linked VALUES(?,?,?)', [(sub, d, x) for d, x in linked.items() if held.get(d) != x])
+        c.execute('INSERT OR REPLACE INTO next_linked_run VALUES(?,?,?,?)', (sub, run, month, len(linked)))
+        beside = c.execute(f"SELECT count(*) FROM item WHERE {eligible} AND next_source='' AND EXISTS(SELECT 1 FROM next_linked l WHERE l.sub=item.sub AND l.doc=item.doc)", (sub, month)).fetchone()[0]
+        more = f', {beside:,} more by a linked ticket' if beside else ''
+        computed.note(c, 'next', sub, actor, f'{matches:,} of {checked:,} open lines are in the files of {month}{more}', month, {**{k: [r[0] for r in v] for k, v in feeds.items()}, 'reissue': chains})
+    return dict(sub=sub, period=month, checked=checked, matched=matches, linked=beside, more=more, note=note, run=run, sources={k:[f'{r[0]} ({r[1]})' for r in v] for k,v in feeds.items()})
 
 
 def paid_schema(c):

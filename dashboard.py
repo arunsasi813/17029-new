@@ -12,7 +12,7 @@ import os
 import threading
 import uuid
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, contextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -20,11 +20,13 @@ import accounts
 import datastore
 import engine as e
 import entries
+import impact
 import linefiles
 import of_gap
 import offsets
 import overview
 import pool
+import related
 import replica
 import reports
 import sides
@@ -42,6 +44,7 @@ KINDS = {
     'sources': ('Sources', 'Open balance by where the lines came from', ''),
     'largest': ('Largest open items', 'The largest net amounts', 'pool.view'),
     'pairs': ('Debit with credit', 'Each credit subnominal beside its debit one, and the documents open on both sides', ''),
+    'impact': ('Impact', 'Where the open balance probably goes, and what may be left as a P&L impact', 'reports.impact'),
     'close': ('Monthly close', 'Where the close of each subnominal stands', ''),
     'matched': ('Reconciled by month', 'Reconciliations by the month they were made in', 'offsets.view'),
 }
@@ -76,22 +79,23 @@ SEP, ROWS = '\x1f', 50_000
 KIND = ("CASE WHEN trim(coalesce(doc,''))='' OR branch='Exchange Impact' THEN '-' WHEN lower(trim(coalesce(branch,''))) IN ({0}) OR lower(trim(coalesce(tag,''))) IN ({0}) THEN 'Other' "
         "WHEN lower(trim(coalesce(branch,''))) IN ({1}) AND lower(trim(coalesce(tag,''))) IN ('sale','refund') THEN upper(substr(trim(tag),1,1))||lower(substr(trim(tag),2)) ELSE '' END").format(*(','.join(f"'{x}'" for x in sorted(some)) for some in (offsets.OTHER, offsets.SAFE_BRANCH)))
 _CELLS = '||char(31)||'.join(('sub', f"replace({DOCUMENT},char(10),' ')", "coalesce(period,'')", "coalesce(gl_date,'')", "coalesce(branch,'')", "replace(coalesce(inv,''),char(10),' ')",
-                              "replace(trim(coalesce(remarks,'')),char(10),' ')", '{account}', "(state='pending')", e.cents('aed'), KIND, '{held}'))
+                              "replace(trim(coalesce(remarks,'')),char(10),' ')", '{account}', "(state='pending')", e.cents('aed'), KIND, '{held}', "(coalesce(next_source,'')<>'')", '{linked}'))
 
 
 def _texts(c):
     """The open lines, many in each text, for DuckDB to take apart."""
     account = "coalesce((SELECT account FROM item_account a WHERE a.line_uid=item.line_uid),'')" if c.execute('SELECT 1 FROM item_account LIMIT 1').fetchone() else "''"
     held = "EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')" if account != "''" else '0'
+    linked = f"({related.LINKED.format('item.')} IS NOT NULL)" if c.execute('SELECT 1 FROM next_linked LIMIT 1').fetchone() else '0'
     last = 0
     while True:
-        rows, last = c.execute(f'SELECT group_concat(t,char(10)),max(id) FROM (SELECT id,{_CELLS.format(account=account, held=held)} AS t FROM item WHERE id>? AND +{OPEN} ORDER BY id LIMIT {ROWS})', (last,)).fetchone()
+        rows, last = c.execute(f'SELECT group_concat(t,char(10)),max(id) FROM (SELECT id,{_CELLS.format(account=account, held=held, linked=linked)} AS t FROM item WHERE id>? AND +{OPEN} ORDER BY id LIMIT {ROWS})', (last,)).fetchone()
         if rows is None:
             return
         yield rows
 
 
-_DOCS = ('SELECT sub,k,min(period) AS period,arg_min(gl,period) AS gl,max(branch) AS branch,max(inv) AS inv,max(remark) AS remark,max(account) AS account,bool_or(pending) AS pending,'
+_DOCS = ('SELECT sub,k,min(period) AS period,arg_min(gl,period) AS gl,max(branch) AS branch,max(inv) AS inv,max(remark) AS remark,max(account) AS account,bool_or(pending) AS pending,bool_or(next) AS next,bool_or(linked) AS linked,'
          'CAST(sum(v) AS BIGINT) AS v,count(*) AS n FROM read_parquet({}) GROUP BY sub,k')
 
 
@@ -101,7 +105,7 @@ def _facts(home, c):
     s = replica.state(c)
     key = f'{s["shared"][:12]}-{s["version"]}' if s else datastore.version(home, 'pool')
     folder = Path(home) / FOLDER
-    names = lines, docs = folder / f'open2-{key}.parquet', folder / f'docs2-{key}.parquet'
+    names = lines, docs = folder / f'open3-{key}.parquet', folder / f'docs3-{key}.parquet'
     with _making:
         if docs.is_file() and lines.is_file():
             return names
@@ -113,7 +117,7 @@ def _facts(home, c):
             source = f"(SELECT string_split(d,'{SEP}') AS p FROM {found})" if found else "(SELECT CAST([] AS VARCHAR[]) AS p WHERE false)"
             files.db.execute('SET threads=2')
             files.db.execute('SET preserve_insertion_order=false')  # nothing is kept to put the lines back in their order
-            save(files, f"SELECT p[1] AS sub,p[2] AS k,p[3] AS period,p[4] AS gl,p[5] AS branch,p[6] AS inv,p[7] AS remark,p[8] AS account,p[9]='1' AS pending,CAST(p[10] AS BIGINT) AS v,p[11] AS kind,p[12]='1' AS held FROM {source}")
+            save(files, f"SELECT p[1] AS sub,p[2] AS k,p[3] AS period,p[4] AS gl,p[5] AS branch,p[6] AS inv,p[7] AS remark,p[8] AS account,p[9]='1' AS pending,CAST(p[10] AS BIGINT) AS v,p[11] AS kind,p[12]='1' AS held,p[13]='1' AS next,p[14]='1' AS linked FROM {source}")
             os.replace(tmp, lines)
             save(files, _DOCS.format(linefiles.lit(str(lines))))
             os.replace(tmp, docs)
@@ -245,8 +249,12 @@ def read(home, q, off=()):
             pairs = _with(subs, credit)
             with _Open(facts, sorted({s for d, some, _ in pairs for s in (d, *some) if s})) as here:
                 out.update(_pairs(here, pairs, by_doc))
+        if kind == 'impact':
+            with closing(e.db(home)) as i:
+                out.update(impact.read(home, c, i, subs, facts, q, by_doc, today, young, credit, off), cards=None)
         with _Open(facts, subs) as here:
-            out['cards'] = _cards(c, here, subs, off, by_doc, today) if q.get('cards') != '0' else None  # None: not asked for
+            if kind != 'impact':
+                out['cards'] = _cards(c, here, subs, off, by_doc, today) if q.get('cards') != '0' else None  # None: not asked for
             if kind in ('glance', 'subs'):
                 for sub, n, v in [*here.by(by_doc, 'sub'), *((s, 0, 0) for s in subs)]:  # one with nothing open is there too
                     rows.add(sub, sub, n, v)
@@ -470,7 +478,10 @@ SHOWN = 200
 def items(home, q, off=(), most=SHOWN):
     """The open items behind a figure of the ageing: dict(headers, rows, total, aed), the largest first. q: as read(), with remark (one of them,
     BLANK, or '' for all) and age (one of AGES, or '' for all)."""
-    _, _, pick, given, by_doc = _asked(dict(q, kind=''), off)
+    _, kind, pick, given, by_doc = _asked(q, off)
+    if kind == 'impact':
+        with _impact(home, q, off) as (files, today, young, _):
+            return impact.items(files, q, today, young, most)
     remark, age = q.get('remark') or '', q.get('age') or ''
     if age and age not in AGES:
         raise ValueError('Choose one of the ages.')
@@ -493,10 +504,23 @@ def items(home, q, off=(), most=SHOWN):
                 unit='documents' if by_doc else 'lines')
 
 
+@contextmanager
+def _impact(home, q, off):
+    """(line files with the table doc_class, today, young, the subnominals) for a request of the kind impact."""
+    _, _, pick, given, _ = _asked(q, off)
+    with sides.whole(), closing(offsets.connect(home)) as c, c, closing(e.db(home)) as i, linefiles.Lines(home, inputs=i, pool=c) as files:
+        c.execute('BEGIN')
+        subs, _ = _chosen(c, pick, given)
+        impact.classify(files, c, i, _facts(home, c), subs, impact.Asked(q, off))
+        yield files, years.as_at(c), q.get('young') or 'split', subs
+
+
 def export(home, q, dest, off=()):
     """What the dashboard shows, as an Excel file: the figures of its chart, and its table where it has one. With items='1' the items behind
     one figure, as items() has them, all of them."""
     import report_style
+    if q.get('kind') == 'impact':
+        return _export_impact(home, q, dest, off)
     if q.get('items') == '1':
         r = items(home, q, off, 1_000_000)
         facts = [('Final remarks', q.get('remark') or 'All'), ('Age', q.get('age') or 'All'), ('Open items', f'{r["total"]:,} {r["unit"]}'), ('AED', Decimal(r['aed']))]
@@ -522,6 +546,31 @@ def export(home, q, dest, off=()):
         if t := d.get('table'):
             at = [i for i, h in enumerate(t['headers']) if 'AED' in h]
             b.sheet('Details', t['headers'], [[Decimal(v) if i in at and v not in (None, '') else v for i, v in enumerate(r)] for r in t['rows']], at)
+    return Path(dest).name
+
+
+def _export_impact(home, q, dest, off):
+    """The classes with their ageing, by subnominal, and every document; with items='1' the documents behind one figure alone."""
+    import report_style
+    d = read(home, dict(q, cards='0'), off)
+    x, count, facts = d['impact'], d['unit'], [('Subnominals', ', '.join(d['subs']) or 'None'), ('Ages on', d['today']), *impact.facts_of(d)]
+    if q.get('items') == '1':
+        facts[2:2] = [(name, value) for name, value in (('Class', impact.CLASSES.get(q.get('cat'), ('',))[0]), ('Age', q.get('age')), ('Of subnominal', q.get('of'))) if value]
+    with report_style.Book(dest, 'Impact on the open balance', facts) as b:
+        if q.get('items') != '1':
+            whole = x['total'][1][0] or 1
+            b.sheet('Impact', ('Class', count.capitalize(), f'Of all {count} %', 'Net AED', 'Debit AED', 'Credit AED', 'Oldest month', 'Meaning', 'Made up of'),
+                    [[r[0], r[2][0], Decimal(r[2][0] * 100) / whole, Decimal(r[2][1]), *map(Decimal, r[7]), r[3], r[5], '; '.join(f'{text}: {n:,}, AED {Decimal(v):,.2f}' for _, text, n, v in r[6])] for r in x['rows']], (2, 3, 4, 5))
+            heads = [a for a, *_ in x['ages']]
+            for at, name in ((1, 'Ageing, AED'), (0, f'Ageing, {count}')):
+                put = (lambda y: Decimal(y[1])) if at else (lambda y: y[0])
+                b.sheet(name, ('Class', *(f'{h} AED' if at else h for h in heads), 'Total AED' if at else 'Total'), [[r[0], *map(put, r[1]), put(r[2])] for r in x['rows']], list(range(1, len(heads) + 2)) if at else ())
+            for at, name in ((1, 'By subnominal, AED'), (0, f'By subnominal, {count}')):
+                put = (lambda y: Decimal(y[1])) if at else (lambda y: y[0])
+                b.sheet(name, ('Subnominal', 'Side', *(f'{r[0]} AED' if at else r[0] for r in x['rows']), 'Total AED' if at else 'Total'),
+                        [[s, side.capitalize(), *(put(by.get(r[4], [0, '0.00'])) for r in x['rows']), put(by[''])] for s, side, by in x['subs']], list(range(2, len(x['rows']) + 3)) if at else ())
+        with _impact(home, q, off) as (files, today, young, _):
+            impact.sheet(b, files, q if q.get('items') == '1' else {}, today, young)
     return Path(dest).name
 
 

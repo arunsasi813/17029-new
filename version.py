@@ -6,13 +6,12 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.6'
+NUMBER = '2026.12.7'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Files of any size can be loaded: there is no limit any more for OF, SLP, CCD, Exchange IT, LG, RAF, EMD, Paid Seat, Reissue, Short / Over, receivables, openings and rates',
-    'Lists of any length for Bulk Lookup, comments and notes, accounts, splits and a manual month; any number of files at once',
-    'Before a load the app checks that the drive has room, and says so when it is full; nothing is saved by half',
-    'Other screens answer at once while a large file is loaded',
+    'Dashboard, Impact: the open balance by what explains it: next month, RAF, LG, other subnominals, Short / Over, Paid Seat with EMD; the rest is a possible P&L impact',
+    'Impact: a variance % you can change, for all or by register; every document in one class only; ageing, by subnominal, documents behind each figure, Excel',
+    'Next month: linked tickets, the original and the reissued ones, are looked for as well and stand in a column of their own',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

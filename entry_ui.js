@@ -67,7 +67,7 @@
   const poolForm = el('pool-filter').elements, tickBar = el('pool-ticks');
   const ticks = new Map();  // Line ID -> [subnominal, document, AED], over all pages; null when the ID was typed
   let every = null;         // in place of ticks: every line of a pool filter, as {filter, lines, aed, sub}
-  const ID = poolHeaders.indexOf('Line ID'), COMMON = 'Common Line ID';
+  const ID = poolHeaders.indexOf('Line ID'), COMMON = 'Common Line ID', LINKED = 'Next month linked ticket';
   function poolPicks() {
     remarkPick(poolForm.remark, poolForm.remark.value, 'All final remarks', [['(Blank)', 'Without a final remark']]);
     const value = poolForm.account.value, pairs = [['', 'All lines'], ['NONE', 'Without an account'], ['ANY', 'With an account'], ['ENTRY', 'In an entry'], ...accountPairs()];
@@ -89,8 +89,8 @@
   }
   window.poolTable = (r, original) => {
     const shown = i => r.tags.some(t => t[i]), entry = shown(1), come = shown(2), end = poolHeaders.length;
-    const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come ? ['From other subnominals'] : []), ...(r.orders ? ['Order code'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source'];
-    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...(r.orders ? [r.orders[i]] : []), ...x.slice(end)]), next = headers.indexOf('Next month') + 1;
+    const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come ? ['From other subnominals'] : []), ...(r.orders ? ['Order code'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source', ...(r.linked ? [LINKED] : [])];
+    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...(r.orders ? [r.orders[i]] : []), ...x.slice(end), ...(r.linked ? [r.linked[i]] : [])]), next = headers.indexOf('Next month') + 1;
     const inEntry = new Set(r.rows.filter((x, i) => r.tags[i][1]).map(x => x[ID]));
     headers.splice(ID + 1, 0, COMMON); rows.forEach((x, i) => x.splice(ID + 1, 0, r.common[i]));  // after the Line ID, so that what comes before keeps its place
     const pick = row => {
@@ -102,8 +102,8 @@
     const more = r.groups && window.registersBeside(r, { sub: 1, doc: 4, ccy: 7, fc: 8 });  // what the registers held, to the right of these columns
     const host = table([...headers, ...(more ? more.headers : [])], more ? rows.map(x => [...x, ...more.start(x)]) : rows, {
       onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry, [COMMON]: showCommon }, ...(more ? { beside: more.beside, cells: more.cells } : {}),
-      give: ['Branch', 'Order code', 'Original ticket', 'Period', COMMON, 'From other subnominals', 'Next month', 'Entry', 'Final remarks'],
-      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', COMMON, 'Original ticket', 'Final remarks', 'Account', 'Entry', 'From other subnominals', ...(r.orders ? ['Order code'] : []), ...(rows.some(x => x[next]) ? ['Next month'] : [])] });
+      give: ['Branch', 'Order code', 'Original ticket', 'Period', COMMON, 'From other subnominals', LINKED, 'Next month', 'Entry', 'Final remarks'],
+      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', COMMON, 'Original ticket', 'Final remarks', 'Account', 'Entry', 'From other subnominals', ...(r.orders ? ['Order code'] : []), ...(rows.some(x => x[next]) ? ['Next month'] : []), ...(r.linked ? [LINKED] : [])] });
     more ? more.follow(host) : el('pool-values').replaceChildren();
     return host;
   };

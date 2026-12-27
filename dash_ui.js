@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const { node, count, some, month, when } = window.ui;
-  const { button, line, field, input, options, work } = window.kit;
+  const { button, line, field, input, options, work, tabs } = window.kit;
   const root = document.documentElement, NAME = { debit: 'Debit', credit: 'Credit' };
   const PICKS = [['all', 'All subnominals'], ['debit', 'Debit only'], ['credit', 'Credit only'], ['some', 'Selected'], ['pair', 'Selected with its credit']];
   const STYLES = [['chart', 'Chart'], ['table', 'Table'], ['tiles', 'Tiles'], ['both', 'Chart and table']];
@@ -14,9 +14,10 @@
   const show = options(node('select', { name: 'show' }), [['aed', 'Amount (AED)'], ['n', 'How many'], ['both', 'Amount and how many']]), young = options(node('select', { name: 'young' }), [['split', '0-1, 1-2, 2-3 months'], ['half', '0-1, 1-3 months'], ['whole', '0-3 months as one']]), pick = options(node('select', { name: 'pick' }), PICKS);
   const said = line(), subs = node('div', { class: 'dash-subs', hidden: true }), out = node('div');
   let chosen = new Set(), data = null, turn = 0, shown = true, hidden = new Set();
-  const wish = () => ({ kind: kind.value || 'glance', by: by.value, pick: pick.value, subs: [...chosen].join(','), young: young.value, ...(shown ? {} : { cards: '0' }) });
+  let view = 'open';  // or impact, which is a kind of its own with choices of its own
+  const wish = () => ({ kind: view === 'impact' ? 'impact' : kind.value || 'glance', ...(view === 'impact' ? impactWish() : {}), by: by.value, pick: pick.value, subs: [...chosen].join(','), young: young.value, ...(shown ? {} : { cards: '0' }) });
   const excel = button('Save to Excel', () => work(excel, said, 'dashboard-export', wish(), x => { said.textContent = `Saved ${x}.`; }), { 'data-part': 'files.save' });
-  el('dash-box').append(node('div', { class: 'dash-asks' }, field('Information', kind), field('Style', style), field('Values', show), field('Count by', by), field('Ages up to 3 months', young), field('Subnominals', pick), node('div', { class: 'pager' }, button('Cards', () => whichCards(), { 'aria-haspopup': 'dialog', title: 'Which cards stand at the top, or none' }), excel, button('Refresh', () => load()))), subs, said, out);
+  el('dash-box').append(node('div', { class: 'dash-asks' }, field('Information', kind), field('Style', style), field('Values', show), field('Count by', by), field('Ages up to 3 months', young), field('Subnominals', pick), node('div', { class: 'pager' }, button('Cards', () => whichCards(), { 'data-open-only': '', 'aria-haspopup': 'dialog', title: 'Which cards stand at the top, or none' }), excel, button('Refresh', () => load()))), subs, said, out);
   kind.parentElement.classList.add('wide');
   const keep = changes => { route('save-appearance', changes).catch(() => { /* only the next start does not know it */ }); };
   kind.onchange = () => { keep({ dash_kind: kind.value }); load(); };
@@ -43,8 +44,8 @@
     const mine = ++turn; said.textContent = data ? '' : 'Working out the figures…'; const slow = setTimeout(() => { if (mine === turn) said.textContent = 'Working out the figures…'; }, 400);
     try {
       const r = await route('dashboard', wish()); if (mine !== turn) return;
-      data = r; options(kind, r.kinds, r.kind); drawSubs(); draw(); said.textContent = '';
-    } catch (e) { if (mine === turn) { said.textContent = e.message; if (!data) options(kind, [['glance', 'At a glance']], 'glance'); } } finally { clearTimeout(slow); }
+      data = r; const may = r.kinds.some(k => k[0] === 'impact'); views.bar.hidden = !may; if (r.kind !== 'impact') options(kind, r.kinds.filter(k => k[0] !== 'impact'), r.kind); drawSubs(); draw(); said.textContent = '';
+    } catch (e) { if (mine === turn && view === 'impact' && !data) { views.bar.hidden = true; setView('open'); return void load(); } if (mine === turn) { said.textContent = e.message; if (!data) options(kind, [['glance', 'At a glance']], 'glance'); } } finally { clearTimeout(slow); }
   }
 
   /* ---- 2. how it is shown ---- */
@@ -66,7 +67,8 @@
   function draw() {
     if (!data) return;
     el('dash-note').textContent = `${data.subs.length ? some(data.subs.length, 'subnominal') : 'No subnominal'}${data.sides.length === 2 ? ', debit and credit' : data.sides.length ? ', ' + data.sides[0] : ''}. ${data.kind === 'matched' ? 'Reconciliations made in the app.' : `Open and pending lines${data.by === 'doc' ? ', counted by document number' : ''}.`}`;
-    style.parentElement.hidden = data.kind === 'glance'; young.parentElement.hidden = !(data.kind === 'ageing' || data.ages || data.panels?.ages);
+    const impact = data.kind === 'impact'; style.parentElement.hidden = impact || data.kind === 'glance'; young.parentElement.hidden = !(impact || data.kind === 'ageing' || data.ages || data.panels?.ages);
+    if (impact) { const missing = emptyNote(); return out.replaceChildren(...(missing ? [missing] : impactPanels())); }
     const parts = shown && data.cards?.some(c => !hidden.has(c.name)) ? [topCards()] : [], missing = emptyNote();
     if (missing) parts.push(missing); else if (data.kind === 'glance') parts.push(...glance()); else {
       const s = style.value, ages = data.kind === 'remark_age', body = [headOf(data.title, `${data.note}. ${ages ? `${unitName()}, ages on ${dayOf(data.today)}` : what().replace(/^./, x => x.toUpperCase())}.`, !ages || s === 'tiles')];
@@ -136,22 +138,23 @@
       node('div', { class: 'age-strip', style: `width:${Math.max(0.6, all[0] / most * 100).toFixed(2)}%` }, ...cells.map((x, i) => x[0] ? node('i', { 'data-step': step(t.ages[i]), style: `flex-grow:${x[0]}`, title: `${name}, ${t.ages[i][0]}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}` }) : null)), node('em', {}, node('span', { text: `${count(all[0])} ${data.unit}` })))));
   }
   /* Final remarks down, ages across. A stronger ground is a larger figure. */
-  function heat(t) {
+  const REMARKS = { head: 'Final remarks', name: 'Ageing by final remarks', may: r => r[0] !== 'Others', ask: (r, i, t) => ({ remark: r[0], ...(i === null ? {} : { age: t.ages[i][0] }) }), called: r => r[0] === '(Blank)' ? 'No final remark' : r[0], last: 'Oldest' };
+  function heat(t, as = REMARKS) {
     const size_ = x => Math.abs(value(x)), high = Math.max(...t.rows.flatMap(r => r[1].map(size_)), 0) || 1, can = window.may('pool.view'), all = t.total[1];
-    const cell = (x, of, age, name) => {
+    const cell = (x, of, i, r) => {
       if (!x[0]) return node('td', { class: 'num none', text: '–' });
-      const words = `${name}, ${age}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}, ${pct(x[0], of[0])} of the row`, open = can && name !== 'Others';
-      return node('td', { class: 'num', style: `--heat:${(6 + 36 * Math.sqrt(size_(x) / high)).toFixed(1)}%` }, open ? node('button', { type: 'button', title: words, 'aria-label': words, onclick: () => items({ remark: name, age }) }, ...figure(x)) : node('span', { title: words }, ...figure(x)));
+      const words = `${as.called(r)}, ${t.ages[i][0]}: ${count(x[0])} ${data.unit}, AED ${amount(x[1])}, ${pct(x[0], of[0])} of the row`;
+      return node('td', { class: 'num', style: `--heat:${(6 + 36 * Math.sqrt(size_(x) / high)).toFixed(1)}%` }, can && as.may(r) ? node('button', { type: 'button', title: words, 'aria-label': words, onclick: () => items(as.ask(r, i, t)) }, ...figure(x)) : node('span', { title: words }, ...figure(x)));
     };
-    const wrap = node('div', { class: 'table-wrap lookup-wrap heat-wrap', tabindex: '0', role: 'region', 'aria-label': 'Ageing by final remarks' }, node('table', { class: 'keep heat' }, node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: 'Final remarks' }), ...t.ages.map(([a, old]) => node('th', { scope: 'col', class: old ? 'num old' : 'num', title: old ? 'Older than 6 months' : null, text: a })), node('th', { scope: 'col', class: 'num', text: 'Total' }), node('th', { scope: 'col', text: 'Of all' }), node('th', { scope: 'col', text: 'Oldest' }))),
-      node('tbody', {}, ...t.rows.map(([name, cells, sum, oldest]) => node('tr', {}, node('th', { scope: 'row' }, can && name !== 'Others' ? node('button', { type: 'button', class: 'link-cell', onclick: () => items({ remark: name }), text: name === '(Blank)' ? 'No final remark' : name }) : name), ...cells.map((x, i) => cell(x, sum, t.ages[i][0], name)),
-        node('td', { class: 'num sum' }, ...figure(sum)), node('td', {}, node('div', { class: 'meter' }, node('div', {}, node('i', { style: `width:${(sum[0] / (all[0] || 1) * 100).toFixed(1)}%` })), node('small', { text: pct(sum[0], all[0]) }))), node('td', { text: month(oldest) || '–' })))),
-      node('tfoot', {}, node('tr', {}, node('th', { scope: 'row', text: 'Total' }), ...t.total[0].map(x => node('td', { class: 'num' }, ...(x[0] ? figure(x) : ['–']))), node('td', { class: 'num sum' }, ...figure(all)), node('td', { text: some(all[0], data.unit.slice(0, -1), data.unit) }), node('td')))));
+    const wrap = node('div', { class: 'table-wrap lookup-wrap heat-wrap', tabindex: '0', role: 'region', 'aria-label': as.name }, node('table', { class: 'keep heat' + (as.kind ? ' ' + as.kind : '') }, node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: as.head }), ...t.ages.map(([a, old]) => node('th', { scope: 'col', class: old ? 'num old' : 'num', title: old && as.kind !== 'by-sub' ? 'Older than 6 months' : null, text: a })), node('th', { scope: 'col', class: 'num', text: 'Total' }), as.all === false ? null : node('th', { scope: 'col', text: 'Of all' }), as.last ? node('th', { scope: 'col', text: as.last }) : null)),
+      node('tbody', {}, ...t.rows.map(r => { const [, cells, sum, oldest] = r; return node('tr', { 'data-class': as.mark?.(r) || null }, node('th', { scope: 'row' }, can && as.may(r) && sum[0] ? node('button', { type: 'button', class: 'link-cell', onclick: () => items(as.ask(r, null, t)), text: as.called(r) }) : as.called(r)), ...cells.map((x, i) => cell(x, sum, i, r)),
+        node('td', { class: 'num sum' }, ...figure(sum)), as.all === false ? null : node('td', {}, node('div', { class: 'meter' }, node('div', {}, node('i', { style: `width:${(sum[0] / (all[0] || 1) * 100).toFixed(1)}%` })), node('small', { text: pct(sum[0], all[0]) }))), as.last ? node('td', { text: month(oldest) || '–' }) : null); })),
+      node('tfoot', {}, node('tr', {}, node('th', { scope: 'row', text: 'Total' }), ...t.total[0].map(x => node('td', { class: 'num' }, ...(x[0] ? figure(x) : ['–']))), node('td', { class: 'num sum' }, ...figure(all)), as.all === false ? null : node('td', { text: some(all[0], data.unit.slice(0, -1), data.unit) }), as.last ? node('td') : null))));
     return wrap;
   }
   /* The items behind a figure, in a window of its own. ask_: remark and age, one of them or both. */
   async function items(ask_) {
-    const text = line(), list = node('div'), q = { ...wish(), ...ask_ }, name = [ask_.remark === '(Blank)' ? 'No final remark' : ask_.remark, ask_.age].filter(Boolean).join(', '), note = node('p', { text: 'Looking for the items…' });
+    const text = line(), list = node('div'), q = { ...wish(), ...ask_ }, name = [data.impact?.rows.find(r => r[4] === ask_.cat)?.[0], ask_.of, ask_.remark === '(Blank)' ? 'No final remark' : ask_.remark, ask_.age].filter(Boolean).join(', ') || 'Open documents', note = node('p', { text: 'Looking for the items…' });
     const shut = button('Close', () => d.close(), { class: 'primary' }), save = button('Save to Excel', () => work(save, text, 'dashboard-export', { ...q, items: '1' }, x => { text.textContent = `Saved ${x}.`; }), { 'data-part': 'files.save' });
     const to = ask_.remark && !ask_.age ? lead([name, {}, { remark: ask_.remark }], data.sides.length === 1 ? data.sides[0] : root.dataset.side) : null, pool = to ? button('Open in the Exception Pool', () => { d.close(); to(); }) : null;
     const d = node('dialog', { class: 'form-dialog wide-dialog', 'aria-label': name, onclose: () => d.remove() }, node('div', { class: 'dialog-head' }, node('div', {}, node('h2', { text: name }), note)), node('div', { class: 'dialog-body' }, list), node('div', { class: 'dialog-foot' }, text, pool, save, shut));
@@ -225,6 +228,51 @@
     return table([head, ...data.sides.flatMap(cells)], rows);
   }
 
+  /* ---- 3. Impact: where the open balance probably goes, by the computed values (impact.py) ---- */
+  const REGISTERS = [['raf', 'RAF'], ['lg', 'LG'], ['short', 'Short / Over'], ['emd', 'EMD'], ['others', 'Other subnominals']], percent = (name, more) => input(name, { type: 'number', min: '0', max: '100', step: 'any', inputmode: 'decimal', ...more });
+  const every = percent('pct', { value: '10', required: true }), own = Object.fromEntries(REGISTERS.map(([k]) => [k, percent('pct_' + k)]));
+  const linked = node('input', { type: 'checkbox', name: 'linked', autocomplete: 'off' }), beside = node('input', { type: 'checkbox', name: 'emdpaid', autocomplete: 'off' });
+  const impactWish = () => ({ pct: every.value, pcts: REGISTERS.filter(([k]) => own[k].value !== '').map(([k]) => `${k}:${own[k].value}`).join(','), linked: linked.checked ? '1' : '0', emdpaid: beside.checked ? '1' : '0' });
+  const impactAsks = node('div', { class: 'impact-asks', hidden: true }, node('fieldset', {}, node('legend', { text: 'Variance allowed, % of the open amount' }), field('All', every), ...REGISTERS.map(([k, name]) => field(name, own[k]))),
+    node('div', { class: 'impact-ticks' }, node('label', { class: 'inline-switch' }, linked, node('span', { text: 'Count linked tickets of the next month as Next month' })), node('label', { class: 'inline-switch' }, beside, node('span', { text: 'Paid Seat also where EMD has another amount' }))));
+  let typing = 0;
+  const adjust = () => { clearTimeout(typing); const w = impactWish(); for (const k in own) own[k].placeholder = every.value; if ([every, ...Object.values(own)].every(x => x.checkValidity())) { keep({ dash_pct: w.pct, dash_pcts: w.pcts, dash_linked: w.linked, dash_emdpaid: w.emdpaid }); void load(); } else said.textContent = 'Enter the variance as a number from 0 to 100.'; };
+  for (const x of [every, ...Object.values(own)]) { x.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(adjust, 600); }); x.addEventListener('change', adjust); }
+  linked.onchange = beside.onchange = adjust;
+  const views = tabs([['open', 'Open balance'], ['impact', 'Impact']], key => { if (key === view) return; setView(key); keep({ dash_view: key }); data = null; out.replaceChildren(); void load(); });
+  function setView(key) { view = key; for (const [k, b] of Object.entries(views.buttons)) b.setAttribute('aria-pressed', String(k === key)); impactAsks.hidden = key !== 'impact'; kind.parentElement.hidden = key === 'impact'; for (const b of el('dash-box').querySelectorAll('[data-open-only]')) b.hidden = key === 'impact'; if (key === 'impact') style.parentElement.hidden = true; }
+  el('dash-box').querySelector('.dash-asks').before(views.bar); el('dash-box').querySelector('.dash-asks').after(impactAsks); views.bar.classList.add('dash-views'); setView('open');
+  const stamp = at => { const [day, time] = at.split(' '); return dayOf(day) + (time ? ', ' + time : ''); };  // in the time of this PC already
+  /* What stands below the choices. */
+  function impactPanels() {
+    const x = data.impact, by = Object.fromEntries(x.rows.map(r => [r[4], r])), all = x.total[1], can = window.may('pool.view'), words = `${unitName()}. A document is in one class only.`;
+    const tile = (name, cell, note, tone, to) => node(to && cell[0] ? 'button' : 'div', { ...(to && cell[0] ? { type: 'button', onclick: to } : {}), class: 'tile', 'data-tone': tone || null }, node('span', {}, node('span', { text: name }), tone ? node('i', { class: 'tone', 'aria-label': TONE[tone][1], role: 'img', text: TONE[tone][0] }) : null),
+      node('b', { text: show.value === 'n' ? count(cell[0]) : amount(cell[1]) }), node('small', {}, node('em', { text: show.value === 'n' ? `AED ${amount(cell[1])}` : counted(cell[0]) }), node('span', { class: 'rest', text: ` · ${note}` })), node('i', { class: 'share', 'aria-hidden': 'true', style: `width:${(cell[0] / (all[0] || 1) * 100).toFixed(1)}%` }));
+    const behind = cat => can ? () => items({ cat }) : null, share = c => `${pct(c[0], all[0])} of all`;
+    const cards = node('div', { class: 'tiles dash-cards' }, tile('Open balance', all, some(data.subs.length, 'subnominal')), tile('Explained', x.explained, share(x.explained), 'good'), tile('Possible P&L impact', by.pl[2], share(by.pl[2]), by.pl[2][0] ? 'bad' : 'good', behind('pl')),
+      ...(by.open ? [tile('Not computed yet', by.open[2], share(by.open[2]), 'wait', behind('open'))] : []));
+    widths.disconnect(); widths.observe(cards);
+    const compute = window.pageOff('compute') ? null : button('Computations', () => go('compute'));
+    const state = x.states.filter(s => s.at.length).map(s => `${s.name}${s.months.length ? ' ' + s.months.map(month).join(', ') : ''}: ${[...new Set(s.at)].map(stamp).join(' to ')}`).join(' · ');
+    const warning = node('div', { class: 'impact-warning', role: 'note' }, node('i', { 'aria-hidden': 'true', text: '!' }), node('div', {}, node('strong', { text: x.warning }), ...x.notes.map(n => node('span', { text: n })), state ? node('small', { text: `Computed: ${state}.` }) : null), compute);
+    const classes = { head: 'Class', name: 'Impact by age', may: () => true, ask: (r, i, t) => ({ cat: r[4], ...(i === null ? {} : { age: t.ages[i][0] }) }), called: r => r[0], last: 'Oldest', mark: r => r[4] };
+    const subsOf = { head: 'Subnominal', name: 'Impact by subnominal', may: () => true, ask: (r, i, t) => ({ of: r[0], ...(i === null ? {} : { cat: t.ages[i][2] }) }), called: r => r[0], last: '', all: false, kind: 'by-sub' }, none = [0, '0.00'];
+    const across = { ages: x.rows.map(r => [r[0], r[4] === 'pl', r[4]]), rows: x.subs.map(([s, , cells]) => [s, x.rows.map(r => cells[r[4]] || none), cells['']]), total: [x.rows.map(r => r[2]), all] };
+    return [warning, cards, node('section', { class: 'panel' }, headOf('Where the open balance probably goes', `${words} Select a class to see its documents.`), classBars(x.rows, all, can)),
+      node('section', { class: 'panel' }, headOf('Ageing', `${unitName()}, ages on ${dayOf(data.today)}. Select a figure to see its documents.`), heat(x, classes)), ...(x.subs.length > 1 ? [node('section', { class: 'panel' }, headOf('By subnominal', words), heat(across, subsOf))] : []),
+      node('details', { class: 'panel impact-rules' }, node('summary', { text: 'How a document finds its class' }), node('ol', {}, ...x.rules.map(r => node('li', { text: r })))) ];
+  }
+  /* A line for each class, from zero to the right or, below zero, to the left; below its name what it is made of. */
+  function classBars(rows, all, can) {
+    const values = rows.map(r => value(r[2])), high = Math.max(...values, 0), low = Math.min(...values, 0), span = high - low || 1, zero = -low / span * 100;
+    return node('div', { class: 'bars impact-bars', style: `--zero:${zero.toFixed(2)}%` }, ...rows.map((r, i) => {
+      const [name, , sum, , key, note, parts] = r, v = values[i], w = Math.abs(v) / span * 100, made = parts.map(([, text, n]) => `${text} ${count(n)}`).join(' · '), plain = !made || key === 'next' && parts.length === 1;
+      return node(can && sum[0] ? 'button' : 'div', { ...(can && sum[0] ? { type: 'button', onclick: () => items({ cat: key }) } : {}), class: 'bar-row', 'data-class': key, title: `${name}: ${note}. ${count(sum[0])} ${data.unit}, AED ${amount(sum[1])}` },
+        node('span', {}, node('b', { text: name }), node('small', { text: plain ? note : made }), key === 'pl' && sum[0] ? node('small', { text: `Debit ${amount(r[7][0])}, credit ${amount(r[7][1])}` }) : null), node('div', { class: 'bar-line' }, v ? node('b', { class: v < 0 ? 'below' : null, style: `width:${w.toFixed(2)}%;margin-left:${(v < 0 ? zero - w : zero).toFixed(2)}%` }) : null),
+        node('em', {}, node('span', {}, ...(sum[0] ? figure(sum) : ['–']))), node('small', { class: 'of-all', text: sum[0] ? pct(sum[0], all[0]) : '' }));
+    }));
+  }
+
   let ready = false;  // ready: the choices of the last time are there
 
   /* ---- 4. Opening & Subnominals: debit or credit ---- */
@@ -272,6 +320,7 @@
   const prefs = window.shellPreferences;
   window.shellPreferences = async p => {
     if (p.dash_kind) options(kind, [[p.dash_kind, '']], p.dash_kind);
+    every.value = p.dash_pct || '10'; for (const x of (p.dash_pcts || '').split(',')) { const [k, v] = x.split(':'); if (own[k]) own[k].value = v; } for (const k in own) own[k].placeholder = every.value; linked.checked = p.dash_linked === '1'; beside.checked = p.dash_emdpaid === '1'; if (p.dash_view === 'impact') setView('impact');
     for (const [select, key] of [[style, 'dash_style'], [by, 'dash_by'], [show, 'dash_show'], [young, 'dash_young'], [pick, 'dash_pick']]) if (p[key]) select.value = p[key];
     shown = p.dash_cards !== '0'; hidden = new Set((p.dash_hide || '').split('|').filter(Boolean));
     ready = true; start();

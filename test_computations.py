@@ -308,7 +308,7 @@ class Lanes(Home):
         self.save("INSERT INTO reissue_refresh VALUES('M164','','ana','2026-11-02T10:11:12+00:00',1,0,0)") if self.sql("SELECT 1 FROM sqlite_master WHERE name='reissue_refresh'") else None
         self.save("INSERT INTO next_run(sub,period,actor,evidence,checked,matched) VALUES('M164','2026-10','ana','{}',1,1)")
         cells = computations.listing(self.home)['rows'][0]['cells']
-        self.assertEqual((cells['next']['state'], cells['next']['actor'], cells['next']['month']), ('ok', 'ana', '2026-10'))
+        self.assertEqual((cells['next']['state'], cells['next']['actor'], cells['next']['month'], cells['next']['why']), ('late', 'ana', '2026-10', 'linked tickets are not looked for yet'))
 
 
 if __name__ == '__main__':

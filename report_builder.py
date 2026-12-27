@@ -41,7 +41,7 @@ OPENING_MONTH="(SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM release z WHERE z.sub
 # A year that follows a closed one opens with lines of any month before it.
 CARRIED="EXISTS (SELECT 1 FROM opening_history h WHERE h.sub=i.sub AND h.action='carried')"
 MODELS={
- 'exception':('Exception Pool','item i',OPEN_FILTER,ITEM_EXTRAS,'fc aed'),
+ 'exception':('Exception Pool','item i',OPEN_FILTER,{**ITEM_EXTRAS,'next_linked':f"coalesce({related.LINKED.format('i.')},'')"},'fc aed'),
  'offset':('Offset Pool','item i',"i.state='offset'",ITEM_EXTRAS,'fc aed'),
  'opening_lines':('Opening breakup','item i',"i.parent IS NULL AND i.branch<>'Exchange Impact' AND i.state<>'opening-retired' AND (i.period="+OPENING_MONTH+" OR i.period<"+OPENING_MONTH+" AND "+CARRIED+")",ITEM_EXTRAS,'fc aed'),
  'opening_log':('Opening controls and amendments','opening_history i','1=1',{k:'i.'+k for k in 'id sub period action balance reason actor at'.split()},'balance'),
@@ -67,7 +67,7 @@ _LINE={**ITEM_EXTRAS,'state':"'offset'",**dict.fromkeys(('account','entry','entr
 CLOSED={'offset':('1=1',_LINE),'opening_lines':(None,_LINE),
  'offset_groups':('i.g_first=1',{**{k:'i.'+v for k,v in closed.GROUP.items()},'code':'i.g_code','group_id':"printf('G%03d',i.g_n)",'reversed':"''"})}
 DOCUMENTS={'doc','inv','ofdoc','original_ticket','ticket','reissued','original','emd','code'}  # Equals takes % and * in these
-LABEL={'rfic':'RFIC','rfis':'RFIS','refund_status':'Refund status',**{name:related.PAID_TITLES[k] for k,name in related.PAID_NAMES.items()},'account':'Account','order_code':'Order code','comment':'Comment','remarks':'Final remarks','notes':'Notes','coupon':'Coupon','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','common_id':common_id.NAME,'period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
+LABEL={'next_linked':related.LINKED_NAME,'rfic':'RFIC','rfis':'RFIS','refund_status':'Refund status',**{name:related.PAID_TITLES[k] for k,name in related.PAID_NAMES.items()},'account':'Account','order_code':'Order code','comment':'Comment','remarks':'Final remarks','notes':'Notes','coupon':'Coupon','entry':'Entry','entry_ref':'OF reference','month':'Accounting month','docs':'Documents','lines':'Lines','debit':'Debit AED','from_sub':'From subnominal','to_sub':'To subnominal','sub':'Subnominal','doc':'Document','inv':'Invoice','ofdoc':'OF DOC','aed':'Accounted AED','ccy':'Currency','fc':'Entered / billed FC','line_uid':'Line ID','common_id':common_id.NAME,'period':'Accounting period','gl_date':'OF GL Date','ref.original':'Original ticket (join)','ref.last':'Latest released month','ref.name':'Source workbook','original_ticket':'Original ticket (stored)'}
 TRANSFORMS={'value':'value','trim':'TRIM(value)','upper_trim':'UPPER(TRIM(value))','ticket':'REPLACE(TRIM(value), "-", "")','suffix10':'RIGHT(REPLACE(TRIM(value), "-", ""),10)','month':'LEFT(TRIM(value),7)'}
 REL={
  'opening_scope':('opening_lines','scope','sub','sub'), 'open_scope':('exception','scope','sub','sub'),

@@ -41,9 +41,9 @@ WHAT = {
 # Tables of the pool by the column sub, for each part; what hangs on them is in _pool().
 BY_SUB = {
     'pools': ('offset_proposal', 'offset_batch', 'offset_group', 'group_reversal', 'item_split', 'manual_impact', 'manual_impact_post', 'gap_post', 'opening_history', 'opening_part', 'release', 'variance_release',
-              'closed_sum', 'closed_code', 'next_run', 'reissue_refresh', 'entry', 'scope'),
+              'closed_sum', 'closed_code', 'next_run', 'next_linked', 'next_linked_run', 'reissue_refresh', 'entry', 'scope'),
     'offsets': ('closed_sum', 'closed_code'),
-    'values': ('computed', 'value_set', 'other_set', 'next_run', 'reissue_refresh'),
+    'values': ('computed', 'value_set', 'other_set', 'next_run', 'next_linked', 'next_linked_run', 'reissue_refresh'),
     'balances': ('of_balance',),
     'reports': ('report_copy',),
     'self': ('sub_credit', 'sub_credit_log', 'subnominal_status', 'subnominal_audit', 'account_sub', 'sub_off'),

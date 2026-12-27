@@ -104,6 +104,7 @@ FEATURES = (
         ('summary', 'Reconciliation summary', ''),
         ('remarks', 'Monthly by Final remarks', ''),
         ('ageing', 'Open-item ageing', ''),
+        ('impact', 'Dashboard, Impact: where the open balance probably goes and the possible P&L impact', 'pool.registers'),
         ('period', 'Period transactions and files', ''),
         ('dated', 'Saved as on a date: open and compare', ''),
         ('keep', "Saved as on a date: save today's report", 'reports.dated'),

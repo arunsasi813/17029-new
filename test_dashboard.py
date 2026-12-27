@@ -107,7 +107,7 @@ class Figures(App):
             self.assertAlmostEqual(cards['Without a final remark']['share'], len(blank) / len(items))
         # They are there for every kind of information.
         for kind in dashboard.KINDS:
-            self.assertEqual(self.read(kind=kind)['cards'], self.read()['cards'])
+            self.assertEqual(self.read(kind=kind)['cards'], self.read()['cards'] if kind != 'impact' else None)
         r = self.read(kind='largest', by='doc', pick='debit')
         want = sorted((abs(x['v']) for x in self.items({'M164', 'M205', 'M692'}, True)), reverse=True)[:25]
         self.assertEqual([abs(D(x[5])) for x in r['table']['rows']], want)
@@ -195,7 +195,7 @@ class Figures(App):
         folder = self.home / dashboard.FOLDER
         self.read()
         first = sorted(folder.iterdir())
-        self.assertEqual([p.name.split('-')[0] for p in first], ['docs2', 'open2'])
+        self.assertEqual([p.name.split('-')[0] for p in first], ['docs3', 'open3'])
         self.read(kind='months'); self.op('pool-list', size='25')
         self.assertEqual(sorted(folder.iterdir()), first)
         with closing(pool.db(self.home)) as c, c:
@@ -235,7 +235,7 @@ class Figures(App):
         with TemporaryDirectory() as tmp:
             for kind in dashboard.KINDS:
                 r = dashboard.read(Path(tmp), dict(kind=kind))
-                self.assertEqual((r['rows'], r['subs']), ([] if kind != 'ageing' else r['rows'], []))
+                self.assertEqual((r['rows'], r['subs']), ([] if kind not in ('ageing', 'impact') else r['rows'], []))
             self.assertTrue(json.dumps(r))
 
 
