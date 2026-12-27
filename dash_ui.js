@@ -104,7 +104,7 @@
       const many = some(c.n, c.unit.replace(/s$/, ''), c.unit), [first, second] = c.aed == null ? [count(c.n), c.unit] : show.value === 'n' ? [count(c.n), `AED ${amount(c.aed)}`] : [amount(c.aed), many], note = c.note.replace(/\b\d{4}-\d{2}\b/g, month);
       const rest = part == null ? note : (part && part < 0.01 ? 'under 1' : Math.round(part * 100)) + '% of all';
       return node(to ? 'button' : 'div', { ...(to ? { type: 'button', onclick: to } : {}), class: 'tile', 'data-tone': c.tone || null, title: [c.name, rest].filter(Boolean).join(': ') },
-        node('span', {}, node('span', { text: c.name }), tone ? node('i', { class: 'tone', 'aria-label': tone[1], role: 'img', text: tone[0] }) : null), node('b', { text: first }), node('small', {}, node('em', { text: second }), rest ? ' · ' + rest : ''),
+        node('span', {}, node('span', { text: c.name }), tone ? node('i', { class: 'tone', 'aria-label': tone[1], role: 'img', text: tone[0] }) : null), node('b', { text: first }), node('small', {}, node('em', { text: second }), rest ? node('span', { class: 'rest', text: ' · ' + rest }) : null),
         part == null ? null : node('i', { class: 'share', 'aria-hidden': 'true', style: `width:${(part * 100).toFixed(1)}%` }));
     });
     const box = node('div', { class: 'tiles dash-cards' }, ...cards); widths.disconnect(); widths.observe(box); return box;
