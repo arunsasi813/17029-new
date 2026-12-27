@@ -986,6 +986,11 @@ html[data-jobs] body{--strip:36px}
 .job>button:not(.job-text){flex:none;min-height:0;padding:3px 11px!important;font-size:12.2px}
 .job>.job-close{padding:3px 8px!important}
 .job>small{flex:none;min-width:32px;text-align:right;font-variant-numeric:tabular-nums}
+.job>.job-stop,.jobs .job-stop{color:var(--danger)}
+.jobs .job-doing{display:grid;gap:5px;min-width:260px}
+.jobs .job-doing small{color:var(--sub)}
+.jobs .pager{margin:0;padding:0;border:0;flex-wrap:nowrap}
+.jobs .pager button{min-height:0;padding:4px 12px;font-size:12.6px}
 .job-track{position:relative;flex:1 1 90px;max-width:340px;height:7px;border-radius:4px;background:color-mix(in srgb,var(--ink) 11%,transparent);overflow:hidden}
 .job[data-done] .job-text{flex:1 1 auto}
 .job-track b{display:block;height:100%;border-radius:4px;background:var(--mark);transition:width .4s}

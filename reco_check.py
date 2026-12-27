@@ -8,7 +8,6 @@ is done with the proof of its check: when anything changed since, nothing is sav
 What stays open is told with its reason (WHY), because "nothing was reconciled" says little.
 """
 import json
-import sqlite3
 from contextlib import closing
 from decimal import Decimal
 from itertools import islice
@@ -47,7 +46,7 @@ class Kept:
             k.executescript('CREATE TABLE line(how TEXT,n INTEGER,doc TEXT,kind TEXT,id INTEGER,v INTEGER);CREATE TABLE stay(doc TEXT,lines INTEGER,up INTEGER,down INTEGER,why TEXT)')
 
     def open(self):
-        k = sqlite3.connect(self.path)
+        k = datastore.scratch(self.path)
         k.execute('PRAGMA journal_mode=OFF')
         k.execute('PRAGMA synchronous=OFF')
         return k

@@ -33,8 +33,10 @@ import threading
 import time
 import uuid
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+
+import stopping
 
 # name -> (file name, seconds to wait for a busy file, write-ahead log)
 DATASETS = {
@@ -233,29 +235,42 @@ class _Connection(sqlite3.Connection):
     """A connection whose commits pass the fencing checks of the current thread."""
 
     def commit(self):
-        if self.in_transaction:
-            self._checked()
-        super().commit()
+        with self._saving():
+            if self.in_transaction:
+                self._checked()
+            super().commit()
         self._saved()
 
     def executescript(self, script):
-        if self.in_transaction:  # executescript commits a pending transaction first
-            self._checked()
-        return super().executescript(script)
+        with self._saving():
+            if self.in_transaction:  # executescript commits a pending transaction first
+                self._checked()
+            return super().executescript(script)
 
     def __exit__(self, kind, value, tb):
-        if kind is None and self.in_transaction:
-            self._checked()
-        out = super().__exit__(kind, value, tb)
-        self._saved()
+        try:
+            with self._saving() if kind is None else nullcontext():
+                if kind is None and self.in_transaction:
+                    self._checked()
+                out = super().__exit__(kind, value, tb)
+        except stopping.Stopped:
+            self.rollback()
+            raise
+        self._saved(kind is None)
         return out
+
+    def _saving(self):
+        """A save of a job that is to stop is refused, and one that has begun is not cut in half (stopping.py)."""
+        return stopping.commit() if self.in_transaction and not self._applying else nullcontext()
 
     _seen = 0
 
-    def _saved(self):
+    def _saved(self, kept=True):
         """Count the saves of this app, for version()."""
         if self._dataset and self.total_changes != self._seen:
             self._seen = self.total_changes
+            if kept:  # not taken back
+                stopping.saved()
             with _counts_lock:
                 _saves[self._home, self._dataset] += 1
 
@@ -343,7 +358,7 @@ def duck(temp=None):
         Path(temp).mkdir(parents=True, exist_ok=True)
         config['temp_directory'] = str(temp)
     _count(('lines', 'engine'))
-    return duckdb.connect(':memory:', config=config)
+    return stopping.watch(duckdb.connect(':memory:', config=config))
 
 
 OWN = 'project17029-run-'  # begins the names of the temporary folders of a run of the app
@@ -437,7 +452,7 @@ def connect(home, name, *, readonly=False, publish=True):
         elif not readonly:
             c._applying, c._dataset = True, name
         c._home = str(home)
-        return c
+        return stopping.watch(c) if publish else c
     except Exception:
         c.close()
         raise
@@ -485,13 +500,17 @@ def snapshot(home, name, dest):
     return dest
 
 
+class _Scratch(sqlite3.Connection):
+    """Can be told to give up (stopping.py)."""
+
+
 def scratch(file, *, readonly=False):
     """A private working database outside the workspace (session results, staging). Never shared."""
     file = Path(file)
     _count(('scratch', 'read' if readonly else 'write'))
     if readonly:
-        return sqlite3.connect(file.resolve().as_uri() + '?mode=ro', uri=True)
-    return sqlite3.connect(file)
+        return stopping.watch(sqlite3.connect(file.resolve().as_uri() + '?mode=ro', uri=True, factory=_Scratch))
+    return stopping.watch(sqlite3.connect(file, factory=_Scratch))
 
 
 class _closing:

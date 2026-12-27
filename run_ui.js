@@ -21,8 +21,13 @@
         node('i', { class: 'job-mark', 'data-state': j.done ? j.failed ? 'bad' : 'good' : 'busy', 'aria-hidden': 'true', text: j.done ? j.failed ? '!' : '✓' : '' }), node('strong', { text: j.name }), node('span', { text: j.step || (j.done ? '' : 'Working…') }));
       return node('div', { class: 'job', 'data-done': j.done ? '' : null }, text,
         j.done ? null : node('div', { class: 'job-track' + (part == null ? ' moving' : ''), role: 'progressbar', 'aria-label': j.name, ...(part == null ? {} : { 'aria-valuenow': part, 'aria-valuemin': 0, 'aria-valuemax': 100 }) }, node('b', { style: part == null ? null : `width:${Math.max(2, part)}%` })),
-        !j.done && part != null ? node('small', { text: part + '%' }) : null, here ? null : button(j.done ? 'Show' : 'Go to it', () => show(j)), j.done ? button('×', () => seen(j.id), { class: 'job-close', 'aria-label': 'Dismiss', title: 'Dismiss' }) : null);
+        !j.done && part != null ? node('small', { text: part + '%' }) : null, here ? null : button(j.done ? 'Show' : 'Go to it', () => show(j)), j.stop ? stopButton(j) : null, j.done ? button('×', () => seen(j.id), { class: 'job-close', 'aria-label': 'Dismiss', title: 'Dismiss' }) : null);
     }));
+  }
+  /* Stops at once: what it had not saved is not saved. The Computations can also end after their step, on their own screen. */
+  function stopButton(j) {
+    const waits = j.stopping || j.state === 'stopping';
+    return button(waits ? 'Stopping…' : 'Stop', () => ask(`Stop: ${j.name}`, 'It ends now. What it has not saved yet is not saved; steps it had already saved stay.', [], 'Stop the job', () => ['job-stop', { id: j.id }, r => { paintJobs(r); void watch(); }], true), { class: 'job-stop', disabled: waits });
   }
   async function seen(id) { now = now.filter(j => j.id !== id); draw(); try { now = await route('jobs-now', { seen: id }); draw(); } catch (e) { /* the next look says it */ } }
   /* The open list of the pool shows the new values, unless somebody is in the middle of something there. */
@@ -38,6 +43,26 @@
   window.jobEnded = () => { clearTimeout(timer); timer = setTimeout(watch, 60); };
   /* Whether the page may be loaded anew: not while a job runs whose result only this page can use, such as a preview. */
   window.mayLeave = async () => { try { now = await route('jobs-now', {}); } catch (e) { return !window.running; } return !now.some(j => !j.done && !j.kept && own.has(j.id)); };
+  /* The screen Jobs: those that run, with their progress, and the latest that ended. */
+  const jobsBox = el('jobs-box'), STATE = { done: ['✓', 'good', 'Finished'], stopped: ['■', 'wait', 'Stopped'], failed: ['!', 'bad', 'Not completed'] }, clock = at => new Date(at * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const lasted = s => s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`; let looking = 0;
+  function paintJobs(r) {
+    if (onPage() !== 'jobs') return;
+    const frame = (name, head, rows) => node('div', { class: 'table-wrap lookup-wrap form-wrap', tabindex: '0', role: 'region', 'aria-label': name }, node('table', { class: 'keep jobs' }, node('thead', {}, node('tr', {}, ...head.map(h => node('th', { scope: 'col', text: h })))), node('tbody', {}, ...rows)));
+    const running = r.running.map(j => { const part = j.part == null ? null : Math.round(j.part * 100); return node('tr', {}, node('td', {}, node('strong', { text: j.name })), node('td', {}, node('div', { class: 'job-doing' }, node('div', { class: 'job-track' + (part == null ? ' moving' : ''), role: 'progressbar', 'aria-label': j.name, ...(part == null ? {} : { 'aria-valuenow': part, 'aria-valuemin': 0, 'aria-valuemax': 100 }) }, node('b', { style: part == null ? null : `width:${Math.max(2, part)}%` })), node('small', { text: j.state === 'stopping' ? 'Stopping…' : j.step || 'Working…' }))),
+      node('td', { text: clock(j.at) }), node('td', { text: lasted(j.seconds) }), node('td', {}, node('div', { class: 'pager' }, j.stop ? stopButton(j) : node('small', { text: 'Cannot be stopped half way' }), j.page && j.page !== 'jobs' ? button('Go to it', () => show({ ...j, done: false })) : null))); });
+    const past = r.past.map(j => { const [mark, tone, words] = STATE[j.state]; return node('tr', {}, node('td', {}, node('span', { class: 'chip', 'data-tone': tone, text: `${mark} ${words}` })), node('td', {}, node('strong', { text: j.name })), node('td', { text: j.text }), node('td', { text: clock(j.at) }), node('td', { text: lasted(j.seconds) })); });
+    const keep = document.activeElement?.closest?.('#jobs-box .job-stop');
+    jobsBox.replaceChildren(node('h2', { text: 'Running' }), running.length ? frame('Running jobs', ['Job', 'What it is doing', 'Started', 'For', ''], running) : node('p', { class: 'sub', text: 'Nothing is running in this window.' }),
+      node('h2', { text: 'Finished' }), past.length ? frame('Finished jobs', ['', 'Job', 'How it ended', 'Started', 'Took'], past) : node('p', { class: 'sub', text: 'Nothing yet since the app was opened.' }),
+      node('p', { class: 'sub', text: 'Jobs of other PCs are not listed here. Users & locks at the bottom left says who is changing which subnominal.' }));
+    if (keep) jobsBox.querySelector('.job-stop')?.focus();
+  }
+  async function lookJobs(again = true) {
+    const mine = ++looking; if (onPage() !== 'jobs') return;
+    try { const r = await route('jobs-all', {}); if (mine !== looking) return; if (!document.querySelector('dialog[open]')) paintJobs(r); } catch (e) { jobsBox.replaceChildren(node('p', { class: 'sub', text: e.message })); }
+    if (again) setTimeout(() => { if (mine === looking) void lookJobs(); }, 1000);
+  }
   /* Back to the screen of a job. When the page was loaded anew since, its result is asked for and drawn there. */
   const DRAWN = { generate: 'runDrawn', 'reco-generate': 'recoDrawn', 'reco-check': 'recoCheckDrawn' };  // as the screens name them
   async function result(j) {
@@ -52,7 +77,7 @@
   }
   const shell = window.shellOpen;
   window.shellOpen = id => {
-    shell(id); if (id === 'compute') void open();
+    shell(id); if (id === 'compute') void open(); if (id === 'jobs') void lookJobs();
     settle(); draw();
   };
   document.addEventListener('rights', () => { if (!asked) void watch(); if (onPage() === 'compute' && !table_) void open(); });

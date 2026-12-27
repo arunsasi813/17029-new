@@ -31,8 +31,9 @@ import originals, reco_check, restore, sides, dashboard, jobs, computations, ope
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
-import service, updates, version
+import service, stopping, updates, version
 import year_ops, years
+from collections import deque
 from contextlib import closing
 
 def valid_size(width,height):
@@ -74,7 +75,7 @@ class Bridge:
         data.mkdir(parents=True,exist_ok=True)
         self._tl=local(); self._top=Path(top or data); self._sharing_now=None; self._years_kept=[]; self._years_seen=0
         self._home=data if top else years.current(data)
-        self._window=None; self._files={}; self._jobs={}; self._facts={}; self._run=None; self._steps={}; self._resting=None; self._engines=datastore.engines(); self._lock=Lock()
+        self._window=None; self._files={}; self._jobs={}; self._facts={}; self._past=deque(maxlen=60); self._run=None; self._steps={}; self._resting=None; self._engines=datastore.engines(); self._lock=Lock()
         if not top: year_ops.link(self)
         if not defer: self._open()
         self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
@@ -227,18 +228,36 @@ class Bridge:
             if self._sharing and not getattr(fn,'saves_itself',False):
                 # A background job runs on the latest shared data and keeps other PCs' saves back once it saves.
                 fn=self._shared_job(fn,getattr(self._tl,'op','') or 'job')
-            ident=uuid4().hex; bound=coord_ops.bind(self,fn); side=sides.now(); home=getattr(self._tl,'home',None)
+            ident=uuid4().hex; token=stopping.Token(); bound=coord_ops.bind(self,fn); side=sides.now(); home=getattr(self._tl,'home',None)
             def job(*args):
                 self._tl.job=ident; self._tl.home=home; sides.use(side)
-                try: return bound(*args)
+                try: return jobs.run(token,bound,*args)
                 finally: self._tl.job=None; self._tl.home=None; self._steps.pop(ident,None); self._rest(True)
             page,tab=getattr(self._tl,'came','').partition(' ')[::2]
-            self._facts[ident]=dict(op=op,lane=lane,page=page,tab=tab or side or 'dash',at=time.time(),seen=False)
-            self._jobs[ident]=self._lane(lane).submit(job,*args)
+            self._facts[ident]=dict(op=op,lane=lane,page=page,tab=tab or side or 'dash',at=time.time(),seen=False,token=token)
+            fact=self._facts[ident]; self._jobs[ident]=self._lane(lane).submit(job,*args)
+        self._jobs[ident].add_done_callback(lambda done:self._ended(ident,fact,done))
         return {'id':ident}
+
+    def _ended(self,ident,fact,job):
+        """Keep what a finished job was, for the screen Jobs."""
+        try: state,text=jobs.ended(fact,job)
+        except Exception: state,text='done',''  # a result it has no words for
+        self._past.append(dict(id=ident,name=jobs.called(fact['op']),page=fact['page'],tab=fact['tab'],at=fact['at'],seconds=round(time.time()-fact['at'],1),state=state,text=text))
+
+    def _stop_job(self,ident):
+        """Ask a running job of this window to stop. Returns what the screen Jobs shows."""
+        with self._lock:
+            fact,job=self._facts.get(ident),self._jobs.get(ident)
+            if fact and job and not job.done():
+                if fact['op'] in jobs.FIRM: raise ValueError(f"{jobs.called(fact['op'])} cannot be stopped half way. Wait until it has finished.")
+                if fact['op']==jobs.COMPUTE and self._run: self._run.stop=True
+                fact['token'].stop()
+            return jobs.everything(self._facts,self._jobs,self._steps,self._past)
 
     def _say(self, text):
         """What the running job is doing; the page shows it while it waits."""
+        stopping.check()
         ident=getattr(self._tl,'job',None)
         if ident: self._steps[ident]=text
 
@@ -594,12 +613,12 @@ class Bridge:
             try:return service.run(self,op,q)
             finally:self._tl.op=None
         allowed=self._tl.reach=workspace.scope_set(perms)  # reach: also what is in the other tab
-        if sides.now() and op not in ('job','jobs-now','preferences') and not op.startswith(('coord-','settings-')):
+        if sides.now() and op not in ('job','jobs-now','jobs-all','job-stop','preferences') and not op.startswith(('coord-','settings-')):
             if op not in sides.FREE:
                 for sub in [q.get('sub'),*(re.split(r'[\s,;]+',str(q.get('subs') or '')) if op=='generate' else ())]:sides.check(self._data,sub)
             allowed=sides.allowed(self._data,allowed)
         if op.startswith('coord-'):return coord_ops.panel(self,op,q,perms)
-        if op not in ('job','jobs-now','preferences'):self._coord.touch()
+        if op not in ('job','jobs-now','jobs-all','preferences'):self._coord.touch()
         body=lambda:self._dispatch(op,q,perms,allowed)
         if self._sharing and writes and op!='settings-status':
             # A save is made on the latest shared data and repeated if another PC saved first.
@@ -955,6 +974,9 @@ class Bridge:
                 return {'state':'done','result':f.result()}
             step=self._steps.get(q.get('id'),'')
             return {'state':'running','step':step if isinstance(step,str) else step['text']}
+        if op=='job-stop':return self._stop_job(q.get('id',''))
+        if op=='jobs-all':
+            with self._lock:return jobs.everything(self._facts,self._jobs,self._steps,self._past)
         if op=='jobs-now':
             with self._lock:
                 if q.get('seen') in self._facts:self._facts[q['seen']]['seen']=True

@@ -8,6 +8,7 @@ from json.encoder import encode_basestring as quoted
 from pathlib import Path
 import datastore
 import linefiles
+import stopping
 
 SPECS={
  'OF': ('\t', {'Nominal','Sub Nominal','Financial Period','Financial Year','Accounted Value','Entered Value','Currency','Cost Center','Reconciliation Code','Feeder Ref No.','Source Module','Category','Batch Source'}),
@@ -101,7 +102,7 @@ def record(r):
 def rows(path,role):
  sep,required=SPECS[role]; header=None; one=min(required)
  with datastore.open_text(path) as f:
-  for n,raw in enumerate(f,1):
+  for n,raw in enumerate(stopping.checked(f),1):
    line=raw.strip('\r\n')
    if line[:1] in '\ufeff\\': line=line.removeprefix('\ufeff').removeprefix('\\uFEFF')
    if not line or line.isspace(): continue

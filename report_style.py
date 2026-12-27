@@ -33,6 +33,7 @@ from tempfile import NamedTemporaryFile, TemporaryFile
 from zipfile import ZIP64_LIMIT, ZIP_DEFLATED, ZipFile, ZipInfo
 
 import people
+import stopping
 
 ROWS = 1_048_575  # data rows an Excel sheet holds below its headings
 MONEY = '#,##0.00;[Red](#,##0.00);0.00'
@@ -356,7 +357,7 @@ class Book:
             rows = rows(Cells([xl_col_to_name(j) for j in range(len(headers))], self._row_looks(None, False, kinds, len(headers))[1], money, total))
         if who:
             rows = _named(rows, who)
-        rows, part, count, aed, fils = iter(rows), 0, 0, Decimal(0), 0
+        rows, part, count, aed, fils = stopping.checked(rows), 0, 0, Decimal(0), 0
         first = next(rows, None)
         columns = [xl_col_to_name(j) for j in range(max(len(headers), len(first or ())))]
         figures = {j for j, v in enumerate(first or ()) if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)}

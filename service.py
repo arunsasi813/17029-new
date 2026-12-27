@@ -19,7 +19,7 @@ import version
 ADMIN = ('service-detail', 'maintenance-save', 'maintenance-extend', 'maintenance-say', 'maintenance-end', 'maintenance-through', 'release-pick', 'release-own', 'release-publish', 'release-withdraw')
 EVERYONE = ('update-start', 'update-state', 'update-save', 'service-seen')
 # What a disconnected app still does although it is no reading: its own settings, and what these screens need.
-LOCAL = {'job', 'jobs-now', 'preferences', 'save-preferences', 'appearance', 'save-appearance', 'settings-status', 'coord-status', 'coord-leave', 'open-tab', *ADMIN, *EVERYONE}
+LOCAL = {'job', 'jobs-now', 'jobs-all', 'job-stop', 'preferences', 'save-preferences', 'appearance', 'save-appearance', 'settings-status', 'coord-status', 'coord-leave', 'open-tab', *ADMIN, *EVERYONE}
 # What an old version still does when a new one is required.
 FREE = LOCAL | {'names'}
 
