@@ -2,6 +2,7 @@
 import threading
 import time
 from contextlib import closing
+from unittest import mock
 
 import datastore
 import desktop
@@ -109,6 +110,20 @@ class Stopping(App):
                 b.sheet('Rows', ('A', 'B'), endless())
         ident = self.begin(write, 'export-pool'); time.sleep(.2); self.assertEqual(self.stop(ident)['state'], 'stopped')
         self.assertFalse(path.exists())
+
+    def test_a_stopped_generation_leaves_no_folder(self):
+        import generation
+        area = datastore.area(self.home, 'exception-runs'); began = threading.Event()
+
+        def slow(*a, **k):
+            began.set()
+            while True:
+                stopping.check(); time.sleep(.01)
+        self.table('OF', '2026-09', [self.of('Spreadsheet', '1.00')])
+        with mock.patch.object(generation, 'generate', slow):
+            ident = self.bridge.call('generate', dict(subs='M164', from_period='2026-09', to_period='2026-09'))['value']['id']; self.assertTrue(began.wait(10)); self.assertEqual(len([*area.iterdir()]), 1)
+            self.assertEqual(self.stop(ident)['state'], 'stopped')
+        self.assertEqual([*area.iterdir()], [])
 
     def test_some_are_not_stopped(self):
         go = threading.Event(); ident = self.begin(lambda: go.wait(10), 'year-close')

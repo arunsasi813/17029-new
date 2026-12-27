@@ -1,7 +1,7 @@
 import intake
 from archive import aside, missing, spans, BACK
 """Generate document detail from archived originals, without mutating the pool."""
-import json, re, sqlite3
+import json, re, shutil, sqlite3
 from contextlib import closing, nullcontext
 from collections import defaultdict
 from datetime import date, datetime
@@ -548,7 +548,17 @@ def credit_subs(home):
     with closing(pool.db(home)) as c: return frozenset(sides.credits(c))
 
 
-def batch(home,selection,runid,allow_missing_slp_doc=False,treat=(),way='differ'):
+def batch(home,selection,runid,*args,**given):
+    """_batch(), which leaves no folder behind when it is stopped or fails."""
+    folder=datastore.area(home,'exception-runs')/runid
+    if folder.exists(): raise ValueError('This run exists already.')
+    try: return _batch(home,selection,runid,*args,**given)
+    except BaseException:
+        shutil.rmtree(folder,ignore_errors=True)
+        raise
+
+
+def _batch(home,selection,runid,allow_missing_slp_doc=False,treat=(),way='differ'):
     """Generate the scopes into exception-runs/<runid>. The workspace is only read, apart from noting
     which files the run used, in one short save at the end, so other PCs can keep saving meanwhile.
     treat: the TREATMENTS the user chose for the issues of an earlier draft. way: which exchange rate converts the invoices (rates.WAYS)."""
