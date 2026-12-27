@@ -20,6 +20,7 @@ import linefiles
 import originals
 import other_subs
 import pool
+import prepared
 import register_values
 
 RUN = re.compile(r'[0-9a-f]{32}')
@@ -77,7 +78,8 @@ def _archived(home):
     return sum(r[0] for r in found), sum(r[1] for r in found)
 
 
-def status(home, days=KEEP_DAYS):
+def status(home, days=KEEP_DAYS, earlier=()):
+    """earlier: where closed years have what was prepared for Document 360."""
     home, days = Path(home), _days(days)
     shared = bool(datastore.sharing(home))
     where = 'shared folder' if shared else 'data folder'
@@ -97,6 +99,9 @@ def status(home, days=KEEP_DAYS):
     ):
         found = [_size(p) for p in paths]
         rows.append([title, note, sum(f[0] for f in found), sum(f[1] for f in found)])
+    made = prepared.size(home, earlier)
+    if made[0]:
+        rows.append(['Document 360, prepared in advance', where, *made])
     away = _archived(home)
     if away[0]:
         rows.append(['Of these: line files in the archive', 'counted above', *away])
@@ -105,7 +110,7 @@ def status(home, days=KEEP_DAYS):
     return dict(rows=rows, total=sum(r[3] for r in rows if r[1] != 'counted above'), days=days,
                 loose=len(loose), loose_bytes=sum(p.stat().st_size for p, _, _ in loose),
                 originals=originals.months(home), drafts=len(drafts), drafts_bytes=sum(n for _, n in drafts),
-                backups=len(backups), backups_bytes=sum(n for _, n in backups))
+                prepared=dict(files=made[0], bytes=made[1], on=prepared.on(home)), backups=len(backups), backups_bytes=sum(n for _, n in backups))
 
 
 def _days(value):

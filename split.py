@@ -34,6 +34,7 @@ UID = re.compile(r'[A-Z0-9-]{4,40}')
 def prepare(c):
     c.execute("CREATE TABLE IF NOT EXISTS item_split(id TEXT PRIMARY KEY,line_uid TEXT NOT NULL,sub TEXT NOT NULL,parts TEXT NOT NULL,reason TEXT NOT NULL,actor TEXT NOT NULL,"
               "at TEXT DEFAULT CURRENT_TIMESTAMP,undone_by TEXT NOT NULL DEFAULT '',undone_at TEXT NOT NULL DEFAULT '')")
+    c.execute('CREATE INDEX IF NOT EXISTS item_split_line ON item_split(line_uid)')
     c.execute("CREATE INDEX IF NOT EXISTS item_split_undone ON item_split(sub) WHERE undone_at<>''")  # few, and read with every total: see twice()
 
 

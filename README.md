@@ -1,4 +1,56 @@
-# The Dashboard as slides, Impact, and linked tickets in the next month (version 2026.12.8)
+# Document 360 in advance (version 2026.12.9)
+
+An option prepares the answer of Document 360 for every open ticket of the Exception Pool and keeps each as a file on the shared folder. A search then only reads that file.
+
+**Switch it on or off:** at the bottom of **Document 360**, under **Answers prepared in advance**. Only administrators can, and it counts for everyone. It is off at first.
+
+- **Off means off.** Nothing of it runs, no app reads or makes a file, and searches work as before. The files that are there stay. Switched on again, they are used and brought up to date.
+- **Remove the files:** **Settings > Storage > Check storage**, then **Remove … prepared answers of Document 360**. This only works while the option is off.
+
+## Which searches it answers
+
+- **Tickets that are open in the Exception Pool**, with 10 digits, or with their airline code when the pool has it so. Also typed as a Common Line ID.
+- Everything else is searched as before: other document numbers, invoices, Line IDs, numbers with *, tickets that are not open, and searches in the archive, in earlier years or inside the uploaded files.
+- An answer from a file has the mark **Prepared**. Parts that are switched off for a person are left out, as always.
+
+## An answer is never old
+
+Each file says what it depends on: the rows of the ticket, of its original and reissued tickets and of the numbers just beside them, and the register uploads in use. A search compares both with the data of this moment. If anything differs, it does not use the file and searches as before.
+
+So a change counts at once, whatever it is: a new month, a comment or final remark, a split, an entry, a reconciliation, a computation, a reissue file, or a register file that is loaded, removed, moved to another month or archived. The file is made again later, in the background.
+
+When a ticket has left the Exception Pool completely, its file is removed.
+
+## Who prepares them
+
+Every open app does a part, so nobody has to start anything.
+
+- It starts when its person has done nothing for 4 seconds, and only while no job runs in that app. As soon as they go on, or start a job such as a generation, a reconciliation or a computation, it stops after the batch it is at.
+- A batch has 4 tickets and takes a few hundredths of a second, with rests between them. Tickets that belong together by a reissue are made together, because one search finds all of them.
+- The tickets are spread over 256 folders. An app claims a folder while it works on it, so that the apps do different ones. When an app is closed in the middle, another goes on after two and a half minutes.
+- After a change, an open app looks through all folders again, each at most every 5 minutes, and only makes what is new or changed.
+- During maintenance, and while the shared folder cannot be reached, nothing is prepared.
+
+**How many are ready** shows how far it is. The register files are needed to prepare answers, so a PC that does not have them yet copies them from the shared folder first, as for any search.
+
+## Measured
+
+On a computer with 4 cores, made-up data:
+
+| | |
+|---|---|
+| A search in 20,000 open tickets with all registers | 42 ms, with a prepared answer 8 ms. On screen about 250 and 100 ms |
+| Preparing one ticket | about 5 ms, plus the rests |
+| 6,000 tickets, three PCs on one shared folder, one of them unused | ready in one minute, none made twice |
+| Work on the other two PCs meanwhile | lists in 17 to 22 ms |
+| Looking through 20,000 tickets when nothing changed | 1.7 seconds |
+| Size | about 1 KB for each ticket. A file system needs at least 4 KB for each file, so count with 4 MB for 1,000 tickets |
+
+The gain is larger on a PC without copies of the register files: a search has to fetch them, a prepared answer does not.
+
+**On the shared folder** the files are in `prepared-360`. Earlier versions of the app do not know them and go on as before.
+
+# The Dashboard as slides, Impact, and linked tickets in the next month
 
 ## The Dashboard as slides
 

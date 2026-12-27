@@ -24,7 +24,7 @@ KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-loa
         'export-pool': 'Excel file of the pool', 'export-offsets': 'Excel file of the Offset Pool', 'report-export': 'Report', 'dashboard-export': 'Excel file of the dashboard', 'custom-export': 'Report',
         'release-publish': 'Publishing the new version', 'update-save': 'Saving the new version',
         'values-export': 'Excel file of the registers', 'register-export': 'Excel file of the register', 'lookup-export': 'Excel file of the lookup'}
-HEAVY = frozenset(('generate', 'files-load', 'upload', 'reco-generate', 'reco-check', 'reco-all-approve', 'pool-release', 'ar-clear', 'ar-ccd', 'notes-apply', 'split-apply', 'tag-apply', 'reopen-apply', 'part-add', 'values-run',
+HEAVY = frozenset(('prepared-clear', 'generate', 'files-load', 'upload', 'reco-generate', 'reco-check', 'reco-all-approve', 'pool-release', 'ar-clear', 'ar-ccd', 'notes-apply', 'split-apply', 'tag-apply', 'reopen-apply', 'part-add', 'values-run',
                    'ccd-diff-load', 'entry-find', 'emd-coupons', 'ticket-recalculate', 'next-tag'))
 ALONE = {'erase-apply': 'Deleting data of a subnominal', 'restore-apply': 'Restoring a backup', 'year-close': 'Closing the year', 'year-delete': 'Deleting a year', 'year-mend': 'Opening a year again', 'year-follow': 'Opening the current year',
          'storage-compact': 'Compacting the data', 'storage-clean': 'Cleaning up', 'archive-put': 'Archive', 'archive-back': 'Archive', 'settings-folder-save': 'Changing the data folder'}
@@ -37,7 +37,7 @@ NAMED = {'erase-look': 'Checking what can be deleted', 'sub-parts-save': 'Switch
          'open-check': 'Checks of the pool', 'open-check-export': 'Excel file of the checks', 'opening-amend': 'Changing an opening', 'opening-amend-preview': 'Reading an opening file', 'opening-amend-template': 'Opening file', 'opening-current': 'Opening file', 'opening-dashboard': 'Openings',
          'opening-preview': 'Reading an opening file', 'original-save': 'Saving an uploaded file', 'reco-check-export': 'Excel file of the reconciliation', 'reco-approve-check': 'Checking the approval', 'manual-check': 'Checking a manual reconciliation', 'reconciled-export': 'Excel file of a reconciliation',
          'relation-preview': 'Related documents', 'reopen-check': 'Checking what to reopen', 'report-summary': 'Report', 'restore-pick': 'Reading a backup', 'short-export': 'Excel file of Short / Over', 'split-back': 'Undoing a split', 'split-check': 'Checking a split', 'split-file': 'Reading splits',
-         'split-template': 'Template for splits', 'storage-status': 'Storage', 'files-pick': 'Reading files', 'entry-export': 'Excel file of an entry', 'entry-list-export': 'Excel file of the entries', 'entry-preview': 'Preview of an entry', 'balance-file': 'OF balances', 'balance-paste': 'OF balances', 'balance-template': 'Template for OF balances'}
+         'split-template': 'Template for splits', 'storage-status': 'Storage', 'prepared-progress': 'Document 360: what is prepared', 'prepared-clear': 'Removing prepared answers', 'files-pick': 'Reading files', 'entry-export': 'Excel file of an entry', 'entry-list-export': 'Excel file of the entries', 'entry-preview': 'Preview of an entry', 'balance-file': 'OF balances', 'balance-paste': 'OF balances', 'balance-template': 'Template for OF balances'}
 FIRM = frozenset((*ALONE, 'release-publish', 'update-save'))  # replace whole databases, folders or the app: they are not stopped half way
 
 

@@ -6,14 +6,14 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.8'
+NUMBER = '2026.12.9'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Dashboard as slides: one kind of information at a time, in the size of the window, without scrolling; go on with the arrows, the arrow keys or the names',
-    'Ageing by impact: like the ageing by final remarks, but by what probably clears the balance: next month, RAF, LG, other subnominals, Short / Over, Paid Seat; the rest is a possible P&L impact',
-    'Impact: a variance % you can change, for all or by register; every document in one class only; by subnominal; Excel',
-    'Every figure of the Dashboard opens the list behind it, with its own Excel file',
-    'Next month: linked tickets, the original and the reissued ones, are looked for as well and stand in a column of their own',
+    'Document 360 can answer at once: an option prepares the answer for every open ticket of the Exception Pool and keeps it on the shared folder',
+    'The open apps of all users prepare them a few at a time, only while nobody works on that PC and no job runs, and share the work',
+    'An answer is only used when nothing has changed since; one whose ticket left the Exception Pool is removed',
+    'An administrator switches it on or off for everyone, at the bottom of Document 360. Off means off; the files can then be removed under Settings, Storage',
+    'Document 360 itself needs a fifth less time',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

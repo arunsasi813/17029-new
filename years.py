@@ -54,7 +54,7 @@ EMPTY = ('allocation', 'input_used', 'item_split', 'offset_batch', 'offset_batch
 OF_LINES = ('item_account', 'order_code', 'annotation_audit')  # by Line ID: of the lines that go over
 OF_ENTRIES = ('entry_transfer', 'entry_seen')
 CARRIED = ('item', 'scope', 'entry', 'of_balance', 'ar_given', 'line_file', 'line_archive', 'fiscal')  # looked at one by one in _pool()
-KEPT = ('erased', 'sub_off', 'account', 'account_audit', 'account_sub', 'entry_column', 'remark', 'gap_limit', 'manual_tolerance', 'sub_credit', 'sub_credit_log', 'subnominal_status', 'subnominal_audit', 'id_registry', 'ticket_file',
+KEPT = ('erased', 'prepared_switch', 'sub_off', 'account', 'account_audit', 'account_sub', 'entry_column', 'remark', 'gap_limit', 'manual_tolerance', 'sub_credit', 'sub_credit_log', 'subnominal_status', 'subnominal_audit', 'id_registry', 'ticket_file',
         'reissue_refresh', 'value_run', 'value_set', 'computed', 'other_set', 'report_relationship', 'report_relationship_audit', 'saved_report', 'saved_lookup', 'archive_log', 'register_audit', 'fiscal_log', 'rounded_to_2_decimals')
 
 

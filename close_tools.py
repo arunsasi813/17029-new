@@ -114,10 +114,11 @@ def closed_query(period='',sub='',key='',state='all'):
 LINE=(*('item.'+k for k in o.ITEM_KEYS),COMMON,'line_uid',common_id.sql('item.'),'comment','remarks','notes');DAY='(SELECT day FROM offset_group WHERE id=item.reco_group)'
 
 
-def values(home,c,where,args,archives=False):
- """The lines that where holds for, as HEAD lists them, by ID. archives: with originals the archive has too."""
+def values(home,c,where,args,archives=False,of=None):
+ """The lines that where holds for, as HEAD lists them, by ID. archives: with originals the archive has too. of: what gives the original ticket
+ of a document, when the links are at hand."""
  rows=c.execute(f'SELECT {",".join(LINE)},{order_codes.SQL.format("item.line_uid")},{DAY},{o.group_ref("item.reco_group")} FROM item WHERE {where} ORDER BY item.id',args)
- for r,original in tickets.originals(home,c,rows,archives=archives):
+ for r,original in tickets.originals(home,c,rows,archives=archives) if of is None else ((r,of(r[3]) if r[3] else '') for r in rows):
   yield [*r[:-3],original,r[-2] or '',r[-1] or '',r[-3]]
 
 

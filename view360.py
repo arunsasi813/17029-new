@@ -19,6 +19,7 @@ from collections import OrderedDict, defaultdict
 from contextlib import closing, contextmanager
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import archive
 import close_tools as ct
@@ -256,7 +257,7 @@ def _sections(home, p, c, shut, invoices, also, variants, carriers, archives=Fal
     away = {r[0] for r in p.execute(f"SELECT line_uid FROM temp.{closed.TABLE} WHERE pack IN (SELECT file FROM main.{linefiles.ARCHIVE} WHERE tbl=?)", (closed.TABLE,))} if archives and shut.any else ()
 
     def finance(where, args=()):
-        for r in ct.values(home, p, where, args, archives):
+        for r in ct.values(home, p, where, args, archives, lambda d: tickets.resolve(p, d)):  # their links are there already
             yield [variants.get(r[3], r[3] or r[7] or r[6]), *r[1:STATE], STATES.get(r[STATE], r[STATE]) + (MARK if r[UID] in away else ''), *r[STATE + 1:]]
     mine = '(item.doc IN (SELECT raw FROM family_lookup)'
     extra = []
@@ -466,69 +467,107 @@ def _earlier(out, home, fy, found):
 
 
 def _collect(home, text, hide, archives, older):
+    with reading(home, archives, bool(archives or older)) as r:
+        return told(home, gather(r, text), text, hide, archives, older)
+
+
+@contextmanager
+def reading(home, archives=False, marked=False):
+    """The databases and line files, open for one search or for several after each other."""
     with closing(offsets.connect(home)) as p, closing(e.db(home)) as c, linefiles.Lines(home, inputs=c, pool=p, archives=archives) as files, closed.Closed(home, p, archives) as shut:
         import related
         tickets.prepare(p); related.paid_schema(c); ticket360.schema(c); emd.schema(c); short_over.schema(c)
         p.execute('BEGIN'); c.execute('BEGIN')
-        if archives or older:
+        if marked:
             _marked(p, c)
-        kind, docs, invoices, also = _identify(p, c, files, shut, text)
+        yield SimpleNamespace(home=home, p=p, c=c, files=files, shut=shut, archives=archives, loaded=set())
+
+
+def ahead(r, docs):
+    """Load what the registers hold for many tickets in one go: gather() then finds it there. Returns {ticket: (it with its originals and
+    reissues, these and the numbers just beside them)}, without those that cannot be answered."""
+    r.files.links(r.p, docs, whole=True)
+    numbers = {}
+    for d in docs:
+        try:
+            members = _relate(r.p, 'Ticket', [d])[0]
+        except ValueError:  # this one cannot be answered; gather() says why
+            continue
+        numbers[d] = list(members), [*members, *(x for x, _, _ in _beside(members))]
+    every = dict.fromkeys(x for _, some in numbers.values() for x in some)
+    _load(r.p, r.c, r.files, r.shut, list(every), [])
+    r.loaded.update(map(_short, every))
+    return numbers
+
+
+def gather(r, text):
+    """Everything about a document, with every section, as values that can be kept as JSON (prepared.py). told() makes the answer of it."""
+    p, c, files, shut = r.p, r.c, r.files, r.shut
+    kind, docs, invoices, also = _identify(p, c, files, shut, text)
+    if not docs or not {_short(d) for d in docs} <= r.loaded:
         files.links(p, docs[:MAX_TICKETS], whole=True)
-        members, original, cut = _relate(p, kind, docs)
-        beside = _beside(members)
-        _load(p, c, files, shut, [*members, *(x for x, _, _ in beside)], invoices)
-        near = _neighbours(p, c, members, beside)
-        everyone = OrderedDict(members, **near)
-        typed = tickets.ticket(' '.join(str(text or '').split()))
-        airline = typed[:3] if typed and len(typed) == 13 else ''
-        variants = _variants(p, c, everyone, airline)
-        _tables(p, c, variants, airline)
-        invoices = list(dict.fromkeys([*invoices]))
-        sections, per = [], {t: {} for t in everyone}  # per: document -> section -> [lines, AED or None]
-        lines, found = defaultdict(lambda: [0, e.ZERO, {}]), set(invoices)  # lines: (open/offset, document, subnominal) -> [lines, AED, FC by currency]
-        for key, title, head, rows, money, amount in _sections(home, p, c, shut, invoices, also, variants, set(everyone), archives):
-            if key in hide:
-                continue
-            kept, own, others, apart, total, money_of = [], 0, 0, 0, e.ZERO, IN_FC.get(key)
-            in_fc = defaultdict(lambda: e.ZERO)  # by currency
-            for r in rows:
-                if len(kept) < MAX_ROWS:
-                    kept.append([str(v) if isinstance(v, Decimal) else v for v in r])
-                aed = Decimal(r[amount[1]] or 0) if amount else None
-                if head[0] == 'Ticket':
-                    cell = per.setdefault(r[0], {}).setdefault(key, [0, None])
-                    cell[0] += 1
-                    if amount:
-                        cell[1] = (cell[1] or e.ZERO) + aed
-                    if money_of:
-                        cell[1] = cell[1] or defaultdict(lambda: e.ZERO)
-                        if _counts(key, r):
-                            cell[1][_ccy(r, money_of)] += Decimal(r[money_of[1]] or 0)
-                if head[0] == 'Ticket' and r[0] in near:
-                    others += 1
-                else:
-                    own += 1
-                    total += aed or e.ZERO
-                    if money_of:
-                        if _counts(key, r):
-                            in_fc[_ccy(r, money_of)] += Decimal(r[money_of[1]] or 0)
-                        else:
-                            apart += 1
-                if key in ('open', 'offset'):
-                    at = lines[key, r[0], r[1]]
-                    at[0] += 1
-                    at[1] += aed
-                    at[2][r[8] or ''] = at[2].get(r[8] or '', e.ZERO) + Decimal(r[9] or 0)
-                    found.add(r[7] or '')
-            if own or others:
-                head, kept, money = _filled(key, head, kept, money)
-                one = dict(key=key, title=title, headers=head, rows=kept, count=own, others=others, money=money, **({'apart': apart} if apart else {}))
-                sections.append(dict(one, aed=str(total)) if amount else dict(one, fc=_fc_text(in_fc)) if money_of else one)
-        found = sorted(found - {''})[:40]
-    out = dict(searched=str(text).strip(), kind=kind, original=original, cut=cut,
-               members=[dict(ticket=t, relationship=rel, near=t in near, pools={k: [n, None if a is None else _fc_text(a) if k in IN_FC else str(a)] for k, (n, a) in per.get(t, {}).items()}) for t, rel in everyone.items()],
-               sections=sections, invoices=found, searched_files=None,
-               airlines=sorted({t[:3] for t, m in variants.items() if len(t) == 13 and typed and len(typed) == 10 and m == typed}))
+    members, original, cut = _relate(p, kind, docs)
+    beside = _beside(members)
+    numbers = [*members, *(x for x, _, _ in beside)]
+    if invoices or not {_short(x) for x in numbers} <= r.loaded:
+        _load(p, c, files, shut, numbers, invoices)
+    near = _neighbours(p, c, members, beside)
+    everyone = OrderedDict(members, **near)
+    typed = tickets.ticket(' '.join(str(text or '').split()))
+    airline = typed[:3] if typed and len(typed) == 13 else ''
+    variants = _variants(p, c, everyone, airline)
+    _tables(p, c, variants, airline)
+    invoices, sections, lines = list(dict.fromkeys(invoices)), [], OrderedDict()  # lines: (open/offset, document, subnominal) -> [lines, AED, FC by currency]
+    for key, title, head, rows, money, amount in _sections(r.home, p, c, shut, invoices, also, variants, set(everyone), r.archives):
+        kept, own, others, apart, total, money_of, per, found = [], 0, 0, 0, e.ZERO, IN_FC.get(key), {}, set()  # per: document -> [lines, AED or None]
+        in_fc = defaultdict(lambda: e.ZERO)  # by currency
+        for row in rows:
+            if len(kept) < MAX_ROWS:
+                kept.append([str(v) if isinstance(v, Decimal) else v for v in row])
+            aed = Decimal(row[amount[1]] or 0) if amount else None
+            if head[0] == 'Ticket':
+                cell = per.setdefault(row[0], [0, None])
+                cell[0] += 1
+                if amount:
+                    cell[1] = (cell[1] or e.ZERO) + aed
+                if money_of:
+                    cell[1] = cell[1] or defaultdict(lambda: e.ZERO)
+                    if _counts(key, row):
+                        cell[1][_ccy(row, money_of)] += Decimal(row[money_of[1]] or 0)
+            if head[0] == 'Ticket' and row[0] in near:
+                others += 1
+            else:
+                own += 1
+                total += aed or e.ZERO
+                if money_of:
+                    if _counts(key, row):
+                        in_fc[_ccy(row, money_of)] += Decimal(row[money_of[1]] or 0)
+                    else:
+                        apart += 1
+            if key in ('open', 'offset'):
+                at = lines.setdefault((key, row[0], row[1]), [0, e.ZERO, {}])
+                at[0] += 1
+                at[1] += aed
+                at[2][row[8] or ''] = at[2].get(row[8] or '', e.ZERO) + Decimal(row[9] or 0)
+                found.add(row[7] or '')
+        if own or others:
+            head, kept, money = _filled(key, head, kept, money)
+            one = dict(key=key, title=title, headers=head, rows=kept, count=own, others=others, money=money, **({'apart': apart} if apart else {}))
+            sections.append(dict(section=dict(one, aed=str(total)) if amount else dict(one, fc=_fc_text(in_fc)) if money_of else one, invoices=sorted(found - {''}),
+                                 per={t: [n, None if v is None else _fc_text(v) if key in IN_FC else str(v)] for t, (n, v) in per.items()}))
+    return dict(kind=kind, original=original, cut=cut, members=[[t, rel, t in near] for t, rel in everyone.items()], invoices=invoices, sections=sections,
+                lines=[[*k, n, str(aed), {ccy: str(v) for ccy, v in fc.items()}] for k, (n, aed, fc) in lines.items()],
+                airlines=sorted({t[:3] for t, m in variants.items() if len(t) == 13 and typed and len(typed) == 10 and m == typed}))
+
+
+def told(home, data, text, hide=(), archives=False, older=None):
+    """The answer to a search from what gather() found, for a person who may not see the sections hide."""
+    shown = [x for x in data['sections'] if x['section']['key'] not in hide]
+    near = {t: rel for t, rel, beside in data['members'] if beside}
+    lines = {(key, t, sub): (n, Decimal(aed), {ccy: Decimal(v) for ccy, v in fc.items()}) for key, t, sub, n, aed, fc in data['lines'] if key not in hide}
+    out = dict(searched=str(text).strip(), kind=data['kind'], original=data['original'], cut=data['cut'],
+               members=[dict(ticket=t, relationship=rel, near=beside, pools={x['section']['key']: x['per'][t] for x in shown if t in x['per']}) for t, rel, beside in data['members']],
+               sections=[x['section'] for x in shown], invoices=sorted({*data['invoices'], *(i for x in shown for i in x['invoices'])})[:40], searched_files=None, airlines=data['airlines'])
     out['position'], out['facts'] = _position(out, lines, near, hide)
     out['archives'], out['archive'] = archives, _archive(home)
     if out['archive']:

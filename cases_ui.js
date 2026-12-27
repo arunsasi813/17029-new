@@ -589,7 +589,7 @@
     const f = r.searched_files;
     view.replaceChildren(
       ...(fromList ? [node('div', { class: 'pager' }, button(`Back to the ${count(fromList.total)} documents that fit ${fromList.searched}`, () => { ++turn; const r = fromList; fromList = null; shown = null; viewSaid.textContent = ''; ask.elements.doc.value = r.searched; matches(r); }, { class: 'back' }))] : []),
-      node('section', { class: 'panel d360-head' }, node('div', { class: 'd360-title' }, node('div', {}, node('h2', { text: r.searched }), node('p', { class: 'sub', text: r.original && r.original !== main?.ticket ? `Original ticket ${r.original}` : { ticket: 'Ticket', invoice: 'Invoice' }[r.kind] || 'Document' })), node('div', { class: 'pager' }, pdf, xlsx)), note,
+      node('section', { class: 'panel d360-head' }, node('div', { class: 'd360-title' }, node('div', {}, node('h2', { text: r.searched }), node('p', { class: 'sub', text: r.original && r.original !== main?.ticket ? `Original ticket ${r.original}` : { ticket: 'Ticket', invoice: 'Invoice' }[r.kind] || 'Document' })), node('div', { class: 'pager' }, r.prepared ? node('span', { class: 'chip', title: 'Prepared in advance and compared with the data of this moment', text: '⚡ Prepared' }) : null, pdf, xlsx)), note,
         node('ul', { class: 'd360-facts' }, ...r.facts.map(t => node('li', { text: t }))),
         r.position.length ? table(['Subnominal', 'Open lines', 'Open AED', 'Offset lines', 'Offset AED'], r.position, colour ? { rowColor: row => colour(row[0]) } : {}) : null),
       node('section', { class: 'panel' }, node('h2', { text: `Related documents (${count(r.members.length)})` }), table(r.documents.headers, r.documents.rows, doc360)),
@@ -605,7 +605,7 @@
     const doc = ask.elements.doc.value.trim(), mine = ++turn; if (!doc) return;
     view.hidden = true; view.replaceChildren(); shown = null; fromList = list; viewSaid.textContent = 'Searching…';
     try {
-      const r = await poll((await route('360-search', { doc, ...(archives.checked ? { archives: '1' } : {}), ...(window.years360?.() ? { years: window.years360() } : {}) })).id, viewSaid); if (mine !== turn) return;
+      const got = await route('360-search', { doc, ...(archives.checked ? { archives: '1' } : {}), ...(window.years360?.() ? { years: window.years360() } : {}) }), r = got.sections ? got : await poll(got.id, viewSaid); if (mine !== turn) return;  // a prepared answer is there at once
       if (r.matches) { viewSaid.textContent = r.total ? '' : `No document in the pools and registers fits ${r.searched}.` + (r.archive && !r.archives ? ` The archive was not searched (${r.archive}).` : ''); if (r.total) matches(r); return; }
       if (doc.includes('*')) ask.elements.doc.value = r.searched;  // the only one that fits
       if (!chosen) files.checked = !r.files.shared;  // on a shared workspace the files may have to come over the network
@@ -615,6 +615,20 @@
     } catch (e) { if (mine === turn) viewSaid.textContent = e.message; }
   }
   ask.onsubmit = e => { e.preventDefault(); search(); };
+  /* Answers prepared in advance (prepared.py): how it stands, and for an administrator the switch. */
+  const aheadSaid = line(), aheadText = node('p', { class: 'sub' }), aheadMore = node('div'), aheadLook = button('How many are ready', () => work(aheadLook, aheadSaid, 'prepared-progress', {}, r => { aheadSaid.textContent = ''; aheadMore.replaceChildren(aheadBar(r)); })),
+    aheadSwitch = button('', () => work(aheadSwitch, aheadSaid, 'prepared-switch', { on: aheadSwitch.dataset.on === '1' ? '0' : '1' }, r => { aheadSaid.textContent = r.on ? 'Switched on for everyone. It starts when you do nothing for some seconds.' : 'Switched off for everyone. The files stay; you can remove them under Settings, Storage.'; aheadMore.replaceChildren(); aheadDraw(r); }), { 'data-write': '' });
+  const aheadBox = node('details', { class: 'panel', id: 'd360-ahead', hidden: true }, node('summary', {}, node('strong', { text: 'Answers prepared in advance' }), node('span')), aheadText, aheadMore, node('div', { class: 'pager' }, aheadLook, aheadSwitch), aheadSaid);
+  el('page-doc360').append(aheadBox);
+  const aheadBar = r => node('div', { class: 'ahead-bar' }, node('div', { class: 'meter' }, node('div', {}, node('i', { style: `width:${(r.ready / (r.open || 1) * 100).toFixed(1)}%` }))), node('span', { text: `${count(r.ready)} of ${count(r.open)} open tickets are ready. ${some(r.files, 'file')}, ${size(r.bytes)}, in ${r.folder}.` }));
+  function aheadDraw(r) {
+    const NOW = { works: 'This app is preparing some now', waits: 'This app waits until you do nothing for some seconds', done: 'Everything is up to date' };
+    aheadBox.querySelector('summary span').textContent = r.on ? ' on' : ' off'; aheadLook.hidden = !r.on; aheadSwitch.hidden = window.rights?.level !== 'admin'; aheadSwitch.dataset.on = r.on ? '1' : '0'; aheadSwitch.textContent = r.on ? 'Switch off' : 'Switch on'; aheadBox.hidden = !r.on && aheadSwitch.hidden;
+    aheadText.textContent = r.on ? `The answer for every open ticket of the Exception Pool is kept as a file, so that a search shows it at once. A search uses it only when nothing has changed since. ${NOW[r.now] || ''}${r.made ? `; it made ${count(r.made)} since it was opened` : ''}.`
+      : 'With this option the answer for every open ticket of the Exception Pool is kept as a file, so that a search shows it at once. Every open app makes a few at a time while its person does nothing, and stops at once when they go on. While it is off nothing of it runs.';
+  }
+  setInterval(() => { if (aheadBox.open && !aheadBox.hidden && !document.hidden && aheadBox.offsetParent) void window.aheadShown(); }, 5000);
+  window.aheadShown = async () => { try { aheadDraw(await route('prepared-state', {})); } catch (e) { aheadBox.hidden = true; } };
 
   /* ---- the options of the Exception Pool: each screen starts with the filters of the pool ---- */
   window.toolOpen = id => {

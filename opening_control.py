@@ -19,6 +19,7 @@ CARRIED='The opening of this year is the closing of the year before. It changes 
 def prepare(c):
  c.execute("CREATE TABLE IF NOT EXISTS group_reversal(child TEXT PRIMARY KEY,code TEXT,sub TEXT,day TEXT,actor TEXT,reason TEXT,impact TEXT,line_uid TEXT,member_count INTEGER)")
  c.execute("CREATE TABLE IF NOT EXISTS group_reversal_item(child TEXT NOT NULL REFERENCES group_reversal(child),line_uid TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(child,line_uid))")
+ c.execute('CREATE INDEX IF NOT EXISTS group_reversal_line ON group_reversal_item(line_uid)')
  c.execute('DROP INDEX IF EXISTS opening_lookup')  # of earlier versions: item_reco_scope finds the lines of a subnominal as well
 
 

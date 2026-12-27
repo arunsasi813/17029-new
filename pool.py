@@ -86,6 +86,7 @@ def _schema(c):
       SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Line ID registry missing or exhausted.') END;
       UPDATE item SET line_uid=(SELECT 'L' || {serial} FROM id_registry WHERE kind='line') WHERE id=NEW.id;
     END""")
+ c.execute('CREATE INDEX IF NOT EXISTS annotation_line ON annotation_audit(line_uid)')  # what was written on a line: Document 360
  c.execute('DROP TRIGGER IF EXISTS item_new_uid')  # long random IDs of the first versions; a PC could still get it from another one
  from operations import prepare
  from related import prepare_tags

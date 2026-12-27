@@ -87,7 +87,7 @@
     }
     hideThemes();
     if (id === 'home') overview();
-    if (id === 'doc360') window.archiveLook?.();
+    if (id === 'doc360') { window.archiveLook?.(); window.aheadShown?.(); }
     if (registers[id] && registers[id].auto) registers[id].load(0);
   };
 
@@ -572,6 +572,7 @@
     el('storage-grid').replaceChildren(table(['What', 'Where', 'Files', 'Size'], [...r.rows.map(x => [x[0], x[1], count(x[2]), size(x[3])]), ['Total', '', '', size(r.total)]]));
     el('storage-compact').disabled = !r.loose; clean.hidden = false; el('storage-remove').disabled = !r.drafts;
     el('storage-remove').textContent = r.drafts ? `Remove ${some(r.drafts, 'old draft')}` : 'No old drafts';
+    drawPrepared(r.prepared);
     el('storage-backups').disabled = !r.backups; el('storage-backups').textContent = r.backups ? `Remove ${some(r.backups, 'upgrade backup')}` : 'No old upgrade backups';
     said.textContent = [message, r.loose ? `${some(r.loose, 'stored file is', 'stored files are')} not compressed yet (${size(r.loose_bytes)}).` : '', r.drafts ? `${some(r.drafts, 'unreleased draft')} older than ${r.days} days: ${size(r.drafts_bytes)}.` : '',
       r.backups ? `${some(r.backups, 'upgrade backup')} older than ${r.days} days: ${size(r.backups_bytes)}.` : ''].filter(Boolean).join(' ') || 'Everything is compressed, and there are no old drafts or upgrade backups.';
@@ -586,6 +587,10 @@
         storage('originals-clear', { month: m, count: n }, d => check(d.left ? `${some(d.left, 'file')} of ${month(m)} could not be cleared; they may be open on another PC. Try again later.` : `${some(d.removed, 'original file')} of ${month(m)} cleared, ${size(d.freed)} freed.`));
       } })]; } }));
   }
+  /* What was prepared for Document 360 goes only while that option is off. */
+  const ahead = node('button', { type: 'button', id: 'storage-prepared', class: 'danger', hidden: true }); el('storage-backups').after(ahead);
+  function drawPrepared(p) { ahead.hidden = !p.files; ahead.disabled = p.on; ahead.title = p.on ? 'Switch the option off first, under Document 360' : ''; ahead.textContent = `Remove ${some(p.files, 'prepared answer')} of Document 360`; ahead.dataset.n = p.files; }
+  ahead.onclick = () => { if (confirm(`Remove ${some(Number(ahead.dataset.n), 'prepared answer')} of Document 360? They can be made again by switching the option on.`)) storage('prepared-clear', {}, r => check(`${some(r.removed, 'prepared answer')} removed.`)); };
   el('storage-load').onclick = el('storage-recheck').onclick = () => check();
   el('storage-compact').onclick = () => storage('storage-compact', {}, r => check(`${some(r.files, 'file')} compressed from ${size(r.before)} to ${size(r.after)}.`));
   el('storage-backups').onclick = () => {

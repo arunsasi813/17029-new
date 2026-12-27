@@ -27,14 +27,14 @@ import lookup
 import intake, manual_items, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
-import erase, originals, reco_check, restore, sides, dashboard, impact, jobs, computations, opening_parts
+import erase, originals, reco_check, restore, sides, dashboard, impact, jobs, computations, opening_parts, prepared
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
 import service, stopping, updates, version
 import year_ops, years
 from collections import deque
-from contextlib import closing
+from contextlib import closing, nullcontext
 
 def valid_size(width,height):
     if type(width) is int and type(height) is int and 420<=width<=7680 and 360<=height<=4320:
@@ -86,6 +86,7 @@ class Bridge:
         self._coord=coord.Coordinator(root,self._actor); self._shared_profile=shared_profile
         self._coord_where=dict(path=str(root),source=lock_source,network=shared_root.is_network(root)); self._coord.version=version.current()
         self._desk=service.Desk(self,args)  # maintenance and new versions
+        self._ahead=prepared.Worker(self)  # Document 360 in advance: does nothing unless it is switched on
 
     @property
     def _data(self):
@@ -147,6 +148,7 @@ class Bridge:
 
     def _close(self):
         if self._resting: self._resting.cancel()
+        self._ahead.stop()
         if self._sharing_now: self._sharing_now.stop()
         if self._run: self._run.stop=True
         self._coord.stop()
@@ -231,7 +233,8 @@ class Bridge:
             ident=uuid4().hex; token=stopping.Token(); bound=coord_ops.bind(self,fn); side=sides.now(),sides.part(); home=getattr(self._tl,'home',None)
             def job(*args):
                 self._tl.job=ident; self._tl.home=home; sides.use(*side)
-                try: return jobs.run(token,bound,*args)
+                try:
+                    with self._ahead.hold() if op in jobs.ALONE else nullcontext(): return jobs.run(token,bound,*args)
                 finally: self._tl.job=None; self._tl.home=None; self._steps.pop(ident,None); self._rest(True)
             page,tab=getattr(self._tl,'came','').partition(' ')[::2]
             self._facts[ident]=dict(op=op,lane=lane,page=page,tab=tab or side[0] or 'dash',at=time.time(),seen=False,token=token)
@@ -488,6 +491,9 @@ class Bridge:
             unknown=wildcard.single(q.get('doc',''));away=q.get('archives')=='1';asked=[x for x in str(q.get('years') or '').split(',') if x]
             shown=years.parse(q['shows']) if q.get('shows') else None
             sections={k for k,part in features.SECTIONS.items() if part in perms['off']};places={k for k,part in features.PLACES.items() if part in perms['off']}
+            if not (unknown or away or asked or q.get('files')=='1') and self._data==self._home:
+                kept=self._ahead.answer(q.get('doc',''),sections)
+                if kept:return dict(self._keep360(kept),prepared=True)
             def look():
                 doc=q.get('doc','');older=year_ops.older(self,asked,shown)
                 if unknown:
@@ -599,7 +605,7 @@ class Bridge:
         finally: sides.use(''); self._tl.home=None
 
     def _asked(self, op, q):
-        home=self._data
+        home=self._data; self._ahead.look()
         try:perms=workspace.permissions(home,self._actor)
         except (ValueError,sqlite3.Error):
             if self._data==home:raise
@@ -617,7 +623,7 @@ class Bridge:
                 for sub in [q.get('sub'),*(re.split(r'[\s,;]+',str(q.get('subs') or '')) if op=='generate' else ())]:sides.check(self._data,sub)
             allowed=sides.allowed(self._data,allowed)
         if op.startswith('coord-'):return coord_ops.panel(self,op,q,perms)
-        if op not in ('job','jobs-now','jobs-all','preferences'):self._coord.touch()
+        if op not in ('job','jobs-now','jobs-all','preferences','prepared-state'):self._coord.touch();self._ahead.aside()
         body=lambda:self._dispatch(op,q,perms,allowed)
         if self._sharing and writes and op!='settings-status':
             # A save is made on the latest shared data and repeated if another PC saved first.
@@ -778,7 +784,13 @@ class Bridge:
         if op=='ref-codes':return ticket360.settings(self._data,q['role'])
         if op=='ref-configure':return ticket360.configure(self._data,q['role'],q['codes'],q['reason'],self._actor)
         if op=='ref-search':return ticket360.reference(self._data,q['role'],q.get('doc',''),q.get('period',''),q.get('page',0),q.get('size',25))
-        if op=='storage-status':return self._start(storage.status,self._data,q.get('days',storage.KEEP_DAYS))
+        if op=='storage-status':return self._start(storage.status,self._data,q.get('days',storage.KEEP_DAYS),self._ahead.earlier())
+        if op=='prepared-state':return self._ahead.state()
+        if op=='prepared-progress':return self._start(prepared.progress,self._data)
+        if op=='prepared-switch':
+            prepared.switch(self._data,q.get('on')=='1',self._actor);self._ahead.look(True)
+            return self._ahead.state()
+        if op=='prepared-clear':return self._start(prepared.clear,self._data,self._ahead.earlier(),self._say)
         if op=='restore-pick':
             path=self._dialog(slot='Backup')
             if not path:return None

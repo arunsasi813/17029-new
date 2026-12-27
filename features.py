@@ -261,7 +261,7 @@ OPS = {
     'reco-offsets': ['offsets.view'], 'reconciled-detail': ['offsets.view'], 'reconciled-export': ['offsets.export'], 'export-offsets': ['offsets.export'], 'reopen-check': ['offsets.reopen'], 'reopen-apply': ['offsets.reopen'],
     'ar-pending': ['ar.view'], 'ar-clear': ['ar.breakup'], 'ar-ccd': ['ar.ccd'], 'manual-take': ['ar.breakup'],
     # looking things up
-    '360-search': _document, '360-files': ['doc360.files'], '360-export': ['doc360.export'], '360-pdf': ['doc360.export'],
+    '360-search': _document, 'prepared-state': ['doc360.search'], 'prepared-progress': ['doc360.search'], '360-files': ['doc360.files'], '360-export': ['doc360.export'], '360-pdf': ['doc360.export'],
     'lookup-catalog': ['lookup.run'], 'lookup-file': ['lookup.run'], 'lookup-paste': ['lookup.run'], 'lookup-sheet': ['lookup.run'], 'lookup-list': ['lookup.run'], 'lookup-save': ['lookup.run'], 'lookup-delete': ['lookup.run'],
     'lookup-run': _lookup, 'lookup-export': lambda q: [*_lookup(q), 'lookup.export'],
     'report-summary': ['|'.join(VIEWS.values())], 'report-export': _report, 'period-transactions': ['reports.period'], 'period-export': ['reports.period', 'reports.export'], 'period-pack': ['reports.period', 'reports.export'],
@@ -276,7 +276,7 @@ OPS = {
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ['setup.accounts']),
 }
 # The app itself, lists that several screens need, a person's own settings, and what only administrators have.
-ALWAYS = set('update-start update-state update-save service-seen service-detail maintenance-save maintenance-extend maintenance-say maintenance-end maintenance-through release-pick release-own release-publish release-withdraw open-tab sub-parts year-list year-follow year-setup year-close year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now jobs-all job-stop names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
+ALWAYS = set('prepared-switch prepared-clear update-start update-state update-save service-seen service-detail maintenance-save maintenance-extend maintenance-say maintenance-end maintenance-through release-pick release-own release-publish release-withdraw open-tab sub-parts year-list year-follow year-setup year-close year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now jobs-all job-stop names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
              'coord-status coord-leave coord-request coord-reply coord-force coord-data-share coord-data-copy coord-shared-test coord-shared-save coord-shared-clear '
              'settings-users settings-group-save settings-group-remove settings-user-save settings-user-remove settings-staff-add settings-folder-pick settings-folder-save settings-folder-open settings-history '
              'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean originals-clear restore-pick restore-apply'.split())
