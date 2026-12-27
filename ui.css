@@ -281,7 +281,7 @@ td .link-cell:hover,th .link-cell:hover{background:none;filter:none;transform:no
 html[data-density] .dash-asks .pager{margin:0 0 0 auto}
 html[data-density] .dash-asks .pager button{height:33px}
 .dash-cards{grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:8px;margin:0 0 12px}
-.dash-cards .tile{position:relative;container-type:inline-size;gap:1px;padding:8px 12px 9px!important;overflow:hidden}
+.dash-cards .tile{position:relative;container-type:inline-size;grid-template-columns:minmax(0,1fr);gap:1px;padding:8px 12px 9px!important;overflow:hidden}
 .dash-cards .tile:first-child{grid-column:span var(--first,1)}
 .dash-cards .tile>span{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;line-height:1.35}
 .dash-cards .tile>span>span,.dash-cards .tile>small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
