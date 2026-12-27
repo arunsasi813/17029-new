@@ -10,9 +10,11 @@ import unittest
 from collections import namedtuple
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import datastore
+import desktop
 import engine as e
 import lookup
 import short_over
@@ -132,20 +134,42 @@ class ShortOver(Home):
 
 
 class Turns(unittest.TestCase):
-    def test_other_threads_get_their_turn(self):
-        """A job that only reads lines must let a screen in often; without a turn each question could wait for seconds."""
-        token, done, waits = stopping.Token(), threading.Event(), []
+    """A job that reads many lines steps aside while the page asks for something, and only then."""
+    def pauses(self, passed=None):
+        """How long the job sleeps at its turns within 200 lines. passed: the seconds since the page began to ask, None when it does not."""
+        seen = []
+        with stopping.under(stopping.Token()), patch.object(stopping, 'time', SimpleNamespace(sleep=seen.append, monotonic=time.monotonic)), \
+                patch.object(stopping, '_guests', int(passed is not None)), patch.object(stopping, '_until', time.monotonic() + 3 - (passed or 0)):
+            self.assertEqual(list(stopping.checked(range(200))), list(range(200)))
+        return seen
+
+    def test_it_steps_aside_only_for_a_screen(self):
+        self.assertEqual((self.pauses(), self.pauses(0)), ([0] * 4, [stopping.PAUSE] * 4))
+        self.assertEqual(self.pauses(4), [0] * 4)  # an answer that waits for the person does not hold up the job
+        self.assertEqual(list(stopping.checked('ab')), ['a', 'b'])  # outside a job nothing waits
+
+    def test_every_call_of_the_page_is_a_guest(self):
+        seen = []
+        with patch.object(desktop.Bridge, '_guard', lambda self, fn, *a: seen.append(stopping._guests)):
+            b = object.__new__(desktop.Bridge); b._rest = lambda much: None; b.call('x', {})
+        self.assertEqual((seen, stopping._guests), ([1], 0))
+
+    def test_an_answer_beside_a_job_that_reads(self):
+        stop = threading.Event()
         def read():
-            with stopping.under(token):
-                until = time.perf_counter() + 1.5
+            with stopping.under(stopping.Token()):
                 for _ in stopping.checked(iter(lambda: [x.upper().split() for x in ('a b', 'c d') * 20], None)):
-                    if time.perf_counter() > until:
+                    if stop.is_set():
                         break
-            done.set()
         t = threading.Thread(target=read); t.start()
-        while not done.is_set():
-            a = time.perf_counter(); time.sleep(.001); waits.append(time.perf_counter() - a)
-        t.join(); self.assertGreater(len(waits), 100)
+        try:
+            with closing(sqlite3.connect(':memory:')) as c, stopping.guest():
+                a = time.perf_counter()
+                for _ in range(300):
+                    c.execute('SELECT 1').fetchone()
+                self.assertLess(time.perf_counter() - a, 2.5)  # some hundredths of a second; without the turns up to several seconds
+        finally:
+            stop.set(); t.join()
 
 
 if __name__ == '__main__':
