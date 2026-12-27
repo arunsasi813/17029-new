@@ -143,8 +143,8 @@
       x.rows.length ? node('details', { class: 'run-part' }, node('summary', { text: `Invoices with a difference (${x.count > x.rows.length ? `the largest ${count(x.rows.length)} of ${count(x.count)}` : count(x.count)})` }), table(x.headers, x.rows, { ...doc360, primary: ['Subnominal', 'Period', 'Invoice Number', 'Currency', 'Billed amount', 'OF AED', 'Exchange difference (AED)', 'Rate used', 'Rate source'] })) : null);
   }
   /* The invoices that do not agree with CCD, with what OF and CCD have, and the CCD lines behind them. */
-  const SHORT = ['Subnominal', 'Period', 'Invoice Number', 'Currency', 'OF entered', 'CCD entered', 'OF minus CCD, entered', 'OF AED', 'CCD AED at the OF rate', 'OF minus CCD, AED', 'Result', 'In this draft'];
-  const CARD = ['Invoice Number', 'Document Number', 'Sale/Refund', 'Currency', 'Billed amount (signed)', 'AED at the OF rate', 'CCD month', 'OF entered of the invoice', 'OF AED of the invoice', 'CCD entered of the invoice', 'OF minus CCD, entered'];
+  const SHORT = ['Subnominal', 'Period', 'Invoice Number', 'Currency', 'OF entered', 'CCD entered', 'OF minus CCD, entered', 'OF AED', 'CCD AED', 'OF minus CCD, AED', 'Result', 'In this draft'];
+  const CARD = ['Invoice Number', 'Document Number', 'Sale/Refund', 'Currency', 'Billed amount (signed)', 'Billed AED', 'CCD month', 'OF entered of the invoice', 'OF AED of the invoice', 'CCD entered of the invoice', 'OF minus CCD, entered'];
   function unmatchedCCD(r) {
     if (!r.invoices) return block('Unmatched CCD', r.unmatched_headers, r.unmatched, 'Amounts under Invoice expected, CCD billed found and Still required are invoice totals, repeated for each contributing OF line.');  // a month from Excel
     const all = r.totals.filter(t => t[6]), told = line(), save = button('Download the issues and CCD details (.xlsx)', () => work(save, told, 'run-issues', { run: r.run }, x => { told.textContent = `Saved ${x.name}.`; }), { class: 'primary', 'data-part': 'files.save' });

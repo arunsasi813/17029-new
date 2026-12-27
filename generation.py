@@ -162,8 +162,8 @@ def ordered(period,files):
 # What OF booked against what the draft holds, for a scope that does not tie; the last column adds up to the difference.
 BRIDGE=('Subnominal','Period','Where','Reference','OF DOC','Currency','OF AED','Generated AED','Generated minus OF (AED)')
 # The invoices that do not agree with CCD, and their CCD lines, each with what OF has: what is left between the two is what the Input File Review shows.
-INVOICES=('Subnominal','Period','Invoice Number','OF DOC','Currency','OF entered','CCD entered','OF minus CCD, entered','OF AED','CCD AED at the OF rate','OF minus CCD, AED','OF lines','CCD lines','Result','In this draft','Why','CCD months searched','Next action')
-CARDS=('Subnominal','Period','Invoice Number','Document Number','Sale/Refund','Currency','Billed amount (signed)','AED at the OF rate','CCD file','CCD line','CCD month','In this draft','OF entered of the invoice','OF AED of the invoice','CCD entered of the invoice','OF minus CCD, entered')
+INVOICES=('Subnominal','Period','Invoice Number','OF DOC','Currency','OF entered','CCD entered','OF minus CCD, entered','OF AED','CCD AED','OF minus CCD, AED','OF lines','CCD lines','Result','In this draft','Why','CCD months searched','Next action')
+CARDS=('Subnominal','Period','Invoice Number','Document Number','Sale/Refund','Currency','Billed amount (signed)','Billed AED','CCD file','CCD line','CCD month','In this draft','OF entered of the invoice','OF AED of the invoice','CCD entered of the invoice','OF minus CCD, entered')
 TOTALS=('Subnominal','Period','Invoices in OF','OF AED','Matched with CCD','OF AED matched','Not matched','OF AED not matched','CCD AED found for them','OF minus CCD, AED')
 UNMATCHED=('Subnominal','Period','Invoice Number','OF file','OF line','OF DOC','OF GL Date','Currency','OF line entered','OF line AED','OF rate (raw)','Invoice expected','CCD billed found','Still required','Coverage checked','Next action','Reason')
 
