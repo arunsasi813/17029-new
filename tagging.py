@@ -296,8 +296,6 @@ def wishes(c, data, allowed=None):
         raise ValueError('The list needs a column with the Line ID (or the document). Download the Excel list and fill that one.')
     if not (amounts or any(k in spot for k in ('entry', 'to', 'remarks', 'comment', 'notes'))):
         raise ValueError('The list has no Entry, account or Final remarks column to read.')
-    if len(data['rows']) > LIMIT + 500:
-        raise ValueError(f'Use at most {LIMIT:,} rows at a time.')
     by_name = {a['name'].casefold(): a for a in known.values() if a['kind'] != 'own'}
     transfer = next((a['key'] for a in known.values() if a['kind'] == 'transfer' and a['active']), None)
     subs = {s for s, _, _ in accounts.subnominals(c)}

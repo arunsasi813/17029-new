@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from itertools import islice
 import archive
+import datastore
 import headings
 import linefiles
 import originals as uploaded_files
@@ -234,7 +235,7 @@ def pairs(path):
 
 def upload(home,path,period,actor=''):
  import engine
- path=Path(path);period=engine.period_key(period);stamp=datetime.now(timezone.utc).isoformat()
+ path=Path(path);period=engine.period_key(period);datastore.fits(home,path);stamp=datetime.now(timezone.utc).isoformat()
  with closing(pool.db(home)) as c,c,linefiles.Lines(home,pool=c,archives=True) as lines,closing(pairs(path)) as data:  # a link in the archive is not added again
   prepare(c)
   top=next(data);found=target(next(data,()))

@@ -1,4 +1,33 @@
-# The EMD file and the Paid Seat file (version 2026.12.5)
+# Files of any size (version 2026.12.6)
+
+There is no limit any more to the size of a file that is loaded: OF, SLP3209, CCD4009 and its difference, Exchange IT, LG, RAF, EMD, Paid Seat, Reissue, Short / Over, receivables, openings and exchange rates. Lists for Bulk Lookup, comments and notes, accounts, splits and a manual month can have any number of rows, and any number of files can be picked at once. An Excel sheet itself ends at 1,048,576 rows; more than that needs a text or CSV file.
+
+What a load needs instead:
+
+- **Room on the drive.** The app keeps every uploaded file untouched and writes a work copy while it loads. Before it starts, it checks that the drive has room for both, and says how much is missing. **Settings > Storage** clears the kept originals by month of upload.
+- **If the drive or the memory gets full all the same**, the app says so in plain words. Nothing of that file is saved, and the next file of the same pick is still loaded.
+- **Time.** A large file can be stopped in **Insights > Jobs**. What was not finished is not saved. Other screens can be used meanwhile.
+
+**Measured** with made-up files on a computer with 4 cores:
+
+| File | Lines | Time | Memory |
+|---|---|---|---|
+| OF, 351 MB | 1,060,000 | 30 s | 61 MB |
+| OF, SLP and CCD picked together, 351 MB each | 3,805,000 | 77 s | 277 MB |
+| Generate one subnominal from these three | | 38 s | 277 MB |
+| Input File Review of the three | | 29 s | 767 MB |
+| LG, 351 MB | 1,125,000 | 28 s | 270 MB |
+| EMD, CSV of 300 MB | 1,865,000 | 39 s | 348 MB |
+| EMD, Excel of 168 MB | 300,000 | 36 s | 333 MB |
+| Paid Seat, CSV of 300 MB | 1,530,000 | 31 s | 295 MB |
+| Short / Over, CSV of 301 MB | 1,500,000 | 54 s | 141 MB |
+| List for Bulk Lookup, 25 MB | 1,355,000 | 14 s | 853 MB |
+
+Your PC and the shared drive will differ. On a shared folder the untouched original and its compressed copy go to that folder, so a slow connection adds time.
+
+Limits that stay are not about uploads: a custom report export has 250,000 single lines, and a list downloaded for accounts has 100,000 lines and one for splits 50,000.
+
+# The EMD file and the Paid Seat file
 
 Both are loaded in **Input Centre > Load files** or on their own screens. Columns are found by their headings, in any order and on any sheet. Other columns do not matter.
 
@@ -861,7 +890,7 @@ In **Exception Pool > Split lines**, enter the Line ID, or click a Line ID in th
 
 ### Many lines from Excel
 
-**Exception Pool > Split lines > Many lines from Excel** splits up to 50,000 rows at once:
+**Exception Pool > Split lines > Many lines from Excel** splits any number of rows at once (a list downloaded from the app has up to 50,000):
 
 1. **Download the template**, with the open lines of a subnominal, month and account, or empty. Each line has its Line ID, document and AED, beside the cells for a part: document, invoice, entered value, **Part AED**, Sale / Refund and comment. Choose how many rows each line gets, one for each part; more can be copied below. **Left to allot** counts what is still missing.
 2. **Fill it in.** The parts of a line must add up to it, or leave one part without an amount: it gets the rest. The parts of a negative line can be typed without the minus.
@@ -925,7 +954,7 @@ The menu is grouped by task and can be reduced to icons. The magnifier in the to
 **Input Centre > Load files** (also in **Ctrl K**) takes any files at once: OF, SLP, CCD4009, Exchange IT, LG, RAF, Paid Seat, EMD, Reissue and exchange rates. Each file is recognised by its headings, not by its name. An SLP3209 file is taken as SLP, LG or RAF by the accounts in its lines. The next window lists every file with its type, its month and, for a source, its subnominal. Correct what is wrong, untick what you do not want, then select **Load**.
 
 - The month comes from the file's content or its name (`LG_SEP-26.txt`, `RAF 2026-09.txt`). When neither says it, the month of the other files is proposed. Always check it.
-- Each file is loaded on its own: one that is refused shows its reason and does not stop the others. Up to 60 files at a time.
+- Each file is loaded on its own: one that is refused shows its reason and does not stop the others. Any number of files can be picked at once.
 - A file whose headings are not known can still be loaded: choose its type.
 - The register screens have their own **Load** button for one kind of file. The earlier form, with All, Include and Exclude, is under **Register a source by hand** in Input Centre.
 
@@ -991,7 +1020,7 @@ The original files stay archived, so a removed column can be read again from its
 
 **What it does.** Check thousands of documents, tickets, amounts or any other values against a table in one go, then export the result to Excel. Open **Bulk Lookup** from the Overview (it sits next to Reports). Nothing in the workspace is changed: the databases are opened read-only.
 
-**1. Values to look up.** Choose an Excel workbook (.xlsx, first sheet, or pick another sheet) or a CSV / text file whose first row holds the column names. Or paste cells copied from Excel; a single column without a heading also works (untick "First row holds the column names"). Up to 200,000 rows and 60 columns. Long document numbers that Excel keeps as numbers are read back as whole numbers, so 1762858263650 stays 1762858263650.
+**1. Values to look up.** Choose an Excel workbook (.xlsx, first sheet, or pick another sheet) or a CSV / text file whose first row holds the column names. Or paste cells copied from Excel; a single column without a heading also works (untick "First row holds the column names"). A list can have any number of rows, and up to 250 columns. Long document numbers that Excel keeps as numbers are read back as whole numbers, so 1762858263650 stays 1762858263650.
 
 **2. Table to look in.**
 - Pools: Exception Pool, Offset Pool, pool lines in any state, Opening breakup.

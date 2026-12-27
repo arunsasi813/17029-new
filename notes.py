@@ -37,7 +37,6 @@ FIELDS = {
 TEXTS = (*reports.META, 'order')
 KEYS = ('uid', 'common', 'doc', 'inv', 'ofdoc')
 MODES = {'replace': 'Replace the text', 'append': 'Add after the text', 'fill': 'Only fill empty texts'}
-LIMIT = 100_000
 SHOW = 200
 HEAD = ('Row', 'Given', 'Line ID', 'Subnominal', 'Month', 'Document', 'AED', 'Result')
 UID = re.compile(r'(?:[0-9]{10}|L[0-9A-Z]{9}|L-[0-9A-F]{32})')
@@ -164,8 +163,6 @@ def _plan(c, data, spot, mode, allowed):
         raise ValueError('Choose the column with the comment, the final remarks, the notes or the order code.')
     if len(set(spot.values())) != len(spot):
         raise ValueError('Each column can be used for one thing only.')
-    if len(data['rows']) > LIMIT:
-        raise ValueError(f'Use at most {LIMIT:,} rows at a time.')
     count, listed = dict(rows=0, lines=0, same=0, missing=0, problems=0, empty=0), {}
     by_ofdoc = by_common = False
     wanted, first, shown, bad, lines = {}, {}, [], [], {}

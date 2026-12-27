@@ -12,6 +12,7 @@ from datetime import date
 from pathlib import Path
 
 import ccd_diff
+import datastore
 import emd
 import engine as e
 import generation as g
@@ -23,7 +24,6 @@ import related
 import ticket360
 import tickets
 
-MAX_FILES = 60
 # role: (file dialog filter, wording of one file's result)
 ROLES = {
     'LG': ('LG and RAF files (*.txt;*.dlt)', '{inserted:,} lines added, {duplicates:,} already registered, {unlinked:,} without a ticket'),
@@ -213,7 +213,11 @@ def load_all(home, items, actor, save=lambda label, fn: fn(), say=lambda text: N
         except (ValueError, UnicodeError) as exc:
             out.append(dict(name=name, period=period, ok=False, text=str(exc)))
         except OSError as exc:
-            out.append(dict(name=name, period=period, ok=False, text=f'The file cannot be read ({exc.strerror or exc}).'))
+            out.append(dict(name=name, period=period, ok=False, text=datastore.full(exc) or f'The file cannot be read ({exc.strerror or exc}).'))
+        except Exception as exc:  # the drive or the memory is full: the files before it are loaded, and the rest may be smaller
+            if not (text := datastore.full(exc)):
+                raise
+            out.append(dict(name=name, period=period, ok=False, text=text))
     if any(r['ok'] and item['role'] == 'OF' for r, item in zip(out, items)):
         import entries
         found = save('Entries found in OF', lambda: entries.fetch(home, say))

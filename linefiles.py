@@ -39,6 +39,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 import datastore
+import stopping
 import wildcard
 
 _here = threading.local()  # what choosing() says
@@ -575,7 +576,7 @@ class Lines:
         """Put rows for write() into a work file. Before the save begins, reading a long upload does not hold up other saves."""
         text = self.temp / f'{uuid.uuid4().hex}.csv'
         with open(text, 'w', encoding='utf-8', newline='') as f:
-            csv.writer(f, quoting=csv.QUOTE_NOTNULL, lineterminator='\n').writerows(rows)
+            csv.writer(f, quoting=csv.QUOTE_NOTNULL, lineterminator='\n').writerows(stopping.checked(rows))
         return text if text.stat().st_size else None
 
     def listed(self, name, texts):

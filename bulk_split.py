@@ -44,7 +44,7 @@ PLAIN = {'p_aed': ('aed', 'amount', 'amount aed', 'accounted aed'), 'p_doc': FIE
          'p_comment': ('comment', 'comments'), 'p_order': order_codes.HEADS}
 PARTS = tuple(PLAIN)
 HEAD = ('Row', 'Line ID', 'Subnominal', 'Month', 'Document', 'AED', 'Parts')
-LIMIT = 50_000    # rows of a list, or lines and rows of a template
+LIMIT = 50_000    # lines and rows of a template
 COUNTED = 10_000  # rows with a formula for what is left: each of them looks at all the rows
 SHOW = 200
 TIMES = 20        # rows of the template for each line
@@ -160,8 +160,6 @@ FIND = "SELECT i.*,s.active,coalesce(a.entry,'') entry FROM item i JOIN scope s 
 def _wishes(c, data, allowed):
     """({Line ID: dict(rows, parts, line)}, problems, counts) of a list."""
     spot, asked, bad, count, named = columns(data['headers']), {}, [], dict(rows=0, empty=0), {}
-    if len(data['rows']) > LIMIT:
-        raise ValueError(f'Load at most {LIMIT:,} rows at a time.')
     keys = {k: i for k, i in spot.items() if not k.startswith('p_')}
     for n, row in enumerate(data['rows'], 2 if data.get('named', True) else 1):
         part = {k[2:]: row[spot[k]].strip() for k in PARTS if k in spot}

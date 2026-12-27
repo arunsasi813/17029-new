@@ -96,7 +96,7 @@ class Files(App):
             self.assertEqual([*rows], [(2, ('2858000001', 'INV1', 'OF1', 'AED', '10.00', '10.00', 'SLP', ''))])
         head = ['', *short_over.REQUIRED[::-1], 'My note', 'My note']; values = dict(zip(short_over.REQUIRED, ('17029', '164', 'REF1', '2858000001', '5.00')))
         raw = '\n'.join(','.join(x) for x in (head, ['', *(values[k] for k in short_over.REQUIRED[::-1]), 'a', 'b'])).encode()
-        _, found, _, _ = short_over.parse(self.file('s.csv', raw), '17029', '164'); self.assertEqual(found['REF1'][3], '5.00')
+        found = {r[0]: r for r in short_over.parse(self.file('s.csv', raw), '17029', '164', {})}; self.assertEqual(found['REF1'][3], '5.00')
 
     def test_registers(self):
         reissue = self.file('reissue.xlsx', book([['My note', 'Document', '', 'Original Ticket', 'My note'], ['x', '2858000002', 1, '2858000001', 'y']], 'Sheet7', 2, [('Cover', [['Reissues of a month']])]))

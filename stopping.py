@@ -65,13 +65,16 @@ def check():
 
 
 def checked(rows, every=2000):
-    """rows, with a look now and then whether the job is to stop."""
+    """rows, with a look now and then whether the job is to stop, and a turn for the other threads: a screen asks many short questions, and
+    without it each could wait seconds while a large file is read."""
     if getattr(_here, 'token', None) is None:
         yield from rows
         return
     for n, row in enumerate(rows):
-        if not n % every:
-            check()
+        if not n % 50:
+            time.sleep(0)
+            if not n % every:
+                check()
         yield row
 
 

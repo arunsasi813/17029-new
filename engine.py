@@ -15,7 +15,6 @@ SPECS={
  'OF': ('\t', {'Nominal','Sub Nominal','Financial Period','Financial Year','Accounted Value','Entered Value','Currency','Cost Center','Reconciliation Code','Feeder Ref No.','Source Module','Category','Batch Source'}),
  'SLP': ('|', {'Reference No','Fin. Year','JV Source','Other Reference','Account Code','Cost Centre','Reco. Code','Currency Code','Amount','Amount in Default Currency'}),
  'CCD': ('|', {'Invoice/Credit Note','Carrier Numeric Code','Document Number','Billing Currency','Billed Amount','Sale/Refund','Process Date','File Name'})}
-MAX_BYTES=150*1024*1024
 ZERO=Decimal(0)
 CENT=Decimal('0.01')  # every amount is stored and shown with 2 decimals
 MONTHS='JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split()
@@ -203,7 +202,7 @@ def upload(home,role,kind,coverage,name,stream,length,options=None,actor=''):
  if kind=='interim' and role=='SLP' and options is None:raise ValueError('Register interim SLP for one specified subnominal.')
  spec=intake.config(role,coverage,options) if options is not None else None
  coverage=spec[0][0] if spec else period_key(coverage)
- if not 0<length<=MAX_BYTES: raise ValueError('Upload must be between 1 byte and 150 MiB')
+ datastore.fits(home,name,length)
  base=Path(home); inbox=datastore.area(home,'objects'); inbox.mkdir(parents=True,exist_ok=True)
  name=name.replace('\\','/').split('/')[-1][:180] or 'upload'
  with tempfile.NamedTemporaryFile(dir=base,delete=False) as t:

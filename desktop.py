@@ -179,9 +179,9 @@ class Bridge:
         except sqlite3.IntegrityError as e:
             if ' is closed. Nothing can be changed' in str(e): return {'ok':False,'error':str(e)}  # the triggers of a closed year (years.guard)
             logging.exception('Desktop operation failed'); return {'ok':False,'error':'Could not complete this operation. Check the files and desktop.log.'}
-        except Exception:
+        except Exception as e:
             logging.exception('Desktop operation failed')
-            return {'ok':False,'error':'Could not complete this operation. Check the files and desktop.log.'}
+            return {'ok':False,'error':datastore.full(e) or 'Could not complete this operation. Check the files and desktop.log.'}
 
     def _dialog(self, save=False, slot=None, filename=None, multiple=False):
         import webview
@@ -266,7 +266,6 @@ class Bridge:
         if role not in (*uploads.ROLES,uploads.ANY): raise ValueError('Choose a listed file type.')
         paths=self._dialog(slot=role,multiple=True)
         if not paths: return None
-        if len(paths)>uploads.MAX_FILES: raise ValueError(f'Pick at most {uploads.MAX_FILES} files at a time.')
         def look():
             out=[]; kept={}
             for i,path in enumerate(paths,1):
@@ -554,7 +553,7 @@ class Bridge:
             try:
                 with path.open('rb') as f:
                     result.append(dict(engine.upload(self._data,q['role'],q['kind'],q['period'],path.name,f,os.fstat(f.fileno()).st_size,opts,self._actor),name=path.name))
-            except (ValueError,OSError) as exc:result.append(dict(name=path.name,error=str(exc)))
+            except (ValueError,OSError) as exc:result.append(dict(name=path.name,error=datastore.full(exc) or str(exc)))
         if q['role']=='OF' and any('id' in r for r in result):
             import entries
             found=entries.fetch(self._data,self._say)

@@ -70,7 +70,7 @@ def save(path,q,rows=()):
 
 
 def digest(path):
-    if not 0<path.stat().st_size<=e.MAX_BYTES: raise ValueError('Opening file exceeds the local file size limit.')
+    if not path.stat().st_size: raise ValueError(f'{path.name} is empty.')
     with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
 

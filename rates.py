@@ -19,6 +19,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import datastore
 import engine as e
 import originals
 
@@ -301,10 +302,12 @@ def read(path, period=''):
 def upload(home, path, period, actor):
     """Register a rate file. Returns how many rates are new, changed and unchanged."""
     path = Path(path)
-    if not 0 < path.stat().st_size <= 20 * 1024 * 1024:
-        raise ValueError('The exchange rate file must be between 1 byte and 20 MB.')
+    datastore.fits(home, path)
     period = e.period_key(period) if period else ''
-    data = path.read_bytes()
+    with open(path, 'rb') as f:
+        digest = hashlib.sha256()
+        while block := f.read(1024 * 1024):
+            digest.update(block)
     found = read(path, period)
     with closing(e.db(home)) as c, c:
         schema(c)
@@ -313,9 +316,8 @@ def upload(home, path, period, actor):
         new = {k: v for k, v in found.items() if k not in have}
         changed = {k: v for k, v in found.items() if k in have and have[k] != v}
         if new or changed:
-            sha = hashlib.sha256(data).hexdigest()
             ident = c.execute('INSERT INTO fx_file(name, sha, actor, added, changed) VALUES(?,?,?,?,?)',
-                              (path.name, sha, actor, len(new), len(changed))).lastrowid
+                              (path.name, digest.hexdigest(), actor, len(new), len(changed))).lastrowid
             c.executemany('INSERT INTO fx_rate(ccy, period, file, rate) VALUES(?,?,?,?)',
                           [(ccy, month, ident, format(rate, 'f')) for (ccy, month), rate in sorted((new | changed).items())])
             originals.keep(c, home, path, 'Exchange rates', ident, actor)

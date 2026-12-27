@@ -184,6 +184,41 @@ def keep(src, dst):
     return dst
 
 
+def _size(n):
+    return f'{n / 1048576:,.0f} MB' if n >= 1048576 else 'less than 1 MB'
+
+
+def fits(home, path, size=None):
+    """The size of a file that is to be loaded. There is no limit to it. Refused is an empty file, and one the drives have no room for:
+    at the least a work copy is written in the data folder and the untouched original where the originals are kept."""
+    path = Path(path)
+    size, need = path.stat().st_size if size is None else size, {}
+    if not size:
+        raise ValueError(f'{path.name} is empty.')
+    for folder in (Path(home), area(home, 'uploaded-files')):
+        try:
+            while not folder.is_dir() and folder != folder.parent:
+                folder = folder.parent
+            drive, free = os.stat(folder).st_dev, shutil.disk_usage(folder).free
+        except OSError:  # nobody can say: then the load itself does
+            continue
+        need[drive] = need.get(drive, 0) + size
+        if free < need[drive]:
+            raise ValueError(f'{path.name} has {_size(size)}. Loading it needs at least {_size(need[drive])} free on the drive of {folder}, and {_size(free)} is free. Nothing was loaded.')
+    return size
+
+
+def full(exc):
+    """What to say when a step ended because the drive or the memory was full, else ''."""
+    text = str(exc).casefold()
+    if isinstance(exc, MemoryError) or type(exc).__name__ == 'OutOfMemoryException' and 'temp_directory' not in text and 'disk' not in text:
+        return 'This PC ran out of memory, so nothing was saved. Close other programs and try again.'
+    if (isinstance(exc, OSError) and (exc.errno == errno.ENOSPC or getattr(exc, 'winerror', None) in (39, 112)) or getattr(exc, 'sqlite_errorcode', None) == sqlite3.SQLITE_FULL
+            or type(exc).__module__.startswith(('duckdb', '_duckdb')) and any(x in text for x in ('no space left', 'not enough space', 'max_temp_directory_size'))):
+        return 'The drive is full, so nothing was saved. Make room on the drive with the data folder, and on the one with the shared folder, and try again.'
+    return ''
+
+
 def is_packed(path):
     with open(path, 'rb') as f:
         return f.read(2) == PACKED

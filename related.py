@@ -200,8 +200,9 @@ def paid_upload(home, path, month, actor):
     import workspace
     from collections import Counter
     path, month = Path(path), e.period_key(month)
-    if path.suffix.lower() not in ('.xlsx','.csv','.txt','.tsv') or not 0 < path.stat().st_size <= e.MAX_BYTES:
-        raise ValueError('Choose an .xlsx workbook or a CSV or text file up to 150 MiB.')
+    if path.suffix.lower() not in ('.xlsx','.csv','.txt','.tsv'):
+        raise ValueError('Choose an .xlsx workbook or a CSV or text file.')
+    datastore.fits(home,path)
     told=dict(rows=0,left=0,wrong=0,first='',status=Counter())
     with tempfile.TemporaryDirectory(dir=home) as tmp:
         copy=Path(tmp,'input'+path.suffix.lower())

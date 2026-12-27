@@ -137,8 +137,7 @@ def _open(home, c, month, path, say, keep=None):
     month, path = e.period_key(month), Path(path)
     if path.suffix.lower() != '.dlt':
         raise ValueError('Select the original CCD4009 .dlt file.')
-    if not 0 < path.stat().st_size <= e.MAX_BYTES:
-        raise ValueError('Choose a file up to 150 MiB.')
+    datastore.fits(home, path)
     file = holding(c, month)
     if file is None:
         raise ValueError(archive.missing(c, 'CCD', month) or f'No CCD file is loaded for {month} yet. Load this one as the CCD4009 file of the month.')

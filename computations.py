@@ -188,12 +188,12 @@ def _done(b, run, step, kept, say):
         step['text'], state = str(exc), WAITING
     except ValueError as exc:
         step['text'], state = str(exc), FAILED
-    except (Exception, stopping.Stopped):
+    except (Exception, stopping.Stopped) as exc:
         if stopping.asked():
             state = STOPPED
         else:
             logging.exception('Computation of %s failed: %s', step['sub'], step['kind'])
-            step['text'], state = 'It could not be completed. See desktop.log.', FAILED
+            step['text'], state = datastore.full(exc) or 'It could not be completed. See desktop.log.', FAILED
     finally:
         sides.use(side)
     step['seconds'] = round(time.perf_counter() - began, 1)

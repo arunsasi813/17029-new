@@ -12,6 +12,7 @@ jobs replace whole databases or folders: they run alone.
 import re
 import time
 
+import datastore
 import stopping
 
 COMPUTE = 'compute-start'
@@ -114,7 +115,7 @@ def ended(x, job):
     exc = job.exception()
     if exc is None:
         return 'stopped' if x['op'] == COMPUTE and x['token'].asked else 'done', told(x['op'], job.result())  # the computations say themselves how far they came
-    return 'stopped' if isinstance(exc, Ended) else 'failed', str(exc) if isinstance(exc, ValueError) else 'It could not be completed. See desktop.log.'
+    return 'stopped' if isinstance(exc, Ended) else 'failed', str(exc) if isinstance(exc, ValueError) else datastore.full(exc) or 'It could not be completed. See desktop.log.'
 
 
 def everything(facts, jobs, steps, past):

@@ -27,12 +27,14 @@ import order_codes
 import related
 import report_builder as rb
 import report_style
+import stopping
 
-MAX_ROWS = 200_000
 MAX_COLUMNS = 250
 MAX_CELL = 1000
-MAX_LINES = 500_000       # matching lines kept when every match is shown
-MAX_COUNTED = 3_000_000   # matching lines counted when only the first match is shown
+MAX_LINES = 500_000       # matching lines kept when every match is shown,
+LINES_A_ROW = 3           # or so many for each row of a longer list
+MAX_COUNTED = 3_000_000   # matching lines counted when only the first match is shown,
+COUNTED_A_ROW = 10        # or so many for each row
 MAX_RULES = 10
 MAX_CONDITIONS = 10
 PREVIEW = 200
@@ -157,7 +159,7 @@ def catalog(sources=SOURCES):
                    fields=[dict(key=f, label=label(f), numeric=f in s['numeric']) for f in s['fields']])
               for k, s in sources.items()]
     kinds = [dict(key=k, label=v[0], join=v[1], param=v[2], help=HELP[k]) for k, v in KINDS.items()]
-    return dict(tables=tables, kinds=kinds, limits=dict(rows=MAX_ROWS, columns=MAX_COLUMNS, lines=MAX_LINES))
+    return dict(tables=tables, kinds=kinds, limits=dict(columns=MAX_COLUMNS, lines=MAX_LINES))
 
 # ---- reading the list ---------------------------------------------------------------------------
 
@@ -184,7 +186,7 @@ def _cell(v):
 
 def _table(records, header):
     head, rows = None, []
-    for rec in records:
+    for rec in stopping.checked(records):
         rec = [_cell(x) for x in rec]
         while rec and rec[-1] == '':
             rec.pop()
@@ -193,8 +195,6 @@ def _table(records, header):
         if header and head is None:
             head = rec
             continue
-        if len(rows) >= MAX_ROWS:
-            raise ValueError(f'Use at most {MAX_ROWS:,} rows at a time. Split the list and run it in parts.')
         if any(len(x) > MAX_CELL for x in rec):
             raise ValueError(f'Row {len(rows) + (2 if header else 1)} has a value longer than {MAX_CELL:,} characters.')
         rows.append(rec)
@@ -215,7 +215,7 @@ def _table(records, header):
             name = f'{base} ({n})'
         seen.add(name.lower())
         names.append(name)
-    return dict(headers=names, rows=[r + [''] * (width - len(r)) for r in rows])
+    return dict(headers=names, rows=[r if len(r) == width else r + [''] * (width - len(r)) for r in rows])
 
 
 def read_file(path, sheet=None):
@@ -238,18 +238,18 @@ def read_file(path, sheet=None):
             wb.close()
         return dict(data, name=path.name, sheets=names, sheet=name)
     if ext in ('.csv', '.txt', '.tsv'):
-        raw = path.read_bytes()
-        if len(raw) > 200_000_000:
-            raise ValueError('The file is larger than 200 MB. Split the list and run it in parts.')
-        for encoding in ('utf-8-sig', 'cp1252'):
-            try:
-                text = raw.decode(encoding)
-                break
-            except UnicodeDecodeError:
-                continue
-        first = text.split('\n', 1)[0]
-        sep = '\t' if '\t' in first else ';' if first.count(';') > first.count(',') else ','
-        return dict(_table(csv.reader(io.StringIO(text, newline=''), delimiter=sep), True), name=path.name, sheets=[], sheet='')
+        encoding = 'utf-8-sig'
+        try:
+            with open(path, encoding=encoding) as f:
+                while f.read(1024 * 1024):
+                    pass
+        except UnicodeDecodeError:
+            encoding = 'cp1252'
+        with open(path, encoding=encoding, newline='') as f:
+            first = f.readline()
+            f.seek(0)
+            sep = '\t' if '\t' in first else ';' if first.count(';') > first.count(',') else ','
+            return dict(_table(csv.reader(f, delimiter=sep), True), name=path.name, sheets=[], sheet='')
     if ext == '.xls':
         raise ValueError('Save the .xls workbook as .xlsx (Excel Workbook) first.')
     raise ValueError('Choose an Excel workbook (.xlsx) or a CSV or text file.')
@@ -548,6 +548,7 @@ def run(home, data, raw, dest=None, actor=''):
     seen = set()          # (row, line) already counted, when only the first match is kept
     looked = set()        # input rows with a value to look up
     total = 0
+    most = max(MAX_LINES, LINES_A_ROW * len(rows)) if q['mode'] == 'all' else max(MAX_COUNTED, COUNTED_A_ROW * len(rows))
     with closing(_connect(home)) as c, closed.Closed(home, c) as files:
         stop = started + TIME_LIMIT
         c.set_progress_handler(lambda: int(time.monotonic() > stop), 100_000)
@@ -599,8 +600,8 @@ def run(home, data, raw, dest=None, actor=''):
                         m[line] = (values, g)
                         counts[rid] += 1
                         total += 1
-                        if total > MAX_LINES:
-                            raise ValueError(f'More than {MAX_LINES:,} lines match. Add a condition, or show only the first match.')
+                        if total > most:
+                            raise ValueError(f'More than {most:,} lines match. Add a condition, or show only the first match.')
                     else:
                         if multi:
                             if (rid, line) in seen:
@@ -608,8 +609,8 @@ def run(home, data, raw, dest=None, actor=''):
                             seen.add((rid, line))
                         counts[rid] += 1
                         total += 1
-                        if total > MAX_COUNTED:
-                            raise ValueError(f'More than {MAX_COUNTED:,} lines match. Add a condition to the rules.')
+                        if total > most:
+                            raise ValueError(f'More than {most:,} lines match. Add a condition to the rules.')
                         if rid not in found:
                             found[rid] = (values, g)
         except sqlite3.OperationalError as exc:

@@ -161,8 +161,8 @@ def identify(home, path):
     """(role, proposal) for one file. The proposal has period, note and subs where the content gives them."""
     path = Path(path)
     suffix = path.suffix.lower()
-    if not 0 < path.stat().st_size <= e.MAX_BYTES:
-        raise ValueError('Choose a file up to 150 MiB.')
+    if not path.stat().st_size:
+        raise ValueError('The file is empty.')
     if suffix == '.xlsx':
         from openpyxl import load_workbook
         book = load_workbook(path, read_only=True, data_only=True)

@@ -418,7 +418,7 @@ def store(home,path):
  import order_codes
  from openpyxl import load_workbook
  if path.suffix.lower()!='.xlsx': raise ValueError('Choose a Receivables .xlsx file.')
- if not 0<path.stat().st_size<=e.MAX_BYTES: raise ValueError('Receivables file exceeds the local file limit.')
+ datastore.fits(home,path)
  folder=datastore.area(home,'receivables-input');folder.mkdir(parents=True,exist_ok=True);h=hashlib.sha256();temp=None
  try:
   with tempfile.NamedTemporaryFile(dir=folder,delete=False) as out,path.open('rb') as src:

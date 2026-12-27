@@ -6,13 +6,13 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.5'
+NUMBER = '2026.12.6'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'EMD: Document is the EMD number, with Coupon No, Gross prorate value and Prorate currency; RFIC and RFIS are kept; no linked ticket and no AED amount are asked for',
-    'EMD: the month of each row comes from Month of Uplift, also when a file has several months; files loaded earlier are read again when the registers are computed',
-    'Paid Seat: the refund requests with document, currency, OST amount, refund status and the other amounts',
-    'Paid Seat in the Exception Pool: only requests with the refund status Accepted, in their currency',
+    'Files of any size can be loaded: there is no limit any more for OF, SLP, CCD, Exchange IT, LG, RAF, EMD, Paid Seat, Reissue, Short / Over, receivables, openings and rates',
+    'Lists of any length for Bulk Lookup, comments and notes, accounts, splits and a manual month; any number of files at once',
+    'Before a load the app checks that the drive has room, and says so when it is full; nothing is saved by half',
+    'Other screens answer at once while a large file is loaded',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

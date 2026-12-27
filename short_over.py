@@ -1,8 +1,10 @@
 """Versioned account snapshots. Reference only; no posting or clearing of 17029 items."""
+import codecs
 import csv
-import io
 import json
 import re
+import shutil
+import sqlite3
 from contextlib import closing
 from datetime import date
 from decimal import Decimal
@@ -16,6 +18,7 @@ import tickets
 import offsets
 import originals
 import report_style
+import stopping
 import wildcard
 from intake import reason_text
 
@@ -54,35 +57,57 @@ def configure(home,q,actor):
     return 'Account setting saved.'
 
 
-def parse(path,n,s):
+def digest(path):
+    """(SHA-256, encoding) of a CSV, read a piece at a time."""
     if path.suffix.lower()!='.csv':raise ValueError('Select the original CSV extract.')
+    found,text,code=sha256(),codecs.getincrementaldecoder('utf-8')(),'utf-8-sig'
     try:
-        with path.open('rb') as f:raw=f.read(128*1024*1024+1)
+        with path.open('rb') as f:
+            while block:=f.read(1024*1024):
+                found.update(block)
+                try:
+                    if code=='utf-8-sig':text.decode(block)
+                except UnicodeDecodeError:code='cp1252'
     except OSError as ex:raise ValueError('The selected CSV is no longer readable.') from ex
-    if len(raw)>128*1024*1024:raise ValueError('CSV exceeds the 128 MiB desktop import limit.')
-    try:raw.decode(code:='utf-8-sig')
-    except UnicodeDecodeError:raw.decode(code:='cp1252')
-    r=csv.reader(io.TextIOWrapper(io.BytesIO(raw),encoding=code,newline=''),strict=True)
-    result={};other=0
-    try:
-        head=[x.strip() for x in next(r,[])]
-        at=headings.places(head,REQUIRED,what='The CSV')
-        if at is None:raise ValueError('The CSV lacks the column '+', '.join(headings.lacking(head,REQUIRED))+'.')
-        cols=[at[x] for x in REQUIRED]
-        for row in r:
-            line=r.line_num
-            if not row or not any(x.strip() for x in row):continue
-            if len(row)<=max(cols) or any(x.strip() for x in row[len(head):]):raise ValueError(f'CSV line {line}: wrong number of columns.')
-            an,sub,ref,code,amount=[row[i].strip() for i in cols]
-            if account(an,sub)!=(n,s):other+=1;continue
-            if not ref or len(ref)>160 or ref in result:raise ValueError(f'CSV line {line}: missing, overlong or duplicate System Ref No.')
-            if not re.fullmatch(r'[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|[+-]?\.[0-9]+',amount) or len(amount)>32:
-                raise ValueError(f'CSV line {line}: invalid Base Amount.')
-            aed=str(engine.round2(Decimal(amount.replace(',',''))))  # stored with 2 decimals, half up
-            doc=tickets.ticket(code) or ''
-            result[ref]=(ref,code,code if doc==code else doc,aed,line)
-    except csv.Error as ex:raise ValueError(f'Invalid CSV near line {r.line_num}: {ex}') from ex
-    return sha256(raw).hexdigest(),result,other,raw
+    try:text.decode(b'',code=='utf-8-sig')
+    except UnicodeDecodeError:code='cp1252'
+    return found.hexdigest(),code
+
+
+def parse(path,n,s,told,code='utf-8-sig'):
+    """The lines of an account in a CSV: (reference, code, document, AED, line). told gets the line that is read and how many belong to other
+    accounts."""
+    told.update(line=0,other=0)
+    with path.open(encoding=code,newline='') as f:
+        r=csv.reader(f,strict=True)
+        try:
+            head=[x.strip() for x in next(r,[])]
+            at=headings.places(head,REQUIRED,what='The CSV')
+            if at is None:raise ValueError('The CSV lacks the column '+', '.join(headings.lacking(head,REQUIRED))+'.')
+            cols=[at[x] for x in REQUIRED]
+            for row in stopping.checked(r):
+                line=told['line']=r.line_num
+                if not row or not any(x.strip() for x in row):continue
+                if len(row)<=max(cols) or any(x.strip() for x in row[len(head):]):raise ValueError(f'CSV line {line}: wrong number of columns.')
+                an,sub,ref,code_,amount=[row[i].strip() for i in cols]
+                if account(an,sub)!=(n,s):told['other']+=1;continue
+                if not ref or len(ref)>160:raise ValueError(REFERENCE.format(line))
+                if not re.fullmatch(r'[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|[+-]?\.[0-9]+',amount) or len(amount)>32:
+                    raise ValueError(f'CSV line {line}: invalid Base Amount.')
+                aed=str(engine.round2(Decimal(amount.replace(',',''))))  # stored with 2 decimals, half up
+                doc=tickets.ticket(code_) or ''
+                yield ref,code_,code_ if doc==code_ else doc,aed,line
+        except csv.Error as ex:raise ValueError(f'Invalid CSV near line {r.line_num}: {ex}') from ex
+
+
+def _sha(path):
+    found=sha256()
+    with open(path,'rb') as f:
+        while block:=f.read(1024*1024):found.update(block)
+    return found.hexdigest()
+
+
+REFERENCE='CSV line {}: missing, overlong or duplicate System Ref No.'
 
 
 def replace(home,path,q,actor,expected=None):
@@ -90,34 +115,45 @@ def replace(home,path,q,actor,expected=None):
     try:
         if date.fromisoformat(day).isoformat()!=day:raise ValueError()
     except (ValueError,TypeError):raise ValueError('Enter the extract date as YYYY-MM-DD.') from None
-    digest,rows,other,raw=parse(path,n,s)
+    datastore.fits(home,path)
+    sha,code=digest(path);told={}
     with closing(engine.db(home)) as c,c:
-        schema(c);c.execute('BEGIN IMMEDIATE' if expected is not None else 'BEGIN')
+        schema(c)
+        c.execute('CREATE TEMP TABLE soc_new(ref TEXT PRIMARY KEY,code TEXT,doc TEXT,aed TEXT,line INTEGER) WITHOUT ROWID')
+        c.execute('PRAGMA temp.cache_size=-64000')
+        try:
+            with closing(parse(path,n,s,told,code)) as rows:c.executemany('INSERT INTO soc_new VALUES(?,?,?,?,?)',rows)
+        except sqlite3.IntegrityError:raise ValueError(REFERENCE.format(told['line'])) from None
+        c.commit();c.execute('BEGIN IMMEDIATE' if expected is not None else 'BEGIN')
         a=c.execute('SELECT active,latest,rev FROM soc_account WHERE n=? AND s=?',(n,s)).fetchone()
         if not a or not a[0]:raise ValueError('Activate this exact account pair in Short / Over settings first.')
-        previous,rev=a[1:]; proof=sha256(json.dumps([n,s,day,digest,previous,rev]).encode()).hexdigest()
+        previous,rev=a[1:]; proof=sha256(json.dumps([n,s,day,sha,previous,rev]).encode()).hexdigest()
         if expected is not None and proof!=expected:raise ValueError('The file, account setting or current snapshot changed. Preview again.')
         old=c.execute('SELECT day FROM soc_batch WHERE id=?',(previous,)).fetchone()
         if old and day<=old[0]:raise ValueError('The extract date must be later than the current snapshot.')
-        if c.execute('SELECT 1 FROM soc_batch WHERE n=? AND s=? AND sha=?',(n,s,digest)).fetchone():raise ValueError('This exact file was already confirmed for the selected account.')
-        old_ids={r[0] for r in c.execute('SELECT ref FROM soc_line WHERE batch=?',(previous,))}
-        absent=old_ids-rows.keys();retained=len(old_ids & rows.keys());added=len(rows)-retained
-        result=dict(filename=path.name,nominal=n,subnom=s,day=day,previous=old[0] if old else '',retained=retained,added=added,absent=len(absent),other=other,unlinked=sum(not r[2] for r in rows.values()),count=len(rows),proof=proof)
+        if c.execute('SELECT 1 FROM soc_batch WHERE n=? AND s=? AND sha=?',(n,s,sha)).fetchone():raise ValueError('This exact file was already confirmed for the selected account.')
+        count,unlinked=c.execute("SELECT count(*),count(*) FILTER(WHERE doc='') FROM soc_new").fetchone()
+        before,retained=c.execute('SELECT count(*),count(n.ref) FROM soc_line l LEFT JOIN soc_new n ON n.ref=l.ref WHERE l.batch=?',(previous,)).fetchone()
+        absent,added=before-retained,count-retained
+        result=dict(filename=path.name,nominal=n,subnom=s,day=day,previous=old[0] if old else '',retained=retained,added=added,absent=absent,other=told['other'],unlinked=unlinked,count=count,proof=proof)
         if expected is None:return result
         if q.get('complete')!='1' or q.get('aed')!='1':raise ValueError('Confirm a complete unfiltered extract and Base Amount in AED.')
-        if not rows and (q.get('empty')!='1' or other):raise ValueError('For zero open lines, use a header-only extract and explicitly confirm zero.')
+        if not count and (q.get('empty')!='1' or told['other']):raise ValueError('For zero open lines, use a header-only extract and explicitly confirm zero.')
         reason=reason_text(q.get('reason',''))
-        batch=c.execute('INSERT INTO soc_batch(n,s,day,name,sha,actor,reason,retained,added,absent,unlinked,prior) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(n,s,day,path.name,digest,actor,reason,retained,added,len(absent),result['unlinked'],previous)).lastrowid
-        c.executemany('INSERT INTO soc_line(batch,ref,code,doc,aed,line) VALUES(?,?,?,?,?,?)',((batch,*r) for r in rows.values()))
-        c.executemany('INSERT INTO soc_archive VALUES(?,?,?)',((batch,previous,ref) for ref in absent))
+        batch=c.execute('INSERT INTO soc_batch(n,s,day,name,sha,actor,reason,retained,added,absent,unlinked,prior) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(n,s,day,path.name,sha,actor,reason,retained,added,absent,unlinked,previous)).lastrowid
+        c.execute('INSERT INTO soc_archive SELECT ?,batch,ref FROM soc_line WHERE batch=? AND ref NOT IN (SELECT ref FROM soc_new)',(batch,previous))
+        c.execute('INSERT INTO soc_line(batch,ref,code,doc,aed,line) SELECT ?,ref,code,doc,aed,line FROM soc_new',(batch,))
         # Of the replaced snapshot only the lines missing from the new one are still shown (archive view).
         c.execute(SUPERSEDED,(previous,batch))
         c.execute('UPDATE soc_account SET latest=? WHERE n=? AND s=?',(batch,n,s))
         originals.keep(c,home,path,'Short / Over',batch,actor)
         objects=datastore.area(home,'objects');objects.mkdir(parents=True,exist_ok=True)
-        if not (objects/digest).exists():
-            with NamedTemporaryFile(dir=objects,delete=False) as f:f.write(raw)
-            datastore.keep(f.name,objects/digest)
+        if not (objects/sha).exists():
+            with NamedTemporaryFile(dir=objects,delete=False) as f:
+                with path.open('rb') as a:shutil.copyfileobj(a,f,1024*1024)
+            if _sha(f.name)!=sha:
+                Path(f.name).unlink();raise ValueError('The CSV changed while it was loaded. Preview it again.')
+            datastore.keep(f.name,objects/sha)
     return dict(result,batch=batch)
 
 

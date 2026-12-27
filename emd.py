@@ -408,8 +408,7 @@ def read_coupons(home, save=lambda label, fn: fn(), say=lambda text: None):
 
 def upload(home, path, period, actor, columns=None):
     path, period = Path(path), e.period_key(period) if str(period or '').strip() else ''
-    if not 0 < path.stat().st_size <= e.MAX_BYTES:
-        raise ValueError('Choose a file up to 150 MiB.')
+    datastore.fits(home, path)
     objects = datastore.area(home, 'objects')
     objects.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=objects) as tmp:

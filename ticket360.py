@@ -83,13 +83,11 @@ def add_lines(home,c,ident,path,role,codes):
 def upload(home,role,path,period,actor):
     rolekey(role); period=e.period_key(period); path=Path(path); objects=datastore.area(home,'objects');objects.mkdir(parents=True,exist_ok=True)
     if path.suffix.lower() not in ('.txt','.dlt'):raise ValueError('Select a native pipe-delimited SLP TXT or DLT file.')
-    tmp=None
+    datastore.fits(home,path);tmp=None
     try:
         with path.open('rb') as src, NamedTemporaryFile(dir=objects,delete=False) as out:
-            tmp=Path(out.name); h=sha256(); size=0
+            tmp=Path(out.name); h=sha256()
             while chunk:=src.read(1024*1024):
-                size+=len(chunk)
-                if size>e.MAX_BYTES:raise ValueError('File exceeds the 150 MiB upload limit.')
                 h.update(chunk);out.write(chunk)
         sha=h.hexdigest()
         with closing(e.db(home)) as c,c:

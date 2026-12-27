@@ -44,7 +44,6 @@ WORKBOOK = 'workbook.xlsx'  # in the same folder: the workbook as it was uploade
 KIND = 'Exceptions of a month'
 MANUAL = 'manual.json'  # in a run folder made here: who loaded which workbook, when and why
 NOTE_COLUMNS = ('Comment', 'Final remarks', 'Notes')
-LIMIT = 200_000
 
 
 def _run_lines(folder, name, sub, period):
@@ -170,8 +169,6 @@ def _read(path):
             cells = [line[i] if i is not None and i < len(line) else None for i in read_]
             if not any(c is not None and c.value is not None for c in cells):
                 continue
-            if len(rows) >= LIMIT:
-                raise ValueError(f'Load at most {LIMIT:,} rows at a time.')
             try:
                 rows.append(_row(n, [_text(c, 'The row') for c in cells]))
             except ValueError as exc:

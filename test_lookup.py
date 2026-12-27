@@ -196,14 +196,14 @@ class Matching(unittest.TestCase):
             self.assertEqual((basis['Looked in'], basis['Found'], basis['Run by']), ('Pool lines in any state', 1, 'tester'))
         finally:
             w.close()
-        old = lookup.MAX_LINES; lookup.MAX_LINES = 1
+        old = lookup.MAX_LINES, lookup.LINES_A_ROW; lookup.MAX_LINES = lookup.LINES_A_ROW = 1
         try:
             with self.assertRaisesRegex(ValueError, 'More than 1 lines'):
                 self.run_lookup('Doc\n2858263650\n', q)
             q['mode'] = 'first'
             self.assertEqual(self.run_lookup('Doc\n2858263650\n', q)['rows'][0][2:4], ['Found', 2])
         finally:
-            lookup.MAX_LINES = old
+            lookup.MAX_LINES, lookup.LINES_A_ROW = old
 
     def test_saved_setups_and_permissions(self):
         q = dict(table='lg', rules=[[dict(field='ticket', how='same', input='Ticket')]], columns=['ticket'], keep=['Ticket'])
