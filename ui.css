@@ -994,8 +994,9 @@ html[data-jobs] body{--strip:36px}
 .erase-ways input{flex:none;width:17px;height:17px;min-height:0;margin:2px 0 0}
 .erase-ways strong{display:block;font-weight:600}
 .erase-ways small{display:block;margin-top:2px;color:var(--sub);line-height:1.4}
-.switches td.tick,.switches th.tick{text-align:center}
-.switches input{width:17px;height:17px;min-height:0}
+.part-ticks{width:auto;min-width:min(100%,620px)}
+.part-ticks td.tick,.part-ticks th.tick{text-align:center}
+.part-ticks input{width:17px;height:17px;min-height:0}
 .jobs .job-doing{display:grid;gap:5px;min-width:260px}
 .jobs .job-doing small{color:var(--sub)}
 .jobs .pager{margin:0;padding:0;border:0;flex-wrap:nowrap}

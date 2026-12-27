@@ -6,13 +6,17 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.3'
+NUMBER = '2026.12.4'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Dashboard: larger cards in the full width, sized to how many there are; a card for items older than 3 months; cards without anything to do are left out',
-    'Dashboard: Values can show the amount and, below it, how many',
-    'Receivables Pending: manual items, the SLP lines with JV Source PAX Manual that name no ticket, are listed and get their documents on the screen or from an Excel list',
-    'Maintenance: everyone else sees a maintenance screen; an administrator can take part in the maintenance there, or end it',
+    'Reconciliation: the figures and an Excel file are shown first; nothing is offset and no Exchange Impact is posted before you confirm',
+    'Ready to be reconciled counts what a reconciliation really takes, and leads to it by subnominal',
+    'Generate Exceptions: invoices are matched with CCD as in the Input File Review; the interim CCD tick stays; what does not agree is listed with OF and CCD values and can be downloaded',
+    'Jobs: a screen with running and finished jobs, and a button to stop one',
+    'Uploads: columns that are not needed are ignored, in any order; the Exchange IT workbook may have any sheet name',
+    'Dashboard: smaller cards, and a choice which ones are shown, or none',
+    'Administrators can delete a subnominal or start it again, also only its pools or only its files; the space on the shared folder is given back',
+    'Administrators can leave a subnominal out of reconciliation, dashboard, overview or reports',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

@@ -1,3 +1,57 @@
+# Reconciliation confirmed first, the Jobs screen, and one subnominal by itself (version 2026.12.4)
+
+## The figures before a reconciliation
+
+**Reconciliation** offsets nothing at once any more. **Check what would be reconciled** works everything out and shows it:
+
+- documents and lines, debit, credit and difference in AED, the Exchange Impact that would be posted, and the open balance before and after;
+- the same by treatment and type, and the documents with the largest differences;
+- **What stays open, and why**: all lines of the same sign, above the tolerance, only a Sale against a Refund, a line without a type, or waiting in an entry.
+
+**Download the details (.xlsx)** has the statistics, every document and every line. Then **Offset … documents** does exactly what was shown. When a line or a choice changed in the meantime nothing is offset, and you check again. The approval of proposals and **Manual Reco** show the same figures and give the same file.
+
+The table **Ready to be reconciled** on this screen and the card of that name on the Dashboard count what a run really takes: documents that net to 0.00 in one type or among Others. What nets only between a Sale and a Refund is counted apart, for Manual Reco. A ticket is the same document with and without its airline code, unless the subnominal has it open of two airlines.
+
+## Generation and the Input File Review agree
+
+Both now read an invoice of CCD the same way: the invoice number in either form (395099/26-27 or 3950992627R), a tolerance of 0.01 for rounding, and payments that look alike counted one by one.
+
+- **Use the interim CCD of a month without its official file** stays ticked on this PC until you take the tick away.
+- An invoice that does not agree with CCD is left out of the draft as a whole, so the draft can miss much more than the difference in the review. **Take the CCD lines of an invoice that does not agree; only the difference waits** changes that: its CCD lines come in, and only the difference is one line in Receivables Pending.
+- **Invoices not matched with CCD** shows for each invoice the OF value, the CCD value and the difference, entered and in AED. **CCD lines of these invoices** shows each line beside the OF value of its invoice. **Download the issues and CCD details (.xlsx)** has all of them, also CCD invoices that OF does not have.
+
+## Uploads: other columns do not matter
+
+Every file is read by the names of the columns the app needs. Other columns, columns without a name, the same name twice among those not needed, another order and capitals do not matter. In a workbook the sheet is found by its columns, whatever it is called; this also holds for **Exchange IT**. A file is refused only when a needed column is missing or is there twice, and the message names it.
+
+## Jobs
+
+**Insights > Jobs** lists what this window works on, with its progress, and what it finished since the app was opened. **Stop** ends a job at once, there or in the bar at the top. What it had not saved is not saved, and what it had saved before stays. Closing a year, restoring a backup, deleting and similar jobs cannot be stopped half way. The jobs of other PCs are not listed; **Users & locks** says who is changing what.
+
+## Smaller cards on the Dashboard
+
+The cards are one flat row. The button **Cards** chooses which ones are shown, or none. The choice is kept for this PC.
+
+## Leave a subnominal out
+
+**Opening & Subnominals > Where a subnominal takes part** has a tick for each subnominal and for **Reconciliation**, **Dashboard**, **Overview** and **Reports**. Without the tick the subnominal is left out there, for everybody. Nothing is deleted, and everything else goes on. Only administrators change it.
+
+## Delete a subnominal, or start it again
+
+**Opening & Subnominals > Delete a subnominal, or start it again** is for administrators.
+
+| Choice | What goes |
+|---|---|
+| **Start it again** | Opening, Exception Pool, Offset Pool, released months, entries, drafts and computed values. Its files and OF balances stay, so the months can be generated again after a new opening |
+| **Delete it completely** | All of that, and its OF balances, saved reports, name, link and switches, and the uploaded files that are for it alone |
+| **Only the Offset Pool** | Completed reconciliations with their lines. Those that explain a difference with OF stay |
+| **Only its uploaded files** | OF, SLP and Exchange IT files with lines of this subnominal only, its opening and breakup workbooks |
+| **Choose the parts** | What you tick |
+
+**Check what would be deleted** lists it with numbers and sizes, and what stays. Then give a reason and type the subnominal. Only what belongs to this subnominal alone goes: a file with lines of others stays, and so do CCD files, registers and rates. A closed year is not touched. It cannot be undone; **Save a backup first** makes a backup.
+
+On a shared workspace the change files and full copies on the shared folder are written again without the deleted lines, so they take no space there either. Other PCs notice nothing but the missing subnominal. This can take some minutes when there are many change files.
+
 # Maintenance, updates from the shared folder, and the Common Line ID
 
 **Hand out version 2026.12.1 or later by hand once.** Copy the EXE to every PC. An administrator starts it first: it marks the shared folder, and an earlier version is refused from then on, because it knows neither maintenance nor updates. Where 2026.12.1 is in use already, publish the next version as described under **Updates of the app**. The versions 2026.12.1, 2026.12.2 and 2026.12.3 can work on the same shared folder; 2026.12.1 does not show the original ticket that 2026.12.2 computed for the other subnominals, and cannot approve a proposal of Others among themselves.
@@ -75,7 +129,7 @@ A document can have several Sale, Refund or other lines in different months. The
 
 ## The bar at the top
 
-Long jobs run beside the other screens: computations, generation, uploads, reconciliation, exports and searches. The bar under the tabs shows the job, its progress and what it is doing, on every screen and on the Dashboard, Debit and Credit tabs. A click on it leads back to the job. When it is finished, **Show** opens its result. An open Exception Pool list shows the new values by itself.
+Long jobs run beside the other screens: computations, generation, uploads, reconciliation, exports and searches. The bar under the tabs shows the job, its progress and what it is doing, on every screen and on the Dashboard, Debit and Credit tabs. A click on it leads back to the job, and **Stop** ends it. When it is finished, **Show** opens its result. An open Exception Pool list shows the new values by itself.
 
 One computation run and one other large job can run at the same moment. A second large job is refused with the name of the one that is running, so that the PC is not overloaded. Restoring a backup, closing a year, compacting the data and the archive need the app for themselves: they are refused until the other jobs are finished.
 
@@ -119,7 +173,7 @@ Later, under **Documents of an opening** on the same screen:
 - With the tick, the Others of a document that net within the tolerance are handled like lines of one type: way 1.
 - Without it they stay open, as before, and the result says how many documents would net within Others.
 - A line without any type could be a Sale or a Refund. When a document nets only together with such a line, the match is proposed and never offset at once.
-- It also works with **Match by: Original ticket**. The choice is kept for this PC.
+- The tick is set at first. It also works with **Match by: Original ticket**. The choice is kept for this PC.
 
 The tolerance and the treatment of the difference apply to both. So with **Create Exchange Impact line** the first way posts one too, for the differences inside the tolerance. **Offset without approval** says how far that goes:
 
@@ -129,7 +183,7 @@ The tolerance and the treatment of the difference apply to both. So with **Creat
 | **Only documents that net to 0.00** | Way 1 without any difference, so nothing is posted | Way 1 with a difference, and way 2 |
 | **Nothing** | Nothing | Everything |
 
-The choice is kept for this PC. The result says how many documents were offset with which difference, and how many proposals wait.
+The choice is kept for this PC. Whatever it is, the figures are shown first and nothing is offset before you confirm them (see [the figures before a reconciliation](#the-figures-before-a-reconciliation)).
 
 ## Measured
 
@@ -244,7 +298,7 @@ The bar at the top has three tabs. The app opens on the **Dashboard**.
 
 ## Dashboard
 
-**The cards at the top** use the whole width; how large they are depends on how many there are. Open balance, items older than 3 and than 6 months, items without a final remark and receivables pending are always there. Manual items, documents ready to be reconciled, subnominals that differ from OF, entries waiting for OF and missing OF balances appear only when there are any. A mark says whether something is to be done. Select a card to get to it.
+**The cards at the top** use the whole width in one flat row. **Cards** chooses which ones are shown, or none. Open balance, items older than 3 and than 6 months, items without a final remark and receivables pending are always there. Manual items, documents ready to be reconciled, subnominals that differ from OF, entries waiting for OF and missing OF balances appear only when there are any. A mark says whether something is to be done. Select a card to get to it.
 
 **At a glance** comes first. It shows the **ageing by final remarks**, the open balance by month and by subnominal, and the largest open items.
 
@@ -733,7 +787,8 @@ On first use the app asks for your name. Screens, exports and **Users & locks** 
 | Issue | Solution that can be used now |
 |---|---|
 | Lines without a document | Show them as 123456789 with their own amounts |
-| Invoices not matched with CCD, or without a rate | Take each invoice as OF booked it. It waits in **Receivables Pending**; when the CCD file is loaded, **Break up from CCD** there turns it into tickets |
+| Invoices not matched with CCD | Take the CCD lines that are there; only the difference waits in **Receivables Pending** |
+| Invoices without any CCD line, or without a rate | Take each invoice as OF booked it. It waits in **Receivables Pending**; when the CCD file is loaded, **Break up from CCD** there turns it into tickets |
 | SLP and OF differ | Take the difference by SLP reference from OF, one line per reference with its OF DOC |
 | Lines repeated in two SLP files | Leave the repeated lines out |
 | No OF posting in the month | Take the month as no movement |
@@ -1214,7 +1269,7 @@ Extract the ZIP. Install Python 3.12 x64 and ensure Microsoft Edge WebView2 Runt
    | OF | Tab-delimited `.tsv` or `.txt` | GL dump with financial period, `Nominal`, `Sub Nominal`, `Invoice Number`, `Invoice Date`, `Document Seq Name`, `Document Number`, `Reconciliation Code`, `Accounted Value`, and `Entered Value`. Upload a combined 17029 OF extract if running multiple subnominals together. |
    | SLP | Pipe-delimited SLP3209 `.txt` or `.dlt` | Register each monthly extract. Multiple intended files are combined. Account Code isolates each subnominal. Avoid uploading overlapping SLP extracts. |
    | CCD | Native pipe-delimited CCD4009 `.dlt` | **Official** for generation, together with the CCD differences loaded on it. Interim takes part only when you tick that solution under **What can be done**. Out-of-month Process Date is audited, not used to reassign coverage. No rename or CSV is required. |
-   | Exchange IT | `.xlsx` | Sheet `Select slpmoptrn`, with `PROTYP`, `DOCNUM`, `EXCAMT`, `ACCCOD`, `FTNDAT`. The draft profile uses exact account and selected `FTNDAT` month, not the historical hard-coded date range. |
+   | Exchange IT | `.xlsx` | Any sheet with `PROTYP`, `DOCNUM`, `EXCAMT`, `ACCCOD`, `FTNDAT`. The draft profile uses exact account and selected `FTNDAT` month, not the historical hard-coded date range. |
 
 2. If a role other than SLP has revised files for a period, choose the intended official version by file ID in the **Registered files** section. Archive copies are retained. The diagnostic pages are separate and do not use this generation-only selection.
 3. Open **Generate Exceptions**. Enter one or more subnominals and months separated by commas, e.g. `M692` and `2026-09, 2026-10`. Each selected subnominal runs separately for each selected month. Run scopes do not update the latest released period. Check **Run Summary**, **Issues** and document detail.
@@ -1230,7 +1285,7 @@ OF Receivables with Document Seq Name beginning RAP are routed to official CCD. 
 
 Use the Exception Pool sidebar. First register the independently verified opening pool for each subnominal, with its cutover month and OF closing balance. The **Download Excel template** button copies any details already typed in the form into the Setup sheet; unknown values stay blank. Complete the subnominal, cutover month and independent OF closing there. Put one still-open exception per row in Opening Items, keeping identifiers as text. Available columns are Document Number, Invoice Number, OF DOC, Currency, Entered Value, Accounted Value (AED), Branch and optional OF GL Date. Paste values, not formulas. Choose **Upload and preview opening file** to populate the app form and see the row count, total and variance. If anything differs, correct the workbook and upload again. Only **Register opening pool** writes to the local pool; the opening must tie exactly, even though monthly release has a separate AED 10 variance rule. For example, a 2026-08 opening makes 2026-09 the first release period.
 
-The legacy UTF-8 CSV is also accepted with manual setup entry and these exact headers in order:
+The legacy UTF-8 CSV is also accepted with manual setup entry and these columns, in any order:
 
 ```csv
 Document Number,Invoice Number,OF DOC,Currency,Entered Value,Accounted Value (AED),Branch
@@ -1256,7 +1311,7 @@ OF GL Date is carried into draft detail, Excel export and released rows when lin
 
 For a complete invoice match, calculate AED as the signed CCD Billed Amount multiplied by OF Currency Conv Rate for that invoice and billing currency. The consolidated rate workbook is no longer required or used. Use Decimal and retain the source precision. Missing or nonpositive foreign rates or conflicting rates across contributing OF rows block the affected invoice; no fallback or averaging. If AED is already the billing currency, an omitted rate is treated as 1, and any supplied non-unit rate is flagged. The generated Excel export separates CCD charge currency from billing currency and shows the rate applied. Posted OF Accounted Value is still the control; rate use does not guarantee a zero difference.
 
-**Generate Exceptions > Unmatched CCD** shows the OF file and line, OF DOC and GL date, invoice, entered/AED amount, raw rate, invoice expected amount, unique signed CCD billed evidence and remaining amount, plus which coverage months were available and checked. Invoice totals repeat for each contributing OF row and should not be summed across repeated rows. The Excel export contains the full list; the in-app preview shows the first 200. Add the original official CCD4009 .dlt under its own coverage month, or load a **CCD difference** when the file of that month was issued again, then rerun the original OF month. Interim CCD is used only when you tick that solution. An incomplete invoice is not partially generated or passed through as an exchange difference. Released periods are not silently modified by these reruns.
+**Generate Exceptions > Unmatched CCD** shows the OF file and line, OF DOC and GL date, invoice, entered/AED amount, raw rate, invoice expected amount, unique signed CCD billed evidence and remaining amount, plus which coverage months were available and checked. Invoice totals repeat for each contributing OF row and should not be summed across repeated rows. The Excel export contains the full list; the in-app preview shows the first 200. Add the original official CCD4009 .dlt under its own coverage month, or load a **CCD difference** when the file of that month was issued again, then rerun the original OF month. Interim CCD is used only when you tick it. An invoice that does not agree is left out as a whole unless you tick **Take the CCD lines of an invoice that does not agree**; its difference then waits as one line and is never taken for an exchange difference. Released periods are not silently modified by these reruns.
 
 ## Change an existing opening pool
 

@@ -178,10 +178,10 @@ class Switches(App):
         subs = lambda op, **q: [r[0] for r in self.op(op, **q)['rows']]
         off = lambda part, on='0', sub='M205': self.op('sub-parts-save', subs=sub, part=part, on=on)
         off('dash'); self.assertEqual(self.op('dashboard')['subs'], ['M164', 'M310']); self.assertEqual(self.op('reco-ready')['rows'][1]['sub'], 'M205')
-        off('reco'); self.assertEqual([x['sub'] for x in self.op('reco-ready')['rows']], ['M164', 'M310']); self.refused('Reconciliation is switched off for M205', 'reco-check', sub='M205', tolerance='0', mode='exchange')
-        self.refused('Reconciliation is switched off', 'manual-search', sub='M205', page='0', size='25')
+        off('reco'); self.assertEqual([x['sub'] for x in self.op('reco-ready')['rows']], ['M164', 'M310']); self.refused('M205 is switched off for Reconciliation', 'reco-check', sub='M205', tolerance='0', mode='exchange')
+        self.refused('switched off for Reconciliation', 'manual-search', sub='M205', page='0', size='25')
         off('home'); self.assertNotIn('M205', json.dumps(self.op('overview')['close'])); self.assertIn('M164', json.dumps(self.op('overview')['close']))
-        off('reports'); self.assertNotIn('M205', json.dumps(self.op('report-summary'))); self.refused('Reports is switched off for M205', 'report-summary', sub='M205')
+        off('reports'); self.assertNotIn('M205', json.dumps(self.op('report-summary'))); self.refused('M205 is switched off for Reports', 'report-summary', sub='M205')
         self.assertIn('M205', json.dumps(self.op('sub-parts')['rows']))
         self.assertEqual(next(r for r in self.op('sub-parts')['rows'] if r['sub'] == 'M205')['off'].keys(), {'dash', 'reco', 'home', 'reports'})
         for part in sides.SWITCHES:

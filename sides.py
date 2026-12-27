@@ -58,7 +58,7 @@ def off(c, name=None):
 def refuse(c, sub, name):
     """Refuse a subnominal that is switched off for a part."""
     if sub in off(c, name):
-        raise ValueError(f'{SWITCHES[name]} is switched off for {sub}. An administrator can switch it on under Opening & Subnominals.')
+        raise ValueError(f'{sub} is switched off for {SWITCHES[name]}. An administrator can switch it on under Opening & Subnominals.')
 
 
 @contextmanager
@@ -174,7 +174,7 @@ def switch(home, subs, name, on, actor):
                 c.execute('DELETE FROM sub_off WHERE sub=? AND part=?', (s, name))
             else:
                 c.execute('INSERT OR IGNORE INTO sub_off(sub,part,actor) VALUES(?,?,?)', (s, name, actor))
-    return f"{SWITCHES[name]} is {'on' if on else 'off'} for {', '.join(subs)}."
+    return f"{', '.join(subs)}: {SWITCHES[name]} switched {'on' if on else 'off'}."
 
 
 # ---- declaring them ----------------------------------------------------------------------------------
