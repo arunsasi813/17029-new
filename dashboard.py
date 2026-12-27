@@ -57,7 +57,7 @@ DOCUMENT = f"CASE WHEN coalesce(doc,'')<>'' THEN {_TICKET} ELSE coalesce(nullif(
 def _chosen(c, pick, given):
     """([subnominals], {credit: its debit}) of a choice. given: the subnominals typed or ticked."""
     credit = sides.credits(c)
-    every = [r[0] for r in c.execute('SELECT sub FROM scope ORDER BY sub')]
+    every = [r[0] for r in c.execute('SELECT sub FROM scope WHERE 1=1' + sides.only(c) + ' ORDER BY sub')]  # without those switched off here
     if pick in ('all', 'debit', 'credit'):
         return [s for s in every if pick == 'all' or (s in credit) == (pick == 'credit')], credit
     asked = list(dict.fromkeys(e.normalize_sub(s) for s in given if str(s).strip()))
@@ -226,7 +226,7 @@ def read(home, q, off=()):
     with sides.whole(), closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN')
         subs, credit = _chosen(c, pick, given)
-        every = [[r[0], 'credit' if r[0] in credit else 'debit', credit.get(r[0], '')] for r in c.execute('SELECT sub FROM scope ORDER BY sub')]
+        every = [[r[0], 'credit' if r[0] in credit else 'debit', credit.get(r[0], '')] for r in c.execute('SELECT sub FROM scope WHERE 1=1' + sides.only(c) + ' ORDER BY sub')]
         out = dict(kind=kind, kinds=menu, title=KINDS[kind][0], note=KINDS[kind][1], by='doc' if by_doc else 'line', pick=pick, subs=subs, every=every, unlinked=[s for s, d in credit.items() if not d],
                    sides=sorted({'credit' if s in credit else 'debit' for s in subs}, reverse=True), unit='documents' if by_doc else 'lines')
         rows, today = _Rows(credit), years.as_at(c)
@@ -411,7 +411,7 @@ def _cards(c, here, subs, off, by_doc, today):
         if True in held:
             card('Manual items', *held[True], 'lines', 'ar-manual', 'wait', 'PAX Manual lines of SLP')
     waits = c.execute(f"SELECT count(*) FROM offset_proposal WHERE state='pending' AND sub IN ({some})").fetchone()[0]
-    takes, credit = ready(here), sides.credits(c)
+    takes, credit = {s: x for s, x in ready(here).items() if s not in sides.off(c, 'reco')}, sides.credits(c)
     now, among, pairs, types = (sum(x[k] for x in takes.values()) for k in ('one', 'others', 'pairs', 'types'))
     where = {'credit' if s in credit else 'debit' for s, x in takes.items() if x['one'] or x['others'] or x['pairs']}
     if now or among or pairs or waits:

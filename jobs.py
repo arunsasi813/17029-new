@@ -25,11 +25,11 @@ KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-loa
         'values-export': 'Excel file of the registers', 'register-export': 'Excel file of the register', 'lookup-export': 'Excel file of the lookup'}
 HEAVY = frozenset(('generate', 'files-load', 'upload', 'reco-generate', 'reco-check', 'reco-all-approve', 'pool-release', 'ar-clear', 'ar-ccd', 'notes-apply', 'split-apply', 'tag-apply', 'reopen-apply', 'part-add', 'values-run',
                    'ccd-diff-load', 'entry-find', 'emd-coupons', 'ticket-recalculate', 'next-tag'))
-ALONE = {'restore-apply': 'Restoring a backup', 'year-close': 'Closing the year', 'year-delete': 'Deleting a year', 'year-mend': 'Opening a year again', 'year-follow': 'Opening the current year',
+ALONE = {'erase-apply': 'Deleting data of a subnominal', 'restore-apply': 'Restoring a backup', 'year-close': 'Closing the year', 'year-delete': 'Deleting a year', 'year-mend': 'Opening a year again', 'year-follow': 'Opening the current year',
          'storage-compact': 'Compacting the data', 'storage-clean': 'Cleaning up', 'archive-put': 'Archive', 'archive-back': 'Archive', 'settings-folder-save': 'Changing the data folder'}
 
 # What the others are called, on the screen Jobs. A name that says what a person asked for.
-NAMED = {'360-files': 'Document 360: files', '360-pdf': 'Document 360: PDF', '360-search': 'Document 360', 'annotation-save': 'Comment on a line', 'ar-split': 'Splitting a receivable', 'ar-suggest': 'Receivable: suggested documents',
+NAMED = {'erase-look': 'Checking what can be deleted', 'sub-parts-save': 'Switches of a subnominal', '360-files': 'Document 360: files', '360-pdf': 'Document 360: PDF', '360-search': 'Document 360', 'annotation-save': 'Comment on a line', 'ar-split': 'Splitting a receivable', 'ar-suggest': 'Receivable: suggested documents',
          'archive-check': 'Archive: check', 'archive-list': 'Archive: list', 'ccd': 'CCD lookup', 'ccd-diff-export': 'Excel file of the CCD difference', 'ccd-diff-pick': 'Comparing a CCD file', 'custom-run': 'Report',
          'input-review-export': 'Excel file of the Input File Review', 'input-review-run': 'Input File Review', 'line-join': 'Joining a line', 'line-split': 'Splitting a line', 'lookup-file': 'Lookup: reading the file', 'lookup-run': 'Bulk lookup',
          'lookup-sheet': 'Lookup: reading the sheet', 'manual-load': 'Manual exceptions', 'manual-template': 'Template for manual exceptions', 'notes-check': 'Checking comments and notes', 'notes-file': 'Reading comments and notes', 'notes-template': 'Template for comments and notes',

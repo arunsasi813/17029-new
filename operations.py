@@ -119,6 +119,8 @@ def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
  if not isinstance(ids,list) or len(ids)<2 or not all(isinstance(x,str) and 1<=len(x)<=100 for x in ids) or len(set(ids))!=len(ids):raise ValueError('Select at least two distinct lines.')
  with closing(o.connect(home)) as c,c:
   c.execute('BEGIN IMMEDIATE' if token is not None else 'BEGIN');period=o.active(c,sub)
+  import sides
+  sides.refuse(c,sub,'reco')
   rows=list(c.execute("SELECT * FROM item WHERE sub=? AND state='open' AND branch<>'Exchange Impact' AND line_uid IN (SELECT value FROM json_each(?)) ORDER BY id",(sub,json.dumps(ids))))
   if len(rows)!=len(ids):raise ValueError('Some selected lines are no longer open and eligible. Refresh your selection.')
   tol=tolerance(c,tol);net=o.eligible(rows,tol)

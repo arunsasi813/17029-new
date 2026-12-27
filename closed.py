@@ -469,9 +469,9 @@ def months(c):
     return out
 
 
-def _apart(c, files, codes, say):
+def _apart(c, files, codes, say, gone=False):
     """Within a save: divide the packs that hold some of these reconciliations beside others. files: the line files to look at.
-    Returns the packs that hold only these."""
+    Returns the packs that hold only these. gone: they are being deleted, and are not written again."""
     files.view(TABLE)
     files.db.execute('CREATE OR REPLACE TEMP TABLE shelf(code VARCHAR)')
     sql, given = linefiles.many(codes)
@@ -486,6 +486,9 @@ def _apart(c, files, codes, say):
             aside = c.execute(f"SELECT 1 FROM main.{linefiles.ARCHIVE} WHERE tbl=? AND file=?", (TABLE, pack)).fetchone()
             columns, moved = ','.join(f'CAST({n} AS {kind}) AS {n}' if kind == linefiles.M else n for n, kind, _ in SPEC.columns if n != 'pack'), 0
             for want, how in ((inside, 'IN'), (count - inside, 'NOT IN')):
+                if gone and how == 'IN':
+                    moved += want
+                    continue
                 new = 1 + c.execute('SELECT max(id) FROM closed_pack').fetchone()[0]
                 some = f'FROM {TABLE} WHERE pack={pack} AND g_code {how} (SELECT code FROM shelf)'
                 cases = files.db.execute(f'SELECT count(g_first) {some}').fetchone()[0]

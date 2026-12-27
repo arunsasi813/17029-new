@@ -284,7 +284,7 @@ def generate(home,sub,tolerance,mode,basis='document',at_once='all',others=False
  asked=(tol,mode,basis,at_once,others)
  out=dict(auto=0,proposed=0,waiting=0,others=0,left=0,mixed=0,moved=0,unclassified=0,difference=e.ZERO,unrepresented=e.ZERO,code='')
  with closing(connect(home)) as c,c:
-  c.execute('BEGIN IMMEDIATE');period=active(c,sub);subs_off(c,sub);recover_tags(c,home,sub)
+  c.execute('BEGIN IMMEDIATE');period=active(c,sub);sides.refuse(c,sub,'reco');recover_tags(c,home,sub)
   c.execute('DELETE FROM proposal_ticket WHERE id IN (SELECT id FROM offset_proposal WHERE sub=?)',(sub,))
   c.execute('DELETE FROM offset_proposal WHERE sub=?',(sub,))  # this run makes new ones
   # Lines in an entry wait for its posting: those that arrived are offset first, the others are left alone.
@@ -318,10 +318,6 @@ def generate(home,sub,tolerance,mode,basis='document',at_once='all',others=False
    post_batch(c,code,sub,period,mode,net,groups=out['auto'])
   closed.sweep(c,home)
  return {k:str(v) if isinstance(v,Decimal) else v for k,v in out.items()}
-
-
-def subs_off(c,sub):
- """Refuse a subnominal whose reconciliation is switched off."""
 
 
 def proposal(c,key,links=None):

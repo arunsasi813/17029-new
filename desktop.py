@@ -27,7 +27,7 @@ import lookup
 import intake, manual_items, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
-import originals, reco_check, restore, sides, dashboard, jobs, computations, opening_parts
+import erase, originals, reco_check, restore, sides, dashboard, jobs, computations, opening_parts
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
@@ -129,8 +129,8 @@ class Bridge:
 
     def _shrink(self):
         """While the window is open: give back what the closed lines of a month took in the databases. Not worth a message when it cannot."""
-        import compact
-        try: compact.shrink(self._home)
+        import compact, inputs as line_files
+        try: compact.shrink(self._home); line_files.tidy(self._home)
         except Exception: logging.info('The databases were not compacted; next time.',exc_info=True)
 
     def _rest(self, much=False):
@@ -228,13 +228,13 @@ class Bridge:
             if self._sharing and not getattr(fn,'saves_itself',False):
                 # A background job runs on the latest shared data and keeps other PCs' saves back once it saves.
                 fn=self._shared_job(fn,getattr(self._tl,'op','') or 'job')
-            ident=uuid4().hex; token=stopping.Token(); bound=coord_ops.bind(self,fn); side=sides.now(); home=getattr(self._tl,'home',None)
+            ident=uuid4().hex; token=stopping.Token(); bound=coord_ops.bind(self,fn); side=sides.now(),sides.part(); home=getattr(self._tl,'home',None)
             def job(*args):
-                self._tl.job=ident; self._tl.home=home; sides.use(side)
+                self._tl.job=ident; self._tl.home=home; sides.use(*side)
                 try: return jobs.run(token,bound,*args)
                 finally: self._tl.job=None; self._tl.home=None; self._steps.pop(ident,None); self._rest(True)
             page,tab=getattr(self._tl,'came','').partition(' ')[::2]
-            self._facts[ident]=dict(op=op,lane=lane,page=page,tab=tab or side or 'dash',at=time.time(),seen=False,token=token)
+            self._facts[ident]=dict(op=op,lane=lane,page=page,tab=tab or side[0] or 'dash',at=time.time(),seen=False,token=token)
             fact=self._facts[ident]; self._jobs[ident]=self._lane(lane).submit(job,*args)
         self._jobs[ident].add_done_callback(lambda done:self._ended(ident,fact,done))
         return {'id':ident}
@@ -591,7 +591,7 @@ class Bridge:
         side=str((q or {}).get('side') or '')  # the tab of the page: debit, credit, or '' for both (sides.py)
         fy=str((q or {}).get('fy') or '')  # the financial year it shows, '' for the one that is worked in (year_ops.py)
         self._tl.came=str((q or {}).get('from') or '')  # the screen that asks, and its tab: a job is found again there
-        sides.use(side)
+        sides.use(side,sides.part_of(op))
         try:
             if fy and not year_ops.everywhere(op):
                 self._tl.home=year_ops.home_of(self,fy)
@@ -613,7 +613,7 @@ class Bridge:
             try:return service.run(self,op,q)
             finally:self._tl.op=None
         allowed=self._tl.reach=workspace.scope_set(perms)  # reach: also what is in the other tab
-        if sides.now() and op not in ('job','jobs-now','jobs-all','job-stop','preferences') and not op.startswith(('coord-','settings-')):
+        if (sides.now() or sides.part()) and op not in ('job','jobs-now','jobs-all','job-stop','preferences') and not op.startswith(('coord-','settings-')):
             if op not in sides.FREE:
                 for sub in [q.get('sub'),*(re.split(r'[\s,;]+',str(q.get('subs') or '')) if op=='generate' else ())]:sides.check(self._data,sub)
             allowed=sides.allowed(self._data,allowed)
@@ -946,6 +946,14 @@ class Bridge:
             people.save(self._data,self._actor,q.get('name',''))
             return people.mine(self._data,self._actor)
         if op=='side-list':return sides.listing(self._data)
+        if op=='sub-parts':return sides.switches(self._data)
+        if op=='sub-parts-save':return self._start(sides.switch,self._data,q.get('subs','').replace(',',' ').split(),q.get('part',''),q.get('on')=='1',self._actor)
+        if op=='erase-look':return self._start(erase.look,self._data,q.get('sub',''),q.get('what',''),self._say)
+        if op=='erase-history':return erase.history(self._data)
+        if op=='erase-apply':
+            def gone():return erase.erase(self._data,q.get('sub',''),q.get('what',''),q.get('reason',''),q.get('confirm',''),q.get('proof',''),self._actor,self._sharing.run if self._sharing else (lambda label,fn:fn()),self._sharing,self._say)
+            gone.saves_itself=True  # each database is a save of its own
+            return self._start(gone)
         if op=='side-save':return self._start(sides.save,self._data,q.get('sub',''),q.get('to',''),q.get('debit',''),q.get('nominal',''),q.get('reason',''),self._actor)
         if op=='subnominals':return operations.registry(self._data)
         if op=='subnominal-save':return self._start(operations.status,self._data,q['sub'],q['active'],q['reason'])

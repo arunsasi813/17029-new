@@ -270,12 +270,12 @@ OPS = {
     'relation-preview': ['reports.relations'], 'relation-save': ['reports.relations'],
     # setup
     'opening-dashboard': ['setup.opening'], 'opening-status': ['setup.opening'], 'accounts-read': ['setup.accounts'],
-    **dict.fromkeys(('opening-amend-template', 'opening-amend-preview', 'opening-amend', 'opening-delete', 'opening-current', 'opening-template', 'opening-preview', 'pool-opening', 'subnominal-save', 'side-save', 'opening-total'), ['setup.opening']),
+    **dict.fromkeys(('opening-amend-template', 'opening-amend-preview', 'opening-amend', 'opening-delete', 'opening-current', 'opening-template', 'opening-preview', 'pool-opening', 'subnominal-save', 'side-save', 'opening-total', 'sub-parts-save', 'erase-look', 'erase-history', 'erase-apply'), ['setup.opening']),
     **dict.fromkeys(('part-list', 'part-template', 'part-file', 'part-add', 'part-back'), ['setup.parts']),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ['setup.accounts']),
 }
 # The app itself, lists that several screens need, a person's own settings, and what only administrators have.
-ALWAYS = set('update-start update-state update-save service-seen service-detail maintenance-save maintenance-extend maintenance-say maintenance-end maintenance-through release-pick release-own release-publish release-withdraw open-tab year-list year-follow year-setup year-close year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now jobs-all job-stop names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
+ALWAYS = set('update-start update-state update-save service-seen service-detail maintenance-save maintenance-extend maintenance-say maintenance-end maintenance-through release-pick release-own release-publish release-withdraw open-tab sub-parts year-list year-follow year-setup year-close year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now jobs-all job-stop names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
              'coord-status coord-leave coord-request coord-reply coord-force coord-data-share coord-data-copy coord-shared-test coord-shared-save coord-shared-clear '
              'settings-users settings-group-save settings-group-remove settings-user-save settings-user-remove settings-staff-add settings-folder-pick settings-folder-save settings-folder-open settings-history '
              'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean originals-clear restore-pick restore-apply'.split())

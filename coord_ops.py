@@ -39,7 +39,7 @@ GLOBAL = {
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
-    'side-save': ('config', 'Debit and credit subnominals'), 'gap-limit-save': ('config', 'Largest monthly difference'),
+    'side-save': ('config', 'Debit and credit subnominals'), 'sub-parts-save': ('config', 'Switches of a subnominal'), 'gap-limit-save': ('config', 'Largest monthly difference'),
     **dict.fromkeys(('input-review-save', 'input-review-change'), ('config', 'Comparisons of the file review')),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and final remarks')),
     **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),
@@ -94,6 +94,8 @@ def plan(bridge, op, q):
     if op in GLOBAL:
         scope, activity = GLOBAL[op]
         return [scope], activity, None, False
+    if op == 'erase-apply':
+        return sorted({scope for scope, _ in GLOBAL.values()}) + _subs([q.get('sub', '')]), 'Deleting data of a subnominal', None, False
     if op in ('restore-apply', 'year-close', 'year-delete', 'year-mend', 'year-setup'):
         import pool
         with closing(pool.db(home)) as c:

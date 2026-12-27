@@ -88,6 +88,7 @@ KEEP_SNAPSHOTS = 2
 RETRY_FOR = 90.0         # seconds an operation keeps retrying after other PCs saved first
 WAIT_FOR_SAVE = 30.0     # seconds a save waits while another PC's long job holds the 'save' lock
 _ROW_BATCH = 2000
+SMALL = 2048               # a change file of fewer bytes is not worth writing again when lines were deleted
 PART = 32 * 1024 * 1024  # largest file the app writes to the shared folder
 LINE_CACHE = 1024 * 1024 * 1024  # bytes of line files a PC keeps before dropping the least recently used
 LINE_IDLE = 30 * 86400           # seconds after which a line file not used is dropped from a PC
@@ -368,10 +369,11 @@ def shared_table(name):
     return not (name.startswith('sqlite_') or name.startswith('_replica') or name in segments.TABLES)
 
 
-def strip(c, dataset):
-    """Give back the space a full copy on c does not use. Not for a little: parts another copy has are then not copied again."""
+def strip(c, dataset, always=False):
+    """Give back the space a full copy on c does not use. Not for a little: parts another copy has are then not copied again.
+    always: after a deletion, for what was deleted is still in the unused pages."""
     free, pages = (c.execute(f'PRAGMA {x}').fetchone()[0] for x in ('freelist_count', 'page_count'))
-    if free * 5 > pages:
+    if free * 5 > pages or always and free:
         c.commit()
         c.execute('VACUUM')
 
@@ -1027,6 +1029,101 @@ class Sharing:
         with self._lock:
             return dict(self._info, versions=dict(self._info['versions']), root=str(self.root), home=str(self.home), id=self.ident)
 
+    # ---- forgetting what was deleted ----------------------------------------------------------
+    @staticmethod
+    def _gone(records):
+        """{table: keys} of the rows that a change file deletes. A key is a row number, or the values of the key."""
+        out, now_, pk = {}, None, None
+        for kind, *rec in records:
+            if kind == 'c':
+                (now_, _, pk) = rec
+            elif kind == 'x':
+                out.setdefault(now_, set()).update(map(tuple, rec[0]) if pk else accumulate(rec[0]))
+            elif kind == 'd':
+                out.setdefault(now_, set()).add(tuple(rec[0]) if isinstance(rec[0], list) else rec[0])
+        return out
+
+    def _thin(self, dataset, n, gone, alias):
+        """Write change file n again without the rows of gone, which a later one deletes: a PC that still has to apply it ends the same.
+        Returns the bytes freed."""
+        target, count, left = self.version_path(dataset, n), 0, 0
+        with tempfile.TemporaryDirectory() as tmpdir, self._changes(dataset, n) as (header, records):
+            local = Path(tmpdir) / 'changes.gz'
+            with gzip.open(local, 'wt', encoding='utf-8', compresslevel=6) as f:
+                f.write(json.dumps(header, ensure_ascii=False) + '\n')
+                keys, key = (), None
+                for kind, *rec in records:
+                    if kind == 'c':
+                        table, cols, pk = rec
+                        keys, places = gone.get(table, ()), [cols.index(k) for k in pk] if pk else None
+                        name = '_rowid' if '_rowid' in cols else alias.get(table)
+                        key = (lambda r, at=places: tuple(r[i] for i in at)) if places else (lambda r, at=cols.index(name): r[at]) if name in cols else None
+                    elif kind in ('r', 'b') and keys and key:
+                        stay = [r for r in rec[0] if key(r) not in keys]
+                        left, rec = left + len(rec[0]) - len(stay), [stay]
+                        if not stay:
+                            continue
+                    elif kind == 'u' and keys and key and key(rec[0]) in keys:
+                        left += 1
+                        continue
+                    if kind == 'end':
+                        rec = [count]
+                    count += len(rec[0]) if kind in ('r', 'b', 'x') else kind in ('u', 'd')
+                    f.write(json.dumps([kind, *rec], ensure_ascii=False) + '\n')
+            if not left:
+                return 0
+            log = self.root / 'log' / dataset / 'parts'
+            with gzip.open(io.BytesIO(_retry(target.read_bytes)), 'rt', encoding='utf-8') as f:
+                old = json.loads(f.readline()).get('parts') or []
+            before = target.stat().st_size + sum((log / _part_name(p)).stat().st_size for p in old)
+            new = []
+            if local.stat().st_size > PART:
+                new, digest, size = _put_parts(local, log)
+                with gzip.open(local, 'wt', encoding='utf-8') as f:
+                    f.write(json.dumps(dict(header, parts=new, sha256=digest, size=size)) + '\n')
+            tmp, _ = _copy(local, target.parent, 'chg')
+            try:
+                _retry(lambda: os.replace(tmp, target))
+            finally:
+                tmp.unlink(missing_ok=True)
+            names = set(map(_part_name, new))
+            for p in old:
+                if _part_name(p) not in names:
+                    (log / _part_name(p)).unlink(missing_ok=True)
+            return max(0, before - target.stat().st_size - sum((log / name).stat().st_size for name in names))
+
+    def forget(self, before, say=lambda text: None):
+        """After a deletion: take what it deleted out of the older change files and full copies on the shared folder, where it would stay for good.
+        before: {dataset: version} from before it. Returns the bytes freed. What cannot be reached now is left as it is: nothing depends on it."""
+        freed = 0
+        for dataset, first in before.items():
+            with self._lock:
+                last = self._info['versions'].get(dataset, first)
+            gone = {}
+            for n in range(first + 1, last + 1):
+                with self._changes(dataset, n) as (_, records):
+                    for table, keys in self._gone(records).items():
+                        gone.setdefault(table, set()).update(keys)
+            if not gone:
+                continue
+            with closing(datastore.connect(self.home, dataset, readonly=True)) as c:
+                alias = {t: _meta(c, t)['alias'] for t in gone if c.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()}
+            folder, some = self.root / 'log' / dataset, []
+            cut = any(os.scandir(folder / 'parts')) if (folder / 'parts').is_dir() else False
+            for shard in sorted(p for p in folder.iterdir() if p.is_dir() and p.name.isdigit()):
+                some += [int(x.name[:10]) for x in os.scandir(shard) if re.fullmatch(r'[0-9]{10}\.chg\.gz', x.name) and int(x.name[:10]) <= first and (cut or x.stat().st_size >= SMALL)]
+            for i, n in enumerate(sorted(some), 1):
+                if not i % 20 or i == 1:
+                    say(f'Freeing space on the shared folder: {dataset}, file {i:,} of {len(some):,}')
+                try:
+                    freed += self._thin(dataset, n, gone, alias)
+                except (OSError, Unshared):
+                    continue
+            say(f'Saving a full copy of the {dataset} data')
+            self.checkpoint(dataset, clean=True)
+            freed += _drop_copies(self.root / 'snap' / dataset)
+        return freed
+
     # ---- full copies ----------------------------------------------------------------------------
     def _maybe_checkpoint(self):
         if time.monotonic() < self._next_checkpoint:
@@ -1081,7 +1178,7 @@ class Sharing:
                         pass
         self._loose = loose
 
-    def checkpoint(self, dataset):
+    def checkpoint(self, dataset, clean=False):
         """Save this PC's copy of dataset to the shared folder, so joining PCs start from it."""
         with tempfile.TemporaryDirectory() as tmpdir:
             local = Path(tmpdir) / f'{dataset}.sqlite'
@@ -1089,11 +1186,34 @@ class Sharing:
                 datastore.snapshot(self.home, dataset, local)
             with closing(datastore.scratch(local)) as c:
                 n = state(c)['version']
-                strip(c, dataset)
+                strip(c, dataset, clean)
             upload_snapshot(self.root, dataset, local, n, self.ident, self.account, self.pc)
         with self._lock:
             self._info['checkpoint'] = f'{dataset} version {n}, {now()}'
         return n
+
+
+def _drop_copies(folder):
+    """Remove every full copy but the newest one, with the parts only they use. Returns the bytes freed."""
+    freed, have = 0, snapshots(folder.parent.parent, folder.name)
+    if len(have) < 2:
+        return 0
+    parts = lambda n: set(map(_part_name, json.loads((folder / f'{n:010d}.json').read_text(encoding='utf-8')).get('parts', ())))
+    try:
+        keep = parts(have[-1])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+    for n in have[:-1]:
+        try:
+            for name in parts(n) - keep:
+                p = folder / 'parts' / name
+                size = p.stat().st_size if p.is_file() else 0
+                p.unlink(missing_ok=True)
+                freed += size
+            (folder / f'{n:010d}.json').unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError, TypeError):  # in use: _prune() takes it later
+            continue
+    return freed
 
 
 def snapshots(root, dataset):

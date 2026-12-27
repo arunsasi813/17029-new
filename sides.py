@@ -17,7 +17,9 @@ import engine as e
 import pool
 
 SIDES = ('debit', 'credit')
-FREE = ('side-save', 'side-list', 'sub-add', 'sub-remove', 'account-save', '360-search')  # requests whose sub may belong to the other tab
+# What an administrator can switch off for a subnominal, one by one: it is then left out there. Everything else goes on as before.
+SWITCHES = {'reco': 'Reconciliation', 'dash': 'Dashboard', 'home': 'Overview', 'reports': 'Reports'}
+FREE = ('erase-look', 'erase-apply', 'sub-parts-save', 'side-save', 'side-list', 'sub-add', 'sub-remove', 'account-save', '360-search')  # requests whose sub may belong to the other tab
 _here = threading.local()
 
 
@@ -28,20 +30,46 @@ def prepare(c):
 
 # ---- the tab a request comes from --------------------------------------------------------------------
 
-def use(side):
-    """The tab this thread works for from now on: debit, credit or '' for both."""
+def use(side, part=''):
+    """The tab this thread works for from now on: debit, credit or '' for both. part: what it works on, of SWITCHES: the subnominals that are
+    switched off for it are left out as those of the other tab are."""
     _here.side = side if side in SIDES else ''
+    _here.part = part if part in SWITCHES else ''
+
+
+def part():
+    return getattr(_here, 'part', '')
+
+
+def part_of(op):
+    """The part of SWITCHES that a request belongs to, or ''."""
+    return ('home' if op == 'overview' else 'dash' if op.startswith('dashboard') else 'reco' if op.startswith('reco-') and op != 'reco-offsets' or op in ('manual-search', 'manual-preview', 'manual-check', 'manual-commit')
+            else 'reports' if op.startswith(('report-', 'custom-run', 'custom-export', 'dated-', 'period-t', 'period-e')) and op != 'dated-remove' else '')
+
+
+def off(c, name=None):
+    """The subnominals that are switched off for a part, by default the one the thread works on."""
+    name = part() if name is None else name
+    if not name or not c.execute("SELECT 1 FROM main.sqlite_master WHERE name='sub_off'").fetchone():
+        return frozenset()
+    return frozenset(r[0] for r in c.execute('SELECT sub FROM main.sub_off WHERE part=?', (name,)))
+
+
+def refuse(c, sub, name):
+    """Refuse a subnominal that is switched off for a part."""
+    if sub in off(c, name):
+        raise ValueError(f'{SWITCHES[name]} is switched off for {sub}. An administrator can switch it on under Opening & Subnominals.')
 
 
 @contextmanager
 def whole():
     """Within it, both sides, whatever tab the request comes from."""
-    was = now()
-    use('')
+    was = now(), part()
+    use('', was[1])
     try:
         yield
     finally:
-        use(was)
+        use(*was)
 
 
 def now():
@@ -57,7 +85,14 @@ def credits(c):
 
 def only(c, column='sub'):
     """SQL that leaves out the subnominals of the other tab, to add to a condition; '' when there is none."""
-    side = now()
+    side, out = now(), sorted(off(c))
+    if out:
+        less = f" AND {column} NOT IN ({','.join(f"'{s}'" for s in out)})"
+        return less + _tab(c, column, side)
+    return _tab(c, column, side)
+
+
+def _tab(c, column, side):
     if not side:
         return ''
     subs = ','.join(f"'{s}'" for s in credits(c))  # codes: M and digits
@@ -68,17 +103,18 @@ def only(c, column='sub'):
 
 def mine(c):
     """The subnominals of the tab as a set, or None when nothing is left out."""
-    if not now():
+    less = off(c)
+    if not now() and not less:
         return None
-    found = credits(c)
+    found = credits(c) if now() else {}
     if now() == 'credit':
-        return frozenset(found)
-    if not found:
+        return frozenset(found) - less
+    if not found and not less:
         return None
     # Those of the workspace, and others an entry transferred something to.
     tables = [t for t in ('scope', 'subnominal_status', 'entry_transfer') if _has(c, t)]
     every = {r[0] for t in tables for r in c.execute(f'SELECT DISTINCT sub FROM main.{t}')}
-    return frozenset(every - found.keys())
+    return frozenset(every - found.keys() - less)
 
 
 def _has(c, *tables):
@@ -91,7 +127,7 @@ def _look(home):
 
 def allowed(home, given):
     """given (the subnominals of a person, None for all) as far as they belong to the tab."""
-    if not now():
+    if not now() and not part():
         return given
     with closing(_look(home)) as c:
         some = mine(c)
@@ -100,15 +136,45 @@ def allowed(home, given):
 
 def check(home, sub):
     """Refuse a subnominal of the other tab."""
-    if not now() or not re.fullmatch(r'\s*M\d+\s*', str(sub or ''), re.I):
+    if not now() and not part() or not re.fullmatch(r'\s*M\d+\s*', str(sub or ''), re.I):
         return
     sub = e.normalize_sub(sub)
     with closing(_look(home)) as c:
         credit = sub in credits(c)
+        refuse(c, sub, part())
     if credit and now() == 'debit':
         raise ValueError(f'{sub} is a credit subnominal. Open it in the Credit tab.')
     if not credit and now() == 'credit':
         raise ValueError(f'{sub} is not a credit subnominal. Open it in the Debit tab, or declare it as credit under Opening & Subnominals.')
+
+
+# ---- the switches ----------------------------------------------------------------------------------------
+
+def switches(home):
+    """Every subnominal of the workspace with the parts that are switched off for it."""
+    with closing(pool.db(home)) as c:
+        gone = {}
+        if _has(c, 'sub_off'):
+            for r in c.execute('SELECT sub,part,actor,at FROM sub_off'):
+                gone.setdefault(r['sub'], {})[r['part']] = f'{r["actor"]}, {r["at"][:10]}'
+        subs, credit = [r[0] for r in c.execute('SELECT sub FROM scope ORDER BY length(sub),sub')], credits(c)
+    return dict(parts=list(SWITCHES.items()), rows=[dict(sub=s, side='credit' if s in credit else 'debit', off=gone.get(s, {})) for s in dict.fromkeys([*subs, *gone])])
+
+
+def switch(home, subs, name, on, actor):
+    """Switch a part on or off for some subnominals."""
+    subs = sorted({e.normalize_sub(s) for s in subs})
+    if name not in SWITCHES or not subs:
+        raise ValueError('Choose a subnominal and what is switched on or off for it.')
+    with closing(pool.db(home)) as c, c:
+        c.execute('BEGIN IMMEDIATE')
+        c.execute('CREATE TABLE IF NOT EXISTS sub_off(sub TEXT NOT NULL,part TEXT NOT NULL,actor TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(sub,part)) WITHOUT ROWID')
+        for s in subs:
+            if on:
+                c.execute('DELETE FROM sub_off WHERE sub=? AND part=?', (s, name))
+            else:
+                c.execute('INSERT OR IGNORE INTO sub_off(sub,part,actor) VALUES(?,?,?)', (s, name, actor))
+    return f"{SWITCHES[name]} is {'on' if on else 'off'} for {', '.join(subs)}."
 
 
 # ---- declaring them ----------------------------------------------------------------------------------

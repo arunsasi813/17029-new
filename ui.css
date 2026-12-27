@@ -987,6 +987,15 @@ html[data-jobs] body{--strip:36px}
 .job>.job-close{padding:3px 8px!important}
 .job>small{flex:none;min-width:32px;text-align:right;font-variant-numeric:tabular-nums}
 .job>.job-stop,.jobs .job-stop{color:var(--danger)}
+.erase-ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:9px;margin:12px 0}
+.erase-ways label{display:flex;gap:10px;align-items:start;padding:11px 13px;border:1px solid var(--line);border-radius:12px;background:var(--panel);cursor:pointer;font-weight:400}
+.erase-ways label:has(:checked){border-color:var(--accent);background:var(--accent-soft)}
+.erase-ways label:has(:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
+.erase-ways input{flex:none;width:17px;height:17px;min-height:0;margin:2px 0 0}
+.erase-ways strong{display:block;font-weight:600}
+.erase-ways small{display:block;margin-top:2px;color:var(--sub);line-height:1.4}
+.switches td.tick,.switches th.tick{text-align:center}
+.switches input{width:17px;height:17px;min-height:0}
 .jobs .job-doing{display:grid;gap:5px;min-width:260px}
 .jobs .job-doing small{color:var(--sub)}
 .jobs .pager{margin:0;padding:0;border:0;flex-wrap:nowrap}

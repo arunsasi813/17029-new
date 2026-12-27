@@ -26,6 +26,7 @@ import os
 import re
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 
 import datastore
@@ -106,6 +107,25 @@ def _slp_records(path):
     for n, r in e.rows(path, 'SLP'):
         take = r['Account Code'] if r['JV Source'] not in PGE else None
         yield n, (take,), tuple(r.values()), r
+
+
+def forget(home, role, sha):
+    """Remove this PC's converted copy of a source file that is deleted."""
+    if role in FOLDERS:
+        for p in (datastore.lines_folder(home) / FOLDERS[role]).glob(f'{sha}*'):
+            p.unlink(missing_ok=True)
+
+
+def tidy(home):
+    """Remove the converted copies of source files that another PC deleted. Returns how many."""
+    with closing(e.db(home)) as c:
+        have, count = {r[0] for r in c.execute('SELECT sha FROM files')}, 0
+    for folder in {datastore.lines_folder(home) / x for x in FOLDERS.values()}:
+        for p in folder.glob('*') if folder.is_dir() else ():
+            if re.fullmatch('[0-9a-f]{64}', p.name[:64]) and p.name[:64] not in have and p.stat().st_mtime < time.time() - 86400:
+                p.unlink(missing_ok=True)
+                count += 1
+    return count
 
 
 class Lines:
