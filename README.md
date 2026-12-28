@@ -20,7 +20,7 @@ The files of a month are final from the **5th of the next month**, when the rapi
 - A newer interim file of the same month and subnominals takes the place of the one before. If a generation has used the older CCD, the newer one is loaded as a CCD difference on it.
 - From the closing day on, load the file again as the official one, also when it is the same file.
 - On the closing day itself a file is official. The date is that of the PC.
-- A month that has its official file already is not touched by this: changes to it are loaded as a CCD difference.
+- A month that has its official file already is not touched by this: changes to it are loaded as a CCD difference. That is also so for files loaded with an earlier version of the app: they keep their type, even when their month is not closed yet.
 
 **Change the day:** **Admin panel > Limits > Closing day of a month**. Administrators set the day for all months (1 to 28), or a date for one month only, with a reason. The changes are listed there. It counts for files that are loaded from then on.
 
