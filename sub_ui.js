@@ -82,9 +82,10 @@
   const way = (name, note, open_, ...kids) => { const d = node('details', { class: 'do', ontoggle: () => { if (d.open) open_?.(); } }, node('summary', {}, node('span', {}, node('strong', { text: name }), node('small', { text: note }))), node('div', { class: 'do-body' }, ...kids)); return d; };
   function opening(x) {
     if (x.side !== root.dataset.side) return put(node('p', { text: `${x.sub} is a ${x.side} subnominal. Its opening is worked on in the ${NAME[x.side]} tab.` }), button(`Open it in the ${NAME[x.side]} tab`, () => window.openTab(x.side, { page: 'admin', sub: x.sub })));
-    if (!x.pool) return put(node('h3', { text: `Register the opening of ${x.sub}` }), piece('register'));
+    if (!x.pool) return put(viewer() ? node('p', { text: `${x.sub} has no opening yet.` }) : node('h3', { text: `Register the opening of ${x.sub}` }), viewer() ? null : piece('register'));
     const o = x.opened, by = o ? `${{ register: 'Registered', 'replace-result': 'Replaced', amend: 'Corrected', carried: 'Carried over from the year before' }[o.action] || 'Registered'} on ${when(o.at)}${o.by ? ' by ' + window.person(o.by) : ''}.` : '';
-    put(node('p', {}, `The opening of ${month(x.start)} is AED ${amount(x.opening)}. ${by}`),
+    const said_ = node('p', {}, `The opening of ${month(x.start)} is AED ${amount(x.opening)}. ${by}`); if (viewer()) return put(said_);
+    put(said_,
       x.parts ? way('Upload its documents', 'The opening was entered as one amount. Its documents can come later, all at once or in parts.', () => void window.partList(x.sub), el('parts-box')) : null,
       way('Correct its lines', 'Change, add or take out lines. The total stays the same.', null, piece('amend')),
       way('Replace or delete it', 'Load a whole new opening, or delete it. Only while nothing was built on it.', () => manage.requestSubmit(), piece('manage'), piece('register')));
