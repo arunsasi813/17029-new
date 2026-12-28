@@ -26,6 +26,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from functools import partial, reduce
 from heapq import merge
+from io import BytesIO
 from math import isfinite
 from operator import itemgetter
 from pathlib import Path
@@ -59,6 +60,7 @@ USUAL = re.compile(r'-?(?!0\.00)(?:0|[1-9][0-9]{0,11})\.[0-9]{2}').fullmatch  # 
 KNOWN = 5000      # different texts of a sheet kept ready to write
 STATUS = re.compile(r'(?i)^(status|state|result)$')
 _current = DEFAULT
+_logo = lambda: None  # gives the PNG for the first page of a report, or None (report_logo.py)
 
 
 def use(key):
@@ -69,6 +71,16 @@ def use(key):
 
 def current():
     return _current
+
+
+def logo_from(ask):
+    """Where the logo of the reports comes from: asked for each report, because somebody can change it on another PC."""
+    global _logo
+    _logo = ask
+
+
+def logo():
+    return _logo()
 
 
 def check(key):
@@ -519,6 +531,13 @@ class Book:
         ws.fit_to_pages(1, 0)
         for col, width in ((0, 3), (1, 34), (2, 16), (3, 22), (4, 46)):
             ws.set_column(col, col, width)
+        if picture := logo():
+            import report_logo
+            w, h = report_logo.size(picture)
+            wide, high = report_logo.fit(picture, 230, 46)  # in pixels of the screen, above the title
+            ws.set_row(0, 46)
+            ws.write_blank(0, 0, None)
+            ws.insert_image(0, 1, 'logo.png', dict(image_data=BytesIO(picture), x_scale=wide / w, y_scale=high / h, y_offset=7, object_position=3, description='Logo'))
         bar = dict(bg_color='#' + look['title'], font_color='#' + look['title_ink'], valign='vcenter', indent=1)
         rule = self.format(bg_color='#' + look['line'])
         plain, label = self.format(valign='top', text_wrap=True), self.format(font_color='#5B6472', valign='top')

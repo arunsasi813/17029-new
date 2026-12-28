@@ -896,7 +896,7 @@ def report(view, dest, account=''):
     import pdf
     look = report_style.STYLES[report_style.current()]
     name = people.show(account) if account else ''
-    r = pdf.Report('360 report', f'{view["kind"]} {view["searched"]}' + (f'   |   Original ticket {view["original"]}' if view['original'] and view['original'] != view['searched'] else ''), look, name)
+    r = pdf.Report('360 report', f'{view["kind"]} {view["searched"]}' + (f'   |   Original ticket {view["original"]}' if view['original'] and view['original'] != view['searched'] else ''), look, name, report_style.logo())
     r.heading('Where it stands')
     r.lines(view['facts'])
     if view['position']:

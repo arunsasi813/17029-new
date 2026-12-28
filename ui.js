@@ -178,6 +178,26 @@
         node('span', {}, s.name, node('small', { text: s.head ? '' : 'No colours or report page' })));
     }));
   }
+  /* The logo on the first page of the reports, for everybody (report_logo.py). */
+  const logoGrid = node('div', { class: 'style-grid', role: 'group', 'aria-label': 'Logo on the reports' }), logoSaid = node('p', { role: 'status' }), logoNote = node('p', { class: 'sub' }), logoPick = node('button', { type: 'button', text: 'Choose a picture', onclick: () => pickLogo() });
+  el('appearance').after(node('div', { class: 'close-panel', id: 'report-logo' }, node('h2', { text: 'Logo on the reports' }), node('p', { text: 'Shown on the first page of the Excel reports and of the Document 360 PDF, for everybody. Lists to fill in and the style Plain have no first page, so they stay without it.' }), logoGrid, node('div', { class: 'pager' }, logoPick), logoNote, logoSaid));
+  async function logos(r) {
+    try { r ||= await route('report-logo', {}); } catch (e) { logoSaid.textContent = e.message; return; }
+    const can = window.rights?.level === 'admin' && !root.dataset.year; logoPick.hidden = !can; logoNote.textContent = can ? (r.by ? `Chosen by ${window.person(r.by)} on ${when(r.at)}.` : '') : 'Only an administrator can change it.';
+    const picture = { app: r.app, own: r.own?.url }, say = { none: 'The reports have no logo.', app: 'The reports have the logo of the app from now on.', own: 'The reports have your picture from now on.' };
+    logoGrid.replaceChildren(...r.kinds.filter(([k]) => k !== 'own' || r.own).map(([k, name]) => node('button', { type: 'button', class: 'style-card', 'aria-pressed': String(k === r.kind), disabled: !can && k !== r.kind, onclick: () => can && keepLogo({ kind: k }, say[k]) },
+      node('span', { class: 'logo-art' }, picture[k] ? node('img', { src: picture[k], alt: '' }) : '–'), node('span', {}, name, node('small', { text: k === 'own' ? r.own.name : '' })))));
+  }
+  async function keepLogo(q, text) { logoSaid.textContent = 'Saving…'; try { await logos(await route('report-logo-save', q)); logoSaid.textContent = text; } catch (e) { logoSaid.textContent = e.message; } }
+  /* The picture is made small here, so that every report stays small. */
+  async function pickLogo() {
+    logoSaid.textContent = '';
+    try {
+      const r = await route('report-logo-pick', {}); if (!r) return; const picture = new Image(); picture.src = r.url; await picture.decode();
+      const w = picture.naturalWidth || 300, h = picture.naturalHeight || 150, part = Math.min(1, 640 / w, 200 / h), sheet = document.createElement('canvas'); sheet.width = Math.max(1, Math.round(w * part)); sheet.height = Math.max(1, Math.round(h * part));
+      const pen = sheet.getContext('2d'); pen.imageSmoothingQuality = 'high'; pen.drawImage(picture, 0, 0, sheet.width, sheet.height); await keepLogo({ kind: 'own', name: r.name, data: sheet.toDataURL('image/png') }, 'The reports have this picture from now on.');
+    } catch (e) { logoSaid.textContent = e.name === 'EncodingError' ? 'This picture cannot be read. Use a PNG or JPG file.' : e.message; }
+  }
   async function appearance() {
     if (!look) look = await route('appearance', {});
     return look;
@@ -200,7 +220,7 @@
   window.shellPreferences = async p => {
     prefs = p; paint(p.theme || 'system');
     root.dataset.rail = p.rail; root.dataset.effects = p.effects; effects.checked = p.effects === 'on';
-    try { await appearance(); themeCards(el('theme-grid')); styleCards(); } catch (e) { el('theme-status').textContent = e.message; }
+    try { await appearance(); themeCards(el('theme-grid')); styleCards(); void logos(); } catch (e) { el('theme-status').textContent = e.message; }
   };
 
   /* ---- overview ---- */

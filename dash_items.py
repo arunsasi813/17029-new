@@ -13,6 +13,7 @@ import dashboard
 import engine as e
 import entries
 import impact
+import movement
 import of_gap
 import offsets
 import operations
@@ -25,7 +26,7 @@ SHOWN = 200
 OPEN_ITEMS = ('Document', 'Subnominal', 'Oldest month', 'Invoice', 'Lines', 'AED', 'Final remarks', 'Age')
 # what is asked for: (the part of the app a person needs for it, what a row is)
 WHAT = {'waiting': ('ar.view', 'invoices'), 'manual': ('ar.view', 'lines'), 'ready': ('', 'documents'), 'gap': ('pool.gap', 'subnominals'), 'entries': ('entries.view', 'entries'),
-        'balances': ('generate.balances', 'subnominals'), 'matched': ('offsets.view', 'reconciliations'), 'proposals': ('', 'proposals'), 'differences': ('', 'differences'), 'runs': ('', 'subnominals'), 'both': ('', 'documents')}
+        'balances': ('generate.balances', 'subnominals'), 'matched': ('offsets.view', 'reconciliations'), 'proposals': ('', 'proposals'), 'differences': ('', 'differences'), 'runs': ('', 'subnominals'), 'released': ('', 'subnominals'), 'moved': ('', 'months'), 'both': ('', 'documents')}
 READY = {'one': 'One type: Sale or Refund', 'others': 'Among Others', 'pairs': 'With a receivable, for approval'}
 FIELDS = ('remark', 'month', 'of', 'account', 'source')  # a value of one of them picks the open items that have it
 
@@ -130,6 +131,17 @@ def _runs(home, c, subs, most):
     return _few(('Subnominal', 'Latest month in the pool', 'Added on', 'Reconciled to month', 'Last reconciliation', 'By', 'Documents ready now', 'State'), sorted(rows, key=lambda r: (r[7] != 'Reconcile first', len(r[0]), r[0])), most)
 
 
+def _released(c, subs, most):
+    """The month each subnominal is released to, with its balance in OF, those behind the others first."""
+    credit, have, moved = sides.credits(c), balances.held(c), movement.series(c, subs)
+    rows = []
+    for s, last in c.execute(f"SELECT sub,last FROM scope WHERE active=1 AND sub IN ({','.join('?' * len(subs))}) ORDER BY last,length(sub),sub", subs):
+        x, next_ = [r for r in moved[s]['rows'] if r['state'] == 'released'], pool.next_month(last)
+        money = lambda v: str(e.from_cents(v))
+        rows.append([s, 'Credit' if s in credit else 'Debit', last, x[-1]['at'][:10] if x else 'Opening', money(x[-1]['moved']) if x else '', money(x[-1]['closing'] if x else moved[s]['balance']), next_, 'Loaded' if (s, next_) in have else 'Missing'])
+    return _few(('Subnominal', 'Side', 'Released to', 'Added on', 'Movement AED', 'OF balance AED', 'Next month', 'OF balance of it'), rows, most)
+
+
 def _matched(c, q, some, most):
     where, args, but = f'FROM offset_batch WHERE sub IN ({some})', [], q.get('but')
     if q.get('month'):
@@ -165,6 +177,12 @@ def items(home, q, off=(), most=SHOWN):
             out = _gap(c, subs, most, bool(q.get('of')))
         elif what == 'runs':
             out = _runs(home, c, subs, most)
+        elif what == 'released':
+            out = _released(c, subs, most)
+        elif what == 'moved':
+            rows = movement.lines(c, subs, q.get('month') or '', q.get('since') or '')
+            moved = [Decimal(r[4]) for r in rows if r[4]]
+            out = dict(_few(movement.HEAD, rows, most, str(sum(moved, e.ZERO))), total=len(moved))
         elif what == 'balances':
             out = _balances(c, subs, some, most)
         elif what == 'matched':

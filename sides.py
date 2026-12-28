@@ -19,7 +19,7 @@ import pool
 SIDES = ('debit', 'credit')
 # What an administrator can switch off for a subnominal, one by one: it is then left out there. Everything else goes on as before.
 SWITCHES = {'reco': 'Reconciliation', 'dash': 'Dashboard', 'home': 'Overview', 'reports': 'Reports'}
-FREE = ('erase-look', 'erase-apply', 'sub-parts-save', 'side-save', 'side-list', 'sub-add', 'sub-remove', 'account-save', '360-search')  # requests whose sub may belong to the other tab
+FREE = ('sub-movement', 'erase-look', 'erase-apply', 'sub-parts-save', 'side-save', 'side-list', 'sub-add', 'sub-remove', 'account-save', '360-search')  # requests whose sub may belong to the other tab
 _here = threading.local()
 
 

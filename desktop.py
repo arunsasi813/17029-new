@@ -27,7 +27,7 @@ import lookup
 import intake, manual_items, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
-import erase, originals, reco_check, restore, sides, dashboard, impact, jobs, computations, opening_parts, prepared, closing_day, reco_month, month_lines
+import erase, originals, reco_check, restore, sides, dashboard, impact, jobs, computations, opening_parts, prepared, closing_day, reco_month, month_lines, movement, report_logo
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
@@ -43,7 +43,7 @@ def valid_size(width,height):
 
 
 # How the app looks on this PC: preference -> (default, allowed values).
-LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',dashboard.SLIDES),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
+LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',dashboard.SLIDES),'dash_move':('moved',{'moved','closing'}),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
       'dash_show':('aed',{'aed','n','both'}),'dash_cards':('1',{'0','1'}),'dash_hide':('',dashboard.Hidden()),'dash_young':('split',set(dashboard.YOUNG)),'dash_off':('',dashboard.Hidden(True)),'dash_age_style':('table',{'table','chart'}),'dash_pct':('10',impact.Percent()),'dash_pcts':('',impact.Percent(True)),'dash_linked':('0',{'0','1'}),'dash_emdpaid':('0',{'0','1'}),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('1',{'0','1'}),'reco_mode':('exchange',{'exchange','no-line'}),'gen_rates':('differ',set(rates.WAYS)),'gen_interim':('0',{'0','1'}),'gen_part':('0',{'0','1'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
@@ -79,7 +79,7 @@ class Bridge:
         if not top: year_ops.link(self)
         if not defer: self._open()
         self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
-        self._prefs=read_preferences(self._prefs_path); report_style.use(self._prefs['report_style'])
+        self._prefs=read_preferences(self._prefs_path); report_style.use(self._prefs['report_style']); report_style.logo_from(lambda:report_logo.current(self._home))
         self._lanes={}; self._pool=self._lane('light')  # jobs.py says which job goes where
         # Write locks and presence heartbeat; see coord.py and coord_ops.py.
         root=Path(lock_folder) if lock_folder else data/'coord'
@@ -200,7 +200,7 @@ class Bridge:
             'OF':('OF data files (*.tsv;*.txt)',),
             'SLP':('SLP3209 text files (*.txt;*.dlt)',),
             'Exchange IT':('Excel workbooks (*.xlsx)',),
-            'Backup':('Workspace backups (*.zip)',),'New version':('Program (*.exe)',),
+            'Backup':('Workspace backups (*.zip)',),'New version':('Program (*.exe)',),'Logo':('Pictures (*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.svg)',),
             'Lookup list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),
             **{role:(text,) for role,(text,_) in uploads.ROLES.items()},
             uploads.ANY:(uploads.ANY_FILES,),
@@ -714,6 +714,14 @@ class Bridge:
             if q.get('later')=='1':self._reco_later=self._reco_later|set(key)
             self._reco_passed=self._reco_passed|{x for x in str(q.get('pass') or '').split(',') if x}
             return dict(rows=[dict(r,passed=k in self._reco_passed) for r,k in zip(rows,key)],later=bool(key) and set(key)<=self._reco_later)
+        if op=='sub-overview':return movement.overview(self._data)
+        if op=='sub-movement':
+            with closing(offsets.connect(self._data)) as c:return dict(movement.table(c,[engine.normalize_sub(q.get('sub',''))]),headers=movement.HEAD,lines=movement.lines(c,[engine.normalize_sub(q.get('sub',''))]))
+        if op=='report-logo':return report_logo.info(self._data)
+        if op=='report-logo-pick':
+            path=self._dialog(slot='Logo')
+            return report_logo.read(path) if path else None
+        if op=='report-logo-save':return report_logo.save(self._data,q,self._actor)
         if op=='closing-day':return closing_day.info(self._data)
         if op=='closing-day-save':return closing_day.save(self._data,q,self._actor)
         if op=='month-lines':return month_lines.listing(self._data,q)

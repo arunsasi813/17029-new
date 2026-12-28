@@ -22,6 +22,7 @@ import engine as e
 import entries
 import impact
 import linefiles
+import movement
 import of_gap
 import offsets
 import overview
@@ -35,18 +36,19 @@ import years
 # kind: (name, what it says, the part of the app a person needs for it)
 KINDS = {
     'glance': ('At a glance', 'What is open and what waits', ''),
+    'movement': ('Balance movement', 'How the balance of each subnominal in OF moved, month by month', ''),
+    'close': ('Monthly close', 'Where the close of each subnominal stands', ''),
+    'matched': ('Reconciled by month', 'Reconciliations by the month they were made in', 'offsets.view'),
     'impact': ('Ageing by impact', 'How long the open balance stands, by what probably clears it: next month, RAF, LG, other subnominals, Short / Over and Paid Seat. The rest is a possible P&L impact', 'reports.impact'),
     'remark_age': ('Ageing by final remarks', 'How long the open items of each final remark stand', 'reports.ageing'),
+    'ageing': ('Ageing', 'How long the open balance stands', 'reports.ageing'),
     'months': ('By accounting month', 'Open balance by the month the lines came from', ''),
     'subs': ('By subnominal', 'Open balance of each subnominal', ''),
-    'ageing': ('Ageing', 'How long the open balance stands', 'reports.ageing'),
     'remarks': ('Final remarks', 'Open balance by final remark', 'reports.remarks'),
     'accounts': ('Accounts', 'Open balance by the account it is to go to', 'entries.accounts'),
     'sources': ('Sources', 'Open balance by where the lines came from', ''),
-    'largest': ('Largest open items', 'The largest net amounts', 'pool.view'),
     'pairs': ('Debit with credit', 'Each credit subnominal beside its debit one, and the documents open on both sides', ''),
-    'close': ('Monthly close', 'Where the close of each subnominal stands', ''),
-    'matched': ('Reconciled by month', 'Reconciliations by the month they were made in', 'offsets.view'),
+    'largest': ('Largest open items', 'The largest net amounts', 'pool.view'),
 }
 SLIDES = {*KINDS, 'impact_subs'}  # the page has one more, made of the figures of impact
 PICKS = ('all', 'debit', 'credit', 'some', 'pair')
@@ -245,6 +247,7 @@ def read(home, q, off=()):
                    sides=sorted({'credit' if s in credit else 'debit' for s in subs}, reverse=True), unit='documents' if by_doc else 'lines')
         rows, today = _Rows(credit), years.as_at(c)
         out['today'] = today.isoformat()
+        out['released'] = movement.released(c, subs)
         facts = _facts(home, c)
         if kind == 'close':
             _close(c, subs, credit, rows, out)
@@ -255,6 +258,11 @@ def read(home, q, off=()):
             for sub, month, n in found:
                 rows.add(name(month), sub, n, 0)
             out.update(rows=rows.out(sorted(rows.by, key=_in_time)), unit='reconciliations', counts=True)
+        elif kind == 'movement':
+            found = out['movement'] = movement.table(c, subs)
+            for x in found['rows']:
+                rows.add(x['sub'], x['sub'], sum(map(bool, x['cells'])), int(Decimal(x['closing']) * 100))
+            out.update(rows=rows.out(subs, lambda k: dict(sub=k)), unit='months', what='OF balance')
         elif kind == 'pairs':
             pairs = _with(subs, credit)
             with _Open(facts, sorted({s for d, some, _ in pairs for s in (d, *some) if s})) as here:
@@ -271,6 +279,8 @@ def read(home, q, off=()):
                 out['rows'] = rows.out(subs, lambda k: dict(sub=k))
                 if kind == 'glance':
                     out['panels'] = dict(ages=_remark_ages(here, by_doc, today, young)) if not {'reports.ageing', 'reports.remarks'} & set(off) else {}
+                    moved = movement.table(c, subs, 12)
+                    out['panels']['movement'] = {k: moved[k] for k in ('months', 'total', 'opening', 'closing')}
             elif kind == 'remark_age':
                 out['ages'] = _remark_ages(here, by_doc, today, young)
                 out['rows'] = _by_remark(here, by_doc, rows)
@@ -321,7 +331,7 @@ BLANK = '(Blank)'
 SHORT = {'Up to 1 month': '0-1 month', 'Over 1 to 2 months': '1-2 months', 'Over 2 to 3 months': '2-3 months', 'Over 3 to 6 months': '3-6 months', 'Over 6 to 12 months': '6-12 months', 'Over 1 year': 'Over 1 year',
          'Future date': 'Future date', 'Date unavailable': 'No date'}
 OLD = ('Over 6 to 12 months', 'Over 1 year')
-CARDS = ('Open balance', 'Reconciliation month', 'Older than 3 months', 'Older than 6 months', 'Without a final remark', 'Receivables pending', 'Manual items', 'Ready to be reconciled', 'Differ from OF', 'Entries waiting for OF', 'OF balance missing')
+CARDS = ('Open balance', 'Last released month', 'Reconciliation month', 'Older than 3 months', 'Older than 6 months', 'Without a final remark', 'Receivables pending', 'Manual items', 'Ready to be reconciled', 'Differ from OF', 'Entries waiting for OF', 'OF balance missing')
 PAST = {'Older than 3 months': ('Over 3 to 6 months', *OLD), 'Older than 6 months': OLD}  # the cards at the top
 # How the ages up to 3 months are shown: split at 1 and 2 months, split at 1 month, or as one. {age: (its name, its short name)}
 _SOME = ('Over 1 to 2 months', 'Over 2 to 3 months')
@@ -404,6 +414,11 @@ def _cards(c, here, subs, off, by_doc, today):
     def card(name, n, v, unit, page, tone='', note='', share=None, items=None, side=''):
         out.append(dict(name=name, side=side, n=n, aed=None if v is None else str(e.from_cents(int(v))), unit=unit, note=note, page=page, tone=tone, share=share if count else None, items=items))
     card('Open balance', count, aed, unit, 'pool', items={}, note=' '.join(filter(None, (f'{lines:,} lines' if by_doc else f'{docs:,} documents', oldest and f'from {oldest}'))))
+    if done := movement.released(c, subs):
+        behind = ', '.join(f'{s} {month}' for s, month in done['behind'][:3]) + (' …' if len(done['behind']) > 3 else '')
+        card('Last released month', done['n'], None, f'of {done["of"]:,} subnominals', 'generate', 'info' if done['opening'] else 'wait' if behind else 'good',
+             'Opening, no month was added yet' if done['opening'] else f'Behind: {behind}' if behind else f'Added on {done["at"][:10]}', items=dict(what='released'))
+        out[-1]['month'] = done['month']
     takes = {s: x for s, x in ready(here).items() if s not in sides.off(c, 'reco')}
     runs = reco_month.listing(c, [s for s in subs if s not in sides.off(c, 'reco')])
     if runs:
@@ -515,6 +530,8 @@ def export(home, q, dest, off=()):
         import dash_items
         return dash_items.export(home, q, dest, off)
     d = read(home, q, off)
+    if d['kind'] == 'movement':
+        return movement.export(d, dest)
     amount = lambda v: Decimal(v) if isinstance(v, str) and v else v
     facts = [('Information', d['title']), ('Subnominals', ', '.join(d['subs']) or 'None'), ('Counted by', 'Document' if d['by'] == 'doc' else 'Line'), ('Population', 'Open and pending lines now')]
     said = {'debit': 'Debit', 'credit': 'Credit'}

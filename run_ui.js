@@ -161,9 +161,11 @@
       twice ? node('p', { class: 'sub', text: `${some(twice, 'document has', 'documents have')} an open line already. Check that ${twice === 1 ? 'it is' : 'they are'} not in the pool from another file.` }) : null, node('div', { class: 'forms' }, field('Reason', why), sure), state));
     planBox.scrollIntoView({ block: 'nearest' });
   }
-  async function partList() {
+  let only = '';  // the subnominal the screen is about, or all
+  async function partList(sub) {
+    if (sub !== undefined) only = sub;
     try {
-      const r = await route('part-list', {}), waits = r.filter(x => x.line);
+      const r = (await route('part-list', {})).filter(x => !only || x.sub === only), waits = r.filter(x => x.line);
       parts.hidden = !r.length; tools.hidden = !waits.length;
       listBox.replaceChildren(...(r.length ? [table(['Subnominal', 'Opening month', 'Opening AED', 'Documents', 'Uploaded AED', 'Without documents AED'], r.map(x => [x.sub, month(x.period) || '–', x.opening, count(x.lines), x.uploaded, x.left]))] : []),
         ...r.filter(x => x.parts.length).map(x => node('details', {}, node('summary', { text: `Uploads of ${x.sub} (${count(x.parts.length)})` }), table(['Uploaded', 'File', 'Documents', 'AED', 'By', 'State'], x.parts.map(p => [when(p.at.slice(0, 16)), p.file, count(p.lines), p.aed, window.person(p.actor), p.back ? 'Taken back' : 'In the pool']),
@@ -171,8 +173,8 @@
     } catch (e) { told.textContent = e.message; }
   }
   const rowsOf = x => x.parts.map(p => when(p.at.slice(0, 16)) + p.file + p.aed);
-  parts.append(node('h2', { text: 'Documents of an opening' }), node('p', { text: 'For openings that were entered as one amount. Upload their documents all at once or in parts: what has no documents yet stays on the opening line.' }), tools, told, planBox, listBox);
+  parts.append(node('p', { class: 'sub',  text: 'For openings that were entered as one amount. Upload their documents all at once or in parts: what has no documents yet stays on the opening line.' }), tools, told, planBox, listBox);
   window.partList = partList;
   const admin = window.shellOpen;
-  window.shellOpen = id => { admin(id); if (id === 'admin') void partList(); };
+  window.shellOpen = id => { admin(id); if (id === 'admin') void partList(''); };
 })();

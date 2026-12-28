@@ -74,7 +74,9 @@ def wrap(text, size, room, bold=False, most=3):
 class Report:
     """Pages with a title band on the first, a heading line on the others, and the page numbers."""
 
-    def __init__(self, title, subtitle, look, prepared=''):
+    def __init__(self, title, subtitle, look, prepared='', logo=None):
+        """logo: a PNG for the band of the first page, or None."""
+        self.logo = logo
         self.title, self.subtitle, self.prepared = title, subtitle, prepared
         self.head, self.on_head = look['head'] or '3B4754', look['ink'] or 'FFFFFF'
         self.dark, self.on_dark = look['title'] or 'FFFFFF', look['title_ink'] or INK
@@ -91,6 +93,12 @@ class Report:
             self.box(0, HEIGHT - 77, WIDTH, 3, self.accent)
             self.text(LEFT, HEIGHT - 38, self.title, 20, True, self.on_dark)
             self.text(LEFT, HEIGHT - 58, self.subtitle, 10, False, self.on_dark)
+            if self.logo:
+                import report_logo
+                w, h = report_logo.fit(self.logo, 170, 42)
+                x, y = WIDTH - RIGHT - w - 8, HEIGHT - 37 - h / 2
+                self.box(x - 8, HEIGHT - 63, w + 16, 52, 'FFFFFF')  # on white, whatever the colour of the band
+                self.ops.append(f'q {w:.2f} 0 0 {h:.2f} {x:.2f} {y:.2f} cm /Logo Do Q')
             self.y = HEIGHT - 98
         else:
             self.text(LEFT, HEIGHT - 26, f'{self.title}  |  {self.subtitle}'[:150], 8, False, SOFT)
@@ -183,11 +191,17 @@ class Report:
             self.text(WIDTH - RIGHT, 20, f'{n} / {len(self.pages)}', 7.5, False, SOFT, right=True)
         objects = [b'', b'', b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
                    b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>']
-        kids = []
+        kids, picture = [], b''
+        if self.logo:
+            import report_logo
+            w, h, colours = report_logo.pixels(self.logo)
+            data = zlib.compress(colours, 9)
+            objects.append(b'<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length %d /Filter /FlateDecode >>\nstream\n' % (w, h, len(data)) + data + b'\nendstream')
+            picture = b' /XObject << /Logo %d 0 R >>' % len(objects)
         for ops in self.pages:
             data = zlib.compress('\n'.join(ops).encode('latin-1'), 9)
             objects.append(b'<< /Length %d /Filter /FlateDecode >>\nstream\n' % len(data) + data + b'\nendstream')
-            objects.append(b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents %d 0 R >>' % (WIDTH, HEIGHT, len(objects)))
+            objects.append(b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>%s >> /Contents %d 0 R >>' % (WIDTH, HEIGHT, picture, len(objects)))
             kids.append(len(objects))
         hold = lambda text: b'(' + encode(text).replace(b'\\', b'\\\\').replace(b'(', b'\\(').replace(b')', b'\\)') + b')'
         top = len(objects) + 1

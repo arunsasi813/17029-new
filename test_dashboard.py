@@ -172,7 +172,7 @@ class Figures(App):
 
     def test_at_a_glance(self):
         r = self.read(by='line')
-        self.assertEqual((r['kind'], sorted(r['panels'])), ('glance', ['ages']))
+        self.assertEqual((r['kind'], sorted(r['panels'])), ('glance', ['ages', 'movement']))
         self.assertEqual(r['panels']['ages'], self.read(kind='remark_age', by='line')['ages'])
         self.assertEqual(r['rows'], self.read(kind='subs', by='line')['rows'])
 
@@ -224,7 +224,7 @@ class Figures(App):
         got = dashboard.read(self.home, {}, ('reports.ageing', 'pool.view', 'ar.view', 'pool.gap', 'entries.view'))
         self.assertFalse({'ageing', 'largest'} & {k for k, _ in got['kinds']})
         self.assertFalse({'Receivables pending', 'Differ from OF', 'Entries waiting for OF', 'Older than 3 months', 'Older than 6 months'} & {x['name'] for x in got['cards']})
-        self.assertEqual(got['panels'], {})
+        self.assertEqual(sorted(got['panels']), ['movement'])
         with self.assertRaisesRegex(ValueError, 'listed kinds'):
             dashboard.read(self.home, dict(kind='ageing'), ('reports.ageing',))
 

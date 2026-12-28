@@ -99,6 +99,7 @@ def _schema(c):
  from dated import prepare as prepare_dated
  from closing_day import schema as prepare_closing
  from reco_month import schema as prepare_runs
+ from report_logo import schema as prepare_logo
  from offsets import prepare as prepare_offsets
  from tickets import prepare as prepare_tickets
  from register_values import prepare as prepare_values
@@ -119,6 +120,7 @@ def _schema(c):
  prepare_dated(c)
  prepare_closing(c)
  prepare_runs(c)
+ prepare_logo(c)
  prepare_offsets(c)
  prepare_tickets(c)
  prepare_values(c)

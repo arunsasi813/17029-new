@@ -6,14 +6,14 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.10'
+NUMBER = '2026.12.11'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'The Dashboard shows the month that is reconciled, and which subnominals are still to do. After a new month was added to the Exception Pool, every screen asks to reconcile by document first',
-    'CCD and SLP files loaded before the 5th of the next month count as interim only, with a warning. An administrator can set another day, or a date for one month, under Limits',
-    'Reports, Lines by upload month: all exceptions and offsets of a range of months for the subnominals you choose, on screen and as Excel',
-    'Receivables Pending Clearing shows the OF GL date and can be downloaded to Excel',
-    'Document 360 in advance leaves out tickets that are tagged as next month',
+    'A new look for the Dashboard: the slides in a list at the left, the last released month on every slide, small cards, charts in the first slide, and figures and charts that move in',
+    'New slide Balance movement: how the balance of each subnominal in OF moved from month to month, as a chart, a table or tiles, and as Excel',
+    'Opening & Subnominals is one clear screen: choose a subnominal in the list, and see its balance movement, its opening and its settings beside it',
+    'A logo on the reports: an administrator chooses the logo of the app or an own picture under Settings, for the Excel files and the Document 360 PDF',
+    'Numbers in the Dashboard tables are no longer broken over two lines, and headings no longer cover the first row',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

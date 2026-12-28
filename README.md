@@ -1,4 +1,47 @@
-# Month by month: reconcile first, closing day, lines by month (version 2026.12.10)
+# A new Dashboard, balance movement, a clearer Opening & Subnominals, and a logo on the reports (version 2026.12.11)
+
+## The Dashboard
+
+- **The last released month is on every slide**, at the top left, with how many subnominals are released to it. Click it for each subnominal: its month, when it was added, its balance in OF, and whether the OF balance of the next month is loaded. In a small window it is a button in the bar above the slide.
+- **The slides are a list at the left**, in three groups: Overview, Ageing and Open balance. The arrows and the arrow keys go through them as before. In a small window the list becomes a drop-down.
+- **What is asked for is one row of small buttons** above the slide: subnominals, values, count by and ages. **Slides** chooses which slides and cards are shown.
+- **At a glance** starts with three cards: the last released month in its financial year, how far it is reconciled, and the open balance beside the balance in OF. The other cards are small. The room below has two charts: the balance in OF, and the open balance by subnominal. In a low window the charts are left out, so that nothing scrolls.
+- The charts have their totals above them.
+- **Motion:** cards, bars and lines move in when a slide opens, and figures count up, in less than a second. **Settings > Appearance > Glass blur, metal sheen and motion** turns it off, and it is off when Windows is set to show no animations.
+
+## Balance movement
+
+The slide **Balance movement** shows how the balance in OF went from month to month, for all subnominals or those you choose.
+
+- **Chart:** the balance at the end of each month, and below it how much it moved. **Table:** each subnominal with the months side by side, as movement or as balance. **Tiles:** one tile for each subnominal.
+- The balances are the independent OF balances the months were released with, and before the first month the balance of the opening. Opening balance plus movement is always the closing balance.
+- A month whose OF balance is loaded but that is not released yet is there with a dashed line. When only some subnominals have it, the total has their movement only.
+- The latest 24 months at most. The table shows as many as have room; what moved before them is in the first column.
+- Every figure opens the months behind it. **Excel** saves the movement, the balances and the totals by month.
+
+## Opening & Subnominals
+
+The list at the left has every subnominal with its balance and the month it is released to. Search in it, or show only debit, credit or inactive ones. Beside it is what you choose:
+
+- **All subnominals:** balances with a small line of the last months, where they take part, a check of the openings, and who changed what.
+- **One subnominal,** on tabs:
+  - **Balance movement:** the chart and the months of this subnominal.
+  - **Opening:** upload the documents of an opening that was entered as one amount, correct its lines, or replace or delete it.
+  - **Settings:** debit or credit and what it goes with, where it takes part, active or inactive.
+  - **Delete or start again,** for administrators.
+- **Register a subnominal** is the button above the list.
+
+All forms are the ones of before. They know the subnominal, so its code is not typed again. The opening of a credit subnominal is worked on in the Credit tab, as before; a button leads there.
+
+## A logo on the reports
+
+**Settings > Logo on the reports:** no logo, the logo of the app, or a picture (PNG, JPG, GIF, BMP, WebP or SVG). Only administrators can choose it, and it counts for everybody.
+
+- It is on the page **Report** of the Excel files and on the first page of the Document 360 PDF.
+- Lists to fill in and files in the style **Plain** have no such page, so they stay without it.
+- The app makes the picture small, at most 640 by 200 pixels, so it adds little to a file.
+
+# Month by month: reconcile first, closing day, lines by month
 
 ## Which month is reconciled, and reconcile first
 
@@ -271,11 +314,11 @@ The cards are one flat row. The button **Cards** chooses which ones are shown, o
 
 ## Leave a subnominal out
 
-**Opening & Subnominals > Where a subnominal takes part** has a tick for each subnominal and for **Reconciliation**, **Dashboard**, **Overview** and **Reports**. Without the tick the subnominal is left out there, for everybody. Nothing is deleted, and everything else goes on. Only administrators change it.
+**Opening & Subnominals > All subnominals > Where they take part** has a tick for each subnominal and for **Reconciliation**, **Dashboard**, **Overview** and **Reports**. Without the tick the subnominal is left out there, for everybody. Nothing is deleted, and everything else goes on. Only administrators change it.
 
 ## Delete a subnominal, or start it again
 
-**Opening & Subnominals > Delete a subnominal, or start it again** is for administrators.
+**Opening & Subnominals**, choose the subnominal, tab **Delete or start again**. It is for administrators.
 
 | Choice | What goes |
 |---|---|
@@ -386,7 +429,7 @@ These columns are only in the Exception Pool and its Excel files, also in the Ex
 
 ## An opening balance without its breakup
 
-When the open items of a subnominal are not at hand yet, enter the balance as one line: **Setup > Opening & Subnominals > Register opening pool**, fill in the subnominal, the month and the OF closing, and tick **I do not have the breakup yet**. When a file is there but does not add up, **Take the difference as one opening line** registers its documents and one line for what they lack.
+When the open items of a subnominal are not at hand yet, enter the balance as one line: **Setup > Opening & Subnominals > Register a subnominal**, fill in the subnominal, the month and the OF closing, and tick **I do not have the breakup yet**. When a file is there but does not add up, **Take the difference as one opening line** registers its documents and one line for what they lack.
 
 Later, under **Documents of an opening** on the same screen:
 
@@ -507,7 +550,7 @@ A credit subnominal is part of nominal 17029, with a code of its own. All its po
 - Load OF in the **Credit** tab, or once for both sides when one file holds them. No SLP, CCD or Exchange IT is asked for.
 - **Generate Exceptions** turns the Receivables postings into pending invoices and the Spreadsheet postings into open lines. Other postings become a line as OF has them.
 - **Receivables Pending** gives the invoices their documents, as for debit.
-- Declare a subnominal as credit and link it with its debit one under **Setup > Opening & Subnominals > Debit and credit subnominals**. Every subnominal is a debit one until then. The link can be left open and set later, side and link can be changed with a reason, and several credit subnominals can go with one debit subnominal.
+- Declare a subnominal as credit and link it with its debit one under **Setup > Opening & Subnominals**: choose it in the list, tab **Settings**. Every subnominal is a debit one until then. The link can be left open and set later, side and link can be changed with a reason, and several credit subnominals can go with one debit subnominal.
 
 Lists, figures and reports of "all subnominals" hold those of their tab only. A subnominal of the other side is refused with the tab to use. **Document 360** and **Bulk Lookup** search both sides.
 
@@ -1548,7 +1591,7 @@ For a complete invoice match, calculate AED as the signed CCD Billed Amount mult
 
 ## Change an existing opening pool
 
-Open **Exception Pool > Manage existing opening**, enter the subnominal and check the registered opening. **Edit opening in Excel** downloads the saved opening rows and loads the replacement form. Edit the workbook, upload and preview it, enter a reason, then choose **Replace opening pool**. It replaces the complete opening, not just changed rows; the subnominal must remain the same and the signed rows must tie exactly to the independent OF closing balance.
+Open **Setup > Opening & Subnominals**, choose the subnominal, tab **Opening**, and open **Replace or delete it**. **Edit opening in Excel** downloads the saved opening rows and loads the replacement form. Edit the workbook, upload and preview it, enter a reason, then choose **Replace opening pool**. It replaces the complete opening, not just changed rows; the subnominal must remain the same and the signed rows must tie exactly to the independent OF closing balance.
 
 **Delete opening** requires a reason and the subnominal typed exactly. It removes the active local opening so you can register it again. Before either action, the app checks for downstream monthly releases, reconciliation activity, or an inactive scope. The database retains the previous opening rows and records the reason, local OS account and timestamp. This is an audit record, not an in-app restore control. No OF posting or upstream input is altered. Back up the existing data folder before upgrading.
 
