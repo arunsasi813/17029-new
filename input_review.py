@@ -32,6 +32,7 @@ import headings
 import intake
 import linefiles
 import loaded
+import replica
 import report_style
 import review_formula as rf
 
@@ -223,7 +224,7 @@ class Desk:
                 heads = self._slow(db, home, source, f, made)
         finally:
             copy.unlink(missing_ok=True)
-        made.replace(path)
+        replica._retry(lambda: made.replace(path))  # a virus scanner can hold a new file for a moment
         told.write_text(json.dumps(heads), encoding='utf-8')
         return heads, path
 

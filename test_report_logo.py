@@ -108,9 +108,13 @@ class Logo(App):
         self.assertEqual(found, ['xl/media/image1.png'])
         with ZipFile(dest) as z:
             self.assertEqual(z.read(found[0]), self.picture)
+            # The first page has a drawing, the drawing has the picture, and no other sheet has one.
+            rels = {n: z.read(n).decode() for n in z.namelist() if n.endswith('.rels')}
+            self.assertEqual([n for n, text in rels.items() if '/drawing' in text], ['xl/worksheets/_rels/sheet1.xml.rels'])
+            self.assertIn('../media/image1.png', rels['xl/drawings/_rels/drawing1.xml.rels'])
+            self.assertIn('<drawing ', z.read('xl/worksheets/sheet1.xml').decode())
         w, before = load_workbook(dest), load_workbook(plain)
-        self.assertEqual(len(w['Report']._images), 1)
-        self.assertEqual(w['Lines']._images, [])
+        self.assertEqual(w.sheetnames, ['Report', 'Lines'])
         cells = lambda s: [[c.value for c in row if not str(c.value).startswith('28 ')] for row in s.iter_rows()]
         self.assertEqual([[v for v in row if ':' not in str(v)] for row in cells(w['Report'])], [[v for v in row if ':' not in str(v)] for row in cells(before['Report'])])  # everything else stands where it stood
         self.assertEqual(self.book('template', cover=False)[1], [])
