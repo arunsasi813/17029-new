@@ -9,8 +9,17 @@ permissions:
 
 jobs:
   test:
-    name: Unit tests (Windows)
+    name: Unit tests (Windows, ${{ matrix.name }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: usual
+          - name: input lines from Parquet
+            inputs: parquet
+          - name: closed offset lines in files
+            pack: "1"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -22,21 +31,22 @@ jobs:
       - name: Run tests
         env:
           PYTHONUTF8: "1"
-        run: python .github/ci_run.py Unit tests -- python -m unittest discover -p "test_*.py" -v --durations 15
-      - name: Run tests with input lines read from Parquet
-        if: always()
-        env:
-          PYTHONUTF8: "1"
-          PROJECT17029_INPUTS: parquet
-        run: python .github/ci_run.py Unit tests on the Parquet route -- python -m unittest discover -p "test_*.py" --durations 15
-      - name: Run tests with every closed offset line in files
-        if: always()
-        env:
-          PYTHONUTF8: "1"
-          PROJECT17029_PACK: "1"
-        run: python .github/ci_run.py Unit tests with closed lines in files -- python -m unittest discover -p "test_*.py" --durations 15
+          PROJECT17029_INPUTS: ${{ matrix.inputs }}
+          PROJECT17029_PACK: ${{ matrix.pack }}
+        run: python .github/ci_run.py Unit tests -- python -m unittest discover -p "test_*.py" -v --durations 25
+
+  checks:
+    name: Self-test, locks and shared data (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install dependencies
+        run: python -m pip install -r requirements-desktop.txt
       - name: Self-test from source
-        if: always()
         env:
           PYTHONUTF8: "1"
         run: python .github/ci_run.py Source self-test -- python desktop.py --self-test
