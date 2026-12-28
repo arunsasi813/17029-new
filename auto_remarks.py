@@ -138,9 +138,9 @@ def save(home, subs, proof, actor, allowed=None):
 def after_tagging(home, sub, actor):
     """What is said after a next month tagging: '' while it is switched off."""
     with closing(pool.db(home)) as c, c:
-        c.execute('BEGIN IMMEDIATE')
-        if not switches.on(c, SWITCH):
+        if not switches.on(c, SWITCH):  # nothing is held for it then
             return ''
+        c.execute('BEGIN IMMEDIATE')
         found = _plan(c, sub)
         if isinstance(found, str):
             return ''

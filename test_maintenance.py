@@ -138,13 +138,19 @@ class TwoPCs(tse.TwoPCs):
         self.assertIn('After it', self.op(self.a, 'accounts-lists')['remarks'])
 
     def test_a_folder_that_does_not_answer_holds_nobody_up(self):
-        import time
-        with patch.object(m, 'read', lambda base: time.sleep(1.2) or {}), patch.object(service, 'WAIT', .1):
-            self.b._desk._at = 0.0; began = time.monotonic()
-            for _ in range(5):
-                self.op(self.b, 'pool-list', size='25')
-            self.assertLess(time.monotonic() - began, .9)
-        self.b._desk._looking.join()
+        """Every request comes back while the folder still does not answer: how fast the PC is does not matter."""
+        import threading
+        answers, asked = threading.Event(), []
+        with patch.object(m, 'read', lambda base: asked.append(1) or answers.wait(120) and {} or {}), patch.object(service, 'WAIT', .1):
+            try:
+                self.b._desk._at = 0.0
+                for _ in range(5):
+                    self.op(self.b, 'pool-list', size='25')
+                    self.assertTrue(self.b._desk._looking.is_alive())
+                self.assertEqual((asked, answers.is_set()), ([1], False))  # and it is asked once, not by each of them
+            finally:
+                answers.set()
+                self.b._desk._looking.join()
 
     def test_another_administrator_may_connect(self):
         self.op(self.a, 'maintenance-save', start='', minutes='30', reason='Moving files', auto='1')
