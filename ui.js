@@ -376,7 +376,14 @@
     if (k.must && !r.subs.value.trim()) return 'a subnominal';
     return r.map && (!r.kind || r.kind.value === 'EMD') && !r.map.emd.value ? 'an EMD number column' : '';
   };
+  /* A CCD or SLP file of a month that is not closed yet is interim, and becomes official again with a month that is (closing_day.py). */
+  function early(r) {
+    if (!r.kind) return; const [role_, how] = r.kind.value.split('|'), text = how === 'difference' ? '' : window.closingSays?.(role_, r.month.value) || '';
+    if (text && how !== 'interim' && [...r.kind.options].some(o => o.value === role_ + '|interim')) { r.kind.value = role_ + '|interim'; r.turned = true; } else if (!text && r.turned && how === 'interim') { r.kind.value = role_; r.turned = false; }
+    r.early.hidden = !text; r.early.textContent = text;
+  }
   function refresh() {
+    rows.forEach(early);
     const n = rows.filter(ready).length, needs = rows.map(waits).filter(Boolean), open = needs.length;
     start.textContent = n ? `Load ${n} file${n === 1 ? '' : 's'}` : 'Load files';
     start.disabled = busy || !n || open > 0; again.disabled = shut.disabled = busy;
@@ -403,7 +410,8 @@
       r.use = node('input', { type: 'checkbox', 'aria-label': 'Load ' + f.name, onchange: refresh }); r.use.checked = !f.problem; r.use.disabled = !!f.problem;
       r.month = node('input', { 'aria-label': `${word} of ${f.name}`, onchange: refresh, oninput: refresh }); r.month.disabled = !!f.problem;
       r.note = node('small', { text: f.problem || (f.note ? f.note[0].toUpperCase() + f.note.slice(1) : 'Choose the month') });
-      const info = node('td', {}, node('span', { class: 'file-name', text: f.name }), r.note), when = node('td');
+      r.early = node('small', { class: 'block early', role: 'status', hidden: true });
+      const info = node('td', {}, node('span', { class: 'file-name', text: f.name }), r.note, r.early), when = node('td');
       const map = f.fields && !f.problem ? columns(f, r) : null;
       if (map) info.append(map);
       if (any) {
@@ -429,7 +437,7 @@
     const many = rows.filter(takes).length > 1;
     body.replaceChildren(...(many ? [node('div', { class: 'files-all' }, node('label', {}, 'Same month for every file', all),
       node('button', { type: 'button', text: 'Apply to all', onclick: () => { if (!all.value) return all.focus(); for (const r of rows) if (takes(r)) r.month.value = all.value; refresh(); } }))] : []),
-      node('div', { class: 'table-wrap' }, node('table', { class: 'files-list keep' }, node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: 'Load', style: 'width:52px' }), node('th', { scope: 'col', text: 'File' }), any ? node('th', { scope: 'col', text: 'Type', style: 'width:158px' }) : null, node('th', { scope: 'col', text: 'Size', style: 'width:86px' }), node('th', { scope: 'col', text: any ? 'Month and subnominal' : word, style: 'width:190px' }))), tb)));
+      node('div', { class: 'table-wrap' }, node('table', { class: 'files-list keep' }, node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: 'Load', style: 'width:52px' }), node('th', { scope: 'col', text: 'File' }), any ? node('th', { scope: 'col', text: 'Type', style: 'width:186px' }) : null, node('th', { scope: 'col', text: 'Size', style: 'width:86px' }), node('th', { scope: 'col', text: any ? 'Month and subnominal' : word, style: 'width:190px' }))), tb)));
     status.textContent = ''; refresh();
   }
   async function pickFiles(which) {
@@ -437,6 +445,7 @@
     picking = true; role = which;
     const place = document.querySelector('.page:not([hidden]) [role=status]');
     try {
+      if (role === 'Any') await window.closingLook?.();
       const job = await route('files-pick', { role });
       if (!job) return;
       heading.textContent = role === 'Any' ? 'Load files' : `Load ${ROLES[role].name} files`;

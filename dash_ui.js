@@ -170,7 +170,7 @@
   let sized = 0; new ResizeObserver(() => { cancelAnimationFrame(sized); sized = requestAnimationFrame(() => { if (out.clientHeight && data) { drawBar(); fit(); } }); }).observe(out);
 
   /* Which slides there are, and which cards At a glance has. Kept for this PC. */
-  const CARDS = ['Open balance', 'Older than 3 months', 'Older than 6 months', 'Without a final remark', 'Receivables pending', 'Manual items', 'Ready to be reconciled', 'Differ from OF', 'Entries waiting for OF', 'OF balance missing'];
+  const CARDS = ['Open balance', 'Reconciliation month', 'Older than 3 months', 'Older than 6 months', 'Without a final remark', 'Receivables pending', 'Manual items', 'Ready to be reconciled', 'Differ from OF', 'Entries waiting for OF', 'OF balance missing'];
   function whichSlides() {
     const tick = (name, on, act) => { const box = node('input', { type: 'checkbox', autocomplete: 'off', onchange: () => act(box.checked, box) }); box.checked = on; return [box, node('label', { class: 'inline-switch' }, box, node('span', { text: name }))]; };
     const own = slides.map(([k, name]) => tick(name, !away.has(k), (on, box) => {
@@ -186,8 +186,8 @@
   const TONE = { good: ['✓', 'Fine'], wait: ['!', 'To be looked at'], bad: ['✕', 'Differs'], info: ['→', 'Can be done'] };
   function topCards() {
     return node('div', { class: 'tiles dash-cards' }, ...data.cards.filter(c => !hidden.has(c.name)).map(c => {
-      const to = c.items && c.n && can() ? () => items(c.items, c.name, c) : opens(c), part = c.share == null ? null : Math.max(0, Math.min(1, c.share)), tone = TONE[c.tone];
-      const many = some(c.n, c.unit.replace(/s$/, ''), c.unit), [first, second] = c.aed == null ? [count(c.n), c.unit] : show.value === 'n' ? [count(c.n), `AED ${amount(c.aed)}`] : [amount(c.aed), many], note = c.note.replace(/\b\d{4}-\d{2}\b/g, month);
+      const to = c.items && (c.n || c.month) && can() ? () => items(c.items, c.name, c) : opens(c), part = c.share == null ? null : Math.max(0, Math.min(1, c.share)), tone = TONE[c.tone];
+      const many = some(c.n, c.unit.replace(/s$/, ''), c.unit), [first, second] = c.month ? [month(c.month), `${count(c.n)} ${c.unit}`] : c.aed == null ? [count(c.n), c.unit] : show.value === 'n' ? [count(c.n), `AED ${amount(c.aed)}`] : [amount(c.aed), many], note = c.note.replace(/\b\d{4}-\d{2}\b/g, month);
       const rest = part == null ? note : (part && part < 0.01 ? 'under 1' : Math.round(part * 100)) + '% of all';
       return node(to ? 'button' : 'div', { ...(to ? { type: 'button', onclick: to } : {}), class: 'tile', 'data-tone': c.tone || null, title: [c.name, rest].filter(Boolean).join(': ') },
         node('span', {}, node('span', { text: c.name }), tone ? node('i', { class: 'tone', 'aria-label': tone[1], role: 'img', text: tone[0] }) : null), node('b', { text: first }), node('small', {}, node('em', { text: second })), rest ? node('small', { class: 'rest', text: rest }) : null,
@@ -317,7 +317,7 @@
     const two = data.sides.length === 2, see = (ask_, name) => () => items(ask_, name);
     if (data.table) {
       const { headers, rows } = data.table, doc = x => () => window.open360(x);
-      const act = { largest: r => r.map(() => doc(r[0])), close: r => r.map((v, i) => i === 6 ? v ? see({ what: 'proposals', of: r[0] }, `${r[0]}, proposals waiting`) : null : i === 7 ? v ? see({ what: 'differences', of: r[0] }, `${r[0]}, differences waiting`) : null : i === 8 ? see({ what: 'gap', of: r[0] }, `${r[0]}, difference with OF`) : r[3] ? see({ of: r[0] }, r[0]) : null),
+      const act = { largest: r => r.map(() => doc(r[0])), close: r => r.map((v, i) => i === 6 ? v ? see({ what: 'proposals', of: r[0] }, `${r[0]}, proposals waiting`) : null : i === 7 ? v ? see({ what: 'differences', of: r[0] }, `${r[0]}, differences waiting`) : null : i === 8 ? see({ what: 'gap', of: r[0] }, `${r[0]}, difference with OF`) : i > 8 ? see({ what: 'runs', of: r[0] }, `${r[0]}, reconciliations`) : r[3] ? see({ of: r[0] }, r[0]) : null),
         pairs: (r, n) => { const of = data.rows[n][2].sub, name = data.rows[n][0], q = { of, partner: '1' }; return r.map((v, i) => i > 4 ? r[5] ? see({ what: 'both', ...q }, `${name}, open on both sides`) : null : [0, 2].includes(i) ? r[0] ? see({ ...q, half: 'debit' }, `${name}, debit`) : null : [1, 3].includes(i) ? see({ ...q, half: 'credit' }, `${name}, credit`) : see(q, name)); } }[data.kind];
       return grid(headers, rows.map((r, n) => { const acts = act ? act(r, n) : []; return r.map((v, i) => [/month|Period|Released/i.test(headers[i]) ? called(v) : v, acts[i]]); }));
     }

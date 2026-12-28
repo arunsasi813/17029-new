@@ -1,4 +1,55 @@
-# Document 360 in advance (version 2026.12.9)
+# Month by month: reconcile first, closing day, lines by month (version 2026.12.10)
+
+## Which month is reconciled, and reconcile first
+
+When the exceptions of a month are released to the Exception Pool, the reconciliation **by document** comes first. Other runs would otherwise work on lines that clear each other.
+
+- **Dashboard, card Reconciliation month:** the latest month in the pool, and how many of its subnominals are reconciled. Click it for each subnominal: its latest month and when it was added, the month it is reconciled to, the last run and by whom, and how many documents net to 0.00 now. The slide **Close** has the same in its last two columns.
+- **A bar on every screen** names the subnominals that have to be reconciled, with a button to the Reconciliation screen. **Later** hides it until another month is added or the app is started again. It stays under **To do** on the Overview.
+- **A question before other runs:** computations, next month tagging, reissues, registers, generation, entries, accounts, manual reconciliation, and reconciliation by another basis ask first when their subnominal is not reconciled. **Go on without** is remembered for that subnominal and month until the app is closed.
+
+A subnominal has to be reconciled when a month was added after its last run by document **and** at least one document nets to 0.00. So nobody is asked where a run would find nothing. Only people who may run the reconciliation are asked. A check alone, without offsetting, does not count as a run.
+
+Runs from before this version count when they were on or after the day the month was added.
+
+## CCD and SLP before the closing day
+
+The files of a month are final from the **5th of the next month**, when the rapid closing is done. A CCD4009 or SLP3209 file loaded before that day is registered as **interim**, whatever type is chosen. The app says so when the file is picked and again when it is loaded.
+
+- An interim file is used for the next month tagging, and for a generation only when that is ticked there.
+- A newer interim file of the same month and subnominals takes the place of the one before. If a generation has used the older CCD, the newer one is loaded as a CCD difference on it.
+- From the closing day on, load the file again as the official one, also when it is the same file.
+- On the closing day itself a file is official. The date is that of the PC.
+- A month that has its official file already is not touched by this: changes to it are loaded as a CCD difference.
+
+**Change the day:** **Admin panel > Limits > Closing day of a month**. Administrators set the day for all months (1 to 28), or a date for one month only, with a reason. The changes are listed there. It counts for files that are loaded from then on.
+
+## All lines of a range of months
+
+**Reports > Lines by upload month.** Choose the months, the subnominals and the lines: exceptions and offsets together, or one of them. The screen shows what they add up to by subnominal, and the lines page by page. The Excel file has all lines, and the totals by subnominal and by month.
+
+The month can be:
+
+- **Accounting month of the lines:** the month the lines belong to, for example those of the September files.
+- **Month they were added to the pool:** when that month was released, or when the opening was registered. A September released on 7 October is October here.
+
+Lines that were split or deleted are not listed, so nothing is counted twice. Exceptions include receivables that are pending.
+
+## Receivables Pending Clearing
+
+The list shows the **OF GL Date** beside the OF document number, and so does the split of a line. **Download to Excel** saves all lines that fit the filters, not only the page, for receivables and for manual items.
+
+## Measured
+
+Made-up data, 420,000 lines in four subnominals, on a computer with 4 cores:
+
+| | |
+|---|---|
+| Which subnominals have to be reconciled | 0.2 seconds, the first time after a start 2 seconds. Nothing is read when every month is reconciled |
+| Lines of nine months, one page with its totals | 0.3 seconds, by the month they were added 0.5 seconds |
+| Excel file of all 420,000 lines | 7.4 seconds, 29 MB |
+
+# Document 360 in advance
 
 An option prepares the answer of Document 360 for every open ticket of the Exception Pool and keeps each as a file on the shared folder. A search then only reads that file.
 
@@ -10,6 +61,7 @@ An option prepares the answer of Document 360 for every open ticket of the Excep
 ## Which searches it answers
 
 - **Tickets that are open in the Exception Pool**, with 10 digits, or with their airline code when the pool has it so. Also typed as a Common Line ID.
+- **Not those that are tagged as next month.** A ticket whose open lines all have the tag is left out: the next month clears it, so it is hardly looked up. If only one of its open lines has no tag, it is prepared. When a ticket gets the tag later, its file is removed. The line under **How many are ready** says how many are left out.
 - Everything else is searched as before: other document numbers, invoices, Line IDs, numbers with *, tickets that are not open, and searches in the archive, in earlier years or inside the uploaded files.
 - An answer from a file has the mark **Prepared**. Parts that are switched off for a person are left out, as always.
 

@@ -39,7 +39,7 @@ GLOBAL = {
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
-    'side-save': ('config', 'Debit and credit subnominals'), 'sub-parts-save': ('config', 'Switches of a subnominal'), 'gap-limit-save': ('config', 'Largest monthly difference'), 'prepared-switch': ('config', 'Document 360 in advance'),
+    'side-save': ('config', 'Debit and credit subnominals'), 'sub-parts-save': ('config', 'Switches of a subnominal'), 'gap-limit-save': ('config', 'Largest monthly difference'), 'prepared-switch': ('config', 'Document 360 in advance'), 'closing-day-save': ('config', 'Closing day of a month'),
     **dict.fromkeys(('input-review-save', 'input-review-change'), ('config', 'Comparisons of the file review')),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and final remarks')),
     **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),

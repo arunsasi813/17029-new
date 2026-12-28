@@ -63,7 +63,7 @@ def read(home, uid, allowed=None):
     """The line as the split screen shows it, with the split of it, or else the split it is a part of."""
     with closing(offsets.connect(home)) as c:
         r = line(home, c, uid, allowed)
-        out = {k: r[k] for k in ('line_uid', 'sub', 'period', 'branch', 'doc', 'ofdoc', 'inv', 'ccy', 'fc', 'aed', 'tag', 'state')}
+        out = {k: r[k] for k in ('line_uid', 'sub', 'period', 'branch', 'doc', 'ofdoc', 'inv', 'ccy', 'fc', 'aed', 'tag', 'state', 'gl_date')}
         found, above = c.execute("SELECT * FROM item_split WHERE line_uid=? AND undone_at=''", (r['line_uid'],)).fetchone() if r['state'] == 'superseded' else None, r['id']
         if not found:
             found, above = _split_of(c, r), r['parent']

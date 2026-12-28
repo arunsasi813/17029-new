@@ -77,6 +77,9 @@ class Behind(test_dashboard.Figures):
             for card in cards:
                 with self.subTest(by=by, card=card['name']):
                     got = self.items(by=by, **card['items'])
+                    if 'month' in card:  # this one lists every subnominal, and counts those that are done
+                        self.assertEqual(sum(r[1] == card['month'] and r[3] >= r[1] for r in got['rows']), card['n'])
+                        continue
                     self.assertEqual(got['total'], card['n'])
                     if card['aed'] is not None:
                         self.assertEqual(D(got['aed']), D(card['aed']))

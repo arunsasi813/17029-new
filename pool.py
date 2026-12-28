@@ -97,6 +97,8 @@ def _schema(c):
  from entries import prepare as prepare_entries
  from of_gap import prepare as prepare_gap
  from dated import prepare as prepare_dated
+ from closing_day import schema as prepare_closing
+ from reco_month import schema as prepare_runs
  from offsets import prepare as prepare_offsets
  from tickets import prepare as prepare_tickets
  from register_values import prepare as prepare_values
@@ -115,6 +117,8 @@ def _schema(c):
  prepare_entries(c)
  prepare_gap(c)
  prepare_dated(c)
+ prepare_closing(c)
+ prepare_runs(c)
  prepare_offsets(c)
  prepare_tickets(c)
  prepare_values(c)
@@ -365,13 +369,9 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
   entries.tell(c,sub);manual_month.released(c,home,folder,sub,p)
  return f'{sub} / {p}: {count:,} line{"" if count==1 else "s"} added to the Exception Pool.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
 
-def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account='',order='',kind=''):
- """kind: of the pending lines '' for the receivables, 'manual' for the manual items, 'manual-all' for these with those that have a ticket."""
+def _listed(sub,p,pending,doc='',remark='',account='',order='',kind=''):
+ """(condition, arguments, subnominal, month, document, whether lines were searched for) of a list of the pool or of what is pending, for the page and its Excel file."""
  import order_codes
- import common_id
- import related
- page=max(0,int(page));size=int(size)
- if size not in (10,25,50,100): raise ValueError('Invalid page size.')
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
  sql=(manual_items.ALL if kind=='manual-all' else manual_items.WAITING if kind=='manual' else "state='pending' AND "+manual_items.RECEIVABLE) if pending else "state IN ('pending','open')";args=[]
  if sub: sql+=' AND sub=?';args.append(sub)
@@ -379,10 +379,20 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
  doc=wildcard.clean(doc)
  if doc: more,extra=wildcard.pool(doc);sql+=' AND '+more;args+=extra
  more,extra=order_codes.condition(order);sql+=more;args+=extra
- searched=bool(doc or remark.strip() or account.strip() or more);listed=sub or p
+ searched=bool(doc or remark.strip() or account.strip() or more)
  if remark.strip() or account.strip():
   import tagging
   more,extra=tagging.condition(remark,account);sql+=more;args+=extra
+ return sql,args,sub,p,doc,searched
+
+def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account='',order='',kind=''):
+ """kind: of the pending lines '' for the receivables, 'manual' for the manual items, 'manual-all' for these with those that have a ticket."""
+ import order_codes
+ import common_id
+ import related
+ page=max(0,int(page));size=int(size)
+ if size not in (10,25,50,100): raise ValueError('Invalid page size.')
+ sql,args,sub,p,doc,searched=_listed(sub,p,pending,doc,remark,account,order,kind);listed=sub or p
  # A + before the state keeps SQLite from its index: a document is found by its own, and a page of all lines in the order of their IDs.
  count,rows=('+' if doc or searched and not listed and not pending else ''),('+' if doc or not listed and not pending else '')
  summed=f"coalesce(sum({e.cents('aed')}),0)" if searched else 'NULL'

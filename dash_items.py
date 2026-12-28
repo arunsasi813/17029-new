@@ -25,7 +25,7 @@ SHOWN = 200
 OPEN_ITEMS = ('Document', 'Subnominal', 'Oldest month', 'Invoice', 'Lines', 'AED', 'Final remarks', 'Age')
 # what is asked for: (the part of the app a person needs for it, what a row is)
 WHAT = {'waiting': ('ar.view', 'invoices'), 'manual': ('ar.view', 'lines'), 'ready': ('', 'documents'), 'gap': ('pool.gap', 'subnominals'), 'entries': ('entries.view', 'entries'),
-        'balances': ('generate.balances', 'subnominals'), 'matched': ('offsets.view', 'reconciliations'), 'proposals': ('', 'proposals'), 'differences': ('', 'differences'), 'both': ('', 'documents')}
+        'balances': ('generate.balances', 'subnominals'), 'matched': ('offsets.view', 'reconciliations'), 'proposals': ('', 'proposals'), 'differences': ('', 'differences'), 'runs': ('', 'subnominals'), 'both': ('', 'documents')}
 READY = {'one': 'One type: Sale or Refund', 'others': 'Among Others', 'pairs': 'With a receivable, for approval'}
 FIELDS = ('remark', 'month', 'of', 'account', 'source')  # a value of one of them picks the open items that have it
 
@@ -120,6 +120,16 @@ def _balances(c, subs, some, most):
     return _few(('Subnominal', 'Released to', 'Month without an OF balance'), [r for r in rows if (r[0], r[2]) not in have], most)
 
 
+def _runs(home, c, subs, most):
+    """How far each subnominal is reconciled by document, those to be reconciled first at the top."""
+    import reco_month
+    subs = [s for s in subs if s not in sides.off(c, 'reco')]
+    with dashboard._Open(dashboard._facts(home, c), subs) as here:
+        ready = {s: sum(x[k] for k in ('one', 'others', 'pairs')) for s, x in dashboard.ready(here).items()}
+    rows = [[s, x['month'], x['added'][:10], x['done'], x['at'][:10], x['by'], ready.get(s, 0), 'Reconcile first' if x['later'] and ready.get(s) else 'Nothing to reconcile' if x['later'] else 'Done' if x['done'] else 'Only the opening'] for s, x in reco_month.listing(c, subs).items()]
+    return _few(('Subnominal', 'Latest month in the pool', 'Added on', 'Reconciled to month', 'Last reconciliation', 'By', 'Documents ready now', 'State'), sorted(rows, key=lambda r: (r[7] != 'Reconcile first', len(r[0]), r[0])), most)
+
+
 def _matched(c, q, some, most):
     where, args, but = f'FROM offset_batch WHERE sub IN ({some})', [], q.get('but')
     if q.get('month'):
@@ -153,6 +163,8 @@ def items(home, q, off=(), most=SHOWN):
             out = _both(home, c, subs, credit, most)
         elif what == 'gap':
             out = _gap(c, subs, most, bool(q.get('of')))
+        elif what == 'runs':
+            out = _runs(home, c, subs, most)
         elif what == 'balances':
             out = _balances(c, subs, some, most)
         elif what == 'matched':

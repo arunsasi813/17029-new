@@ -275,7 +275,7 @@
       });
       work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(get()), reason: reason.value }, x => at.done(`Line ${r.line_uid} is split into ${x.count} parts.`));
     }
-    at.title.textContent = 'Line ' + r.line_uid; at.note.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '');
+    at.title.textContent = 'Line ' + r.line_uid; at.note.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '') + (r.gl_date ? ` · GL date ${glDate(r.gl_date)}` : '');
     add(); if (!at.rest) add();
     const fill = at.rest && r.branch !== 'SLP' && window.may('ar.ccd') ? button('Fill in from the CCD files', () => work([fill, go], status, 'ar-suggest', { uid: r.line_uid }, x => {
       if (!x.parts.length) { status.textContent = 'The loaded CCD files have no document for this invoice.'; return; }
@@ -523,6 +523,7 @@
   /* Two views of what waits: the receivables of OF, and the manual items of SLP (manual_items.py). */
   const arForm = el('ar-clear'), arFilter = el('ar-filter'), arKind = input('kind', { type: 'hidden' }), arAll = node('input', { type: 'checkbox' }), manualSaid = line(); arFilter.append(arKind);
   const arView = { buttons: Object.fromEntries([['', 'Receivables'], ['manual', 'Manual items']].map(([k, text]) => [k, button(text, () => showAr(k), { 'aria-pressed': String(!k) })])) };
+  const arSave = button('Download to Excel (.xlsx)', () => work(arSave, saidAt(), 'ar-export', Object.fromEntries(new FormData(arFilter)), x => { saidAt().textContent = `Saved ${x}.`; }), { 'data-part': 'ar.view files.save' }); el('ar-next').after(arSave);
   arView.box = node('div', { class: 'chip-row tabs', role: 'group', 'aria-label': 'What waits' }, ...Object.values(arView.buttons));
   const findManual = button('Look in released months', () => work(findManual, manualSaid, 'manual-take', { sub: arFilter.elements.sub.value }, async r => {
     await loadLocal('ar'); manualSaid.textContent = r.waiting + r.marked ? `${some(r.waiting, 'manual item')} of AED ${amount(r.aed)} found${r.subs.length ? ' in ' + r.subs.join(', ') : ''}: ${r.waiting === 1 ? 'it waits' : 'they wait'} for documents from now on.` + (r.marked ? ` ${some(r.marked, 'line')} of PAX Manual ${r.marked === 1 ? 'has' : 'have'} a ticket already.` : '') : 'No further manual item was found in the released months.';
@@ -540,11 +541,13 @@
     void loadLocal('ar');
   }
   window.showManual = () => showAr('manual');
-  const AR_MAIN = ['Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', 'Currency', 'Entered value', 'Accounted AED', 'Pending reason'], SLP_NAME = { 'Invoice / Credit Note': 'Reference', 'OF DOC': 'Other Reference', 'Pending reason': 'Status' };
+  const GL = 'OF GL Date', glDate = v => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v || ''), d = m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : ''; return d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : v || ''; };  // OF writes month/day/year
+  const AR_MAIN = ['Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', GL, 'Currency', 'Entered value', 'Accounted AED', 'Pending reason'], SLP_NAME = { 'Invoice / Credit Note': 'Reference', 'OF DOC': 'Other Reference', 'Pending reason': 'Status' };
   window.arTable = (headers, r) => {
     const manual = arKind.value !== '', n = r.manual[0]; arView.buttons.manual.textContent = 'Manual items' + (n ? ` (${count(n)})` : ''); arView.box.hidden = document.documentElement.dataset.side === 'credit' && !n && !manual;
     const own = x => manual ? SLP_NAME[x] || x : x, docs = arKind.value === 'manual-all'; headers = headers.map(own);
-    let rows = r.rows; const uid = new Map(), waits = new Map();
+    let rows = r.rows; const at = headers.indexOf(GL), to = headers.indexOf(own('OF DOC')) + 1;  // the GL date beside the numbers of OF
+    if (at >= 0) { const move = list => { const x = [...list], [v] = x.splice(at, 1); x.splice(to, 0, v); return x; }; headers = move(headers); rows = rows.map(x => { const y = move(x); y[to] = glDate(y[to]); return y; }); } const uid = new Map(), waits = new Map();
     if (docs) headers = [...headers, 'Document']; if (r.orders) headers = [...headers, 'Order code'];
     rows = rows.map((x, i) => { const y = [...x, ...(docs ? [r.docs[i]] : []), ...(r.orders ? [r.orders[i]] : [])]; uid.set(y, r.uids[i]); waits.set(y, !r.docs?.[i]); return y; });
     const main = AR_MAIN.map(own); if (docs) main.splice(2, 0, 'Document'); if (r.orders) main.push('Order code');
@@ -620,7 +623,7 @@
     aheadSwitch = button('', () => work(aheadSwitch, aheadSaid, 'prepared-switch', { on: aheadSwitch.dataset.on === '1' ? '0' : '1' }, r => { aheadSaid.textContent = r.on ? 'Switched on for everyone. It starts when you do nothing for some seconds.' : 'Switched off for everyone. The files stay; you can remove them under Settings, Storage.'; aheadMore.replaceChildren(); aheadDraw(r); }), { 'data-write': '' });
   const aheadBox = node('details', { class: 'panel', id: 'd360-ahead', hidden: true }, node('summary', {}, node('strong', { text: 'Answers prepared in advance' }), node('span')), aheadText, aheadMore, node('div', { class: 'pager' }, aheadLook, aheadSwitch), aheadSaid);
   el('page-doc360').append(aheadBox);
-  const aheadBar = r => node('div', { class: 'ahead-bar' }, node('div', { class: 'meter' }, node('div', {}, node('i', { style: `width:${(r.ready / (r.open || 1) * 100).toFixed(1)}%` }))), node('span', { text: `${count(r.ready)} of ${count(r.open)} open tickets are ready. ${some(r.files, 'file')}, ${size(r.bytes)}, in ${r.folder}.` }));
+  const aheadBar = r => node('div', { class: 'ahead-bar' }, node('div', { class: 'meter' }, node('div', {}, node('i', { style: `width:${(r.ready / (r.open || 1) * 100).toFixed(1)}%` }))), node('span', { text: `${count(r.ready)} of ${count(r.open)} open tickets are ready${r.left ? `, ${some(r.left, 'more is', 'more are')} left out as next month` : ''}. ${some(r.files, 'file')}, ${size(r.bytes)}, in ${r.folder}.` }));
   function aheadDraw(r) {
     const NOW = { works: 'This app is preparing some now', waits: 'This app waits until you do nothing for some seconds', done: 'Everything is up to date' };
     aheadBox.querySelector('summary span').textContent = r.on ? ' on' : ' off'; aheadLook.hidden = !r.on; aheadSwitch.hidden = window.rights?.level !== 'admin'; aheadSwitch.dataset.on = r.on ? '1' : '0'; aheadSwitch.textContent = r.on ? 'Switch off' : 'Switch on'; aheadBox.hidden = !r.on && aheadSwitch.hidden;

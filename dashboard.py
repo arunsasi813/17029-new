@@ -321,7 +321,7 @@ BLANK = '(Blank)'
 SHORT = {'Up to 1 month': '0-1 month', 'Over 1 to 2 months': '1-2 months', 'Over 2 to 3 months': '2-3 months', 'Over 3 to 6 months': '3-6 months', 'Over 6 to 12 months': '6-12 months', 'Over 1 year': 'Over 1 year',
          'Future date': 'Future date', 'Date unavailable': 'No date'}
 OLD = ('Over 6 to 12 months', 'Over 1 year')
-CARDS = ('Open balance', 'Older than 3 months', 'Older than 6 months', 'Without a final remark', 'Receivables pending', 'Manual items', 'Ready to be reconciled', 'Differ from OF', 'Entries waiting for OF', 'OF balance missing')
+CARDS = ('Open balance', 'Reconciliation month', 'Older than 3 months', 'Older than 6 months', 'Without a final remark', 'Receivables pending', 'Manual items', 'Ready to be reconciled', 'Differ from OF', 'Entries waiting for OF', 'OF balance missing')
 PAST = {'Older than 3 months': ('Over 3 to 6 months', *OLD), 'Older than 6 months': OLD}  # the cards at the top
 # How the ages up to 3 months are shown: split at 1 and 2 months, split at 1 month, or as one. {age: (its name, its short name)}
 _SOME = ('Over 1 to 2 months', 'Over 2 to 3 months')
@@ -378,13 +378,15 @@ def _few(rows, go=lambda k: None, most=14):
 
 
 def _close(c, subs, credit, rows, out):
+    import reco_month
     _, held = overview._pool(c)
+    runs = reco_month.listing(c, subs)
     close = [x for x in overview._close(c, held) if x['sub'] in subs]
     for x in close:
         rows.add(x['sub'], x['sub'], x['proposals'] + x['waiting'], int(Decimal(x['gap']) * 100))
     out.update(rows=rows.out([x['sub'] for x in close], lambda k: dict(sub=k)), unit='waiting', what='Difference with OF',
-               table=dict(headers=('Subnominal', 'Side', 'Released to', 'Open lines', 'Open AED', 'Oldest month', 'Proposals waiting', 'Differences waiting', 'Difference with OF AED'),
-                          rows=[[x['sub'], 'Credit' if x['sub'] in credit else 'Debit', x['last'], x['open'] + x['pending'], x['net'], x['oldest'], x['proposals'], x['waiting'], x['gap']] for x in close]))
+               table=dict(headers=('Subnominal', 'Side', 'Released to', 'Open lines', 'Open AED', 'Oldest month', 'Proposals waiting', 'Differences waiting', 'Difference with OF AED', 'Reconciled to', 'Last reconciliation'),
+                          rows=[[x['sub'], 'Credit' if x['sub'] in credit else 'Debit', x['last'], x['open'] + x['pending'], x['net'], x['oldest'], x['proposals'], x['waiting'], x['gap'], runs[x['sub']]['done'], runs[x['sub']]['at'][:10]] for x in close]))
 
 
 def _cards(c, here, subs, off, by_doc, today):
@@ -392,6 +394,7 @@ def _cards(c, here, subs, off, by_doc, today):
     asked for the ones behind it)]. n: how many, counted by document or by line as everything else; aed: their amount, None where there is
     none. Those that only say that something is to be done are left out while there is nothing."""
     import balances
+    import reco_month
     some, unit = ','.join(map(_lit, subs)) or 'NULL', 'documents' if by_doc else 'lines'
     lines, aed = here.db.execute(f'SELECT count(*),coalesce(sum(v),0) FROM {here.lines}').fetchone()
     docs, oldest = here.db.execute(f'SELECT count(*),min(period) FROM {here.docs}').fetchone()
@@ -401,6 +404,18 @@ def _cards(c, here, subs, off, by_doc, today):
     def card(name, n, v, unit, page, tone='', note='', share=None, items=None, side=''):
         out.append(dict(name=name, side=side, n=n, aed=None if v is None else str(e.from_cents(int(v))), unit=unit, note=note, page=page, tone=tone, share=share if count else None, items=items))
     card('Open balance', count, aed, unit, 'pool', items={}, note=' '.join(filter(None, (f'{lines:,} lines' if by_doc else f'{docs:,} documents', oldest and f'from {oldest}'))))
+    takes = {s: x for s, x in ready(here).items() if s not in sides.off(c, 'reco')}
+    runs = reco_month.listing(c, [s for s in subs if s not in sides.off(c, 'reco')])
+    if runs:
+        month = max(x['month'] for x in runs.values())
+        here_ = {s: x for s, x in runs.items() if x['month'] == month}
+        first = [s for s, x in runs.items() if x['later'] and sum(takes.get(s, {}).get(k, 0) for k in ('one', 'others', 'pairs'))]
+        done = sum(x['done'] >= month for x in here_.values())
+        opening = sum(not x['added'] and x['done'] < month for x in here_.values())  # nothing was added to these yet
+        last = max(((x['at'], x['by']) for x in runs.values() if x['at']), default=None)
+        card('Reconciliation month', done, None, f'of {len(here_):,} subnominals reconciled', 'reco-ready', 'wait' if first else 'info' if opening == len(here_) else 'good',
+             f"Reconcile first: {', '.join(first[:4])}{' …' if len(first) > 4 else ''}" if first else 'Only the opening so far' if opening == len(here_) else f'{opening:,} with only their opening' if opening else 'Nothing nets to 0.00 in the others' if done < len(here_) else f'Last run on {last[0][:10]}' if last else '', items=dict(what='runs'))
+        out[-1]['month'] = month
     if 'reports.ageing' not in off:
         past = {name: [0, 0] for name in PAST}
         for period, gl, n, v in here.by(by_doc, 'period', 'gl'):
@@ -421,7 +436,7 @@ def _cards(c, here, subs, off, by_doc, today):
         if True in held:
             card('Manual items', *held[True], 'lines', 'ar-manual', 'wait', 'PAX Manual lines of SLP', items=dict(what='manual'))
     waits = c.execute(f"SELECT count(*) FROM offset_proposal WHERE state='pending' AND sub IN ({some})").fetchone()[0]
-    takes, credit = {s: x for s, x in ready(here).items() if s not in sides.off(c, 'reco')}, sides.credits(c)
+    credit = sides.credits(c)
     now, among, pairs, types = (sum(x[k] for x in takes.values()) for k in ('one', 'others', 'pairs', 'types'))
     where = {'credit' if s in credit else 'debit' for s, x in takes.items() if x['one'] or x['others'] or x['pairs']}
     if now or among or pairs or waits:

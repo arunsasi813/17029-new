@@ -27,7 +27,7 @@ import lookup
 import intake, manual_items, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
-import erase, originals, reco_check, restore, sides, dashboard, impact, jobs, computations, opening_parts, prepared
+import erase, originals, reco_check, restore, sides, dashboard, impact, jobs, computations, opening_parts, prepared, closing_day, reco_month, month_lines
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
@@ -86,6 +86,7 @@ class Bridge:
         self._coord=coord.Coordinator(root,self._actor); self._shared_profile=shared_profile
         self._coord_where=dict(path=str(root),source=lock_source,network=shared_root.is_network(root)); self._coord.version=version.current()
         self._desk=service.Desk(self,args)  # maintenance and new versions
+        self._reco_later=self._reco_passed=frozenset()
         self._ahead=prepared.Worker(self)  # Document 360 in advance: does nothing unless it is switched on
 
     @property
@@ -557,8 +558,8 @@ class Bridge:
         result=[]
         for path in paths:
             try:
-                with path.open('rb') as f:
-                    result.append(dict(engine.upload(self._data,q['role'],q['kind'],q['period'],path.name,f,os.fstat(f.fileno()).st_size,opts,self._actor),name=path.name))
+                done,said=closing_day.register(self._data,q['role'],q['period'],path,opts,self._actor,q['kind'])
+                result.append(dict(done or dict(id='',row_count=0,duplicate=False,ccd_audit=None),name=path.name,said=said))
             except (ValueError,OSError) as exc:result.append(dict(name=path.name,error=datastore.full(exc) or str(exc)))
         if q['role']=='OF' and any('id' in r for r in result):
             import entries
@@ -705,6 +706,23 @@ class Bridge:
                 raise ValueError('Choose Debit or Credit.')
             return self._page(tab,go,q.get('year') or '')
         if op=='overview':return dict(hidden=True) if 'home.figures' in perms['off'] else features.trim_overview(overview.read(self._data,allowed),perms['off'])
+        if op=='reco-due':
+            # Only for who may run it, and in the year that is worked in.
+            rows=reco_month.due(self._data,self._tl.reach if q.get('whole')=='1' else allowed) if self._data==self._home and reco_month.PART not in perms['off'] and perms['level']!='viewer' else []
+            # What the person said about it stays until the app is closed: Later, and Go on without, for a subnominal and its month.
+            key=[f"{r['sub']} {r['month']}" for r in rows]
+            if q.get('later')=='1':self._reco_later=self._reco_later|set(key)
+            self._reco_passed=self._reco_passed|{x for x in str(q.get('pass') or '').split(',') if x}
+            return dict(rows=[dict(r,passed=k in self._reco_passed) for r,k in zip(rows,key)],later=bool(key) and set(key)<=self._reco_later)
+        if op=='closing-day':return closing_day.info(self._data)
+        if op=='closing-day-save':return closing_day.save(self._data,q,self._actor)
+        if op=='month-lines':return month_lines.listing(self._data,q)
+        if op=='month-lines-export':
+            month_lines._asked(q);dest=self._dialog(save=True,filename=f"17029_Lines_{q.get('first','')}_to_{q.get('last') or q.get('first','')}.xlsx")
+            return self._start(month_lines.export,self._data,q,self._xlsx_path(dest)) if dest else None
+        if op=='ar-export':
+            dest=self._dialog(save=True,filename='17029_Manual_Items.xlsx' if q.get('kind') else '17029_Receivables_Pending.xlsx')
+            return self._start(receivables.export,self._data,q,self._xlsx_path(dest)) if dest else None
         if op in ('period-transactions','reconciled-detail'):
             return close_tools.transactions(self._data,q.get('period',''),q.get('sub',''),q.get('state','all'),q.get('page',0),q.get('size',25),q['key'] if op=='reconciled-detail' else '')
         if op in ('period-pack','workspace-backup','period-export','reconciled-export'):

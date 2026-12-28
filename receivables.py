@@ -11,12 +11,14 @@ import re
 from collections import Counter
 from contextlib import closing
 from decimal import Decimal
+from pathlib import Path
 from uuid import uuid4
 
 import closed
 import engine as e
 import generation as g
 import offsets
+import pool
 import split
 
 HEAD = ('Document', 'Found', 'Subnominal', 'Period', 'Invoice', 'AED', 'Line ID')
@@ -75,6 +77,37 @@ def read(home, uid, allowed=None):
         r = _waiting(home, c, uid, allowed)
         out.update(done=sum(given(c, r).values()), whole=top(c, r)['aed'])
     return out
+
+
+PENDING = ('Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', 'OF GL Date', 'Currency', 'Entered value', 'Accounted AED', 'Pending reason', 'Document', 'Order code', 'Line ID', 'Comment', 'Final remarks', 'Notes', 'Source file', 'Source line')
+
+
+def export(home, q, dest):
+    """The list of what is pending, all of it, as an Excel file: with the filters of the screen."""
+    import order_codes
+    import report_style
+    import reports
+    import sides
+    kind = q.get('kind', '')
+    sql, args, sub, period, doc, _ = pool._listed(q.get('sub', ''), q.get('period', ''), True, q.get('doc', ''), order=q.get('order', ''), kind=kind)
+    facts = [('Lines', {'': 'Receivables that wait for their documents', 'manual': 'Manual items of SLP that wait for their documents'}.get(kind, 'Manual items of SLP, also those with a ticket')), ('Subnominal', sub or 'All subnominals'), ('Period', period or 'All periods'),
+             *([('Invoice or OF DOC', doc)] if doc else []), *([('Order code', q['order'])] if q.get('order', '').strip() else [])]
+    with closing(offsets.connect(home)) as c, c:
+        c.execute('BEGIN')
+        where = f"FROM item WHERE {sql}{'' if sub else sides.only(c)}"
+        total, aed = c.execute(f"SELECT count(*),coalesce(sum({e.cents('aed')}),0) {where}", args).fetchone()
+        facts += [('Lines listed', f'{total:,}'), ('AED', e.from_cents(aed))]
+
+        def rows():
+            for r in c.execute(f"SELECT sub,period,inv,ofdoc,gl_date,ccy,fc,aed,reason,doc,{order_codes.SQL.format('item.line_uid')},line_uid,comment,remarks,notes,filename,line {where} ORDER BY sub,period,id", args):
+                r = list(r)
+                at, fallback = reports.age_date(r[4], '')
+                r[4] = at.strftime('%d %b %Y') if at and not fallback else r[4] or ''
+                r[6], r[7] = (Decimal(v) if v not in (None, '') else None for v in r[6:8])
+                yield r
+        with report_style.Book(dest, 'Receivables Pending' if not kind else 'Manual items', facts) as b:
+            b.sheet('Pending', PENDING, rows(), (6, 7))
+    return Path(dest).name
 
 
 def suggest(home, uid, allowed=None):

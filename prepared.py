@@ -297,10 +297,14 @@ def answer(home, text, hide=()):
 
 # ---- making the files ---------------------------------------------------------------------------------------
 
+OPEN = f"state IN ('open','pending') AND doc<>'' AND {TICKET.format('doc')}"
+
+
 def wanted(p):
-    """The tickets that are open, as numbers, by place: {place: array}. Those with an airline code are there with it and without."""
+    """The tickets that are open, by place: {place: sorted}. Those with an airline code are there with it and without. A ticket whose open lines
+    are all tagged as next month is left out: the next month clears it, so hardly anybody looks it up. A search for it is done as always."""
     out = {}
-    for (d,) in p.execute(f"SELECT DISTINCT doc FROM main.item WHERE state IN ('open','pending') AND doc<>'' AND {TICKET.format('doc')}"):
+    for (d,) in p.execute(f"SELECT DISTINCT doc FROM main.item WHERE {OPEN} AND coalesce(next_source,'')=''"):
         d = d.replace('-', '')
         for x in {d, d[-10:]}:
             out.setdefault(place_of(x), []).append(x)
@@ -689,7 +693,7 @@ def _indexes(root):
 
 
 def progress(home):
-    """dict(on, open: tickets that are open, ready: those with a file, bytes, uploads: those looked at with the uploads of now)."""
+    """dict(on, open: tickets that are open, left: those left out as next month, ready: those with a file, bytes, uploads: those looked at with the uploads of now)."""
     active = on(home)
     found = _indexes(folder(home)) if base(home).is_dir() else []
     docs = {n: x[4] for i in found for n, x in i['docs'].items()}
@@ -697,9 +701,10 @@ def progress(home):
         ready(p, c)
         now = state_of(uploads_of(p, c))
         open_ = [n for some in wanted(p).values() for n in some]
+        left = p.execute(f"SELECT count(*) FROM (SELECT substr(doc,-10) FROM main.item WHERE {OPEN} GROUP BY 1 HAVING min(coalesce(next_source,''))<>'')").fetchone()[0]
         last = linefiles.rows_of(p, f"SELECT active,actor,at FROM main.{TABLE} ORDER BY id DESC LIMIT 1", ())
     current = {n for i in found if i['uploads'] == now for n in i['docs']}
-    return dict(on=active, open=len(open_), ready=sum(n in current for n in open_), files=len(docs), bytes=sum(docs.values()), folder=str(base(home)), last=list(last[0]) if last else None)
+    return dict(on=active, left=left, open=len(open_), ready=sum(n in current for n in open_), files=len(docs), bytes=sum(docs.values()), folder=str(base(home)), last=list(last[0]) if last else None)
 
 
 def size(home, earlier=()):

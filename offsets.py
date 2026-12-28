@@ -316,6 +316,9 @@ def generate(home,sub,tolerance,mode,basis='document',at_once='all',others=False
    code,out['auto'],out['moved'],net=offset(c,home,sub,tol,mode,'Same original ticket and ' if basis=='original' else 'Same document and ')
    if code:out['code'],out['difference'],out['unrepresented']=code,net,net if mode=='no-line' else e.ZERO
    post_batch(c,code,sub,period,mode,net,groups=out['auto'])
+  if basis=='document':
+   import reco_month
+   reco_month.note(c,sub,period,out['auto'],out['proposed'],getpass.getuser())
   closed.sweep(c,home)
  return {k:str(v) if isinstance(v,Decimal) else v for k,v in out.items()}
 

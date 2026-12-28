@@ -15,7 +15,7 @@ import version
 
 ROOT = Path(__file__).resolve().parent
 NAME = 'Project_17029_Desktop'
-PAGE_FILES = ('index.html', 'ui.css', 'ui.js', 'cases_ui.js', 'entry_ui.js', 'values_ui.js', 'files_ui.js', 'dash_ui.js', 'close_ui.js', 'run_ui.js', 'reco_ui.js', 'sub_ui.js', 'service_ui.js', 'review_ui.js', 'admin_ui.js', 'coord_ui.js')  # as appearance.FILES (test_appearance.py)
+PAGE_FILES = ('index.html', 'ui.css', 'ui.js', 'cases_ui.js', 'entry_ui.js', 'values_ui.js', 'files_ui.js', 'dash_ui.js', 'close_ui.js', 'run_ui.js', 'reco_ui.js', 'month_ui.js', 'sub_ui.js', 'service_ui.js', 'review_ui.js', 'admin_ui.js', 'coord_ui.js')  # as appearance.FILES (test_appearance.py)
 
 
 def update(built, base):

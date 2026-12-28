@@ -203,7 +203,7 @@
   const choose = button('Load the filled list', () => read('tag-file', {}), { 'data-write': '' }), use = button('Use the pasted cells', () => read('tag-paste', { text: pasted.value }), { 'data-write': '' });
   const read = (op, q) => { plan.replaceChildren(); return work([choose, use, download], listSaid, op, q, () => work([choose, use, download], listSaid, 'tag-check', {}, drawPlan)); };
   function drawPlan(r) {
-    const status = line(), go = button(r.lines ? `Save ${some(r.lines, 'line')}` : 'Nothing to save', () => work([go, choose, use, download], status, 'tag-apply', { proof: r.proof }, async d => { plan.replaceChildren(); pasted.value = ''; listSaid.textContent = `${r.name}: ${result(d)}`; await carried(); }), { class: 'primary' });
+    const status = line(), go = button(r.lines ? `Save ${some(r.lines, 'line')}` : 'Nothing to save', () => work([go, choose, use, download], status, 'tag-apply', { proof: r.proof, about: (r.subs || []).join(',') }, async d => { plan.replaceChildren(); pasted.value = ''; listSaid.textContent = `${r.name}: ${result(d)}`; await carried(); }), { class: 'primary' });
     go.disabled = !r.lines;
     const say = [[r.whole, 'line goes', 'lines go', ' to one account as a whole'], [r.split, 'line is', 'lines are', ' split over several accounts'], [r.clear, 'line loses', 'lines lose', ' the account'], [r.note, 'line gets', 'lines get', ' another final remark, comment or note only'], [r.same, 'line is', 'lines are', ' like that already'],
       [r.missing, 'row was', 'rows were', ' not found among the open lines'], [r.problems, 'row has', 'rows have', ' a problem']].filter(x => x[0]).map(([n, one, many, text]) => some(n, one, many) + text + '.');

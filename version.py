@@ -6,14 +6,14 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.9'
+NUMBER = '2026.12.10'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Document 360 can answer at once: an option prepares the answer for every open ticket of the Exception Pool and keeps it on the shared folder',
-    'The open apps of all users prepare them a few at a time, only while nobody works on that PC and no job runs, and share the work',
-    'An answer is only used when nothing has changed since; one whose ticket left the Exception Pool is removed',
-    'An administrator switches it on or off for everyone, at the bottom of Document 360. Off means off; the files can then be removed under Settings, Storage',
-    'Document 360 itself needs a fifth less time',
+    'The Dashboard shows the month that is reconciled, and which subnominals are still to do. After a new month was added to the Exception Pool, every screen asks to reconcile by document first',
+    'CCD and SLP files loaded before the 5th of the next month count as interim only, with a warning. An administrator can set another day, or a date for one month, under Limits',
+    'Reports, Lines by upload month: all exceptions and offsets of a range of months for the subnominals you choose, on screen and as Excel',
+    'Receivables Pending Clearing shows the OF GL date and can be downloaded to Excel',
+    'Document 360 in advance leaves out tickets that are tagged as next month',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 
