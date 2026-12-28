@@ -78,7 +78,7 @@ class Screens(App):
         self.save("UPDATE scope SET balance='71' WHERE sub='M692'")
         r = self.op('overview'); self.assertEqual((r['todo']['waiting'], r['todo']['new'], r['todo']['gaps']), ([done['id']], 1, [['M692', '1.00']]))
         self.op('manual-tolerance-save', maximum='10', reason='Test'); self.assertEqual(self.op('manual-preview', sub='M692', ids=f'{self.b},{self.sql("SELECT line_uid FROM item WHERE aed=?", "50.00")[0][0]}', tolerance='10')['entries'], [done['id']])
-        self.level('operator', 'M200'); self.assertEqual(self.op('overview')['todo'], dict(reference=[], found=[], differs=[], late=[], waiting=[], new=0, new_rows=[], ready=[], gaps=[]))
+        self.level('operator', 'M200'); self.assertEqual(self.op('overview')['todo'], dict(reference=[], found=[], differs=[], late=[], waiting=[], tags=[], new=0, new_rows=[], ready=[], gaps=[]))
 
     def test_who_may_do_what(self):
         self.op('account-save', key='RAF', nominal='21150', single='0', active='1')

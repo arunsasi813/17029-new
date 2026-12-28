@@ -19,6 +19,7 @@ import offsets
 import operations
 import pool
 import reports
+import review
 import sides
 import years
 
@@ -28,7 +29,7 @@ OPEN_ITEMS = ('Document', 'Subnominal', 'Oldest month', 'Invoice', 'Lines', 'AED
 WHAT = {'waiting': ('ar.view', 'invoices'), 'manual': ('ar.view', 'lines'), 'ready': ('', 'documents'), 'gap': ('pool.gap', 'subnominals'), 'entries': ('entries.view', 'entries'),
         'balances': ('generate.balances', 'subnominals'), 'matched': ('offsets.view', 'reconciliations'), 'proposals': ('', 'proposals'), 'differences': ('', 'differences'), 'runs': ('', 'subnominals'), 'released': ('', 'subnominals'), 'moved': ('', 'months'), 'both': ('', 'documents')}
 READY = {'one': 'One type: Sale or Refund', 'others': 'Among Others', 'pairs': 'With a receivable, for approval'}
-FIELDS = ('remark', 'month', 'of', 'account', 'source')  # a value of one of them picks the open items that have it
+FIELDS = ('review', 'remark', 'month', 'of', 'account', 'source')  # a value of one of them picks the open items that have it; review: a key of review.KINDS
 
 
 def _named(c, field):
@@ -36,6 +37,8 @@ def _named(c, field):
     if field == 'account':
         known = accounts.by_key(c)
         return 'account', lambda v: (known[v]['name'] if v in known else v) or 'No account yet'
+    if field == 'review':
+        return 'remark', review.Rules(c).of
     blank = lambda v: v or dashboard.BLANK
     return {'remark': ('remark', blank), 'source': ('branch', blank), 'month': ('period', str), 'of': ('sub', str)}[field]
 
@@ -55,7 +58,8 @@ def _chosen(c, q, pick, given):
 
 
 def _open(home, c, q, subs, by_doc, most):
-    """The open items. With but, a list of names, those of a field that are called otherwise: what the Dashboard puts together as one row."""
+    """The open items. With but, a list of names, those of a field that are called otherwise: what the Dashboard puts together as one row. With
+    group='review' each has its review comment beside its final remark."""
     age, today, young = q.get('age') or '', years.as_at(c), q.get('young') or 'split'
     if age and age not in dashboard.AGES:
         raise ValueError('Choose one of the ages.')
@@ -66,7 +70,7 @@ def _open(home, c, q, subs, by_doc, most):
             if not q.get(field) or field == 'of':
                 continue
             column, called = _named(c, field)
-            but = set(q['but']) if isinstance(q.get('but'), list) else None
+            but = set(q['but']) if isinstance(q.get('but'), list) and field != 'review' else None
             keys = [v for (v,) in here.ask(f'DISTINCT {column}', by_doc) if (called(v) not in but if but is not None else called(v) == q[field])]
             tail, args = tail + f' AND {column} IN (SELECT unnest(CAST(? AS VARCHAR[])))', [*args, keys]
         if age:
@@ -75,8 +79,9 @@ def _open(home, c, q, subs, by_doc, most):
         total, aed = here.db.execute(f'SELECT count(*),coalesce(sum(v),0) FROM {source} {tail}', args).fetchone()
         rows = here.db.execute(f"SELECT k,sub,period,inv,{'n' if by_doc else '1'},v,remark,gl FROM {source} {tail} ORDER BY abs(v) DESC,sub,k LIMIT {int(most)}", args).fetchall()
     money = lambda v: str(e.from_cents(int(v)))
-    return dict(headers=OPEN_ITEMS, rows=[[k, sub, period, inv, n, money(v), text or dashboard.BLANK, dashboard._aged(young, named[period, gl])] for k, sub, period, inv, n, v, text, gl in rows], total=total, aed=money(aed),
-                unit='documents' if by_doc else 'lines')
+    beside = review.Rules(c).text if q.get('group') == 'review' else None
+    return dict(headers=OPEN_ITEMS + ((review.NAME,) if beside else ()), rows=[[k, sub, period, inv, n, money(v), text or dashboard.BLANK, dashboard._aged(young, named[period, gl]), *([beside(text)] if beside else [])] for k, sub, period, inv, n, v, text, gl in rows],
+                total=total, aed=money(aed), unit='documents' if by_doc else 'lines')
 
 
 def _few(headers, rows, most, aed=None):
@@ -199,11 +204,15 @@ def items(home, q, off=(), most=SHOWN):
 
 
 def export(home, q, dest, off=()):
-    """All of what items() gives, as an Excel file."""
+    """All of what items() gives, as an Excel file. A download has the final remarks and not the review comment: the ones it stands for are told."""
     import report_style
     from pathlib import Path
-    r = items(home, q, off, 1_000_000)
-    named = (('Figure', q.get('title')), ('Final remarks', q.get('remark')), ('Month', q.get('month')), ('Subnominal', q.get('of')), ('Account', q.get('account')), ('Source', q.get('source')), ('Side', q.get('half')), ('Age', q.get('age')))
+    r, of, title = items(home, dict(q, group='remark'), off, 1_000_000), q.get('remark'), q.get('title')
+    if q.get('review'):
+        at = r['headers'].index('Final remarks')
+        found = list(dict.fromkeys(x[at] for x in r['rows']))
+        title, of = 'Open items by final remark', '; '.join(found[:20]) + (f' and {len(found) - 20} more' if len(found) > 20 else '')
+    named = (('Figure', title), ('Final remarks', of), ('Month', q.get('month')), ('Subnominal', q.get('of')), ('Account', q.get('account')), ('Source', q.get('source')), ('Side', q.get('half')), ('Age', q.get('age')))
     facts = [*((name, value) for name, value in named if value), ('Listed', f'{r["total"]:,} {r["unit"]}'), *([('AED', Decimal(r['aed']))] if r['aed'] is not None else [])]
     at = [i for i, h in enumerate(r['headers']) if 'AED' in h or h == 'Entered value']
     number = lambda v: Decimal(v) if v not in (None, '') else None

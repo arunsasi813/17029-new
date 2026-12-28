@@ -90,6 +90,7 @@
   const go = node('button', { class: 'primary' }), halt = button('Stop after this step', () => work(halt, said, 'compute-stop', {}, () => refresh())), progress = node('div', { class: 'run-line', hidden: true }), grid = node('div'), form = node('form', { class: 'panel', 'data-write': '', onsubmit: e => { e.preventDefault(); void begin(); } });
   let ticked = new Set(), wanted = null, table_ = null, live = 0, first = true;
   const runs = () => window.rights?.level !== 'viewer';
+  window.computeTicked = () => table_ ? table_.rows.map(r => r.sub).filter(s => ticked.has(s)) : [];  // for note_ui.js
   form.append(kindsBox, late, more, node('div', { class: 'pager' }, node('span', { class: 'with-years' }, go, window.yearsButton('registers')), halt, button('See the register values', () => navigate('pool-registers'), { 'data-part': 'pool.registers' })), said);
   box.append(form, node('section', { class: 'panel' }, node('div', { class: 'dash-head' }, node('h2', { text: 'Subnominals' }), node('p', { text: 'The subnominals you work on in this tab. Each is done by itself, one after another.' })), progress, grid));
   async function open() {

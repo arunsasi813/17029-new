@@ -17,6 +17,7 @@ from uuid import uuid4
 import closed
 import engine as e
 import generation as g
+import more_notes
 import offsets
 import pool
 import split
@@ -79,7 +80,7 @@ def read(home, uid, allowed=None):
     return out
 
 
-PENDING = ('Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', 'OF GL Date', 'Currency', 'Entered value', 'Accounted AED', 'Pending reason', 'Document', 'Order code', 'Line ID', 'Comment', 'Final remarks', 'Notes', 'Source file', 'Source line')
+PENDING = ('Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', 'OF GL Date', 'Currency', 'Entered value', 'Accounted AED', 'Pending reason', 'Document', 'Order code', 'Line ID', 'Comment', 'Final remarks', 'Notes', 'Source file', 'Source line', *more_notes.NAMES)
 
 
 def export(home, q, dest):
@@ -99,7 +100,7 @@ def export(home, q, dest):
         facts += [('Lines listed', f'{total:,}'), ('AED', e.from_cents(aed))]
 
         def rows():
-            for r in c.execute(f"SELECT sub,period,inv,ofdoc,gl_date,ccy,fc,aed,reason,doc,{order_codes.SQL.format('item.line_uid')},line_uid,comment,remarks,notes,filename,line {where} ORDER BY sub,period,id", args):
+            for r in c.execute(f"SELECT sub,period,inv,ofdoc,gl_date,ccy,fc,aed,reason,doc,{order_codes.SQL.format('item.line_uid')},line_uid,comment,remarks,notes,filename,line,{','.join(more_notes.sql('item.line_uid'))} {where} ORDER BY sub,period,id", args):
                 r = list(r)
                 at, fallback = reports.age_date(r[4], '')
                 r[4] = at.strftime('%d %b %Y') if at and not fallback else r[4] or ''

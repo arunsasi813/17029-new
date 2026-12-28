@@ -63,7 +63,7 @@ def with_coupons(found, expected):
     found['Paid Seat'] = [order(r, (0, 1, 3, 13, 14)) for r in found['Paid Seat']]
     for view in found['360'].values():
         for s in view['sections']:
-            if s['headers'][-1:] == ['Order code']:  # there is one since version 8
+            while s['headers'][-1:] and s['headers'][-1] in ('Order code', 'Additional comments', 'Additional notes'):  # they came later
                 s.update(headers=s['headers'][:-1], rows=[r[:-1] for r in s['rows']])
             if s['key'] == 'emd':
                 blank, names = {'Linked ticket': ''}, ['Ticket', *EMD]

@@ -19,7 +19,7 @@ SUB = {
     'pool-opening': 'Opening register', 'opening-total': 'Opening register', 'opening-delete': 'Opening delete',
     'next-tag': 'Next month tagging', 'ticket-recalculate': 'Reissue recalculation',
     'manual-preview': 'Manual reconciliation', 'manual-commit': 'Manual reconciliation',
-    'manual-impact-post': 'Manual reco impact posting',
+    'manual-impact-post': 'Manual reco impact posting', 'manual-suggest-take': 'Suggested matches',
     'reco-generate': 'Reconciliation', 'reco-check': 'Reconciliation', 'reco-all-preview': 'Reconciliation', 'reco-all-approve': 'Reconciliation',
     'subnominal-save': 'Subnominal status',
     'ar-ccd': 'Breaking up Pending AR',
@@ -39,9 +39,9 @@ GLOBAL = {
     'short-preview': ('short', 'Short / Over update'), 'short-commit': ('short', 'Short / Over update'),
     'short-configure': ('config', 'Short / Over settings'), 'ref-configure': ('config', 'LG/RAF settings'),
     'relation-save': ('config', 'Report relationships'), 'manual-tolerance-save': ('config', 'Manual Reco tolerance'),
-    'side-save': ('config', 'Debit and credit subnominals'), 'sub-parts-save': ('config', 'Switches of a subnominal'), 'gap-limit-save': ('config', 'Largest monthly difference'), 'prepared-switch': ('config', 'Document 360 in advance'), 'closing-day-save': ('config', 'Closing day of a month'), 'report-logo-save': ('config', 'Logo of the reports'),
+    'side-save': ('config', 'Debit and credit subnominals'), 'sub-parts-save': ('config', 'Switches of a subnominal'), 'gap-limit-save': ('config', 'Largest monthly difference'), 'prepared-switch': ('config', 'Document 360 in advance'), 'closing-day-save': ('config', 'Closing day of a month'), 'report-logo-save': ('config', 'Logo of the reports'), 'switch-save': ('config', 'Switches of the workspace'), 'notes-remarks': ('config', 'Accounts and final remarks'),
     **dict.fromkeys(('input-review-save', 'input-review-change'), ('config', 'Comparisons of the file review')),
-    **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and final remarks')),
+    **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'review-save', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and final remarks')),
     **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),
     'settings-folder-save': ('settings', 'Data folder setting'),
     'storage-compact': ('settings', 'Storage clean-up'), 'storage-clean': ('settings', 'Storage clean-up'),
@@ -131,6 +131,8 @@ def plan(bridge, op, q):
     if op == 'reopen-apply':
         import reopen
         return _subs(reopen.subs(home, q.get('keys', ''))), 'Reopening offset cases', None, False
+    if op == 'auto-remarks-save':
+        return _subs(str(q.get('subs', '')).split(',')), 'Final remarks from the next month tag', None, False
     if op == 'notes-apply':
         return _subs((bridge._files.get('notes check') or {}).get('subs', ())), 'Bulk notes', None, False
     if op in ENTRIES:

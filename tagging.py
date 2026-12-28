@@ -25,9 +25,11 @@ import engine as e
 import notes
 import of_feed
 import offsets
+import more_notes
 import order_codes
 import originals
 import pool
+import review
 import report_style
 import reports
 import sides
@@ -76,6 +78,7 @@ def refuse(c, uids, doing):
 def inherit(c, parent, children):
     """The parts of a split line keep its account and its order code."""
     order_codes.inherit(c, parent, children)
+    more_notes.inherit(c, parent, children)
     r = c.execute('SELECT account,to_sub,entry FROM item_account WHERE line_uid=?', (parent,)).fetchone()
     if not r:
         return
@@ -95,13 +98,18 @@ def rejoin(c, parent, children):
         c.execute('INSERT OR REPLACE INTO item_account(line_uid,account,to_sub,actor) VALUES(?,?,?,?)', (parent, found[0][0], found[0][1], getpass.getuser()))
 
 
-def condition(remark='', account='', line='item.'):
+BY_REVIEW = 'REVIEW:'  # begins a filter by review comment, followed by a key of review.KINDS
+
+
+def condition(remark='', account='', line='item.', c=None):
     """The remark and account filters of a list of pool lines, as SQL and its arguments.
 
-    remark: a remark, or (Blank). account: the key of an account, or ANY, NONE, ENTRY (in an entry), or the ID of an entry.
+    remark: a remark, (Blank), or BY_REVIEW and a review comment, for which c is needed. account: the key of an account, or ANY, NONE, ENTRY (in an entry), or the ID of an entry.
     """
     remark, account, sql, args = ' '.join(str(remark or '').split()), str(account or '').strip().upper(), '', []
-    if remark:
+    if remark.startswith(BY_REVIEW):
+        sql, args = review.condition(review.Rules(c), c, remark[len(BY_REVIEW):], line)
+    elif remark:
         sql = f" AND trim({line}remarks)=''" if remark == BLANK else ' AND ' + accounts.carries(line)
         args += [] if remark == BLANK else [remark]
     if account:
@@ -127,11 +135,11 @@ def named(known, key, to=''):
 
 # ---- the Excel list ----------------------------------------------------------------------------------
 
-def _where(sub, period, doc, remark, only, account):
+def _where(sub, period, doc, remark, only, account, c=None):
     if only not in ONLY:
         raise ValueError('Choose which lines the list holds.')
     sql, args = " AND coalesce(a.entry,'')=''", []
-    for given in condition(remark, account, 'i.'), condition('', ONLY[only], 'i.'):
+    for given in condition(remark, account, 'i.', c), condition('', ONLY[only], 'i.'):
         sql += given[0]; args += given[1]
     if sub.strip():
         sql += ' AND i.sub=?'; args.append(e.normalize_sub(sub))
@@ -152,9 +160,9 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
     the registers at its right end (register_values.columns), None: without them."""
     import other_subs
     hide = other_subs.hidden(home, hide)
-    where, args = _where(sub, period, doc, remark, only, account)
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN')
+        where, args = _where(sub, period, doc, remark, only, account, c)
         where += '' if sub.strip() else sides.only(c, 'i.sub')
         offered = accounts.offered(c)
         names = {a['key']: a['name'] for a in offered}
@@ -201,9 +209,9 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
                                                        error_message='Enter an amount in AED, or leave the cell empty.'))
             columns = ([a['name'] for a in offered] + [CLEAR], [s for s, _, _ in subs], listed)
             for h, values, col, text in (('Entry', columns[0], 'A', 'Choose a listed account.'), ('Transfer to', columns[1], 'B', 'Choose a listed subnominal.'),
-                                         ('Final remarks', columns[2], 'C', 'Choose a listed final remark. An administrator can add one under Accounts & final remarks.')):
+                                         ('Final remarks', columns[2], 'C', 'This text is not in the list. Keep it only when it starts like a linked one, for example "Reviewed and cleared in Nov". An administrator can add others under Accounts & final remarks.')):
                 if h in at and values:
-                    ws.data_validation(1, at[h], last, at[h], dict(validate='list', source=f'=Lists!${col}$2:${col}${len(values) + 1}', error_title=h, error_message=text))
+                    ws.data_validation(1, at[h], last, at[h], dict(validate='list', source=f'=Lists!${col}$2:${col}${len(values) + 1}', error_title=h, error_message=text, error_type='warning' if h == 'Final remarks' else 'stop'))
             if amounts:  # amber while the amounts typed do not add up to the line
                 cells = ','.join(f'${_col(j)}2' for j in amounts)
                 ws.conditional_format(1, 9, last, 9, dict(type='formula', criteria=f'=AND(COUNT({cells})>0,ROUND(ABS(SUM({cells}))-ABS($J2),2)<>0)', format=b.format(bg_color='#FFE2A8', bold=True)))
@@ -532,17 +540,17 @@ def apply(home, data, proof, actor, allowed=None):
         return _save(c, changes, actor, 'List: ' + data['name'][:120])
 
 
-def _fitting(q):
+def _fitting(q, c):
     """The lines a filter of the Exception Pool shows for one subnominal, without those in an entry, as SQL and its arguments."""
     if not str(q.get('sub') or '').strip():
         raise ValueError('Filter the Exception Pool by one subnominal first.')
-    return _where(*(str(q.get(k) or '') for k in ('sub', 'period', 'doc', 'remark')), 'all', str(q.get('account') or ''))
+    return _where(*(str(q.get(k) or '') for k in ('sub', 'period', 'doc', 'remark')), 'all', str(q.get('account') or ''), c)
 
 
 def fitting(home, q):
     """How many lines a filter of the Exception Pool would give an account, and their AED."""
-    where, args = _fitting(q)
     with closing(pool.db(home)) as c:
+        where, args = _fitting(q, c)
         n, v = c.execute(f"SELECT count(*),coalesce(sum({e.cents('i.aed')}),0)" + FROM + where, args).fetchone()
     return dict(sub=e.normalize_sub(q['sub']), lines=n, aed=str(e.from_cents(v)), most=GIVE)
 
@@ -557,7 +565,7 @@ def give(home, uids, q, actor, allowed=None):
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
         if q.get('filter'):
-            where, args = _fitting(q['filter'])
+            where, args = _fitting(q['filter'], c)
             uids = [r[0] for r in c.execute('SELECT i.line_uid' + FROM + where + ' ORDER BY i.id LIMIT ?', (*args, GIVE + 1))]
             if len(uids) <= GIVE and str(len(uids)) != str(q.get('expect')):
                 raise ValueError('The lines of this filter changed meanwhile. Count them again.')

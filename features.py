@@ -47,7 +47,10 @@ FEATURES = (
         ('bulk', 'Comments and notes for many lines from Excel', 'pool.view'),
         ('split', 'Split a line, or undo a split', 'pool.view'),
         ('splits', 'Split many lines from Excel', 'pool.split'),
+        ('remarks', 'Comments from Excel: add a new final remark to the list', 'pool.bulk'),
         ('next', 'Next month tagging', 'pool.view'),
+        ('auto', 'Final remarks from the next month tag: check and save them', 'pool.next'),
+        ('share', 'Tags: share one with the other subnominals of a document, and see those they shared', 'pool.view'),
         ('reissue', 'Recalculate reissues', 'pool.view'),
         ('registers', 'Register values: see LG, RAF, Short / Over, Paid Seat, EMD', 'pool.view'),
         ('compute', 'Register values: compute them', 'pool.registers'),
@@ -64,6 +67,7 @@ FEATURES = (
         ('approve', 'Approve proposals', ''))),
     ('manual', 'Manual Reco', 'Lines selected by hand', (
         ('match', 'Find, select and offset lines', ''),
+        ('suggest', 'Suggested matches: look for them and offset many in one go', 'manual.match'),
         ('impact', 'Post the waiting differences as an Exchange Impact line', ''))),
     ('entries', 'Entries', 'What was reviewed goes to its account', (
         ('accounts', 'Say which account open lines go to', 'pool.view'),
@@ -147,7 +151,7 @@ TABLES = {'exception': ('pool.view',), 'opening_lines': ('pool.view',), 'all_ite
 # The parts a screen is for: it is offered while one of them is on. The other screens are for everybody, or for administrators.
 PAGES = {'dash': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances|years.balances',
          'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'compute': 'pool.next|pool.reissue|pool.compute|pool.others', 'pool-split': 'pool.split', 'pool-notes': 'pool.notes|pool.bulk',
-         'pool-checks': 'pool.inter|pool.conjunction', 'pool-registers': 'pool.registers', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'offsets': 'offsets.view',
+         'pool-checks': 'pool.inter|pool.conjunction', 'pool-registers': 'pool.registers', 'pool-share': 'pool.share', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'offsets': 'offsets.view',
          'ar': 'ar.view', 'lg': 'lg.view', 'raf': 'raf.view', 'paid': 'paid.view', 'emd': 'emd.view', 'tickets': 'reissue.view', 'short': 'short.view', 'doc360': 'doc360.search',
          'reports': '|'.join(k for k in NAMES if k.startswith('reports.') and k != 'reports.export'), 'lookup': 'lookup.run', 'admin': 'setup.opening', 'accounts': 'setup.accounts'}
 
@@ -243,7 +247,8 @@ OPS = {
     'manual-template': ['generate.manual'], 'manual-load': ['generate.manual'], 'manual-add': ['generate.manual'],
     # the open pool
     'pool-list': ['pool.view'], 'export-pool': ['pool.export'], 'annotation-read': ['pool.notes'], 'annotation-save': ['pool.notes'],
-    'notes-template': ['pool.bulk'], 'notes-file': ['pool.bulk'], 'notes-paste': ['pool.bulk'], 'notes-check': ['pool.bulk'], 'notes-apply': ['pool.bulk'],
+    'notes-template': ['pool.bulk'], 'notes-file': ['pool.bulk'], 'notes-paste': ['pool.bulk'], 'notes-check': ['pool.bulk'], 'notes-apply': ['pool.bulk'], 'notes-remarks': ['pool.remarks'],
+    'auto-remarks-look': ['pool.auto'], 'auto-remarks-save': ['pool.auto'], **dict.fromkeys(('share-look', 'share-save', 'share-back', 'share-list', 'share-seen'), ['pool.share']),
     **dict.fromkeys(('split-template', 'split-file', 'split-paste', 'split-check', 'split-apply', 'split-back'), ['pool.splits']),
     'split-read': ['pool.split'], 'split-list': ['pool.split'], 'line-split': ['pool.split'], 'line-join': ['pool.split|ar.split'], **dict.fromkeys(('ar-read', 'ar-suggest', 'ar-split'), ['ar.split']), 'next-tag': ['pool.next'], 'ticket-recalculate': _more('pool.reissue'),
     **dict.fromkeys(('values-options', 'values-summary', 'values-list', 'values-export', 'values-page'), ['pool.registers']), 'values-run': _more('pool.compute'), 'emd-coupons': ['pool.compute'],
@@ -251,6 +256,7 @@ OPS = {
     'open-check': _checked, 'open-check-export': ['pool.inter|pool.conjunction'], 'gap-list': ['pool.gap'], 'gap-read': ['pool.gap'], 'gap-post': ['pool.post'], 'gap-back': ['pool.post'],
     # matching
     'reco-generate': _basis, 'reco-check': _basis, 'reco-ready': ['|'.join(MATCHES)], 'reco-check-export': ['|'.join(MATCHES) + '|manual.match'], 'reco-approve-check': ['reco.approve'], 'manual-check': ['manual.match'], 'reco-detail': ['|'.join(MATCHES)], 'reco-proposals': ['|'.join(MATCHES)], 'reco-approve': ['reco.approve'], 'reco-all-preview': ['reco.approve'], 'reco-all-approve': ['reco.approve'],
+    **dict.fromkeys(('manual-suggest', 'manual-suggest-page', 'manual-suggest-lines', 'manual-suggest-take', 'manual-suggest-export'), ['manual.suggest']),
     'manual-search': ['manual.match'], 'manual-preview': ['manual.match'], 'manual-commit': ['manual.match'], 'manual-impact-list': ['manual.impact'], 'manual-impact-post': ['manual.impact'],
     # accounts and entries
     **dict.fromkeys(('tag-template', 'tag-file', 'tag-paste', 'tag-check', 'tag-apply', 'tag-give', 'tag-count', 'tag-read', 'tag-summary'), ['entries.accounts']),
@@ -273,7 +279,7 @@ OPS = {
     'opening-dashboard': ['setup.opening'], 'opening-status': ['setup.opening'], 'sub-overview': ['setup.opening'], 'sub-movement': ['setup.opening'], 'accounts-read': ['setup.accounts'],
     **dict.fromkeys(('opening-amend-template', 'opening-amend-preview', 'opening-amend', 'opening-delete', 'opening-current', 'opening-template', 'opening-preview', 'pool-opening', 'subnominal-save', 'side-save', 'opening-total', 'sub-parts-save', 'erase-look', 'erase-history', 'erase-apply'), ['setup.opening']),
     **dict.fromkeys(('part-list', 'part-template', 'part-file', 'part-add', 'part-back'), ['setup.parts']),
-    **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ['setup.accounts']),
+    **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save', 'review-save', 'switch-save', 'switch-list'), ['setup.accounts']),
 }
 # The app itself, lists that several screens need, a person's own settings, and what only administrators have.
 ALWAYS = set('report-logo report-logo-pick report-logo-save reco-due closing-day closing-day-save prepared-switch prepared-clear update-start update-state update-save service-seen service-detail maintenance-save maintenance-extend maintenance-say maintenance-end maintenance-through release-pick release-own release-publish release-withdraw open-tab sub-parts year-list year-follow year-setup year-close year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now jobs-all job-stop names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
@@ -428,7 +434,7 @@ def trim_overview(r, off):
     if not off:
         return r
     gone = set() if on(off, 'entries.view') and on(off, 'entries.incoming') else {'new', 'new_rows'} if on(off, 'entries.view') else r['todo'].keys() - {'gaps'}
-    todo = {k: type(v)() if k in gone else v for k, v in r['todo'].items()}  # an empty list, or none
+    todo = {k: type(v)() if k in gone - {'tags'} or k == 'tags' and not on(off, 'pool.share') else v for k, v in r['todo'].items()}  # an empty list, or none
     out = dict(r, todo=dict(todo, gaps=todo['gaps'] if on(off, 'pool.gap') else []), registers={k: v for k, v in r['registers'].items() if on(off, dict(ROLES, **{'Short / Over': 'short'})[k] + '.view')})
     if not on(off, 'pool.view'):
         out.update(open=None, ageing=[], close=[])

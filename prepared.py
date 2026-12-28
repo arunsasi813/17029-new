@@ -60,7 +60,7 @@ import view360
 import years
 
 FOLDER = 'prepared-360'
-SHAPE = 1        # of the files. Another number when view360.gather() gives something else than before: test_prepared.py notices it
+SHAPE = 2        # of the files. Another number when view360.gather() gives something else than before: test_prepared.py notices it
 PLACES = 256     # folders the tickets are spread over, by their number
 BATCH = 4        # tickets between two looks whether the person needs the computer
 CHUNK = 40       # tickets the registers are asked for in one go
@@ -159,6 +159,7 @@ _POOL = ('SELECT l.n,1,i.* FROM temp.mark_line l CROSS JOIN main.item i ON i.id=
          'SELECT l.n,6,s.* FROM temp.mark_line l CROSS JOIN main.item_split s ON s.line_uid=l.uid',
          'SELECT l.n,7,r.child,r.line_uid,g.code,g.sub,g.day,g.actor,g.reason,g.impact FROM temp.mark_line l CROSS JOIN main.group_reversal_item r ON r.line_uid=l.uid JOIN main.group_reversal g ON g.child=r.child',
          'SELECT l.n,8,o.* FROM temp.mark_line l CROSS JOIN main.order_code o ON o.line_uid=l.uid',
+         'SELECT l.n,13,o.* FROM temp.mark_line l CROSS JOIN main.line_more o ON o.line_uid=l.uid',
          "SELECT l.n,9,g.*,m.code,m.n FROM temp.mark_line l CROSS JOIN main.offset_group g ON g.id=l.grp LEFT JOIN main.offset_group_number m ON m.child=g.id WHERE l.grp<>''",
          'SELECT substr(t.doc,-10),10,t.*,x.sub,x.month,x.ref,x.state,x.actor,x.at FROM main.entry_transfer t JOIN main.entry x ON x.id=t.entry WHERE substr(t.doc,-10) IN (SELECT n FROM temp.mark_wanted)')
 _INPUTS = tuple(f'SELECT w.n,{n},l.*,b.n,b.s,b.name,b.day,a.active FROM temp.mark_wanted w CROSS JOIN main.soc_line l ON {how} JOIN main.soc_batch b ON b.id=l.batch JOIN main.soc_account a ON a.n=b.n AND a.s=b.s AND a.latest=b.id'

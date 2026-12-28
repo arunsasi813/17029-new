@@ -43,7 +43,7 @@ def part():
 
 def part_of(op):
     """The part of SWITCHES that a request belongs to, or ''."""
-    return ('home' if op == 'overview' else 'dash' if op.startswith('dashboard') else 'reco' if op.startswith('reco-') and op != 'reco-offsets' or op in ('manual-search', 'manual-preview', 'manual-check', 'manual-commit')
+    return ('home' if op == 'overview' else 'dash' if op.startswith('dashboard') else 'reco' if op.startswith('reco-') and op != 'reco-offsets' or op in ('manual-search', 'manual-preview', 'manual-check', 'manual-commit') or op.startswith('manual-suggest')
             else 'reports' if op.startswith(('report-', 'custom-run', 'custom-export', 'dated-', 'period-t', 'period-e')) and op != 'dated-remove' else '')
 
 

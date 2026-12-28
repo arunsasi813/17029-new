@@ -364,7 +364,7 @@
   const noteSaid = line(), notePlan = node('div');
   const noteList = listSteps({
     op: 'notes-template', said: noteSaid, placeholder: 'Common Line ID\tComment\nS2858212345\tRefund claimed on 12 Oct',
-    fill: 'Write in the yellow columns Comment, Final remarks and Notes. An empty cell leaves the text as it is, and [CLEAR] removes it. A list of your own is found by Line ID, Common Line ID, document, invoice or OF DOC.',
+    fill: 'Write in the yellow columns Comment, Final remarks, Notes, Additional comments and Additional notes. An empty cell leaves the text as it is, and [CLEAR] removes it. A list of your own is found by Line ID, Common Line ID, document, invoice or OF DOC.',
     file: buttons => { notePlan.replaceChildren(); return work(buttons, noteSaid, 'notes-file', {}, notes); }, paste: (buttons, text) => { notePlan.replaceChildren(); return work(buttons, noteSaid, 'notes-paste', { text }, notes); }
   });
   /* host, done: for a list that was typed on the screen, whose columns are known. */
@@ -380,10 +380,18 @@
           host.replaceChildren(); if (!done) noteList.text.value = ''; (done || noteSaid).textContent = `${some(d.lines, 'line')} saved from ${some(d.rows, 'row')}.` + (d.missing + d.problems ? ` ${some(d.missing + d.problems, 'row')} not used.` : ''); lineEdit = null; annEdit.hidden = true;
         }), { class: 'primary' });
         if (!x.lines) apply.disabled = true;
-        result.replaceChildren(node('p', { text: [`${some(x.lines, 'line')} would change.`, x.same ? `${some(x.same, 'line already has', 'lines already have')} the text.` : '', x.missing ? `${some(x.missing, 'row was', 'rows were')} not found in the open pool.` : '', x.problems ? `${some(x.problems, 'row has', 'rows have')} a problem.` : '', x.empty ? `${some(x.empty, 'row has', 'rows have')} no text.` : '', 'Nothing is saved yet.'].filter(Boolean).join(' ') }),
+        result.replaceChildren(...(x.new_remarks.length ? [newRemarks(x.new_remarks, examine)] : []), node('p', { text: [`${some(x.lines, 'line')} would change.`, x.same ? `${some(x.same, 'line already has', 'lines already have')} the text.` : '', x.missing ? `${some(x.missing, 'row was', 'rows were')} not found in the open pool.` : '', x.problems ? `${some(x.problems, 'row has', 'rows have')} a problem.` : '', x.empty ? `${some(x.empty, 'row has', 'rows have')} no text.` : '', 'Nothing is saved yet.'].filter(Boolean).join(' ') }),
           node('div', { class: 'pager' }, apply), ...(x.lines_shown.length ? [table(x.headers, x.lines_shown, doc360)] : []),
           ...(x.not_used.length ? [node('details', { open: true }, node('summary', { text: 'Rows not used' }), table(['Row', 'Given', 'Why'], x.not_used.map(b => [b[0], b[1], b[b.length - 1]])))] : []));
       });
+    }
+    /* Final remarks that are not in the list yet: they can be added here, each with the review comment it belongs to. */
+    function newRemarks(list, again) {
+      const kinds = node('div', { class: 'new-remarks' }), said_ = line(), may_ = window.may('pool.remarks');
+      const add = button('Add the ticked ones to the list and check again', () => { const rows = [...kinds.querySelectorAll('.new-remark')].filter(x => x.querySelector('input').checked).map(x => [x.dataset.text, x.querySelector('select').value]); if (!rows.length) { said_.textContent = 'Tick at least one final remark.'; return; } return work(add, said_, 'notes-remarks', { remarks: JSON.stringify(rows) }, again); }, { class: 'primary' });
+      const box = node('section', { class: 'panel', 'aria-label': 'New final remarks' }, node('h3', { text: some(list.length, 'new final remark') }), node('p', { class: 'sub', text: may_ ? 'These texts are not in the list of final remarks yet, so their rows are not used. Tick the ones to add, and say which review comment each belongs to.' : 'These texts are not in the list of final remarks, so their rows are not used. An administrator can add them under Accounts & final remarks.' }), kinds, ...(may_ ? [node('div', { class: 'pager' }, add), said_] : []));
+      route('accounts-lists', {}).then(r_ => kinds.replaceChildren(...list.map(([text, rows]) => { const tick = node('input', { type: 'checkbox', disabled: !may_ }), pick = options(node('select', { 'aria-label': 'Review comment of ' + text, disabled: !may_ }), r_.kinds, 'UNDER'); tick.checked = may_; return node('div', { class: 'new-remark', 'data-text': text }, node('label', { class: 'inline-switch' }, tick, node('span', {}, text, node('small', { text: some(rows, 'row') }))), node('label', {}, node('span', { text: 'Review comment' }), pick)); })), e => { said_.textContent = e.message; });
+      return box;
     }
     const ours = done || 'uid' in r.columns && 'version' in r.columns;  // the template of this screen: its columns are known
     const what = [node('p', { class: 'sub', text: 'Say what each column holds. A line is found by its Line ID, Common Line ID, document, invoice or OF DOC; a subnominal and month narrow it down. Write [CLEAR] in a cell to remove a text.' }),

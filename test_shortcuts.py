@@ -323,7 +323,7 @@ class Indexes(Home):
                 more, args = tagging.condition(remark, line='')
                 self.assertEqual(c.execute(f"SELECT group_concat(id) FROM (SELECT id FROM item WHERE state IN ('open','pending'){more} ORDER BY id)", args).fetchone()[0], c.execute(f'SELECT group_concat(id) FROM (SELECT id FROM item WHERE {plain} ORDER BY id)', (remark,)).fetchone()[0])
                 self.assertIn('INDEX item_remark', ' '.join(x[3] for x in c.execute(f"EXPLAIN QUERY PLAN SELECT id FROM item WHERE +state IN ('open','pending'){more}", args)))
-            self.assertEqual({t for t, _ in accounts.unlisted(c)}, {x[2] for x in reports.remarks_month(c, '')} - {'(Blank)'} - {x['text'] for x in accounts.remarks(c)})
+            self.assertEqual({t for t, _ in accounts.unlisted(c)}, {x[2] for x in reports.remarks_month(c, '')} - {'(Blank)'} - {t for t in {x[2] for x in reports.remarks_month(c, '')} if t.casefold() in {x['text'].casefold() for x in accounts.remarks(c)}})
         blank = pool.list_rows(self.home, pending=False, remark='(Blank)')['total']
         with closing(pool.db(self.home)) as c:
             self.assertEqual(blank, sum(x[3] for x in reports.remarks_month(c, '') if x[2] == '(Blank)'))

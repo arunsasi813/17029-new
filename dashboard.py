@@ -3,7 +3,7 @@ the page, and At a glance has the cards.
 
 read() answers a request with rows of the same form for every kind, so that the page can show each of them as a chart, a table or tiles:
 rows: [name, {side: [how many, AED]}, where they are in the Exception Pool]. What is behind a figure comes from dash_items.py. side: debit or credit, see sides.py. The ageing by final remark is a table of its
-own: _remark_ages().
+own: _remark_ages(). With group='review' final remarks are put together by their review comment (review.py), each row with those that belong to it.
 
 By document, the open lines of one document number in a subnominal count as one, with their net amount and the month of the oldest. A
 ticket is the same with and without its airline code. Lines without a document go by their invoice.
@@ -30,6 +30,7 @@ import pool
 import related
 import replica
 import reports
+import review
 import sides
 import years
 
@@ -246,6 +247,8 @@ def read(home, q, off=()):
         out = dict(kind=kind, kinds=menu, title=KINDS[kind][0], note=KINDS[kind][1], by='doc' if by_doc else 'line', pick=pick, subs=subs, every=every, unlinked=[s for s, d in credit.items() if not d],
                    sides=sorted({'credit' if s in credit else 'debit' for s in subs}, reverse=True), unit='documents' if by_doc else 'lines')
         rows, today = _Rows(credit), years.as_at(c)
+        rules = review.Rules(c) if q.get('group') == 'review' else None
+        out['group'] = 'review' if rules else 'remark'
         out['today'] = today.isoformat()
         out['released'] = movement.released(c, subs)
         facts = _facts(home, c)
@@ -278,12 +281,12 @@ def read(home, q, off=()):
                     rows.add(sub, sub, n, v)
                 out['rows'] = rows.out(subs, lambda k: dict(sub=k))
                 if kind == 'glance':
-                    out['panels'] = dict(ages=_remark_ages(here, by_doc, today, young)) if not {'reports.ageing', 'reports.remarks'} & set(off) else {}
+                    out['panels'] = dict(ages=_remark_ages(here, by_doc, today, young, rules)) if not {'reports.ageing', 'reports.remarks'} & set(off) else {}
                     moved = movement.table(c, subs, 12)
                     out['panels']['movement'] = {k: moved[k] for k in ('months', 'total', 'opening', 'closing')}
             elif kind == 'remark_age':
-                out['ages'] = _remark_ages(here, by_doc, today, young)
-                out['rows'] = _by_remark(here, by_doc, rows)
+                out['ages'] = _remark_ages(here, by_doc, today, young, rules)
+                out['rows'] = _by_remark(here, by_doc, rows, rules)
             elif kind == 'months':
                 out['rows'] = _by_month(here, by_doc, rows)
             elif kind == 'ageing':
@@ -291,7 +294,7 @@ def read(home, q, off=()):
                     rows.add(_aged(young, reports.bucket(gl, period, today, True)[0], False), sub, n, v)
                 out['rows'] = rows.out(list(dict.fromkeys(_aged(young, a, False) for a in reports.age_labels(True))))
             elif kind == 'remarks':
-                out['rows'] = _by_remark(here, by_doc, rows)
+                out['rows'] = _by_remark(here, by_doc, rows, rules)
             elif kind == 'sources':
                 for sub, branch, n, v in here.by(by_doc, 'sub', 'branch'):
                     rows.add(branch or '(Blank)', sub, n, v)
@@ -319,10 +322,22 @@ def _by_month(here, by_doc, rows, most=MOST):
     return rows.out(sorted(rows.by, key=_in_time), lambda k: None if k == 'Earlier' else dict(period=k))
 
 
-def _by_remark(here, by_doc, rows):
+def _by_remark(here, by_doc, rows, rules=None):
+    """The open balance by final remark; with rules by review comment, a row then has those that belong to it as its last item."""
+    under = defaultdict(lambda: _Rows(rows.credit))
     for sub, remark, n, v in here.by(by_doc, 'sub', 'remark'):
-        rows.add(remark or BLANK, sub, n, v)
-    return _few(rows, lambda k: dict(remark=k))
+        (under[rules.of(remark)] if rules else rows).add(remark or BLANK, sub, n, v)
+        if rules:
+            rows.add(rules.of(remark), sub, n, v)
+    named = lambda x: _few(x, lambda k: dict(remark=k))
+    if not rules:
+        return named(rows)
+    return [[review.KINDS[kind], sides_, dict(review=kind), _apart(kind, named(under[kind]))] for kind, sides_, _ in rows.out([k for k in review.KINDS if k in rows.by])]
+
+
+def _apart(kind, rows):
+    """The final remarks of a review comment, or [] when it is only the review comment itself."""
+    return [] if len(rows) == 1 and review.FIXED.get(review.plain(rows[0][0])) == kind else rows
 
 
 # ---- how long the open items of each final remark stand ------------------------------------------------
@@ -347,10 +362,11 @@ def _aged(young, age, short=True):
     return YOUNG[young].get(age, (age, SHORT[age]))[short]
 
 
-def _remark_ages(here, by_doc, today, young='split'):
+def _remark_ages(here, by_doc, today, young='split', rules=None):
     """dict(ages, rows, total): for each final remark the open items in each age, [how many, AED], most first. rows: [remark, one for each
     age, all of it, oldest month]. The ones after the first REMARKS are one row, REST. An age: [its name, whether that is old, its colour
-    from 1 to 6 or 0]. Those without a date are left out when nothing is in them. young: a key of YOUNG."""
+    from 1 to 6 or 0]. Those without a date are left out when nothing is in them. young: a key of YOUNG. rules: a row is then a review comment,
+    in their order, and has the rows of its final remarks as its last item."""
     labels = list(reports.age_labels(True))
     steps = {_aged(young, a): n if n <= 6 else 0 for n, a in enumerate(labels, 1)}  # the last of those that go together counts
     ages, old = list(steps), {_aged(young, a) for a in OLD}
@@ -361,16 +377,21 @@ def _remark_ages(here, by_doc, today, young='split'):
         x[1] += v
         if period:
             oldest[remark or BLANK] = min(oldest.get(remark or BLANK, period), period)
-    order = sorted(by, key=lambda k: (-sum(x[0] for x in by[k].values()), k))
-    if len(order) > REMARKS + 1:
-        rest = order[REMARKS:]
-        by[REST], order = {a: [sum(by[k][a][i] for k in rest) for i in (0, 1)] for a in ages}, [*order[:REMARKS], REST]
-        oldest[REST] = min((oldest[k] for k in rest if k in oldest), default='')
-    ages = [a for a in ages if steps[a] or any(by[k][a][0] for k in order)]
+    ages = [a for a in ages if steps[a] or any(x[a][0] for x in by.values())]
     money = lambda x: [x[0], str(e.from_cents(x[1]))]
     add = lambda some: money([sum(x[i] for x in some) for i in (0, 1)])
-    rows = [[k, [money(by[k][a]) for a in ages], add(by[k].values()), oldest.get(k, ''), None if k == REST else dict(remark=k)] for k in order]
-    return dict(ages=[[a, a in old, steps[a]] for a in ages], rows=rows, total=[[add([by[k][a] for k in order]) for a in ages], add([x for k in order for x in by[k].values()])])
+    row = lambda name, some, go: [name, [add([by[k][a] for k in some]) for a in ages], add([x for k in some for x in by[k].values()]), min((oldest[k] for k in some if k in oldest), default=''), go]
+
+    def listed(some):
+        order = sorted(some, key=lambda k: (-sum(x[0] for x in by[k].values()), k))
+        most = REMARKS if len(order) > REMARKS + 1 else len(order)
+        return [*(row(k, [k], dict(remark=k)) for k in order[:most]), *([row(REST, order[most:], None)] if order[most:] else [])]
+    if rules:
+        under = {kind: [k for k in by if rules.of('' if k == BLANK else k) == kind] for kind in review.KINDS}
+        rows = [[*row(review.KINDS[kind], some, dict(review=kind)), _apart(kind, listed(some))] for kind, some in under.items() if some]
+    else:
+        rows = listed(by)
+    return dict(ages=[[a, a in old, steps[a]] for a in ages], rows=rows, total=[[add([x[a] for x in by.values()]) for a in ages], add([y for x in by.values() for y in x.values()])])
 
 
 def _few(rows, go=lambda k: None, most=14):
@@ -529,7 +550,7 @@ def export(home, q, dest, off=()):
     if q.get('items') == '1':
         import dash_items
         return dash_items.export(home, q, dest, off)
-    d = read(home, q, off)
+    d = read(home, dict(q, group='remark'), off)  # a download has the final remarks: the review comment is for the screen
     if d['kind'] == 'movement':
         return movement.export(d, dest)
     amount = lambda v: Decimal(v) if isinstance(v, str) and v else v

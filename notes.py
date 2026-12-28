@@ -1,11 +1,12 @@
 """Comments, final remarks and notes for many exception lines at once, from Excel or pasted cells.
 
 The list needs a column that says which line is meant (Line ID, Common Line ID, document or invoice; subnominal and
-month narrow it down) and one to three text columns. A Common Line ID (common_id.py), a document or an invoice means every
+month narrow it down) and one or more text columns. A Common Line ID (common_id.py), a document or an invoice means every
 open line that has it, the first one in every month. read() takes the list and finds the columns,
 check() says what would change without saving anything, and apply() saves exactly what was checked.
 An empty cell leaves the text as it is and [CLEAR] removes it. Every change is kept in the line's
-history like one made on the screen (reports.update).
+history like one made on the screen (reports.update). A final remark that is not in the list is told by itself, so that
+it can be added to the list and the check done again.
 """
 import hashlib
 import json
@@ -15,10 +16,12 @@ from contextlib import closing
 import accounts
 import common_id
 import engine as e
+import more_notes
 import order_codes
 import originals
 import pool
 import reports
+import review
 
 FIELDS = {
     'uid': ('Line ID', ('line id', 'lineid', 'line')),
@@ -32,9 +35,10 @@ FIELDS = {
     'comment': ('Comment', ('comment', 'comments')),
     'remarks': ('Final remarks', ('final remarks', 'final remark', 'remarks', 'remark')),
     'notes': ('Notes', ('notes', 'note', 'noted')),
+    **{k: (more_notes.HEAD[k], more_notes.HEADS[k]) for k in more_notes.FIELDS},
     'order': (order_codes.NAME, order_codes.HEADS),
 }
-TEXTS = (*reports.META, 'order')
+TEXTS = (*reports.META, *more_notes.FIELDS, 'order')
 KEYS = ('uid', 'common', 'doc', 'inv', 'ofdoc')
 MODES = {'replace': 'Replace the text', 'append': 'Add after the text', 'fill': 'Only fill empty texts'}
 SHOW = 200
@@ -57,7 +61,7 @@ def columns(headers, rows):
         field = next((k for k, (_, names) in FIELDS.items() if name in names), None)
         if field and field not in out:
             out[field] = i
-        else:
+        elif name != review.NAME.casefold():  # nobody writes that one
             free.append(i)
     if not any(k in out for k in KEYS):
         sample = rows[:200]
@@ -151,7 +155,8 @@ def _new(old, text, mode):
 
 
 def _plan(c, data, spot, mode, allowed):
-    """(changes, rows to show, counts). changes: (line uid, its revision, {field: text}, its subnominal)."""
+    """(changes, rows to show, rows not used, counts, {final remark that is not listed: rows}). changes: (line uid, its revision, {field: text},
+    its subnominal)."""
     if mode not in MODES:
         raise ValueError('Choose what happens to a text that is already there.')
     width = len(data['headers'])
@@ -163,7 +168,7 @@ def _plan(c, data, spot, mode, allowed):
         raise ValueError('Choose the column with the comment, the final remarks, the notes or the order code.')
     if len(set(spot.values())) != len(spot):
         raise ValueError('Each column can be used for one thing only.')
-    count, listed = dict(rows=0, lines=0, same=0, missing=0, problems=0, empty=0), {}
+    count, listed, unknown = dict(rows=0, lines=0, same=0, missing=0, problems=0, empty=0), {}, {}
     by_ofdoc = by_common = False
     wanted, first, shown, bad, lines = {}, {}, [], [], {}
     for n, row in enumerate(data['rows'], 2 if data.get('named', True) else 1):
@@ -182,7 +187,13 @@ def _plan(c, data, spot, mode, allowed):
             text = given.get('remarks')
             if text and text != CLEAR:  # as the list of final remarks writes it
                 if text not in listed:
-                    listed[text] = accounts.canonical(c, text)
+                    try:
+                        listed[text] = accounts.canonical(c, text)
+                    except accounts.Unlisted as exc:
+                        listed[text] = exc
+                if isinstance(listed[text], ValueError):
+                    unknown[listed[text].text] = unknown.get(listed[text].text, 0) + 1
+                    raise ValueError(f'"{listed[text].text[:80]}" is not in the list of final remarks yet.')
                 given['remarks'] = listed[text]
             if where.startswith(COMMON) and not by_common:
                 _by_common(c)
@@ -202,11 +213,12 @@ def _plan(c, data, spot, mode, allowed):
             version = row[spot['version']].strip() if 'version' in spot else ''
             row_new = {}  # a row is used for all its lines or not at all
             codes = order_codes.of(c, [r['line_uid'] for r in mine]) if 'order' in texts else {}
+            beside = more_notes.of(c, [r['line_uid'] for r in mine]) if any(k in texts for k in more_notes.FIELDS) else {}
             for r in mine:
                 uid = r['line_uid']
                 if version and 'uid' in spot and version != str(r['annotation_version']):
                     raise ValueError('The line changed after the template was downloaded.')
-                held = row_new[uid] = dict(wanted.get(uid) or {**{k: r[k] for k in reports.META}, 'order': codes.get(uid, '')})
+                held = row_new[uid] = dict(wanted.get(uid) or {**{k: r[k] for k in reports.META}, 'order': codes.get(uid, ''), **beside.get(uid, more_notes.NONE)})
                 for k, v in given.items():
                     if first.get((uid, k), v) != v and mode != 'append':
                         raise ValueError(f'An earlier row gives {uid} another {FIELDS[k][0].lower()}.')
@@ -217,7 +229,7 @@ def _plan(c, data, spot, mode, allowed):
             for r in mine:
                 uid = r['line_uid']
                 first.update({(uid, k): v for k, v in given.items()})
-                lines[uid] = dict(r, order=codes.get(uid, ''))
+                lines[uid] = dict(r, order=codes.get(uid, ''), **beside.get(uid, more_notes.NONE))
                 if len(shown) < SHOW:
                     shown.append([n, name, uid, r['sub'], r['period'], r['doc'], r['aed'], None])
         except ValueError as exc:
@@ -235,7 +247,7 @@ def _plan(c, data, spot, mode, allowed):
     for line in shown:
         line[7] = '; '.join(f'{FIELDS[k][0]}: {v or "(cleared)"}' for k, v in changing.get(line[2], {}).items())[:300] or 'No change'
     count['lines'] = len(changes)
-    return changes, shown, bad, count
+    return changes, shown, bad, count, unknown
 
 
 def _proof(changes):
@@ -245,15 +257,15 @@ def _proof(changes):
 def check(home, data, spot, mode, allowed=None):
     with closing(pool.db(home)) as c:
         c.execute('BEGIN')
-        changes, shown, bad, count = _plan(c, data, spot, mode, allowed)
+        changes, shown, bad, count, unknown = _plan(c, data, spot, mode, allowed)
         c.rollback()
-    return dict(count, proof=_proof(changes), headers=HEAD, lines_shown=shown, not_used=bad[:SHOW], subs=sorted({x[3] for x in changes}))
+    return dict(count, proof=_proof(changes), headers=HEAD, lines_shown=shown, not_used=bad[:SHOW], new_remarks=[[t, n] for t, n in sorted(unknown.items(), key=lambda x: (-x[1], x[0]))][:SHOW], subs=sorted({x[3] for x in changes}))
 
 
 def apply(home, data, spot, mode, proof, allowed=None):
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        changes, _, _, count = _plan(c, data, spot, mode, allowed)
+        changes, _, _, count, _ = _plan(c, data, spot, mode, allowed)
         if _proof(changes) != proof:
             raise ValueError('The lines changed after the check. Check the list again.')
         if not changes:
@@ -262,6 +274,9 @@ def apply(home, data, spot, mode, proof, allowed=None):
             source = 'List: ' + data['name'][:120]
             if 'order' in fields:
                 order_codes.put(c, {uid: fields.pop('order')}, source=source)
+            more = {k: fields.pop(k) for k in more_notes.FIELDS if k in fields}
+            if more:
+                more_notes.put(c, {uid: more}, source=source)
             if fields:
                 reports.update(c, uid, version, fields, source, allowed=allowed)
         if data.get('path'):

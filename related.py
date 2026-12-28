@@ -103,7 +103,9 @@ def tag(home, sub, month, actor, more='', say=lambda text: None):
     import years
     with years.reading(home, more) as said:
         out = _tag(home, sub, month, actor, say)
-    return dict(out, note=' '.join(filter(None, (said, out['note']))))
+    import auto_remarks
+    remarks = auto_remarks.after_tagging(home, e.normalize_sub(sub), actor)  # while it is switched on
+    return dict(out, note=' '.join(filter(None, (said, out['note'], remarks))))
 
 
 def _tag(home, sub, month, actor, say):

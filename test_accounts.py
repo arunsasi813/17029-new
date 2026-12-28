@@ -8,6 +8,7 @@ import lookup
 import offsets
 import pool
 import reports
+import review
 import split
 import tagging
 from testkit import Home
@@ -41,7 +42,7 @@ class Setup(Home):
         self.scope('M164')
         a, b = self.item('1', '5'), self.item('2', '6')
         self.save("UPDATE item SET remarks='Pending with bank' WHERE line_uid IN (?,?)", a, b)
-        self.assertEqual(accounts.lists(self.home)['remarks'], [READY, 'Entry generated, waiting for OF'])
+        self.assertEqual(accounts.lists(self.home)['remarks'], [READY, 'Entry generated, waiting for OF', *review.KINDS.values()])
         self.assertEqual(accounts.read(self.home)['unlisted'], [['Pending with bank', 2]])
         self.assertEqual(accounts.add_remarks(self.home, ['Pending  with bank', 'pending with BANK', 'With RAF'], 'boss')['added'], 2)
         self.assertEqual(accounts.read(self.home)['unlisted'], [])
@@ -121,9 +122,9 @@ class Give(Home):
         head = [c.value for c in ws[1]]
         self.assertEqual(head[9:], ['Accounted AED', 'Current final remarks', 'Current comment', 'Entry', 'RAF', 'LG', 'Transfer to', 'Transfer amount', 'Final remarks', 'Comment', 'Notes'])
         lists = {str(v.sqref).split(':')[0][:-1]: v.formula1 for v in ws.data_validations.dataValidation if v.type == 'list'}
-        self.assertEqual(lists, {'M': 'Lists!$A$2:$A$7', 'P': 'Lists!$B$2:$B$4', 'R': 'Lists!$C$2:$C$3'})
+        self.assertEqual(lists, {'M': 'Lists!$A$2:$A$7', 'P': 'Lists!$B$2:$B$4', 'R': 'Lists!$C$2:$C$8'})  # with the five review comments
         wb = load_workbook(path); self.assertEqual([[c.value for c in r] for r in wb['Lists'].iter_rows()][:4], [['Entry', 'Subnominal', 'Final remarks', 'Subnominal name'], ['RAF', 'M164', READY, None],
-                                                                                                             ['LG', 'M200', 'Entry generated, waiting for OF', 'Cargo'], ['Revenue', 'M692', None, None]])
+                                                                                                             ['LG', 'M200', 'Entry generated, waiting for OF', 'Cargo'], ['Revenue', 'M692', review.KINDS['OPEN'], None]])
         with self.assertRaisesRegex(ValueError, 'No open line fits'):
             tagging.template(self.home, path, 'M164')
 

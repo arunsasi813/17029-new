@@ -87,31 +87,62 @@ def written(doc,near=False):
  return out
 
 
+# What the list of Manual Reco can show beside HEAD, in this order: key -> heading. The page chooses among all of them.
+MORE=dict(review='Review comment',comment='Comment',notes='Notes',comment2='Additional comments',notes2='Additional notes',order='Order code',gl='OF GL Date',common='Common Line ID',next='Next month',source='Next month source',
+ original='Original ticket',account='Account',entry='Entry',shared='Tag of other subnominals')
+KEYS=('uid',*FIELDS,'aed','fc',*MORE)
+
+
+class Shown:
+ """The columns somebody chose for the list, as one text: their keys with | between them."""
+ def __contains__(self,text):
+  return bool(text) and set(text.split('|'))<=set(KEYS[1:])
+
+
+def columns(c):
+ """{key of the list: its SQL on item i}."""
+ import common_id,more_notes,order_codes,report_builder,review,shared_tags
+ review.attach(c);extra=more_notes.sql('i.line_uid')
+ return {'uid':'i.line_uid',**{k:'i.'+k for k in FIELDS},'aed':'i.aed','fc':'i.fc','review':'review_text(i.remarks)','comment':'i.comment','notes':'i.notes','comment2':extra[0],'notes2':extra[1],'order':order_codes.SQL.format('i.line_uid'),
+  'gl':'i.gl_date','common':common_id.sql('i.'),'next':'i.next_period','source':'i.next_source','original':'i.original_ticket','account':report_builder.ITEM_EXTRAS['account'],'entry':report_builder.ITEM_EXTRAS['entry'],'shared':shared_tags.sql(c,'i.') or "''"}
+
+
+def _filter(field,column,value,near):
+ """(SQL, arguments) of the lines whose column holds the text as a part of it. A whole ticket is found however it is written; % and * are those of wildcard.py."""
+ if wildcard.used(value):
+  if field=='doc' and near:raise ValueError('Conjunction tickets need a whole ticket number. Remove the wildcard, or untick the option.')
+  return (wildcard.ticket if field=='doc' else wildcard.match)(column,value)
+ if field in ('aed','fc'):value=value.replace(',','')
+ if field=='period':
+  try:return column+'=?',[e.period_key(value)]
+  except ValueError:pass  # a part of it
+ part,args=f"instr(upper(coalesce({column},'')),upper(?))>0",[value]
+ if field=='doc' and (near or ticket(value)):
+  ways=written(value,near);marks=','.join('?'*len(ways));part=f'({part} OR {column} IN ({marks})';args+=ways
+  if len(ticket(value))==10:part+=f' OR length({column})>=13 AND substr({column},-10) IN ({marks})';args+=ways
+  part+=')'
+ return part,args
+
+
 def search(home,q,allowed=None):
- sub=e.normalize_sub(q.get('sub',''));page,size=o.paging(q.get('page',0),q.get('size',25));where="sub=? AND state='open' AND branch<>'Exchange Impact'";args=[sub]
+ """The open lines Manual Reco can take. Each field of q that is one of KEYS filters by a part of what the column shows."""
+ sub=e.normalize_sub(q.get('sub',''));page,size=o.paging(q.get('page',0),q.get('size',25));where="i.sub=? AND i.state='open' AND i.branch<>'Exchange Impact'";args=[sub]
  if allowed is not None and sub not in allowed:raise ValueError('Subnominal is outside your assignments.')
- for field in FIELDS:
-  value=str(q.get(field,'')).strip()
-  if len(value)>500:raise ValueError('Filter too long.')
-  if not value:continue
-  if wildcard.used(value):
-   if field=='doc' and q.get('conjunction')=='1':raise ValueError('Conjunction tickets need a whole ticket number. Remove the wildcard, or untick the option.')
-   found,extra=(wildcard.ticket if field=='doc' else wildcard.match)(field,value);where+=' AND '+found;args+=extra;continue
-  if field=='doc' and (q.get('conjunction')=='1' or ticket(value)):
-   near=written(value,q.get('conjunction')=='1');marks=','.join('?'*len(near));where+=f' AND (doc IN ({marks})';args.extend(near)
-   if len(ticket(value))==10:where+=f' OR length(doc)>=13 AND substr(doc,-10) IN ({marks})';args.extend(near)
-   where+=')';continue
-  where+=' AND '+field+'=? COLLATE NOCASE';args.append(e.period_key(value) if field=='period' else value)
  with closing(o.connect(home)) as c,c:
-  c.execute('BEGIN');o.active(c,sub)
-  total=c.execute('SELECT count(*) FROM item WHERE '+where,args).fetchone()[0]
+  c.execute('BEGIN');o.active(c,sub);cols=columns(c)
+  for field in KEYS:
+   value=str(q.get(field,'')).strip()
+   if len(value)>500:raise ValueError('Filter too long.')
+   if value:found,extra=_filter(field,cols[field],value,field=='doc' and q.get('conjunction')=='1');where+=' AND '+found;args+=extra
+  total=c.execute('SELECT count(*) FROM item i WHERE '+where,args).fetchone()[0]
   page=min(page,max(0,(total-1)//size))
-  select='SELECT line_uid,'+','.join(FIELDS)+',aed,fc FROM item WHERE '+where+' ORDER BY id'
   if q.get('selection')=='all-filtered':
    # Only what the selection needs of each line: with many thousands the rest would take long to hand over.
-   return dict(ids=[r[0] for r in c.execute('SELECT line_uid FROM item WHERE '+where+' ORDER BY id',args)],aed=[r[0] for r in c.execute('SELECT aed FROM item WHERE '+where+' ORDER BY id',args)],total=total)
-  rows=[list(r) for r in c.execute(select+' LIMIT ? OFFSET ?',(*args,size,page*size))]
- return dict(rows=rows,headers=HEAD,total=total,page=page,limit=str(LIMIT))
+   rows=c.execute('SELECT i.line_uid,i.aed FROM item i WHERE '+where+' ORDER BY i.id',args).fetchall()
+   return dict(ids=[r[0] for r in rows],aed=[r[1] for r in rows],total=total)
+  ids=[r[0] for r in c.execute('SELECT i.id FROM item i WHERE '+where+' ORDER BY i.id LIMIT ? OFFSET ?',(*args,size,page*size))]
+  rows=[list(r) for r in c.execute(f"SELECT {','.join(cols[k] for k in KEYS)} FROM item i WHERE i.id IN ({','.join(map(str,ids)) or 'NULL'}) ORDER BY i.id")]
+ return dict(rows=rows,keys=KEYS,headers=(*HEAD,*MORE.values()),total=total,page=page,limit=str(LIMIT))
 
 def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
  sub=e.normalize_sub(sub)

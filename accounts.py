@@ -4,7 +4,8 @@ An administrator keeps them on the Accounts & final remarks screen:
 
   accounts     what an open exception line can be taken to: RAF, LG, Revenue, Exchange, another
                subnominal ... each with the nominal, subnominal and cost centre the entry posts to
-  remarks      the texts every Final remarks drop-down offers; no other text can be given to a line
+  remarks      the texts every Final remarks drop-down offers; only these, and texts that start as a link of
+               review.py says, can be given to a line. The five review comments are always among them
   subnominals  the 17029 subnominals an amount can be transferred to, in use in this app or not
   entry file   the columns of the Excel file of an entry, in the order the OF upload needs
 
@@ -19,6 +20,7 @@ from datetime import date
 import engine as e
 import headings as columns_of
 import pool
+import review
 
 VARIABLES = {
     'CUR': 'currency of the document: AED when its lines differ or have none',
@@ -65,13 +67,14 @@ REMARKS = (
     dict(key='READY', text='Reviewed entry to be generated', active=1, place=1),
     dict(key='WAITING', text='Entry generated, waiting for OF', active=1, place=2),
     dict(key='CLEARED', text='Entry posted in OF and cleared', active=1, place=3),  # only on lines in the Offset Pool
+    *(dict(key=key, text=text, active=1, place=n) for n, (key, text) in enumerate(review.KINDS.items(), 4)),  # the review comments
 )
 LAYOUT = (('Entry ID', '<ENTRY>'), ('Line', '<LINE>'), ('Accounting Month', '<MONTH>'), ('Nominal', '<NOMINAL>'), ('Subnominal', '<SUBNOMINAL>'), ('Cost Centre', '<CENTRE>'),
           ('Currency', 'AED'), ('Debit', '<DEBIT>'), ('Credit', '<CREDIT>'), ('Reconciliation Code', '<DOC>'), ('Description', '<TEXT>'))
 # Headings of the Excel list of open lines: an account cannot have one of these names (tagging.py). VALUES: those of its columns with what the registers hold.
 VALUES = re.compile(r'(lg|raf|short / over|paid seat|emd) (doc|related) (coupon [1-4] |total )?(aed|fc)|conjunction (ticket|aed|fc)|registers computed|entered value')
 RESERVED = {'line id', 'revision', 'subnominal', 'period', 'month', 'document', 'invoice', 'of doc', 'branch', 'sale / refund', 'currency', 'accounted aed', 'aed', 'current remarks', 'current final remarks', 'final remarks', 'final remark',
-            'current comment', 'entry', 'transfer to', 'transfer amount', 'remarks', 'remark', 'comment', 'comments', 'notes', 'note', 'left open'}
+            'current comment', 'additional comments', 'additional notes', 'review comment', 'entry', 'transfer to', 'transfer amount', 'remarks', 'remark', 'comment', 'comments', 'notes', 'note', 'left open'}
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9 .&/()_-]{0,29}')
 CONTROL = re.compile(r'[\x00-\x1f\ud800-\udfff]')
 MOST = dict(accounts=60, remarks=200, subs=5000, columns=40)
@@ -152,8 +155,15 @@ def headings(names):
     return tuple(FINAL if n == 'Remarks' else n for n in names)
 
 
+def _remarks(c):
+    """{key: row} of the final remarks. A review comment somebody listed before it came with the app is there once, under the key it has."""
+    rows = _merged(c, 'remark', REMARKS)
+    listed = {review.FIXED[p] for k, r in rows.items() if k not in review.KINDS and (p := review.plain(r['text'])) in review.FIXED}
+    return {k: dict(r, active=1) if review.plain(r['text']) in review.FIXED else r for k, r in rows.items() if k not in listed}
+
+
 def remarks(c, every=False):
-    rows = sorted(_merged(c, 'remark', REMARKS).values(), key=lambda r: (r['place'], r['text'].casefold()))
+    rows = sorted(_remarks(c).values(), key=lambda r: (r['place'], r['text'].casefold()))
     return [r for r in rows if every or r['active'] and r['key'] != 'CLEARED']
 
 
@@ -162,13 +172,28 @@ def remark(c, key):
     return _merged(c, 'remark', REMARKS)[key]['text']
 
 
+def fixed(kind, c):
+    """The text of a review comment as the list of final remarks writes it."""
+    return next((r['text'] for r in remarks(c) if review.FIXED.get(review.plain(r['text'])) == kind), review.KINDS[kind])
+
+
+class Unlisted(ValueError):
+    """The final remark is not in the list. text: how it was written."""
+
+    def __init__(self, text, message):
+        super().__init__(message)
+        self.text = text
+
+
 def canonical(c, text):
-    """A remark as the list writes it; ValueError when it is not in the list."""
+    """A remark as the list writes it; Unlisted when it is not in the list and does not start as one of the links says."""
     text = ' '.join(str(text).split())
     for r in remarks(c):
         if r['text'].casefold() == text.casefold():
             return r['text']
-    raise ValueError(f'"{text[:80]}" is not in the list of final remarks. Choose a listed one, or ask an administrator to add it under Accounts & final remarks.')
+    if len(text) <= 200 and review.Rules(c).start(text):
+        return text
+    raise Unlisted(text, f'"{text[:80]}" is not in the list of final remarks. Choose a listed one, or ask an administrator to add it under Accounts & final remarks.')
 
 
 def carries(line=''):
@@ -178,9 +203,9 @@ def carries(line=''):
 
 def unlisted(c):
     """Final remarks open lines carry that are not in the list, with the number of lines, most used first."""
-    known = {r['text'].casefold() for r in remarks(c)}
+    known, rules = {r['text'].casefold() for r in remarks(c)}, review.Rules(c)
     rows = c.execute("SELECT trim(remarks) t,count(*) n FROM item INDEXED BY item_remark WHERE state IN ('open','pending') AND trim(remarks)<>'' GROUP BY t ORDER BY n DESC,t").fetchall()
-    return [[t, n] for t, n in rows if t.casefold() not in known]
+    return [[t, n] for t, n in rows if t.casefold() not in known and not rules.start(t)]
 
 
 def subnominals(c):
@@ -198,9 +223,10 @@ def layout(c):
 
 def lists(home):
     """What the drop-downs of the screens offer."""
+    import switches
     with closing(pool.db(home)) as c:
         return dict(accounts=[dict(key=a['key'], name=a['name'], kind=a['kind'], coded=bool(a['nominal'].strip())) for a in offered(c)],
-                    remarks=[r['text'] for r in remarks(c)], subs=subnominals(c), ready=remark(c, 'READY'), waiting=remark(c, 'WAITING'),
+                    remarks=[r['text'] for r in remarks(c)], reviews=review.pairs(c), kinds=[[k, t] for k, t in review.KINDS.items()], switches=switches.state(c), subs=subnominals(c), ready=remark(c, 'READY'), waiting=remark(c, 'WAITING'),
                     variables=[[k, v] for k, v in VARIABLES.items()])
 
 
@@ -210,7 +236,7 @@ def read(home):
         c.execute('BEGIN')
         used = dict(c.execute("SELECT account,count(*) FROM item_account GROUP BY account").fetchall())
         out = dict(accounts=[dict(a, used=used.get(a['key'], 0), fixed=any(a['key'] == d['key'] for d in DEFAULTS)) for a in accounts(c, True)], kinds=KINDS,
-                   remarks=[dict(r, fixed=any(r['key'] == d['key'] for d in REMARKS)) for r in remarks(c, True)], unlisted=unlisted(c)[:MOST['remarks']],
+                   remarks=[dict(r, fixed=any(r['key'] == d['key'] for d in REMARKS) or review.plain(r['text']) in review.FIXED) for r in remarks(c, True)], review=review.listing(c), unlisted=unlisted(c)[:MOST['remarks']],
                    subs=subnominals(c), layout=[list(x) for x in layout(c)], standard=[tuple(x) for x in layout(c)] == list(LAYOUT),
                    variables=[[k, v] for k, v in VARIABLES.items()], columns=[[k, v] for k, v in COLUMNS.items()],
                    history=[list(r) for r in c.execute('SELECT at,what,detail,actor FROM account_audit ORDER BY id DESC LIMIT 30')])
@@ -302,14 +328,17 @@ def _remark_text(value):
 
 
 def save_remark(home, q, actor):
-    """Add a remark (no key), change its text, or stop offering it. rename=1 also changes the open lines that carry the old text."""
+    """Add a remark (no key), change its text, or stop offering it. rename=1 also changes the open lines that carry the old text. review: the
+    review comment it belongs to, a key of review.KINDS; left out, a changed text keeps the link of the old one."""
     key, text = str(q.get('key') or '').strip().upper(), _remark_text(q.get('text'))
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        rows = _merged(c, 'remark', REMARKS)
+        rows = _remarks(c)
         if key and key not in rows:
             raise ValueError('The final remark was not found. Open the screen again.')
         old = rows.get(key)
+        if key in review.KINDS and text != old['text']:
+            raise ValueError('This is one of the five review comments. Its text cannot be changed; link other final remarks to it.')
         if any(k != key and r['text'].casefold() == text.casefold() for k, r in rows.items()):
             raise ValueError('This final remark is already in the list.')
         if not old and len(rows) >= MOST['remarks']:
@@ -320,7 +349,12 @@ def save_remark(home, q, actor):
         key = key or _next_remark(rows)
         place = _place(q.get('place'), max(r['place'] for r in rows.values())) if str(q.get('place') or '').strip() or not old else old['place']
         c.execute('INSERT INTO remark(key,text,active,place) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET text=excluded.text,active=excluded.active,place=excluded.place', (key, text, active, place))
-        lines = 0
+        lines, linked = 0, review.Rules(c)
+        kind = str(q.get('review') or '')
+        if not kind and old and old['text'] != text and review.plain(text) not in review.FIXED:
+            kind = linked.exact.get(review.plain(old['text']), '')
+        if kind:
+            review.put(c, text, kind, actor)
         if old and old['text'] != text and str(q.get('rename')) == '1':
             lines = c.execute("UPDATE item SET remarks=?,annotation_version=annotation_version+1 WHERE state IN ('open','pending') AND " + carries(), (text, old['text'])).rowcount
             c.execute("UPDATE entry SET remark=? WHERE state='waiting' AND remark=? COLLATE NOCASE", (text, old['text']))
@@ -333,12 +367,13 @@ def _next_remark(rows):
     return f'R{max([int(k[1:]) for k in rows if re.fullmatch(r"R[0-9]+", k)] or [0]) + 1}'
 
 
-def add_remarks(home, texts, actor):
-    """Add several final remarks, such as those open lines already carry; listed ones are left as they are."""
-    given = list(dict.fromkeys(_remark_text(t) for t in texts))
+def add_remarks(home, texts, actor, reviews=None):
+    """Add several final remarks, such as those open lines already carry; listed ones are left as they are. reviews: {text: the review comment
+    it belongs to}, for the new ones."""
+    given, reviews = list(dict.fromkeys(_remark_text(t) for t in texts)), {_remark_text(t): review.kind_of(k) for t, k in (reviews or {}).items() if k}
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        rows = _merged(c, 'remark', REMARKS)
+        rows = _remarks(c)
         known = {r['text'].casefold(): k for k, r in rows.items()}
         added = 0
         for text in given:
@@ -352,6 +387,8 @@ def add_remarks(home, texts, actor):
             known[text.casefold()] = key
             c.execute('INSERT INTO remark(key,text,active,place) VALUES(?,?,?,?)', (key, text, 1, rows[key]['place']))
             added += 1
+            if text in reviews:
+                review.put(c, text, reviews[text], actor)
         if added:
             _note(c, 'Final remarks', f'{added:,} added: ' + '; '.join(given), actor)
     return dict(added=added, text=f'{added:,} final remark{"" if added == 1 else "s"} added to the list.')

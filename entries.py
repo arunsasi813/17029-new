@@ -37,6 +37,8 @@ import operations
 import people
 import pool
 import report_style
+import review
+import shared_tags
 import tagging
 
 HEAD = ('Entry', 'Subnominal', 'Month', 'Generated', 'By', 'Documents', 'Lines', 'Debit AED', 'OF reference', 'State')
@@ -226,7 +228,7 @@ def preview(home, q, allowed=None):
 
 
 def generate(home, q, proof, actor, allowed=None):
-    """Save the previewed entry; returns its ID."""
+    """Save the previewed entry; returns its ID. share='1' in q: the other subnominals that have a document of it open get a tag (shared_tags.py)."""
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
         x = _build(c, q, allowed)
@@ -257,7 +259,8 @@ def generate(home, q, proof, actor, allowed=None):
         c.executemany('UPDATE item SET comment=?,remarks=?,annotation_version=annotation_version+1 WHERE line_uid=?', ((k[12], want['after'], k[0]) for k in kept))
         c.executemany('INSERT INTO entry_transfer VALUES(?,?,?,?)', ((ident, sub, ref, str(aed)) for (sub, ref), aed in moves.items()))
         c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (want['sub'],))
-    return dict(id=ident, sub=want['sub'], month=want['month'], docs=len(docs), lines=len(kept), debit=str(_debit(rows)), to=sorted({k[0] for k in moves}))
+        told = shared_tags.by_entry(c, want['sub'], ident, {k[3] for k in kept}, actor) if q.get('share') == '1' else 0
+    return dict(id=ident, told=told, sub=want['sub'], month=want['month'], docs=len(docs), lines=len(kept), debit=str(_debit(rows)), to=sorted({k[0] for k in moves}))
 
 
 # ---- the Excel file ----------------------------------------------------------------------------------
@@ -648,12 +651,12 @@ def cancel(home, ident, reason, actor, allowed=None):
         en = _writable(c, ident, allowed)
         _, data = _entry(c, en['id'], None, True)
         who, back = getpass.getuser(), 0
-        listed, ready = {r['text'].casefold() for r in accounts.remarks(c)}, accounts.remark(c, 'READY')
+        listed, ready, rules = {r['text'].casefold() for r in accounts.remarks(c)}, accounts.remark(c, 'READY'), review.Rules(c)
         for uid, *_, comment, remarks, given in data['lines']:
             r = c.execute("SELECT i.comment,i.remarks FROM item i JOIN item_account a ON a.line_uid=i.line_uid WHERE i.line_uid=? AND a.entry=? AND i.state IN ('open','pending')", (uid, en['id'])).fetchone()
             if not r:
                 continue
-            was = remarks if remarks.strip().casefold() in listed else ready  # the list may have changed since
+            was = remarks if remarks.strip().casefold() in listed or rules.start(remarks) else ready  # the list may have changed since
             new = (comment if r['comment'] == given else r['comment'], was if r['remarks'] == en['remark'] else r['remarks'])
             c.execute('UPDATE item SET comment=?,remarks=?,annotation_version=annotation_version+1 WHERE line_uid=?', (*new, uid))
             c.execute("UPDATE item_account SET entry='',ref='' WHERE line_uid=?", (uid,))
@@ -664,6 +667,7 @@ def cancel(home, ident, reason, actor, allowed=None):
             raise ValueError(f'Every line of {en["id"]} is cleared. Reopen the offset case first.')
         state = 'cancelled' if back == en['lines'] else 'closed'
         c.execute('UPDATE entry SET state=?,closed_by=?,closed_at=CURRENT_TIMESTAMP,closed_reason=? WHERE id=?', (state, actor, reason, en['id']))
+        shared_tags.entry_gone(c, en['id'])
     return dict(id=en['id'], sub=en['sub'], lines=back, state=state)
 
 
@@ -809,7 +813,7 @@ def todo(home, allowed=None):
         rows = c.execute(f"SELECT i.sub,count(*),count(a.line_uid) FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE s.active=1 AND i.state IN ('open','pending') AND {accounts.carries('i.')} AND coalesce(a.entry,'')='' GROUP BY i.sub ORDER BY i.sub", (ready,)).fetchall()
         rows = [list(r) for r in rows if allowed is None or r[0] in allowed]
     new = incoming(home, dict(show='new', size=10), allowed)
-    return dict(reference=count['reference'], found=count['found'], differs=count['differs'], late=count['late'], waiting=count['waiting'], new=new['total'], new_rows=new['rows'][:5], ready=rows)
+    return dict(reference=count['reference'], found=count['found'], differs=count['differs'], late=count['late'], waiting=count['waiting'], tags=shared_tags.news(home, allowed), new=new['total'], new_rows=new['rows'][:5], ready=rows)
 
 
 def marks(c, rows):

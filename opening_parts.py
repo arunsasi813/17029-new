@@ -239,7 +239,7 @@ def back(home, ident, reason, actor, allowed=None):
         line = c.execute('SELECT * FROM item WHERE line_uid=?', (r['line'],)).fetchone()
         if line is None or line['state'] not in ('open', 'opening-retired') or c.execute("SELECT 1 FROM item_account WHERE line_uid=? AND entry<>''", (r['line'],)).fetchone():
             raise ValueError('The opening line itself was reconciled or put into an entry. Undo that first.')
-        for table in ('item_account', 'order_code', 'annotation_audit'):
+        for table in ('item_account', 'order_code', 'line_more', 'annotation_audit'):
             c.execute(f'DELETE FROM {table} WHERE line_uid IN (SELECT line_uid FROM item WHERE {where})', args)
         c.execute(f'DELETE FROM item WHERE {where}', args)
         _set(c, line, Decimal(line['aed']) + Decimal(r['aed']))

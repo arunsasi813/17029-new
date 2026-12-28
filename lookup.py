@@ -23,6 +23,7 @@ import archive
 import closed
 import datastore
 import linefiles
+import more_notes
 import order_codes
 import related
 import report_builder as rb
@@ -43,7 +44,7 @@ TIME_LIMIT = 600
 # ---- what can be looked up ----------------------------------------------------------------------
 
 LABELS = {
-    'line_uid': 'Line ID', 'common_id': 'Common Line ID', 'order_code': 'Order code', 'remarks': 'Final remarks', 'sub': 'Subnominal', 'period': 'Accounting period', 'doc': 'Document', 'inv': 'Invoice',
+    'line_uid': 'Line ID', 'common_id': 'Common Line ID', 'order_code': 'Order code', **dict(zip(rb.MORE_NOTES, more_notes.NAMES)), 'remarks': 'Final remarks', 'sub': 'Subnominal', 'period': 'Accounting period', 'doc': 'Document', 'inv': 'Invoice',
     'ofdoc': 'OF DOC', 'ccy': 'Currency', 'fc': 'Entered / billed FC', 'aed': 'Accounted AED', 'state': 'State',
     'gl_date': 'OF GL Date', 'original_ticket': 'Original ticket', 'next_source': 'Next month source',
     'next_period': 'Next month period', 'reco_group': 'Reconciliation group', 'filename': 'Source file',
@@ -560,6 +561,8 @@ def run(home, data, raw, dest=None, actor=''):
                 _, where, own = rb.closed_side(c, kind)
                 if 'order_code' in json.dumps(q):
                     order_codes.filed(c, files.lines)
+                if any(k in json.dumps(q) for k in rb.MORE_NOTES):
+                    more_notes.filed(c, files.lines)
                 fits, args = _fitting(own, q, data, closed.TABLE)
                 files.bring(f'({where}) AND ({fits})', args)
                 files.sort('sub,period,id')

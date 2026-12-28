@@ -105,6 +105,11 @@ def _schema(c):
  from register_values import prepare as prepare_values
  from balances import prepare as prepare_balances
  from order_codes import prepare as prepare_orders
+ from more_notes import prepare as prepare_more
+ from review import prepare as prepare_review
+ from switches import prepare as prepare_switches
+ from shared_tags import prepare as prepare_shared
+ from auto_remarks import prepare as prepare_auto
  from years import prepare as prepare_years
  from computed import prepare as prepare_computed
  from other_subs import prepare as prepare_others
@@ -126,6 +131,11 @@ def _schema(c):
  prepare_values(c)
  prepare_balances(c)
  prepare_orders(c)
+ prepare_more(c)
+ prepare_review(c)
+ prepare_switches(c)
+ prepare_shared(c)
+ prepare_auto(c)
  prepare_years(c)
  prepare_computed(c)
  prepare_others(c)
@@ -371,7 +381,7 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
   entries.tell(c,sub);manual_month.released(c,home,folder,sub,p)
  return f'{sub} / {p}: {count:,} line{"" if count==1 else "s"} added to the Exception Pool.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
 
-def _listed(sub,p,pending,doc='',remark='',account='',order='',kind=''):
+def _listed(sub,p,pending,doc='',remark='',account='',order='',kind='',c=None):
  """(condition, arguments, subnominal, month, document, whether lines were searched for) of a list of the pool or of what is pending, for the page and its Excel file."""
  import order_codes
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
@@ -384,7 +394,7 @@ def _listed(sub,p,pending,doc='',remark='',account='',order='',kind=''):
  searched=bool(doc or remark.strip() or account.strip() or more)
  if remark.strip() or account.strip():
   import tagging
-  more,extra=tagging.condition(remark,account);sql+=more;args+=extra
+  more,extra=tagging.condition(remark,account,c=c);sql+=more;args+=extra
  return sql,args,sub,p,doc,searched
 
 def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account='',order='',kind=''):
@@ -394,12 +404,12 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
  import related
  page=max(0,int(page));size=int(size)
  if size not in (10,25,50,100): raise ValueError('Invalid page size.')
- sql,args,sub,p,doc,searched=_listed(sub,p,pending,doc,remark,account,order,kind);listed=sub or p
- # A + before the state keeps SQLite from its index: a document is found by its own, and a page of all lines in the order of their IDs.
- count,rows=('+' if doc or searched and not listed and not pending else ''),('+' if doc or not listed and not pending else '')
- summed=f"coalesce(sum({e.cents('aed')}),0)" if searched else 'NULL'
  with closing(db(home)) as c:
-  import sides
+  import more_notes,review,shared_tags,sides
+  sql,args,sub,p,doc,searched=_listed(sub,p,pending,doc,remark,account,order,kind,c);listed=sub or p
+  # A + before the state keeps SQLite from its index: a document is found by its own, and a page of all lines in the order of their IDs.
+  count,rows=('+' if doc or searched and not listed and not pending else ''),('+' if doc or not listed and not pending else '')
+  summed=f"coalesce(sum({e.cents('aed')}),0)" if searched else 'NULL'
   if not sub:sql+=sides.only(c)
   total,net=c.execute(f"SELECT count(*),{summed} FROM item WHERE {count}{sql}",args).fetchone();page=min(page,max(0,(total-1)//size))
   # The IDs of the page first: only those are sorted, not whole lines.
@@ -413,6 +423,10 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
    if any(linked.values()):out['linked']=[linked[r['id']] or '' for r in rr]
    import entries
    said=entries.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]);out['tags']=[said[r['line_uid']] for r in rr]
+   rules=review.Rules(c);out['reviews']=[rules.text(r['remarks']) for r in rr]
+   if any(told:=shared_tags.beside(c,[(r['sub'],r['doc']) for r in rr])):out['shared']=told
+  extra=more_notes.of(c,[r['line_uid'] for r in rr])
+  if extra:out['extra']=[[extra.get(r['line_uid'],more_notes.NONE)[k] for k in more_notes.FIELDS] for r in rr]
   if pending:
    out['uids']=[r['line_uid'] for r in rr]
    if kind:out['docs']=[r['doc'] for r in rr]

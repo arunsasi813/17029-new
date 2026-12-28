@@ -17,6 +17,7 @@ import archive
 import closed
 import common_id
 import engine as e
+import more_notes
 import order_codes
 import datastore
 import linefiles
@@ -462,8 +463,9 @@ def in_groups(c,rows):
 
 def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None):
  # hide: for the pool, what is left out of the columns with the values of the registers (register_values.columns); None: without these columns.
- import other_subs,register_values,related,tagging
- hide=other_subs.hidden(home,hide);doc=wildcard.clean(doc);more,extra=tagging.condition(remark,account)
+ import other_subs,register_values,related,shared_tags,tagging
+ hide=other_subs.hidden(home,hide);doc=wildcard.clean(doc)
+ with closing(connect(home)) as c:more,extra=tagging.condition(remark,account,c=c)
  if doc and kind=='pool':part,args=wildcard.pool(doc);more+=' AND '+part;extra+=args
  sub=e.normalize_sub(sub) if sub.strip() else '';period=e.period_key(period) if period.strip() else ''
  if kind not in ('pool','offsets'):raise ValueError('Invalid pool export.')
@@ -473,7 +475,7 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
   for col,value in clauses:
    if value:sql+=' AND '+col+'=?';params.append(value)
   return c.execute(sql+('' if sub else sides.only(c)),params)
- with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else []),*([('Final remarks',remark)] if more and remark.strip() else []),*([('Archive',archive.notes(home,archive.OFFSETS))] if kind=='offsets' else [('Register values',register_values.told(register_values.standing(home,sub,hide)))] if hide is not None else [])]) as b:
+ with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else []),*([('Final remarks',remark if not remark.startswith(tagging.BY_REVIEW) else 'Several, as filtered on the screen')] if more and remark.strip() else []),*([('Archive',archive.notes(home,archive.OFFSETS))] if kind=='offsets' else [('Register values',register_values.told(register_values.standing(home,sub,hide)))] if hide is not None else [])]) as b:
   sheet=lambda name,headers,rows:b.sheet(name,headers,rows,money[name])
   with closing(connect(home)) as c,closed.Closed(home,c) as x,c:
    c.execute('BEGIN')
@@ -483,10 +485,10 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
      if value:where+=f' AND {col}=?';params.append(value)
     c.create_function('original_of',1,tickets.among(x.lines,c.execute('SELECT count(*) '+where,params).fetchone()[0],(r[0] for r in c.execute('SELECT doc '+where,params))))
     c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
-    beside=[] if hide is None else [name for _,some in register_values.columns(hide) for _,name,_ in some];order=pool.in_order(sub,period)
-    heads=ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Original Document','Next month','Next month coverage','Next month source',related.LINKED_NAME,'Account','Entry','Order code')
+    told=shared_tags.sql(c);beside=[] if hide is None else [name for _,some in register_values.columns(hide) for _,name,_ in some];order=pool.in_order(sub,period)
+    heads=ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Original Document','Next month','Next month coverage','Next month source',related.LINKED_NAME,'Account','Entry','Order code',*more_notes.NAMES,*((shared_tags.NAME,) if told else ()))
     b.sheet('Exception Pool',(*heads,*beside),lambda cells:cells.rows(c,
-     (*ITEM_KEYS,'reco_group','line_uid',common_id.sql(),'comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',f"coalesce({related.LINKED.format('item.')},'')",*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),order_codes.SQL.format('item.line_uid')),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
+     (*ITEM_KEYS,'reco_group','line_uid',common_id.sql(),'comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',f"coalesce({related.LINKED.format('item.')},'')",*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),order_codes.SQL.format('item.line_uid'),*more_notes.sql('item.line_uid'),*((told,) if told else ())),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))
@@ -516,7 +518,7 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
     count=c.execute(f"SELECT count(*) {lines} AND ? IN ('',i.sub)",(sub,)).fetchone()[0]+sum(n for _,n in codes);listed,given=linefiles.many(code for code,_ in codes)
     c.create_function('original_of',1,x.originals(count,(r[0] for r in c.execute(f"SELECT i.doc {lines} AND ? IN ('',i.sub)",(sub,))),f'g_code IN (SELECT {listed})'+theirs if codes else None,[given]))
     join,original=tickets.with_original('doc')
-    if codes:order_codes.filed(c,x.lines)
-    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Group ID','Original Document','Order code'),lambda cells:both(cells,(*('i.'+k for k in ITEM_KEYS),code,'i.line_uid',common_id.sql('i.'),*('i.'+k for k in more),group_ref('i.reco_group'),'original_of(i.doc)',order_codes.SQL.format('i.line_uid')),lines,
-     (*("'offset'" if k=='state' else k for k in ITEM_KEYS),'g_code','line_uid',common_id.sql(),*more,"printf('G%03d',g_n)",original,order_codes.FILED.format('closed.line_uid')),join+' WHERE true',(('i.sub',code,'coalesce(n.n,0)','i.id'),('sub','g_code','g_n','id')),whole=[0]))
+    if codes:order_codes.filed(c,x.lines);more_notes.filed(c,x.lines)
+    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Group ID','Original Document','Order code',*more_notes.NAMES),lambda cells:both(cells,(*('i.'+k for k in ITEM_KEYS),code,'i.line_uid',common_id.sql('i.'),*('i.'+k for k in more),group_ref('i.reco_group'),'original_of(i.doc)',order_codes.SQL.format('i.line_uid'),*more_notes.sql('i.line_uid')),lines,
+     (*("'offset'" if k=='state' else k for k in ITEM_KEYS),'g_code','line_uid',common_id.sql(),*more,"printf('G%03d',g_n)",original,order_codes.FILED.format('closed.line_uid'),*more_notes.in_files('closed.line_uid')),join+' WHERE true',(('i.sub',code,'coalesce(n.n,0)','i.id'),('sub','g_code','g_n','id')),whole=[0]))
  return Path(dest).name

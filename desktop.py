@@ -27,7 +27,7 @@ import lookup
 import intake, manual_items, operations, close_tools, input_review
 import archive
 import coord, coord_ops, shared_root, branding
-import erase, originals, reco_check, restore, sides, dashboard, impact, jobs, computations, opening_parts, prepared, closing_day, reco_month, month_lines, movement, report_logo
+import erase, originals, reco_check, restore, sides, dashboard, impact, jobs, computations, opening_parts, prepared, closing_day, reco_month, month_lines, movement, report_logo, more_notes
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
@@ -43,7 +43,7 @@ def valid_size(width,height):
 
 
 # How the app looks on this PC: preference -> (default, allowed values).
-LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',dashboard.SLIDES),'dash_move':('moved',{'moved','closing'}),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),
+LOOK={'theme':('system',{'system',*appearance.THEMES}),'dash_kind':('glance',dashboard.SLIDES),'dash_move':('moved',{'moved','closing'}),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),'dash_group':('review',{'review','remark'}),'manual_columns':('period|doc|tag|branch|remarks|ccy|fc|aed',operations.Shown()),
       'dash_show':('aed',{'aed','n','both'}),'dash_cards':('1',{'0','1'}),'dash_hide':('',dashboard.Hidden()),'dash_young':('split',set(dashboard.YOUNG)),'dash_off':('',dashboard.Hidden(True)),'dash_age_style':('table',{'table','chart'}),'dash_pct':('10',impact.Percent()),'dash_pcts':('',impact.Percent(True)),'dash_linked':('0',{'0','1'}),'dash_emdpaid':('0',{'0','1'}),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('1',{'0','1'}),'reco_mode':('exchange',{'exchange','no-line'}),'gen_rates':('differ',set(rates.WAYS)),'gen_interim':('0',{'0','1'}),'gen_part':('0',{'0','1'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
 
@@ -365,7 +365,7 @@ class Bridge:
             spot,mode=json.loads(q.get('columns','{}')),q.get('mode','replace')
             def look():
                 found=notes.check(self._data,data,spot,mode,allowed)
-                with self._lock:self._files['notes check']=dict(proof=found['proof'],subs=found['subs'],spot=spot,mode=mode)
+                with self._lock:self._files['notes check']=dict(proof=found['proof'],subs=found['subs'],spot=spot,mode=mode,new=[t for t,_ in found['new_remarks']])
                 return found
             return self._start(look)
         if op=='notes-apply':
@@ -763,8 +763,8 @@ class Bridge:
             if hide is not None:result.update(groups=register_values.columns(hide,self._data),values=register_values.standing(self._data,q.get('sub',''),hide))  # their headings; the values follow (values-page)
             return result
         if op=='annotation-read':return reports.read_line(self._data,q['uid'])
-        if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in (*reports.META,'order') if k in q},allowed)
-        if op.startswith('notes-'):return self._notes(op,q,perms,allowed)
+        if op=='annotation-save':return self._start(reports.save_line,self._data,q['uid'],q['version'],{k:q[k] for k in (*reports.META,*more_notes.FIELDS,'order') if k in q},allowed)
+        if op.startswith('notes-') and op not in entry_ops.OPS:return self._notes(op,q,perms,allowed)
         if op in entry_ops.OPS:return entry_ops.run(self,op,q,perms,allowed)
         if op in computations.OPS:return computations.OPS[op](self,q,perms,allowed)
         if op in opening_parts.OPS:return opening_parts.OPS[op](self,q,perms,allowed)

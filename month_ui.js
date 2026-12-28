@@ -35,7 +35,7 @@
     try { const r = await call('reco-due' + all()); rows = r.rows; draw(r.later); toDo(); } catch (e) { rows = []; note.hidden = true; }
   }
   /* Runs that work on the open lines ask first, once for each subnominal and month. */
-  const RUNS = { 'compute-start': 'the computations', 'values-run': 'the computation of the registers', 'next-tag': 'the next month tagging', 'ticket-recalculate': 'the reissues', generate: 'the generation', 'entry-generate': 'the entry', 'manual-commit': 'the manual reconciliation', 'tag-apply': 'the accounts', 'reco-check': 'this reconciliation', 'reco-generate': 'this reconciliation' };
+  const RUNS = { 'compute-start': 'the computations', 'values-run': 'the computation of the registers', 'next-tag': 'the next month tagging', 'ticket-recalculate': 'the reissues', generate: 'the generation', 'entry-generate': 'the entry', 'manual-commit': 'the manual reconciliation', 'manual-suggest': 'the suggestions', 'auto-remarks-save': 'the final remarks', 'tag-apply': 'the accounts', 'reco-check': 'this reconciliation', 'reco-generate': 'this reconciliation' };
   window.beforeRun = async (op, q) => {
     if (!(op in RUNS) || op.startsWith('reco-') && (q.basis || 'document') === 'document') return;
     let found; try { found = await call('reco-due' + all()); } catch (e) { return; }

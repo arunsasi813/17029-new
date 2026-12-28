@@ -6,14 +6,16 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.11'
+NUMBER = '2026.12.12'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'A new look for the Dashboard: the slides in a list at the left, the last released month on every slide, small cards, charts in the first slide, and figures and charts that move in',
-    'New slide Balance movement: how the balance of each subnominal in OF moved from month to month, as a chart, a table or tiles, and as Excel',
-    'Opening & Subnominals is one clear screen: choose a subnominal in the list, and see its balance movement, its opening and its settings beside it',
-    'A logo on the reports: an administrator chooses the logo of the app or an own picture under Settings, for the Excel files and the Document 360 PDF',
-    'Numbers in the Dashboard tables are no longer broken over two lines, and headings no longer cover the first row',
+    'Suggested matches in Manual Reco: documents that net to 0.00 or within your tolerance, also a Sale against a Refund, to accept one by one or many at once',
+    'Manual Reco: choose the columns of the list, and filter by any part of a text',
+    'Review comment: one of five fixed comments for every open line, which follows from its final remark; the Dashboard shows them, and each opens to its final remarks',
+    'Two more columns for each line: Additional comments and Additional notes',
+    'Share a tag with the other subnominals of a document, for example that the entry is taken; they see it in a column of its own',
+    'An option for administrators: final remarks for sales and refunds of the subsequent month follow from the next month tag',
+    'A new final remark in an uploaded list can be added to the list of final remarks at once',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

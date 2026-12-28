@@ -12,6 +12,7 @@ import archive
 import closed
 import common_id
 import engine as e
+import more_notes
 import order_codes
 import intake
 import offsets as o
@@ -69,7 +70,7 @@ def release_table(home,summary,allowed):
  return result
 
 COMMON="coalesce((SELECT code FROM offset_batch_member WHERE child=item.reco_group),reco_group)"
-HEAD=o.ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Original Document','Actual offset date','Group ID','Order code')
+HEAD=o.ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Original Document','Actual offset date','Group ID','Order code',*more_notes.NAMES)
 
 
 def split_key(key):
@@ -117,9 +118,9 @@ LINE=(*('item.'+k for k in o.ITEM_KEYS),COMMON,'line_uid',common_id.sql('item.')
 def values(home,c,where,args,archives=False,of=None):
  """The lines that where holds for, as HEAD lists them, by ID. archives: with originals the archive has too. of: what gives the original ticket
  of a document, when the links are at hand."""
- rows=c.execute(f'SELECT {",".join(LINE)},{order_codes.SQL.format("item.line_uid")},{DAY},{o.group_ref("item.reco_group")} FROM item WHERE {where} ORDER BY item.id',args)
+ rows=c.execute(f'SELECT {",".join(LINE)},{",".join(more_notes.sql("item.line_uid"))},{order_codes.SQL.format("item.line_uid")},{DAY},{o.group_ref("item.reco_group")} FROM item WHERE {where} ORDER BY item.id',args)
  for r,original in tickets.originals(home,c,rows,archives=archives) if of is None else ((r,of(r[3]) if r[3] else '') for r in rows):
-  yield [*r[:-3],original,r[-2] or '',r[-1] or '',r[-3]]
+  yield [*r[:-5],original,r[-2] or '',r[-1] or '',r[-3],*r[-5:-3]]
 
 
 def ready(c,x,cells,where,args,found,more):
@@ -127,9 +128,9 @@ def ready(c,x,cells,where,args,found,more):
  count=c.execute(f'SELECT count(*) FROM main.item AS item WHERE {where}',args).fetchone()[0];spans=list(x.spans(found,more)) if x.any and found is not None else []
  if spans:count+=x.ask(f'SELECT count(*) FROM closed WHERE {found}',more).fetchone()[0]
  c.create_function('original_of',1,x.originals(count,(r[0] for r in c.execute(f'SELECT item.doc FROM main.item AS item WHERE {where}',args)),found,more))
- mine=cells.rows(c,(*LINE,'original_of(item.doc)',DAY,o.group_ref('item.reco_group'),order_codes.SQL.format('item.line_uid')),f'FROM main.item AS item WHERE {where} ORDER BY item.id',args,whole=[0],keys=['item.id'])
- join,original=tickets.with_original('doc');theirs=(*("'offset'" if k=='state' else k for k in o.ITEM_KEYS),'g_code','line_uid',common_id.sql(),'comment','remarks','notes',original,'g_day',"printf('G%03d',g_n)",order_codes.FILED.format('closed.line_uid'))
- if spans:order_codes.filed(c,x.lines)
+ mine=cells.rows(c,(*LINE,'original_of(item.doc)',DAY,o.group_ref('item.reco_group'),order_codes.SQL.format('item.line_uid'),*more_notes.sql('item.line_uid')),f'FROM main.item AS item WHERE {where} ORDER BY item.id',args,whole=[0],keys=['item.id'])
+ join,original=tickets.with_original('doc');theirs=(*("'offset'" if k=='state' else k for k in o.ITEM_KEYS),'g_code','line_uid',common_id.sql(),'comment','remarks','notes',original,'g_day',"printf('G%03d',g_n)",order_codes.FILED.format('closed.line_uid'),*more_notes.in_files('closed.line_uid'))
+ if spans:order_codes.filed(c,x.lines);more_notes.filed(c,x.lines)
  return report_style.merged(mine,(r for low,high in spans for r in cells.rows(x.lines,theirs,f'FROM closed {join} WHERE id BETWEEN ? AND ? AND ({found}) ORDER BY id',(low,high,*more),whole=[0],keys=['id'])))
 
 

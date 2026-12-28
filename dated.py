@@ -27,6 +27,7 @@ from uuid import uuid4
 import closed
 import datastore
 import engine as e
+import more_notes
 import offsets
 import pool
 import report_style
@@ -41,8 +42,8 @@ MORE = ('branch', 'tag', 'ofdoc', 'ccy', 'fc', 'state')
 MONEY, TEXT = 'DECIMAL(18,2)', 'VARCHAR'
 COLUMNS = (('uid', TEXT), ('sub', TEXT), ('period', TEXT), ('doc', TEXT), ('inv', TEXT), ('gl', TEXT), ('basis', TEXT), ('basis_is', TEXT), ('bucket', TEXT), ('aed', MONEY),
            ('comment', TEXT), ('remarks', TEXT), ('notes', TEXT), ('later', TEXT), ('later_period', TEXT), ('later_source', TEXT), ('account', TEXT), ('entry', TEXT),
-           ('branch', TEXT), ('tag', TEXT), ('ofdoc', TEXT), ('ccy', TEXT), ('fc', MONEY), ('state', TEXT))
-LINE_HEAD = (*reports.OPEN_HEAD, 'Branch', 'Sale / Refund', 'OF DOC', 'Currency', 'Entered Value', 'State')
+           ('branch', TEXT), ('tag', TEXT), ('ofdoc', TEXT), ('ccy', TEXT), ('fc', MONEY), ('state', TEXT), *((k, TEXT) for k in more_notes.FIELDS))
+LINE_HEAD = (*reports.OPEN_HEAD[:-2], 'Branch', 'Sale / Refund', 'OF DOC', 'Currency', 'Entered Value', 'State', *more_notes.NAMES)
 LIST_HEAD = ('Copy', 'As on', 'Title', 'Subnominal', 'Open lines', 'Open AED', 'Saved', 'By', 'Note')
 VIEWS = ('summary', 'ageing', 'remarks', 'lines')
 CHANGE = {'new': 'New lines', 'cleared': 'Cleared lines', 'changed': 'Changed lines'}
@@ -123,8 +124,12 @@ def write_lines(rows, folder):
     return out, total
 
 
-def _reader(paths):
-    return 'read_parquet([' + ', '.join(_lit(p) for p in paths) + '])'
+def _reader(paths, db=None):
+    """These files as a table. db: they are of a saved report, whose files may lack the columns that came later."""
+    source = 'read_parquet([' + ', '.join(_lit(p) for p in paths) + '])'
+    have = {r[0] for r in db.execute(f'DESCRIBE SELECT * FROM {source}').fetchall()} if db else None
+    late = [k for k in more_notes.FIELDS if have and k not in have]
+    return f"(SELECT *,{','.join(f"'' AS {k}" for k in late)} FROM {source})" if late else source
 
 
 def _pool_lines(c, sub, day, detailed, later):
@@ -245,7 +250,7 @@ def read(home, q, temp):
     where, args = _where(q)
     where += '' if str(q.get('sub') or '').strip() else beyond
     with closing(datastore.duck()) as db:
-        source = _reader(_paths(home, r, temp))
+        source = _reader(_paths(home, r, temp), db)
         total, aed = db.execute(f'SELECT count(*),coalesce(sum(aed),0) FROM {source}{where}', args).fetchone()
         page = min(page, max(0, (total - 1) // size))
         ids = db.execute(f'SELECT uid FROM {source}{where} ORDER BY sub,doc,uid LIMIT {size} OFFSET {page * size}', args).fetchall()  # sorting whole lines takes hundreds of MB
@@ -278,7 +283,7 @@ def _tables(r, some):
 def _in_order(db, paths, beyond=''):
     """The lines of a copy by subnominal, document and Line ID: each file has them in this order, so they only need merging."""
     names = ', '.join(k for k, _ in COLUMNS)
-    return merge(*(_stream(db, f'SELECT {names} FROM {_reader([p])} WHERE 1=1{beyond}') for p in paths), key=itemgetter(1, 3, 0))
+    return merge(*(_stream(db, f'SELECT {names} FROM {_reader([p], db)} WHERE 1=1{beyond}') for p in paths), key=itemgetter(1, 3, 0))
 
 
 def _basis(r):

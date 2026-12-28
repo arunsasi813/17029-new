@@ -244,10 +244,10 @@ class Answers(Base):
             data = view360.gather(r, T(1))
         sections = [[x['section']['key'], x['section']['title'], x['section']['headers']] for x in data['sections']]
         got = hashlib.sha256(json.dumps([form(data), sections]).encode()).hexdigest()[:12]
-        self.assertEqual((prepared.SHAPE, got), (1, SHAPE_1))
+        self.assertEqual((prepared.SHAPE, got), (2, SHAPE_2))
 
 
-SHAPE_1 = 'dd3a29159d55'
+SHAPE_2 = 'e71db563f329'
 
 
 class Apps(Base):

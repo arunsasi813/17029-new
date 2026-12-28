@@ -1383,3 +1383,60 @@ details.do>summary small{font-size:12.2px;font-weight:450;color:var(--sub)}
 .sub-block>p.sub{margin:0 0 10px}
 .one-switches{display:flex;flex-wrap:wrap;gap:8px 22px}
 @media(max-width:1080px){.subs{grid-template-columns:minmax(0,1fr)}.subs-list{position:static;max-height:none}.subs-rows{grid-template-columns:repeat(auto-fill,minmax(210px,1fr));max-height:250px}}
+
+/* ---- review comments, switches, suggested matches, shared tags ---- */
+.review-of{display:block;margin-top:5px;font-size:12px;color:var(--sub)}
+.review-block{margin:0 0 10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--solid)}
+.review-block>summary{display:flex;align-items:center;gap:10px;padding:9px 14px;cursor:pointer}
+.review-block>summary strong{flex:1;min-width:0}
+.review-block>summary span{font-size:12.4px;color:var(--sub);font-variant-numeric:tabular-nums}
+.review-block>:not(summary){margin-inline:14px}
+.review-block>p{margin-block:4px 12px;font-size:12.8px}
+.review-rule button{margin-left:6px;padding:3px 10px;font-size:12px}
+.review-table{width:100%;table-layout:fixed}
+.review-table :is(th,td){padding:6px 8px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.review-table .num,.suggest-table .num{text-align:right;font-variant-numeric:tabular-nums}
+.review-table th:nth-child(1){width:34%}.review-table th:nth-child(2){width:24%}.review-table th:nth-child(3){width:92px}
+.review-table small{color:var(--sub)}
+.review-table select{width:100%;min-width:0;font-size:12.4px}
+.switch-head{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.switch-head h2{margin:0;flex:1;min-width:0}
+.new-remarks{display:grid;gap:8px;margin:8px 0 12px}
+.new-remark{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,42%);gap:12px;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:var(--r-md)}
+.new-remark small{display:block;color:var(--sub)}
+.new-remark>label:last-child span{display:block;margin-bottom:3px;font-size:11.8px;color:var(--sub)}
+.new-remark select{width:100%;min-width:0}
+.suggest-kinds{margin:2px 0 8px}
+.suggest-bar{margin:10px 0}
+.suggest-filter{align-items:end;margin-top:4px}
+.suggest-table{width:100%}
+.suggest-table :is(th,td){padding:6px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+.suggest-table .num{white-space:nowrap}
+.suggest-table .differs{color:var(--warn);font-weight:600}
+.suggest-table button{padding:3px 10px;font-size:12px}
+.suggest-table .below-it{display:block;color:var(--sub);font-size:11.6px}
+.suggest-table .suggest-lines>td{padding:4px 10px 12px;background:var(--accent-06)}
+@media(max-width:760px){.new-remark{grid-template-columns:minmax(0,1fr)}.review-table th:nth-child(2),.review-table td:nth-child(2){display:none}}
+/* A review comment on the Dashboard opens to its final remarks. */
+.twist{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;min-height:0;padding:0!important;border:0;border-radius:6px;background:none;box-shadow:none;color:var(--sub)}
+.twist svg{width:14px;height:14px;transition:transform .15s}
+.twist[aria-expanded=true] svg{transform:rotate(90deg)}
+button.twist:hover,button.twist:focus-visible{background:var(--accent-06);color:var(--accent-ink)}
+.twist.none{visibility:hidden}
+html[data-density] .deck-body .heat tr[data-kind-of] th,html[data-density] .deck-body .heat tr.kid th{position:relative;padding-left:30px!important}
+html[data-density] .deck-body .heat tr.kid th{padding-left:44px!important}
+html[data-density] .deck-body .heat tbody th>.twist{position:absolute;left:5px;top:50%;display:inline-flex;width:20px;min-width:0;max-width:none;margin-top:-10px}
+.deck-body .heat tr.kid :is(th,td){background-color:var(--accent-06)}
+.deck-body .heat tr.kid th .fig,.deck-body .heat tr.kid th>span{font-weight:500}
+.bars .bar-nest{position:relative;display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center}
+.bars .bar-nest>.twist{position:absolute;left:0;top:50%;margin-top:-10px;z-index:1}
+.bars .bar-nest>.bar-row>span{padding-left:20px;max-width:470px}
+.bars .bar-nest.kid>.bar-row>span{padding-left:36px;font-weight:500;color:var(--sub)}
+.deck-spread{flex:none;padding:5px 12px!important;border-radius:var(--r-pill)!important;font-size:12.3px!important}
+.suggest-table :is(th,td):first-child{width:38px}
+.suggest-table :is(th,td):last-child{width:86px;text-align:right}
+.deck-body .heat td.part{white-space:nowrap}
+.forms>label:has(>.review-of){align-self:start}
+.deck-body .heat tr:is([data-kind-of],.kid) th>.fig,.deck-body .heat tr:is([data-kind-of],.kid) th>span{max-width:min(520px,36vw)}
+.deck-body .age-bars{margin-bottom:0}
+.deck-body .heat td.part :is(.fig,span){white-space:nowrap}

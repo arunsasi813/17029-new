@@ -21,6 +21,7 @@ import engine as e
 import generation as g
 import manual_items
 import offsets
+import more_notes
 import order_codes
 import pool
 import sides
@@ -199,7 +200,8 @@ def rejoin(c, r, reason, actor):
     waits = not parent['doc'] and (parent['branch'] == 'Receivables' or manual_items.waited(parent))
     import tagging
     tagging.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
-    c.executemany('DELETE FROM order_code WHERE line_uid=?', [(p['line_uid'],) for p in parts])
+    for table in ('order_code', more_notes.TABLE):
+        c.executemany(f'DELETE FROM {table} WHERE line_uid=?', [(p['line_uid'],) for p in parts])
     c.executemany('DELETE FROM item WHERE id=?', [(p['id'],) for p in parts])
     above = _split_of(c, parent)  # the line can itself be a part
     c.execute('UPDATE item SET state=?,reason=?,split=? WHERE id=?', ('pending' if waits else 'open', 'Awaiting breakup' if waits else '', above['id'] if above else None, parent['id']))

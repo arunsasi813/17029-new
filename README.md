@@ -1,4 +1,79 @@
-# A new Dashboard, balance movement, a clearer Opening & Subnominals, and a logo on the reports (version 2026.12.11)
+# Suggested matches, review comments, shared tags and two more columns (version 2026.12.12)
+
+## Suggested matches in Manual Reco
+
+Enter the subnominal, a tolerance, and press **Suggest matches**. The app lists open lines that probably clear each other and that the reconciliation cannot take:
+
+| Kind | What it finds |
+|---|---|
+| Whole document | All open lines of a document net together: a Sale against a Refund, a line without a type, or one type with a difference within the tolerance |
+| Part of a document | Two lines with the same amount and the opposite sign, or one line against all lines of the opposite sign. The other lines stay open |
+| Linked tickets | Tickets of one reissue chain net together |
+| Same invoice | Lines of one invoice with different documents net together |
+| Similar ticket number | Exactly the opposite amount, and a number with one digit that differs, two digits that changed places, or the next number |
+
+- The tolerance is at most the one an administrator set under **Admin panel > Limits**. Blank means AED 0.01.
+- **Lines** shows the lines of a suggestion. Tick those you accept, or take all of the list as it is filtered. The list can be saved to Excel first.
+- Nothing is offset until you confirm with a reason. Suggestions at 0.00 go into one reconciliation, each as its own group. One with a difference gets a reconciliation of its own, and its difference waits in the manual reco impact pool as before.
+- When a line changed since the search, its suggestion is left out and the app says how many.
+- What a Sale or a Refund clears by itself at 0.00 is left to the Reconciliation. Lines in an entry and Exchange Impact lines are not suggested. A line is in one suggestion only.
+- When two tickets with a similar number have the same amount, neither is suggested, because there is no telling which one it is.
+- The table **Ready to be reconciled** on the Reconciliation screen has a button **Suggest** for each subnominal with documents that only Manual Reco can clear.
+
+## Manual Reco: columns and filters
+
+- **Columns** chooses what the list shows, among 24 columns. The choice is kept on this PC.
+- The box above each column finds **a part** of the text, in capitals or not. `58123` finds every document with these digits. A whole ticket is found with and without its airline code. `%` and `*` work as before, and then the pattern counts from the start of the text.
+
+## Additional comments and Additional notes
+
+Two more free texts for each line, beside Comment, Final remarks and Notes. They are on the form of one line and of a Common Line ID, in the template and the upload lists, in the Exception Pool, in Manual Reco, in custom reports and in the Bulk Lookup. In downloads they are the last columns, so that the columns before them keep their place. They stay with a line when it is split, offset, reopened or carried into the next year, and their changes are in its history.
+
+## Review comment
+
+Every open line has one of five review comments. Nobody can type it: it follows from the final remark.
+
+1. Open exceptions - Details / action required from GPS / CRT / EKRS
+2. Sales-Invoice accounted in subsequent month
+3. Refunds-Credit note accounted in subsequent month
+4. Under review
+5. Reviewed and cleared in Subsequent month
+
+- A final remark that is one of these texts is its own review comment. The five are in the list of final remarks from now on.
+- Another final remark is **linked** to one of them. "Reviewed entry to be generated", "Entry generated, waiting for OF", "Entry posted in OF and cleared" and every text that starts with "Reviewed and cleared in" are linked to the fifth.
+- A line without a final remark, or with one that is not linked, is **Under review**.
+- **Accounts & final remarks > Review comments** shows which final remarks belong to each, with the number of open lines. An administrator changes the links there, and links all texts that start alike in one go. Such a text can then be written on a line without adding each one to the list.
+- It is shown in the Exception Pool, as a filter there, on the form of a line, in Manual Reco and on the Dashboard. **It is in no download:** these have the final remark.
+
+**Dashboard:** the slides Ageing by final remarks and Final remarks have the choice **Show by**: Review comment or Final remark. A review comment opens to the final remarks that belong to it, one by one or all with **Show the final remarks**. Excel files of these slides list the final remarks.
+
+## A new final remark while a list is loaded
+
+When a list of comments has a final remark that is not in the list, the check names it. Tick the ones to add, choose the review comment each belongs to, and the check runs again. Everyone who may load lists can do this; an administrator can take it away under **Admin panel > Features** (Comments from Excel: add a new final remark to the list).
+
+## Final remarks from the next month tag
+
+An option for administrators, under **Accounts & final remarks > Options**. It is **off** at first. Switched on, it runs after every next month tagging:
+
+- Lines with "Sales-Invoice accounted in subsequent month" or "Refunds-Credit note accounted in subsequent month" that have **no next month tag** become "Under review".
+- Lines of the **current month**, the last one released, **with** the tag get "Refunds-Credit note accounted in subsequent month" when they are a Refund and "Sales-Invoice accounted in subsequent month" otherwise. When the document has an open line in an earlier month, they are left as they are.
+
+Another final remark that somebody wrote stays; only blank ones and the four texts above are changed. Lines in an entry are left alone, and lines that came into the pool after the tagging wait for the next one. A tick decides whether a linked ticket in the next month counts as a tag too.
+
+While it is off, **Computations > Final remarks from the next month tag** does the same by hand: check the ticked subnominals, see each line with its remark now and after, and save.
+
+## Tags for other subnominals
+
+When a document is open in several subnominals, one can tell the others what is done about it.
+
+- Tick lines in the Exception Pool and press **Share a tag**, or open **Exception Pool > Shared tags** and choose lines by subnominal, final remark or document. What is shared is the final remark, the account with its entry, or a text of your own.
+- The others see it in the column **Tag of other subnominals**, for example `M164: Entry taken`. It is information: no amount and no match depends on it.
+- The entry generator has a tick for it: the other subnominals of the documents see `Entry E4K7P taken`. Cancelling the entry takes it back.
+- New tags are under **To do** on the Overview until somebody marks them as seen. **Shared by us** lists your own, to take them back.
+- A subnominal has one tag for a document; sharing again takes its place. The tag keeps the text as it was shared, also when the final remark changes later.
+- An administrator can switch it off for everyone under **Accounts & final remarks > Options**. It is **on** at first.
+
+# A new Dashboard, balance movement, a clearer Opening & Subnominals, and a logo on the reports
 
 ## The Dashboard
 
@@ -1081,7 +1156,7 @@ When the Exchange IT file does not agree with OF, its lines are compared with SL
 
 ## Search with % and *
 
-`%` stands for any text and `*` for one character, wherever a document is searched: Exception Pool, Offset Pool, Receivables Pending, the column filters of Manual Reco, LG, RAF, Paid Seat, EMD, Reissue, Short / Over, and an Equals filter on a document in custom reports.
+`%` stands for any text and `*` for one character, wherever a document is searched: Exception Pool, Offset Pool, Receivables Pending, the column filters of Manual Reco (which also find a part of a text without it), LG, RAF, Paid Seat, EMD, Reissue, Short / Over, and an Equals filter on a document in custom reports.
 
 | Search | Finds |
 |---|---|
