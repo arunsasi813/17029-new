@@ -427,7 +427,7 @@ def _asked(home, c, x, q):
 
 def add(home, ident, q, actor):
     """Link lines and documents: ticked ones (uids) and typed ones (text), whole documents with whole."""
-    with closing(offsets.connect(home)) as c, closed.Closed(home, c, archives=True) as x, c:
+    with sides.whole(), closing(offsets.connect(home)) as c, closed.Closed(home, c, archives=True) as x, c:
         c.execute('BEGIN IMMEDIATE')
         g = find(c, ident)
         wanted, lost = _asked(home, c, x, q)

@@ -27,7 +27,9 @@ KINDS = {'group': 'the group', 'line': 'the line', 'doc': 'the document'}
 NOTE = 300
 PASTED = 40 * 1024 * 1024   # a picture or file that comes through the page; any size can be chosen as a file
 # Programs and scripts: nobody should be able to start one from here by a click on "Open".
-PROGRAMS = set('ade adp app appx bat chm cmd com cpl dll dmg exe gadget hta inf ins iso isp jar js jse lib lnk mde msc msi msix msp mst nsh pif ps1 psm1 reg scr sct shb sys url vb vbe vbs vhd vxd wsc wsf wsh xll'.split())
+PROGRAMS = set('ade adp app application appref-ms appx bat chm cmd com cpl diagcab dll dmg exe gadget hta img inf ins iso isp jar jnlp js jse lib library-ms lnk mde msc msi msix msp mst nsh pif pl ps1 ps1xml psc1 psd1 psm1 '
+               'py pyc pyw pyz rb reg scr sct search-ms settingcontent-ms sh shb sys url vb vbe vbs vhd vhdx vxd website ws wsc wsf wsh xbap xll'.split())
+JUST = 60   # seconds in which a file that was attached once more is not deleted: another PC may not know yet that it is
 
 
 def prepare(c):
@@ -153,9 +155,11 @@ def _store(home, source, name):
         there = [p for p in own.iterdir() if p.is_file() and not p.name.endswith('.part') and p.stat().st_size == size] if own.is_dir() else []
         if there:
             place = there[0]
+            os.utime(place)  # see JUST
         else:
             own.mkdir(parents=True, exist_ok=True)
             place = own / originals._short(name)
+            os.utime(tmp, (time.time() - 3600,) * 2)
             os.replace(tmp, place)
         return place.relative_to(area).as_posix(), size, sha
     finally:
@@ -324,7 +328,7 @@ def tidy(home, paths=None):
             live = {r[0] for r in c.execute('SELECT DISTINCT path FROM attachment WHERE gone_at IS NULL')}
         n = size = 0
         for p in some:
-            if p.relative_to(area).as_posix() in live or not p.is_file():
+            if p.relative_to(area).as_posix() in live or not p.is_file() or time.time() - p.stat().st_mtime < JUST:
                 continue
             room = p.stat().st_size
             p.unlink()

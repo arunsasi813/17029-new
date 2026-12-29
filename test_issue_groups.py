@@ -198,15 +198,23 @@ class Files(Base):
         with self.assertRaisesRegex(ValueError, 'outside the data folder'):
             attachments.save(self.home, one['id'], self.home / 'x.xlsx')
         attachments.remove(self.home, one['id'], 'ana'); self.assertEqual(len(self.stored()), 1); self.assertEqual(self.names('line', a), [])
+        import os; at = datastore.area(self.home, 'attachments') / self.stored()[0]; attachments.tidy(self.home, self.stored()); self.assertEqual(len(self.stored()), 1); os.utime(at, (1, 1))
         with self.assertRaisesRegex(ValueError, 'Only the person who attached'):
             attachments.remove(self.home, two['id'], 'ben')
         attachments.remove(self.home, two['id'], 'boss', True); self.assertEqual(self.stored(), []); self.assertEqual(self.sql('SELECT gone_by FROM attachment ORDER BY id'), [('ana',), ('boss',)])
         with self.assertRaisesRegex(ValueError, 'not attached any more'):
             attachments.save(self.home, one['id'], out)
 
+    def test_attached_again_while_another_pc_takes_it_out(self):
+        """The other PC does not know yet that the file has a second place: it stays, and goes later."""
+        a, b = self.item(T(1), '1'), self.item(T(2), '2'); self.add_file('line', a, ('a.txt', b'one')); self.add_file('line', b, ('a.txt', b'one')); path = self.stored()
+        self.save('DELETE FROM attachment'); self.assertEqual(attachments.tidy(self.home, path), (0, 0)); self.assertEqual(self.stored(), path)
+        import os
+        os.utime(datastore.area(self.home, 'attachments') / path[0], (1, 1)); self.assertEqual(attachments.tidy(self.home, path), (1, 3)); self.assertEqual(self.stored(), [])
+
     def test_what_cannot_be_attached(self):
         a = self.item(T(1), '1')
-        for files, why in (((('run.exe', b'x'),), 'is a program'), ((('a.PS1', b'x'),), 'is a program'), ((('empty.txt', b''),), 'is empty'), ((), 'at least one file'), ((('  ', b'x'),), 'has no name')):
+        for files, why in (((('run.exe', b'x'),), 'is a program'), ((('a.PS1', b'x'),), 'is a program'), ((('ok.txt', b'x'), ('b.py', b'x')), 'is a program'), ((('empty.txt', b''),), 'is empty'), ((), 'at least one file'), ((('  ', b'x'),), 'has no name')):
             with self.assertRaisesRegex(ValueError, why):
                 self.add_file('line', a, *files)
         for kind, key, why in (('line', 'L99', 'was not found'), ('group', 'IG0005', 'does not exist'), ('x', 'y', 'Choose a group')):
