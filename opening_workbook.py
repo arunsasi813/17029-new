@@ -77,6 +77,7 @@ def digest(path):
 def text(value):
     if value is None:return ''
     if isinstance(value,date):return value.date().isoformat() if hasattr(value,'hour') else value.isoformat()
+    if isinstance(value,float) and value.is_integer() and abs(value)<1e15:value=int(value)  # Excel keeps 1762858000001 as 1.762858000001E12
     return str(value).strip()
 
 

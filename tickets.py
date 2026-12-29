@@ -177,6 +177,7 @@ def originals(home,c,rows,at=3,every=None,block=2000,archives=False):
 _ticket=re.compile(r'[0-9]{10}|[0-9]{13}|[0-9]{3}-[0-9]{10}').fullmatch
 
 def ticket(value):
+ if type(value) is float and value.is_integer():value=int(value)  # Excel can keep 1762858000001 as 1.762858000001E12
  s=str(value if value is not None else '').strip()
  return s.replace('-', '') if _ticket(s) else ''
 

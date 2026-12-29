@@ -7,6 +7,9 @@ The workbook opens on a Report page: title, what it covers, and each sheet with 
 total. Data sheets keep the column names in row 1 with nothing above them, so filters, pivots and
 other tools work as before. The chosen style is a preference of this PC (Settings > Appearance).
 
+Document numbers are numbers in the workbook, without separators and decimals, so that they can be looked up and sorted against other
+files. Each line by itself: 395090/26-27, a number with a space, one with leading zeros and one longer than Excel keeps stay text.
+
 Rows are streamed: memory stays flat however long a sheet is, and shading is one rule per sheet
 instead of a format on every cell, so it adds nothing to the size of the file. They are compressed
 in threads as they come (_Rows): the text of a long sheet, ten times the size of the workbook, is
@@ -58,8 +61,20 @@ RATES = re.compile(r'(?i)\brate\b(?! source)')
 ODD = re.compile(r'[&<>\x00-\x1f\ufffe\uffff]|_x|\A\s|\s\Z|.{32767}', re.S)
 USUAL = re.compile(r'-?(?!0\.00)(?:0|[1-9][0-9]{0,11})\.[0-9]{2}').fullmatch  # an amount as it is stored, other than zero
 KNOWN = 5000      # different texts of a sheet kept ready to write
+# Which columns hold document numbers, by their headings: those of the app, of the source files, and the field names of custom reports.
+DOCUMENT = re.compile(r'''(?ix)(?:ref\.)?(?:
+    (?:(?:of|original|root\ original|direct|reissued|linked|next|stored|matched|conjunction|requested\ refund)[ _])?(?:doc(?:ument)?|ticket|emd)(?:[ _]?(?:no\.?|num|number))?
+    |ofdoc|of\ reference|entry_ref|direct\ original|original|reissued)''')
+INVOICE = re.compile(r'(?ix)(?:ref\.)?(?:(?:part|pge)\ )?(?:inv|invoice(?:[ _]?(?:no\.?|number))?|invoice\ ?/\ ?credit\ note|credit\ note)')
+NUMBERS = {
+    'documents': ('As numbers', 'Documents, tickets, EMDs and OF documents are numbers without separators and decimals. A line with other characters, such as 395090/26-27, stays text'),
+    'invoices': ('As numbers, invoices too', 'The same, also for invoice numbers that have digits only'),
+    'off': ('As text', 'Every document number is text, as in earlier versions'),
+}
+WHOLE = re.compile(r'[1-9][0-9]{0,14}').fullmatch  # a document number Excel keeps as it is: no leading zero, and at most 15 digits
 STATUS = re.compile(r'(?i)^(status|state|result)$')
 _current = DEFAULT
+_numbers = 'documents'
 _logo = lambda: None  # gives the PNG for the first page of a report, or None (report_logo.py)
 
 
@@ -71,6 +86,21 @@ def use(key):
 
 def current():
     return _current
+
+
+def numbers(key):
+    """Which document numbers are numbers in the workbooks saved from now on: one of NUMBERS."""
+    global _numbers
+    if key not in NUMBERS:
+        raise ValueError('Choose a listed option.')
+    _numbers = key
+
+
+def documents(headers):
+    """The places of the columns whose document numbers are written as numbers."""
+    if _numbers == 'off':
+        return set()
+    return {j for j, h in enumerate(headers) if DOCUMENT.fullmatch(h.strip()) or _numbers == 'invoices' and INVOICE.fullmatch(h.strip())}
 
 
 def logo_from(ask):
@@ -215,6 +245,8 @@ ODD_DUCK = rf'[&<>\x00-\x1f\x{{fffe}}\x{{ffff}}]|_x|(^|\|){_EDGE}|{_EDGE}(\||$)'
 ODD_TEXTS = re.compile(r'[&<>\x00-\x1f\ufffe\uffff]|_x|(?:\A|\|)\s|\s(?:\||\Z)').search
 USUAL_AMOUNTS = re.compile(r'(?:(?:0|0\.00|-?(?!0\.00)(?:0|[1-9][0-9]{0,11})\.[0-9]{2})?\|)*').fullmatch
 USUAL_DUCK = "regexp_full_match({0},'-?(0|[1-9][0-9]{{0,11}})\\.[0-9]{{2}}')"
+WHOLE_DUCK = "regexp_full_match(CAST({0} AS VARCHAR),'[1-9][0-9]{{0,14}}')"  # WHOLE in either database
+WHOLE_LITE = "{0} GLOB '[1-9]*' AND {0} NOT GLOB '*[^0-9]*' AND length({0})<16"
 _looks = itertools.count()
 JOINS = sqlite3.sqlite_version_info >= (3, 44)  # SQLite has concat(), which takes half the time of ||
 
@@ -229,8 +261,8 @@ class Cells:
     """Rows for Book.sheet() that the database puts together as the sheet holds them, several times faster than Python does it from
     their values. sheet() makes it for rows that are given as a function of it."""
 
-    def __init__(self, columns, amounts, paid, total):
-        self.columns, self.amounts, self.paid, self.total = columns, amounts, paid, total if total in paid else None
+    def __init__(self, columns, amounts, paid, total, docs=()):
+        self.columns, self.amounts, self.paid, self.total, self.docs = columns, amounts, paid, total if total in paid else None, docs
 
     def rows(self, run, columns, rest, args=(), whole=(), keys=(), more=None):
         """The rows of SELECT columns + rest, in its order. run: line files (linefiles.Lines) or a SQLite connection that executes it.
@@ -242,7 +274,7 @@ class Cells:
         duck, x = not isinstance(run, sqlite3.Connection), [f'c{j}' for j in range(len(columns))]
         inner = ', '.join([*(f'{sql} AS {name}' for sql, name in zip(columns, x)), *(f'{sql} AS k{i}' for i, sql in enumerate(keys))])
         texts, paid = [c for j, c in enumerate(x) if j not in self.paid and j not in whole], [c for j, c in enumerate(x) if j in self.paid]
-        cells = [self._cell(j, c, j in whole) for j, c in enumerate(x)]
+        cells = [self._cell(j, c, j in whole, duck) for j, c in enumerate(x)]
         fils, given = 'NULL' if self.total is None else f"CASE WHEN NOT odd THEN CAST(CAST(nullif({x[self.total]}, '') AS DECIMAL(18,2))*100 AS BIGINT) END" if duck else f'CAST(round({x[self.total]}*100) AS INTEGER)', ''.join(f', k{i}' for i in range(len(keys)))
         if duck:
             joined = f"concat_ws('|', {', '.join(texts)})"
@@ -279,6 +311,8 @@ class Cells:
             place = f'<c r="{self.columns[j]}{ROW}"'
             safe = f"replace(replace(replace(regexp_replace({c}, '[\\x00-\\x1f]', ' ', 'g'), '&', '&amp;'), '<', '&lt;'), '>', '&gt;')"
             amount, text = f"'{place}{self.amounts[j]}><v>'||{c}||'</v></c>'", f"'{place} t=\"inlineStr\"><is><t>'||{safe}||'</t></is></c>'"
+            if paid is False and j in self.docs:
+                text = f'CASE WHEN {WHOLE_DUCK.format(c)} THEN {amount} ELSE {text} END'
             out.append(f"CASE WHEN {c}<>'' THEN {amount if paid else text if paid is False else f'CASE WHEN {USUAL_DUCK.format(c)} THEN {amount} ELSE {text} END'} ELSE '' END")
         return f"concat({', '.join(out)})"
 
@@ -289,14 +323,17 @@ class Cells:
         named = ' '.join(f'WHEN {lit(a)} THEN {lit(people.show(a))}' for a in accounts if a and people.show(a) != a)
         return f'CASE {sql} {named} ELSE {sql} END' if named else sql
 
-    def _cell(self, j, c, whole):
+    def _cell(self, j, c, whole, duck):
         start = f'<c r="{self.columns[j]}{ROW}"'
         if whole:
             return f"CASE WHEN {c} IS NULL THEN '' ELSE '{start}><v>'||{c}||'</v></c>' END"
         if j in self.paid:
             start += self.amounts[j] + '><v>'
             return f"CASE WHEN {c} IS NULL OR {c}='' THEN '' WHEN {c} IN ('0', '0.00') THEN '{start}0</v></c>' ELSE '{start}'||{c}||'</v></c>' END"
-        return f"CASE WHEN {c}<>'' THEN '{start} t=\"inlineStr\"><is><t>'||{c}||'</t></is></c>' ELSE '' END"
+        text = f"'{start} t=\"inlineStr\"><is><t>'||{c}||'</t></is></c>'"
+        if j in self.docs:
+            return f"CASE WHEN {(WHOLE_DUCK if duck else WHOLE_LITE).format(c)} THEN '{start}{self.amounts[j]}><v>'||{c}||'</v></c>' WHEN {c}<>'' THEN {text} ELSE '' END"
+        return f"CASE WHEN {c}<>'' THEN {text} ELSE '' END"
 
 
 def merged(*sources):
@@ -353,20 +390,22 @@ class Book:
             self.formats[key] = self.book.add_format(props)
         return self.formats[key]
 
-    def sheet(self, name, headers, rows, money=(), colors=None, widths=None, freeze=1, capacity=ROWS, listed=True, text=()):
+    def sheet(self, name, headers, rows, money=(), colors=None, widths=None, freeze=1, capacity=ROWS, listed=True, text=(), docs=()):
         """Write rows below headers, continued on '<name> 2' and so on when a sheet is full.
 
         rows: an iterable, or a function of a Cells that gives one.
         money: columns holding amounts (or rates, by their heading) as text; Decimals are always numbers.
         colors: a function giving the fill of a row, or None.  text: columns formatted as text for typing in.
+        docs: columns with document numbers beside those whose heading says so.
         """
         from xlsxwriter.utility import xl_col_to_name
         headers, money = [str(h) for h in headers], set(money)
-        kinds = [RATE if RATES.search(h) else MONEY for h in headers]
+        docs = (documents(headers) | set(docs if _numbers != 'off' else ())) - money
+        kinds = ['0' if j in docs else RATE if RATES.search(h) else MONEY for j, h in enumerate(headers)]
         total = next((i for i, h in enumerate(headers) if TOTAL.match(h)), None)
         who = [i for i, h in enumerate(headers) if people.ACCOUNT_HEAD.match(h)]
         if callable(rows):
-            rows = rows(Cells([xl_col_to_name(j) for j in range(len(headers))], self._row_looks(None, False, kinds, len(headers))[1], money, total))
+            rows = rows(Cells([xl_col_to_name(j) for j in range(len(headers))], self._row_looks(None, False, kinds, len(headers))[1], money, total, docs))
         if who:
             rows = _named(rows, who)
         rows, part, count, aed, fils = stopping.checked(rows), 0, 0, Decimal(0), 0
@@ -377,7 +416,7 @@ class Book:
             part += 1
             title = name if part == 1 else f'{name} {part}'
             ws = self.book.add_worksheet(title[:31])
-            self._head(ws, headers, money | figures)
+            self._head(ws, headers, money | figures | docs)
             sized, n, row = [0] * len(headers), 0, first
             # Whole rows are put together here, about three times faster than a call of the library (pinned
             # version) for each cell; it does everything else.
@@ -394,7 +433,7 @@ class Book:
                     if len(ready) < KNOWN and len(v) < 200:
                         ready[v] = out
                 return out
-            paid = [j in money for j in range(len(columns))]
+            paid, number_too = [j in money for j in range(len(columns))], [j in docs for j in range(len(columns))]
             while row is not None and n < capacity:
                 n += 1
                 if row[0] is READY:
@@ -418,6 +457,9 @@ class Book:
                         continue
                     if v.__class__ is str and n > SAMPLE:  # nearly every cell: the same as below in fewer steps
                         if not paid[j]:
+                            if number_too[j] and WHOLE(v):
+                                out.append(f'<c r="{columns[j]}{line}"{amounts[j]}><v>{v}</v></c>')
+                                continue
                             shown = f'<t>{v}</t>' if v.isalnum() and len(v) < 32767 else inline(v)
                             out.append(f'<c r="{columns[j]}{line}"{plain} t="inlineStr"><is>{shown}</is></c>')
                             continue
@@ -428,7 +470,7 @@ class Book:
                             continue
                     if paid[j] and not isinstance(v, Decimal):
                         v = _number(v)
-                    look, number = plain, False
+                    look, number, wide = plain, False, 0
                     if isinstance(v, Decimal):
                         if j == total and not closing:
                             aed += v
@@ -437,13 +479,16 @@ class Book:
                         if len(v) > 15 and len(Decimal(v).normalize().as_tuple().digits) > 15:
                             v = format(Decimal(v), 'f')
                         else:
-                            look, number = amounts[j], True
+                            look, number, wide = amounts[j], True, len(v) // 4  # room for the separators
+                    elif number_too[j] and WHOLE(str(v)):  # one that is a number already would be shown as 1.76E+12
+                        v, look, number = str(v), amounts[j], True
                     elif isinstance(v, (int, float)) and not isinstance(v, bool) and isfinite(v):
                         v, number = repr(v), True
+                        wide = len(v) // 4
                     elif not isinstance(v, str):
                         v = str(v)
                     if n <= SAMPLE and j < len(sized):
-                        sized[j] = max(sized[j], len(v) + (len(v) // 4 if number else 0))
+                        sized[j] = max(sized[j], len(v) + wide)
                     if number:
                         out.append(f'<c r="{columns[j]}{line}"{look}><v>{v}</v></c>')
                     else:

@@ -48,7 +48,7 @@ class Ticket360Test(unittest.TestCase):
         dest=self.home/'360.xlsx';view360.excel(view,dest);w=load_workbook(dest,read_only=True)
         try:
             self.assertEqual(w.sheetnames[:4],['Report','Summary','Documents','By subnominal']);self.assertEqual(len(list(w['LG pool'].values)),3);self.assertEqual(len(list(w['Documents'].values)),4)
-            self.assertEqual(list(w['LG pool'].values)[1][0],b)
+            self.assertEqual(list(w['LG pool'].values)[1][0],int(b))
         finally:w.close()
     def test_no_links_and_permissions(self):
         view=view360.collect(self.home,'0000000001');self.assertEqual([m['ticket'] for m in view['members']],['0000000001']);self.assertEqual((view['sections'],view['facts']),([],['Nothing in the Exception Pool or the Offset Pool.']))

@@ -1,3 +1,24 @@
+# Document numbers as numbers in Excel (version 2026.12.14)
+
+Excel files the app saves have document numbers as **numbers**, without separators and decimals: `1762858000001`, not text and not `1.76E+12`. So they can be looked up, matched and sorted against other files.
+
+**Each line is looked at by itself.** A document number that is not only digits stays text as it is, and nothing stops the export:
+
+| Document number | In Excel |
+|---|---|
+| `2858000001`, `1762858000001` | Number |
+| `395090/26-27`, `176-2858000001`, `2858 000001`, `3950992627R`, `USD122926692` | Text, unchanged |
+| `0002858001` | Text: as a number it would lose its zeros |
+| More than 15 digits | Text: Excel would change the last digits |
+
+- It applies to the columns Document, Document Number, Ticket, Original ticket, Reissued ticket, Linked ticket, Conjunction ticket, EMD number, OF DOC, OF document, OF reference and DOCNUM, in every download, list to fill in, custom report and Bulk Lookup. In the file of an entry it also applies to the reconciliation code, under whatever heading your layout gives it.
+- Reconciliation IDs (`000001`), Line IDs and columns with several documents in one cell stay text.
+- **Settings > Appearance > Document numbers in Excel exports** has three choices, for this PC: **As numbers** (at first), **As numbers, invoices too**, and **As text**, as in earlier versions.
+- A list the app saved can be filled in, saved in Excel and loaded again: the document numbers are the same ones, however Excel stored them.
+
+A download of 300,000 lines takes as long as before (3.5 seconds) and is 1% larger.
+
+
 # Entries that keep their lines, Allocation, Exchange by currency, and page styles (version 2026.12.13)
 
 **Update every PC of a shared workspace.** An earlier version works on the same folder, but its reconciliation does not know the lines that are kept for the entry of another subnominal, and matches them.

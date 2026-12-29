@@ -59,7 +59,7 @@ class Emd(Files):
         self.scope('M164'); self.item(A, '50', ccy='USD'); self.item(B[3:], '50', ccy='USD')
         self.assertEqual(self.beside(A, B[3:]), [{'c1': '120.50', 'c2': '80.25', 'emd': '200.75'}, {'c3': 'EUR -15.00', 'emd': 'EUR -15.00'}])
         out = self.home.parent / f'{self.home.name}-out.xlsx'; self.addCleanup(out.unlink, missing_ok=True); self.picks(out); self.op('register-export', role='EMD')
-        rows = [r for r in load_workbook(out).worksheets[-1].iter_rows(values_only=True)]; self.assertEqual((list(rows[0]), rows[1][:7]), (r['headers'], (A, '1', 'A', '0B5', '2026-09', 'USD', 120.5)))
+        rows = [r for r in load_workbook(out).worksheets[-1].iter_rows(values_only=True)]; self.assertEqual((list(rows[0]), rows[1][:7]), (r['headers'], (int(A), '1', 'A', '0B5', '2026-09', 'USD', 120.5)))
         view = view360.collect(self.home, A); s = next(s for s in view['sections'] if s['key'] == 'emd'); self.assertEqual((s['headers'][:5], s['fc'], s['count']), (['Ticket', 'EMD number', 'Coupon', 'RFIC', 'RFIS'], 'USD 200.75', 2))
         found = rb.execute(self.home, json.dumps(dict(model='emd', rows=['emd', 'coupon', 'rfic', 'rfis', 'period', 'ccy'], values=[dict(field='fc', op='sum')]))); self.assertIn([A, '1', 'A', '0B5', '2026-09', 'USD', '120.50'], [list(map(str, x[:7])) for x in found['rows']])
 
@@ -156,7 +156,7 @@ class Paid(Files):
         with self.assertRaisesRegex(ValueError, 'only within one currency'):
             report(rows=['ticket'])
         self.picks(out); self.op('export-pool', sub='M164'); heads, *lines = [r for w in load_workbook(out).worksheets for r in w.iter_rows(values_only=True) if len(r) > 20]
-        at, doc = heads.index('Paid Seat doc FC'), heads.index('Document'); self.assertEqual({r[doc]: r[at] for r in lines if r[doc] in (A, B, C)}, {A: 75.5, B: None, C: 'EUR 8.00'})
+        at, doc = heads.index('Paid Seat doc FC'), heads.index('Document'); self.assertEqual({str(r[doc]): r[at] for r in lines if str(r[doc]) in (A, B, C)}, {A: 75.5, B: None, C: 'EUR 8.00'})
 
     def test_a_request_in_several_files_counts_once(self):
         one = (PAID, self.refund(A, 10), self.refund(A, 10), self.refund(A, 7, 'Pending'), self.refund(B, 3)); two = (PAID, self.refund(A, 10), self.refund(A, 10), self.refund(A, 7), self.refund(B, 4), self.refund(C, 1, ccy='EUR'), self.refund(C, 2))

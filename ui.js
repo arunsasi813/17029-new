@@ -163,7 +163,7 @@
     const list = [['system', 'Follow Windows', 'Pearl or Midnight'], ...look.themes];
     host.replaceChildren(...list.map(([key, name, note]) => {
       const picture = key === 'system' ? node('span', { class: 'theme-art', 'data-theme': 'light', 'aria-hidden': 'true' }, node('b'), node('span', { 'data-theme': 'dark', style: 'background:var(--backdrop),var(--bg);display:grid' }, node('b', { style: 'width:78%' }))) : art(key);
-      return node('button', { type: 'button', class: 'theme-card' + (key === 'system' ? ' theme-system' : ''), 'data-pick': key, 'aria-pressed': key === wanted, onclick: () => pickTheme(key) },
+      return node('button', { type: 'button', class: 'theme-card' + (key === 'system' ? ' theme-system' : ''), 'data-pick': key, 'aria-pressed': String(key === wanted), onclick: () => pickTheme(key) },
         picture, node('span', {}, name, node('small', { text: note })));
     }));
   }
@@ -187,13 +187,21 @@
   function styleCards() {
     el('style-grid').replaceChildren(...look.styles.map(s => {
       const c = s.head ? { title: '#' + s.title, head: '#' + s.head, band: '#' + s.band } : { title: '#fff', head: '#e9e9e9', band: '#fff' };
-      return node('button', { type: 'button', class: 'style-card', 'data-style': s.key, 'aria-pressed': s.key === prefs.report_style, onclick: async () => {
+      return node('button', { type: 'button', class: 'style-card', 'data-style': s.key, 'aria-pressed': String(s.key === prefs.report_style), onclick: async () => {
         const failed = await save({ report_style: s.key });
         for (const b of el('style-grid').children) b.setAttribute('aria-pressed', String(b.dataset.style === s.key));
         el('theme-status').textContent = failed || 'Exports use ' + s.name + ' from now on.';
       } }, node('span', { class: 'style-art', 'aria-hidden': 'true' }, node('i', { style: 'background:' + c.title }), node('i', { style: 'background:' + c.head }), node('i'), node('i', { style: 'background:' + c.band }), node('i')),
         node('span', {}, s.name, node('small', { text: s.head ? '' : 'No colours or report page' })));
     }));
+  }
+  /* Whether document numbers are numbers or text in the Excel files (report_style.py). */
+  function numbersRow() {
+    const said = () => { el('numbers-note').textContent = look.numbers.find(n => n[0] === prefs.document_numbers)[2] + '.'; };
+    el('numbers-row').replaceChildren(...look.numbers.map(([key, name, text]) => node('button', { type: 'button', 'data-numbers-pick': key, 'aria-pressed': String(key === prefs.document_numbers), title: text, onclick: async () => {
+      const was = prefs.document_numbers, failed = await save({ document_numbers: key }); if (failed) { prefs.document_numbers = was; el('theme-status').textContent = failed; return; }
+      for (const b of el('numbers-row').children) b.setAttribute('aria-pressed', String(b.dataset.numbersPick === key)); said(); el('theme-status').textContent = 'Excel files use this from now on.';
+    } }, name))); said();
   }
   /* The logo on the first page of the reports, for everybody (report_logo.py). */
   const logoGrid = node('div', { class: 'style-grid', role: 'group', 'aria-label': 'Logo on the reports' }), logoSaid = node('p', { role: 'status' }), logoNote = node('p', { class: 'sub' }), logoPick = node('button', { type: 'button', text: 'Choose a picture', onclick: () => pickLogo() });
@@ -238,7 +246,7 @@
   window.shellPreferences = async p => {
     prefs = p; paint(p.theme || 'system');
     root.dataset.rail = p.rail; root.dataset.effects = p.effects; if (p.shape) root.dataset.shape = p.shape; if (p.motion) root.dataset.motion = p.motion; effects.checked = p.effects === 'on';
-    try { await appearance(); themeCards(el('theme-grid')); shapeCards(el('shape-grid')); motionRow(); styleCards(); void logos(); } catch (e) { el('theme-status').textContent = e.message; }
+    try { await appearance(); themeCards(el('theme-grid')); shapeCards(el('shape-grid')); motionRow(); styleCards(); numbersRow(); void logos(); } catch (e) { el('theme-status').textContent = e.message; }
   };
 
   /* ---- overview ---- */

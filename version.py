@@ -6,19 +6,11 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.13'
+NUMBER = '2026.12.14'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Lines of an entry are kept for its posting: the reconciliation and the suggested matches leave them alone',
-    'Click an entry to see the exception lines behind it, what OF posted for each reconciliation code, and what is open now',
-    'Exchange is posted by currency, with a reconciliation code of currency, day and subnominal, such as USD122926692',
-    'Allocation: the subnominal that receives a transfer keeps its own lines for it. An exact amount needs no action; otherwise tick the lines and split off a difference',
-    'Each of these can be switched on or off under Entries > Options',
-    '"Reviewed and cleared in" and a month can be entered in every drop-down of final remarks',
-    'Comments by Common Line ID: a template with one row for all lines of a document',
-    'New themes without the metal ones, four page styles for any theme, and a choice of motion',
-    'Document 360 in advance: the files are sorted by subnominal, without making them again',
-    'Financial years are no longer closed: a workspace simply goes on',
+    'Excel files have document numbers as numbers, without separators and decimals; a line with other characters, such as 395090/26-27, stays text',
+    'Settings > Appearance: document numbers in Excel as numbers, with invoice numbers too, or as text',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

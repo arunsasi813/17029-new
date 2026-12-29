@@ -334,9 +334,10 @@ def export(home, ident, dest, allowed=None):
     facts = [('Entry', en['id']), ('Subnominal', en['sub']), ('Month', accounts.month_text(en['month'])), ('Generated', f'{en["at"]} UTC by {people.show(en["actor"])}'), ('OF reference', en['ref']),
              ('Documents', en['docs']), ('Lines', en['lines']), ('Comment on the lines', _said(en, en['comment'], en['id'], en['at'])), *([('State', 'Cancelled: ' + en['closed_reason'])] if en['state'] == 'cancelled' else [])]
     with report_style.Book(dest, f'Entry {en["id"]}', cover=False) as b:
-        b.sheet('Entry', [h for h, _ in layout], _cells(layout, data['rows'], en), money=[i for i, (_, v) in enumerate(layout) if (m := accounts.VARIABLE.fullmatch(v)) and m[1].upper() in accounts.MONEY])
+        # The document and the reconciliation code can stand under any heading of the layout.
+        b.sheet('Entry', [h for h, _ in layout], _cells(layout, data['rows'], en), docs=[i for i, (_, v) in enumerate(layout) if (m := accounts.VARIABLE.fullmatch(v)) and m[1].upper() in ('DOC', 'RECO')], money=[i for i, (_, v) in enumerate(layout) if (m := accounts.VARIABLE.fullmatch(v)) and m[1].upper() in accounts.MONEY])
         b.sheet('Totals', ('Nominal', 'Subnominal', 'Account', 'Debit AED', 'Credit AED'), [[*k, *v] for k, v in by.items()] + [['Total', '', '', sum((v[0] for v in by.values()), e.ZERO), sum((v[1] for v in by.values()), e.ZERO)]])
-        b.sheet('Lines', LINE_HEAD, ([k[0], k[2], k[3], k[1], k[4], k[5], Decimal(k[6]), k[9], k[12]] for k in data['lines']))
+        b.sheet('Lines', LINE_HEAD, ([k[0], k[2], k[3], k[1], k[4], k[5], Decimal(k[6]), k[9], k[12]] for k in data['lines']), docs=[LINE_HEAD.index('Reconciliation code')])
         b.sheet('About', ('Field', 'Value'), report_style.grid(facts), listed=False)
     return Path(dest).name
 

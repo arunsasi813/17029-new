@@ -52,7 +52,7 @@ class TwoPCs(unittest.TestCase):
             self.assertEqual(self.run_op(self.b, 'tag-template', dict(sub='M692'))['lines'], 3)
             from openpyxl import load_workbook
             w = load_workbook(path); ws = w.worksheets[0]; head = {c.value: c.column for c in ws[1]}
-            row = {ws.cell(r, head['Document']).value: r for r in range(2, 5)}
+            row = {str(ws.cell(r, head['Document']).value): r for r in range(2, 5)}
             for doc, column, value in (('11', 'RAF', 30), ('11', 'LG', 20), ('12', 'Transfer to', 'M164'), ('13', 'Entry', 'LG')):
                 ws.cell(row[doc], head[column], value)
             w.save(path); w.close()

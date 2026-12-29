@@ -45,7 +45,7 @@ def valid_size(width,height):
 # How the app looks on this PC: preference -> (default, allowed values).
 LOOK={'theme':('system',{'system',*appearance.THEMES}),'shape':('soft',set(appearance.SHAPES)),'motion':('rise',set(appearance.MOTIONS)),'dash_kind':('glance',dashboard.SLIDES),'dash_move':('moved',{'moved','closing'}),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),'dash_group':('review',{'review','remark'}),'manual_columns':('period|doc|tag|branch|remarks|ccy|fc|aed',operations.Shown()),
       'dash_show':('aed',{'aed','n','both'}),'dash_cards':('1',{'0','1'}),'dash_hide':('',dashboard.Hidden()),'dash_young':('split',set(dashboard.YOUNG)),'dash_off':('',dashboard.Hidden(True)),'dash_age_style':('table',{'table','chart'}),'dash_pct':('10',impact.Percent()),'dash_pcts':('',impact.Percent(True)),'dash_linked':('0',{'0','1'}),'dash_emdpaid':('0',{'0','1'}),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('1',{'0','1'}),'reco_mode':('exchange',{'exchange','no-line'}),'gen_rates':('differ',set(rates.WAYS)),'gen_interim':('0',{'0','1'}),'gen_part':('0',{'0','1'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
-      'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES))}
+      'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES)),'document_numbers':('documents',set(report_style.NUMBERS))}
 
 
 def read_preferences(path):
@@ -80,7 +80,7 @@ class Bridge:
         if not top: year_ops.link(self)
         if not defer: self._open()
         self._prefs_path=data/'display-preferences.json'; self._prefs_lock=Lock()
-        self._prefs=read_preferences(self._prefs_path); report_style.use(self._prefs['report_style']); report_style.logo_from(lambda:report_logo.current(self._home))
+        self._prefs=read_preferences(self._prefs_path); report_style.use(self._prefs['report_style']); report_style.numbers(self._prefs['document_numbers']); report_style.logo_from(lambda:report_logo.current(self._home))
         self._lanes={}; self._pool=self._lane('light')  # jobs.py says which job goes where
         # Write locks and presence heartbeat; see coord.py and coord_ops.py.
         root=Path(lock_folder) if lock_folder else data/'coord'
@@ -690,11 +690,11 @@ class Bridge:
             os.startfile(str(self._data));return 'Opened the current workspace in File Explorer.'
 
         if op=='appearance':
-            return dict(themes=[[k,name,note] for k,(name,note,_) in appearance.THEMES.items()],shapes=[[k,*v] for k,v in appearance.SHAPES.items()],motions=[[k,*v] for k,v in appearance.MOTIONS.items()],styles=[dict(v,key=k) for k,v in report_style.STYLES.items()])
+            return dict(themes=[[k,name,note] for k,(name,note,_) in appearance.THEMES.items()],shapes=[[k,*v] for k,v in appearance.SHAPES.items()],motions=[[k,*v] for k,v in appearance.MOTIONS.items()],styles=[dict(v,key=k) for k,v in report_style.STYLES.items()],numbers=[[k,*v] for k,v in report_style.NUMBERS.items()])
         if op=='save-appearance':
             changes={k:q[k] for k in LOOK if k in q}
             if not changes or any(not isinstance(v,str) or v not in LOOK[k][1] for k,v in changes.items()):raise ValueError('Choose a listed option.')
-            self._write_preferences(**changes); report_style.use(self._prefs['report_style']);return changes
+            self._write_preferences(**changes); report_style.use(self._prefs['report_style']); report_style.numbers(self._prefs['document_numbers']);return changes
         if op=='dashboard':return dashboard.read(self._data,q,perms['off'])
         if op=='dashboard-items':return dashboard.items(self._data,q,perms['off'])
         if op=='dashboard-export':

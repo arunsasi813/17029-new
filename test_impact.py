@@ -132,7 +132,7 @@ class Rules(Base):
             dest = self.home / 'impact.xlsx'; self.picks(dest); self.op('dashboard-export', **Q); w = load_workbook(dest)
             self.assertEqual(w.sheetnames, ['Report', 'Impact', 'Ageing, AED', 'Ageing, documents', 'By subnominal, AED', 'By subnominal, documents', 'Documents']); self.assertIn(impact.WARNING, [c for r in w['Report'].iter_rows(values_only=True) for c in r])
             table = {r[0]: r for r in w['Impact'].iter_rows(values_only=True)}; self.assertEqual((table['RAF'][1:6], table['Paid Seat'][8]), ((1, 20, 120, 120, 0), 'by the Paid Seat file: 1, AED -50.00'))
-            head, *rows = w['Documents'].iter_rows(values_only=True); self.assertEqual(sorted((r[1], r[0], r[2], float(r[6])) for r in rows if r[0] != 'Total'), sorted([('M164', t(1), 'RAF', 120), ('M164', t(2), 'Paid Seat', -50), ('M164', t(3), 'Possible P&L impact', 70), ('M164', t(4), 'Possible P&L impact', 30), ('M205', t(4), 'Possible P&L impact', 30)]))
+            head, *rows = w['Documents'].iter_rows(values_only=True); self.assertEqual(sorted((r[1], str(r[0]), r[2], float(r[6])) for r in rows if r[0] != 'Total'), sorted([('M164', t(1), 'RAF', 120), ('M164', t(2), 'Paid Seat', -50), ('M164', t(3), 'Possible P&L impact', 70), ('M164', t(4), 'Possible P&L impact', 30), ('M205', t(4), 'Possible P&L impact', 30)]))
             self.op('dashboard-export', **Q, items='1', cat='paid'); w = load_workbook(dest); self.assertEqual((w.sheetnames, w['Documents'].max_row), (['Report', 'Documents'], 3 if w['Documents'].cell(3, 1).value == 'Total' else 2))
 
     def test_what_is_switched_off(self):

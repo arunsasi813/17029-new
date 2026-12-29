@@ -66,6 +66,15 @@ class Look(unittest.TestCase):
         self.assertFalse(self.b.call('save-appearance', {'shape': 'round'})['ok'])
         r = self.ok('appearance'); self.assertEqual(([x[0] for x in r['shapes']], [x[0] for x in r['motions']]), (list(appearance.SHAPES), list(appearance.MOTIONS)))
 
+    def test_document_numbers_are_numbers_or_text(self):
+        """The option of this PC: on at first, kept, and used for the next Excel file at once."""
+        import report_style
+        self.addCleanup(report_style.numbers, 'documents'); self.assertEqual([x[0] for x in self.ok('appearance')['numbers']], ['documents', 'invoices', 'off']); self.assertEqual(self.ok('preferences')['document_numbers'], 'documents')
+        for key, places in (('off', set()), ('invoices', {0, 1}), ('documents', {0})):
+            self.ok('save-appearance', {'document_numbers': key}); self.assertEqual(report_style.documents(['Document', 'Invoice']), places); self.assertEqual(desktop.read_preferences(self.b._prefs_path)['document_numbers'], key)
+        self.assertFalse(self.b.call('save-appearance', {'document_numbers': 'some'})['ok'])
+        page = appearance.page(); self.assertIn('id="numbers-row"', page)
+
     def test_a_pc_that_used_a_metal_theme_gets_another(self):
         path = self.home / 'p.json'
         for was, now in appearance.GONE.items():

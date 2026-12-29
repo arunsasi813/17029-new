@@ -107,7 +107,7 @@ class Lists(Home):
         self.assertEqual(bs.template(self.home, path, dict(times='3')), dict(file='template.xlsx', lines=3, rows=9))
         w = load_workbook(path); ws = w['Split']; head = [c.value for c in ws[1]]
         self.assertEqual(head, [*bs.LINE, *bs.PART, bs.LEFT])
-        self.assertEqual([c.value for c in ws[2]][:9], [self.usd, 'M164', '2026-09', '2858200001', None, 'Sale', 'USD', 27.23, 100])
+        self.assertEqual([c.value for c in ws[2]][:9], [self.usd, 'M164', '2026-09', 2858200001, None, 'Sale', 'USD', 27.23, 100])
         self.assertRegex(ws.cell(2, 17).value, r'^=IF\(COUNTIFS\(\$A\$2:\$A\$1010,\$A2,\$M\$2:\$M\$1010,"<>"\)=0,"",ROUND\(\$I2-SUMIFS')
         self.assertEqual([ws.cell(i, 1).value for i in range(2, 12)], [self.usd] * 3 + [self.minus] * 3 + [self.other] * 3 + [None])
         at = {h: i for i, h in enumerate(head, 1)}

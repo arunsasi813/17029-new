@@ -161,8 +161,8 @@ class Others(Home):
         self.assertNotIn('Other subnominals', [g for g, _ in register_values.columns((), self.home)])
         other_subs.compute(self.home, 'M164', 'ana')
         by = {r['Document']: r for r in heads()}
-        self.assertEqual((by['2858000001'][name], by['2858000001']['Document open in'], by['2858000002'][name]), (5, 'M205', None))
-        self.assertTrue(by['2858000002']['Other subnominals computed'].startswith('20'))
+        self.assertEqual((by[2858000001][name], by[2858000001]['Document open in'], by[2858000002][name]), (5, 'M205', None))
+        self.assertTrue(by[2858000002]['Other subnominals computed'].startswith('20'))
         self.assertIn('Other subnominals', [g for g, _ in register_values.columns((), self.home)])
         self.assertNotIn('Other subnominals', [g for g, _ in register_values.columns({'others'}, self.home)])
 

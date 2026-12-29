@@ -109,5 +109,81 @@ class Styles(unittest.TestCase):
         self.assertEqual(load_workbook(self.home / 'd.xlsx')['S']['B2'].value, 1.5)
 
 
+class Documents(unittest.TestCase):
+    """Document numbers as numbers, each line by itself."""
+    NUMBERS = ['1', '2858212345', '1762858212345', '999999999999999', '100000000000000']
+    TEXTS = ['0', '0002858212', '1000000000000000', '9999999999999999', '395090/26-27', '3950992627R', '2858 212345', '176-2858212345', '2858212345,2858212346', '2,858,212,345', '2858.5', '-2858212345', '+28', '1E5', '=1+1', '\u0662\u0668',
+             '\u00b2', '2858212345a', 'USD122926692', 'a|2', "2858'", '<28>', ' 2858212345', '2858212345 ', '28\n58']
+    HEAD = ('Subnominal', 'Document', 'Invoice', 'OF DOC', 'Accounted AED')
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.home = Path(t.name); self.addCleanup(rs.numbers, 'documents')
+
+    def cells(self, rows, headers=HEAD, **kw):
+        """{(row, column): (value, number format)} of the sheet in Excel."""
+        with rs.Book(self.home / 'd.xlsx', 'T') as b:
+            b.sheet('S', headers, rows, (4,) if headers is self.HEAD else (), **kw)
+        w = load_workbook(self.home / 'd.xlsx')
+        try:
+            return {(c.row, c.column): (unescape(c.value) if isinstance(c.value, str) else c.value, c.number_format) for r in w['S'].iter_rows(min_row=2) for c in r if c.value is not None}
+        finally:
+            w.close()
+
+    def ways(self, values):
+        """The rows written by Python, put together by SQLite and by DuckDB, each before and after the first rows that set the widths."""
+        import sqlite3
+        import duckdb
+        fill = [('M1', '7', '', '', '1.00')] * rs.SAMPLE
+        rows = [*(('M1', v, v, v, '1.00') for v in values), *fill, *(('M1', v, v, v, '1.00') for v in values)]
+        lite, duck, names = sqlite3.connect(':memory:'), duckdb.connect(), ('sub', 'doc', 'inv', 'ofdoc', 'aed')
+        for c in (lite, duck):
+            c.execute('CREATE TABLE t(id INTEGER,sub TEXT,doc TEXT,inv TEXT,ofdoc TEXT,aed TEXT)'); c.executemany('INSERT INTO t VALUES(?,?,?,?,?,?)', [(n, *r) for n, r in enumerate(rows)])
+        out = [self.cells(iter(rows)), self.cells(lambda cells: cells.rows(lite, names, 'FROM t ORDER BY id')), self.cells(lambda cells: cells.rows(duck, names, 'FROM t ORDER BY id'))]
+        lite.close(); duck.close(); return out
+
+    def test_every_way_of_writing_gives_the_same(self):
+        values = self.NUMBERS + self.TEXTS; last = len(values) + rs.SAMPLE
+        for key, columns in (('documents', (2, 4)), ('invoices', (2, 3, 4)), ('off', ())):
+            rs.numbers(key); one, *others = self.ways(values)
+            for other in others:
+                self.assertEqual({k: (one.get(k), other.get(k)) for k in {*one, *other} if one.get(k) != other.get(k)}, {}, key)
+            for start in (2, last + 2):
+                for j in (2, 3, 4):
+                    got = [one[start + i, j] for i in range(len(values))]
+                    want = [(int(v), '0') if j in columns and v in self.NUMBERS else (v, 'General') for v in values]
+                    self.assertEqual(got, want, (key, start, j))
+
+    def test_cells_made_beforehand(self):
+        """The columns of the registers come in portions made by DuckDB (register_values.ready)."""
+        import duckdb
+        head = ('Subnominal', 'Conjunction ticket', 'Conjunction AED'); db = duckdb.connect(); some = self.NUMBERS + [v for v in self.TEXTS if v.isprintable() and v == v.strip()]
+        db.execute('CREATE TABLE t(n INTEGER,x TEXT,y TEXT)'); db.executemany('INSERT INTO t VALUES(?,?,?)', [(n, v, '1.50') for n, v in enumerate(some)])
+        for key in ('documents', 'off'):
+            rs.numbers(key); got = self.cells(lambda cells: ((rs.READY, f'<c r="A{rs.ROW}" t="inlineStr"><is><t>M1</t></is></c>' + r[0], 0) for r in db.execute(f"SELECT {cells.made(1, [('x', False), ('y', True)])} FROM t ORDER BY n").fetchall()), head)
+            self.assertEqual([got[n, 2] for n in range(2, len(some) + 2)], [(int(v), '0') if key == 'documents' and v in self.NUMBERS else (v, 'General') for v in some], key)
+        db.close()
+
+    def test_the_file_opens_without_exponents_or_separators(self):
+        got = self.cells([('M1', 1762858212345, None, 2858212345, D('5.00')), ('M1', '1762858212345', None, None, None)]); self.assertEqual([got[2, 2], got[2, 4], got[3, 2]], [(1762858212345, '0'), (2858212345, '0'), (1762858212345, '0')])
+        with zipfile.ZipFile(self.home / 'd.xlsx') as z:
+            self.assertIn('<v>1762858212345</v>', z.read('xl/worksheets/sheet2.xml').decode())
+            wide = [float(x) for x in re.findall(r'<col min="2" max="2" width="([\d.]+)"', z.read('xl/worksheets/sheet2.xml').decode())]
+        self.assertTrue(15 <= wide[0] < 20, wide)  # wide enough for all digits: a number that does not fit is shown as ####
+
+    def test_which_columns(self):
+        yes = ['Document', 'Document Number', 'Doc', 'doc', 'Doc No.', 'Document no', 'Ticket', 'ticket', 'Ticket Number', 'Original Document', 'Original ticket', 'original_ticket', 'Original Ticket', 'Root Original Ticket', 'Direct original', 'Reissued Ticket',
+               'Linked ticket', 'Next ticket', 'Stored ticket', 'Conjunction ticket', 'EMD', 'EMD number', 'emd', 'OF DOC', 'ofdoc', 'OF document', 'OF document number', 'OF reference', 'DOCNUM', 'reissued', 'original', 'ref.doc', 'Requested Refund Document']
+        no = ['Documents', 'Reconciliation ID', 'Common code', 'Reconciliation Code', 'Reference No', 'Other Reference', 'Line ID', 'Common Line ID', 'Ticket AED', 'Ticket FC', 'EMD FC', 'EMD rows', 'EMD doc total FC', 'LG doc AED', 'Document Seq Name', 'Original ticket open in',
+              'Related documents', 'Conjunction tickets', 'Next month linked ticket', 'Order code', 'Nominal', 'Account Code', 'Period', 'Source line', 'Month', 'Item ID', 'Credit documents', 'Without documents AED', 'Value', 'Matched text']
+        invoices = ['Invoice', 'Invoice Number', 'Invoice / Credit Note', 'Invoice/Credit Note', 'inv', 'invoice', 'PGE Invoice', 'Part invoice']; every = [*yes, *no, *invoices, 'Invoice key', 'Invoices', 'Invoice Date']
+        named = lambda: [every[j] for j in sorted(rs.documents(every))]
+        self.assertEqual(named(), yes); rs.numbers('invoices'); self.assertEqual(named(), yes + invoices); rs.numbers('off'); self.assertEqual(named(), []); self.assertRaises(ValueError, rs.numbers, 'x')
+
+    def test_columns_that_are_named(self):
+        """In the file of an entry the document can stand under any heading."""
+        for key, want in (('documents', 2858212345), ('off', '2858212345')):
+            rs.numbers(key); got = self.cells([('2858212345', '2858212345')], ('Code', 'Text'), docs=[0]); self.assertEqual((got[2, 1][0], got[2, 2][0]), (want, '2858212345'))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -151,7 +151,7 @@ class Take(App):
         self.op('manual-suggest', sub='M164', tolerance='1', kinds='doc'); self.refused('Look for matches first', 'manual-suggest-page', sub='M692')
         dest = self.home / 'S.xlsx'; self.picks(dest); self.op('manual-suggest-export', sub='M164')
         w = load_workbook(dest); a, b = list(w['Suggestions'].values), list(w['Lines'].values); w.close()
-        self.assertEqual((a[0], len(a), len(b), a[3][3:8]), (suggest.HEAD, 5, 9, ('2858000002', 2, 80, -79.5, 0.5)))
+        self.assertEqual((a[0], len(a), len(b), a[3][3:8]), (suggest.HEAD, 5, 9, (2858000002, 2, 80, -79.5, 0.5)))
         import features, workspace
         self.assertIn('manual-suggest-take', workspace.WRITE); self.assertEqual(features.wanted('manual-suggest-take', {}), ['manual.suggest'])
         operations.save_maximum(self.home, '0.10', 'Lower', 'boss'); self.refused('was lowered since', 'manual-suggest-take', sub='M164', every='1', reason='x')

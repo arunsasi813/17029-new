@@ -77,7 +77,7 @@ class Accounting(Base):
         self.assertEqual((self.seen['docs'], self.seen['codes'], self.seen['total'], self.seen['doc_rows'][2:]), (6, 5, 5, [[aed, 1, '0.50', 'Exchange 0.50'], [eur, 1, '2.00', 'Exchange 2.00'], [usd, 4, '-4.95', 'Exchange -4.95']]))
         # The file for OF has the code as well, also with columns of one's own that say <DOC>.
         path = self.home / 'entry.xlsx'; entries.export(self.home, 'E2A2A', path); wb = load_workbook(path)
-        at = [c.value for c in wb['Entry'][1]].index('Reconciliation Code'); self.assertEqual({r[at].value for r in wb['Entry'].iter_rows(min_row=2)}, {'2858212345', '2858212350', aed, eur, usd})
+        at = [c.value for c in wb['Entry'][1]].index('Reconciliation Code'); self.assertEqual({r[at].value for r in wb['Entry'].iter_rows(min_row=2)}, {2858212345, 2858212350, aed, eur, usd})  # codes of a currency stay text
         self.assertEqual([c.value for c in wb['Lines'][1]], list(entries.LINE_HEAD))
         accounts.save_layout(self.home, [['Code', '<DOC>'], ['Nominal', '<NOMINAL>'], ['Net', '<AMOUNT>']], 'boss'); entries.export(self.home, 'E2A2A', path)
         self.assertIn(usd, [r[0].value for r in load_workbook(path)['Entry'].iter_rows()])
@@ -159,9 +159,9 @@ class Accounting(Base):
         entries.export(self.home, 'E2A2A', path)
         wb = load_workbook(path); self.assertEqual(wb.sheetnames, ['Entry', 'Totals', 'Lines', 'About'])
         self.assertEqual([[c.value for c in r] for r in wb['Entry'].iter_rows()], [[h for h, _ in accounts.LAYOUT],
-                         ['E2A2A', 1, 'Dec 2026', '17029', 'M692', None, 'AED', None, 110, '2858212345', 'E2A2A RAF, LG 2858212345'],
-                         ['E2A2A', 2, 'Dec 2026', '21150', 'R01', None, 'AED', 30.5, None, '2858212345', 'E2A2A RAF 2858212345'],
-                         ['E2A2A', 3, 'Dec 2026', '21160', None, None, 'AED', 79.5, None, '2858212345', 'E2A2A LG 2858212345']])
+                         ['E2A2A', 1, 'Dec 2026', '17029', 'M692', None, 'AED', None, 110, 2858212345, 'E2A2A RAF, LG 2858212345'],
+                         ['E2A2A', 2, 'Dec 2026', '21150', 'R01', None, 'AED', 30.5, None, 2858212345, 'E2A2A RAF 2858212345'],
+                         ['E2A2A', 3, 'Dec 2026', '21160', None, None, 'AED', 79.5, None, 2858212345, 'E2A2A LG 2858212345']])
         self.assertEqual([[c.value for c in r] for r in wb['Totals'].iter_rows()][-1], ['Total', None, None, 110, 110])
         accounts.save_layout(self.home, [['Account', '<NOMINAL>-<SUBNOMINAL>'], ['Net', '<AMOUNT>'], ['Text', '<MONTH>/<SUBNO>: AED <AMOUNT>']], 'boss')
         entries.export(self.home, 'E2A2A', path)

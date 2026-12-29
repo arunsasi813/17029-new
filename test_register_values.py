@@ -417,8 +417,8 @@ class Screen(Registers, App):
         rows = self.sheet(path, name)
         known = {name for _, some in rv.columns() for _, name, _ in some} | {'Entered value'}
         doc, at = rows[0].index('Document'), [i for i, h in enumerate(rows[0]) if h in known]
-        self.computed_at = {r[doc]: r[rows[0].index(DATE)] for r in rows[1:]} if DATE in rows[0] else {}
-        return [rows[0][i] for i in at], {r[doc]: {rows[0][i]: r[i] for i in at if r[i] is not None and rows[0][i] != DATE} for r in rows[1:] if any(x is not None for x in r)}
+        self.computed_at = {str(r[doc]): r[rows[0].index(DATE)] for r in rows[1:]} if DATE in rows[0] else {}
+        return [rows[0][i] for i in at], {str(r[doc]): {rows[0][i]: r[i] for i in at if r[i] is not None and rows[0][i] != DATE} for r in rows[1:] if any(x is not None for x in r)}
 
     HELD = ['LG AED', 'RAF AED', 'Paid Seat FC', 'EMD FC, this document', 'EMD FC, related documents', 'Conjunction ticket']  # nothing is loaded for Short / Over
 
@@ -457,7 +457,7 @@ class Screen(Registers, App):
     def test_the_files(self):
         """The columns are always in the download, all of them, also those of a register that holds nothing."""
         first = {'LG doc AED': -20, 'LG related AED': -60, 'RAF related AED': 9, 'EMD doc coupon 1 FC': 'USD 10.00', 'EMD doc coupon 2 FC': 'EUR 1,020.50', 'EMD doc total FC': 'EUR 1,020.50 + USD 10.00', 'EMD related coupon 3 FC': 7, 'EMD related total FC': 7,
-                 'Conjunction ticket': '2858200003', 'Conjunction AED': -300, 'Conjunction FC': -81.69}
+                 'Conjunction ticket': 2858200003, 'Conjunction AED': -300, 'Conjunction FC': -81.69}
         names = [name for _, some in rv.columns({'others'}) for _, name, _ in some]  # nobody computed the other subnominals
         head, got = self.saved('export-pool', 'Exception Pool')
         self.assertEqual((head, got['2858200002'], got['2858200005'], got['INV 1'], len(got)), (names, first, {'Paid Seat doc FC': 12}, {}, 4))
@@ -497,7 +497,7 @@ class Screen(Registers, App):
         self.assertEqual(self.op('values-export', found='any'), 'values.xlsx')
         rows = self.sheet(path, 'Documents')
         self.assertEqual((rows[0][:10], len(rows)), (['Subnominal', 'Document', 'Lines', 'Currency', 'Open FC', 'Open AED', 'Related documents', DATE, 'LG doc AED', 'LG related AED'], 3))
-        self.assertEqual([x for i, x in enumerate(rows[1][:10]) if i != 7], ['M164', '2858200002', 1, 'USD', 100, 367.25, '2858200001', -20, -60])
+        self.assertEqual([x for i, x in enumerate(rows[1][:10]) if i != 7], ['M164', 2858200002, 1, 'USD', 100, 367.25, '2858200001', -20, -60])
         self.assertEqual(self.facts(path)['Selection'], 'Found in any register')
         self.picks(None)
         self.assertIsNone(self.op('values-export'))
