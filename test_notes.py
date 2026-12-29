@@ -49,6 +49,34 @@ class Notes(Home):
         r = self.run_list('OF DOC\tSubnominal\tComment\nR77\tM692\tone\n'); self.assertEqual((r['lines'], self.texts(x)[0], self.texts(y)[0]), (1, 'both', 'one'))
         r = self.run_list('OF DOC\tTicket\tComment\nR77\t0000000005\tby ticket\nR78\t0000000005\tneither\n'); self.assertEqual((r['lines'], r['missing'], self.texts(x)[0]), (1, 1, 'by ticket'))
 
+    def test_each_row_for_its_common_line_id(self):
+        """A list with a Line ID and a Common Line ID: each row is for its line, or for every open line with that ID."""
+        later = self.item('0000000001', '3', period='2026-08'); refund = self.item('0000000001', '4', tag='Refund'); bare = self.item('', '9', inv='X1')
+        d, spot = self.data(f'Line ID\tRevision\tCommon Line ID\tSubnominal\tComment\n{self.a}\t7\tS0000000001\tM164\tfor all\n{bare}\t\t\tM164\tits own\n')
+        one = notes.check(self.home, d, spot, 'replace')
+        self.assertEqual((one['lines'], one['problems']), (1, 1))  # the revision is that of another version of the line
+        many = notes.check(self.home, d, spot, 'replace', by='common')
+        self.assertEqual((many['lines'], many['problems']), (3, 0)); self.assertNotEqual(one['proof'], many['proof'])
+        self.assertRaisesRegex(ValueError, 'Check the list again', notes.apply, self.home, d, spot, 'replace', many['proof'])
+        notes.apply(self.home, d, spot, 'replace', many['proof'], by='common')
+        self.assertEqual([self.texts(u)[0] for u in (self.a, later, bare, refund, self.b)], ['for all', 'for all', 'its own', '', ''])  # M692 is another subnominal
+        self.assertRaisesRegex(ValueError, 'what each row is for', notes.check, self.home, d, spot, 'replace', None, 'x')
+
+    def test_template_with_one_row_for_each_common_line_id(self):
+        from openpyxl import load_workbook
+        self.item('0000000001', '3', period='2026-08'); self.item('', '9', inv='X1')
+        reports.save_line(self.home, self.a, 0, {'comment': 'mine', 'remarks': 'Reviewed and cleared in Nov'})
+        path = self.home / 't.xlsx'
+        self.assertEqual(reports.export(self.home, 'template', 'M164', '', path, common=True), 't.xlsx')
+        w = load_workbook(path); rows = [list(r) for r in w['Annotations'].iter_rows(values_only=True)]
+        self.assertEqual(tuple(rows[0]), reports.COMMON)
+        self.assertEqual([r[:9] for r in rows[1:]], [['S0000000001', 'M164', 2, f'2026-08 to {MONTH}' if MONTH > '2026-08' else f'{MONTH} to 2026-08', '0000000001', 13, '(several)', '(several)', None], ['S0000000002', 'M164', 1, MONTH, '0000000002', 7, 'old', None, None]])
+        self.assertIn('Reviewed and cleared in Nov', [r[0] for r in w['Lists'].iter_rows(values_only=True)])  # in use, so it is offered
+        self.assertEqual([d.showErrorMessage for d in w['Annotations'].data_validations.dataValidation], [False])
+        w['Annotations'].cell(2, reports.COMMON.index('Final remarks') + 1, 'Reviewed and cleared in Dec 2026'); w.save(path)
+        d = lookup.read_file(path, 'Annotations'); r = notes.check(self.home, d, notes.columns(d['headers'], d['rows']), 'replace')
+        self.assertEqual((r['lines'], r['new_remarks'], r['problems']), (2, [], 0))
+
     def test_a_long_list_does_not_read_every_open_line_for_each_row(self):
         for text in ('Ticket\tComment\n0000000001\tx', 'OF DOC\tComment\nR77\tx', 'OF DOC\tSubnominal\tPeriod\tComment\nR77\tM164\t2026-09\tx', 'Invoice No\tComment\n777R\tx', f'Line ID\tComment\n{self.a}\tx'):
             d, spot = self.data(text)

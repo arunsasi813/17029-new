@@ -23,7 +23,7 @@ SUB = {
     'reco-generate': 'Reconciliation', 'reco-check': 'Reconciliation', 'reco-all-preview': 'Reconciliation', 'reco-all-approve': 'Reconciliation',
     'subnominal-save': 'Subnominal status',
     'ar-ccd': 'Breaking up Pending AR',
-    'entry-generate': 'Entry', 'gap-post': 'Difference with OF',
+    'entry-generate': 'Entry', 'gap-post': 'Difference with OF', **dict.fromkeys(('entry-allocate', 'entry-allocation-free', 'entry-allocation-none', 'entry-allocation-clear'), 'Allocation for entries'),
 }
 # Previews that keep the subnominal held while its screen stays open (released on leaving the
 # screen, after 20 minutes without input, or when the user agrees to a request).
@@ -42,6 +42,7 @@ GLOBAL = {
     'side-save': ('config', 'Debit and credit subnominals'), 'sub-parts-save': ('config', 'Switches of a subnominal'), 'gap-limit-save': ('config', 'Largest monthly difference'), 'prepared-switch': ('config', 'Document 360 in advance'), 'closing-day-save': ('config', 'Closing day of a month'), 'report-logo-save': ('config', 'Logo of the reports'), 'switch-save': ('config', 'Switches of the workspace'), 'notes-remarks': ('config', 'Accounts and final remarks'),
     **dict.fromkeys(('input-review-save', 'input-review-change'), ('config', 'Comparisons of the file review')),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'review-save', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and final remarks')),
+    'entry-option-save': ('config', 'Options of the entries'),
     **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),
     'settings-folder-save': ('settings', 'Data folder setting'),
     'storage-compact': ('settings', 'Storage clean-up'), 'storage-clean': ('settings', 'Storage clean-up'),
@@ -96,7 +97,7 @@ def plan(bridge, op, q):
         return [scope], activity, None, False
     if op == 'erase-apply':
         return sorted({scope for scope, _ in GLOBAL.values()}) + _subs([q.get('sub', '')]), 'Deleting data of a subnominal', None, False
-    if op in ('restore-apply', 'year-close', 'year-delete', 'year-mend', 'year-setup'):
+    if op in ('restore-apply', 'year-delete', 'year-mend'):
         import pool
         with closing(pool.db(home)) as c:
             subs = [r[0] for r in c.execute('SELECT sub FROM scope')]
@@ -106,8 +107,6 @@ def plan(bridge, op, q):
     if op == 'part-back':
         import opening_parts
         return _subs([opening_parts.sub_of(home, q.get('id'))]), 'Documents of an opening', None, False
-    if op == 'year-lines-add':
-        return _subs((bridge._files.get('closing lines') or {}).get('subs', ())), 'Exceptions at the closing', None, False
     if op == 'ar-clear':
         subs = [q['sub']] if str(q.get('sub', '')).strip() else _pending_subs(home)
         return _subs(subs), 'Receivables breakup clearing', None, False

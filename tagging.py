@@ -22,6 +22,7 @@ from uuid import uuid4
 
 import accounts
 import engine as e
+import holding
 import notes
 import of_feed
 import offsets
@@ -40,11 +41,11 @@ from opening_workbook import opening_amount
 SHEET = 'Exceptions'
 FIXED = ('Line ID', 'Revision', 'Subnominal', 'Period', 'Document', 'Invoice', 'Branch', 'Sale / Refund', 'Currency', 'Accounted AED', 'Current final remarks', 'Current comment')
 FIELDS = {
-    'uid': ('line id', 'lineid', 'line'), 'version': ('revision',), 'doc': ('document', 'document number', 'ticket', 'ticket number'), 'inv': ('invoice', 'invoice number'),
+    'uid': ('line id', 'lineid', 'line'), 'version': ('revision',), 'common': notes.FIELDS['common'][1], 'doc': ('document', 'document number', 'ticket', 'ticket number'), 'inv': ('invoice', 'invoice number'),
     'ofdoc': ('of doc', 'of document'), 'sub': ('subnominal', 'sub nominal', 'sub'), 'period': ('period', 'month', 'accounting period'), 'entry': ('entry', 'account'),
     'to': ('transfer to', 'to subnominal', 'other subnominal code'), 'part': ('transfer amount',), 'remarks': ('final remarks', 'final remark', 'remarks', 'remark'), 'comment': ('comment', 'comments'), 'notes': ('notes', 'note'),
 }
-KEYS = ('uid', 'doc', 'inv', 'ofdoc', 'sub', 'period')
+KEYS = ('uid', 'common', 'doc', 'inv', 'ofdoc', 'sub', 'period')
 CLEAR = notes.CLEAR
 LIMIT = 100_000
 GIVE = 20_000  # lines given an account on the screen in one go
@@ -61,29 +62,30 @@ def prepare(c):
     c.execute("CREATE INDEX IF NOT EXISTS item_account_entry ON item_account(entry) WHERE entry<>''")
 
 
+FREE = 'Take it out under Entries > Allocation first.'
+
+
 def held(c, uid):
-    """The entry a line is in, or ''."""
-    r = c.execute('SELECT entry FROM item_account WHERE line_uid=?', (uid,)).fetchone()
-    return r[0] if r else ''
+    """The entry a line is in or kept for, or ''."""
+    return holding.of(c, uid)[0]
 
 
 def refuse(c, uids, doing):
     """ValueError when one of the lines is in an entry that still waits for its posting."""
     for uid in uids:
-        entry = held(c, uid)
+        entry, kept = holding.of(c, uid)
         if entry:
-            raise ValueError(f'Line {uid} is in entry {entry} and cannot be {doing}. Cancel the entry first.')
+            raise ValueError(f'Line {uid} is ' + (f'kept for entry {entry} of another subnominal and cannot be {doing}. {FREE}' if kept else f'in entry {entry} and cannot be {doing}. Cancel the entry first.'))
 
 
 def inherit(c, parent, children):
     """The parts of a split line keep its account and its order code."""
+    refuse(c, [parent], 'split')
     order_codes.inherit(c, parent, children)
     more_notes.inherit(c, parent, children)
-    r = c.execute('SELECT account,to_sub,entry FROM item_account WHERE line_uid=?', (parent,)).fetchone()
+    r = c.execute('SELECT account,to_sub FROM item_account WHERE line_uid=?', (parent,)).fetchone()
     if not r:
         return
-    if r['entry']:
-        raise ValueError(f'Line {parent} is in entry {r["entry"]} and cannot be split. Cancel the entry first.')
     c.executemany('INSERT INTO item_account(line_uid,account,to_sub,actor) VALUES(?,?,?,?)', [(u, r['account'], r['to_sub'], getpass.getuser()) for u in children])
     c.execute('DELETE FROM item_account WHERE line_uid=?', (parent,))
 
@@ -172,7 +174,7 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
                 raise ValueError('Choose listed accounts for the amount columns.')
             single = [a for a in single if a['key'] in set(chosen)]
         transfer = next((a for a in offered if a['kind'] == 'transfer'), None)
-        listed, subs = [r['text'] for r in accounts.remarks(c)], accounts.subnominals(c)
+        listed, subs = accounts.choices(c), accounts.subnominals(c)
         count = c.execute('SELECT count(*)' + FROM + where, args).fetchone()[0]
         if not count:
             raise ValueError('No open line fits this choice.')
@@ -209,9 +211,9 @@ def template(home, dest, sub='', period='', doc='', remark='', only='all', chose
                                                        error_message='Enter an amount in AED, or leave the cell empty.'))
             columns = ([a['name'] for a in offered] + [CLEAR], [s for s, _, _ in subs], listed)
             for h, values, col, text in (('Entry', columns[0], 'A', 'Choose a listed account.'), ('Transfer to', columns[1], 'B', 'Choose a listed subnominal.'),
-                                         ('Final remarks', columns[2], 'C', 'This text is not in the list. Keep it only when it starts like a linked one, for example "Reviewed and cleared in Nov". An administrator can add others under Accounts & final remarks.')):
+                                         ('Final remarks', columns[2], 'C', '')):
                 if h in at and values:
-                    ws.data_validation(1, at[h], last, at[h], dict(validate='list', source=f'=Lists!${col}$2:${col}${len(values) + 1}', error_title=h, error_message=text, error_type='warning' if h == 'Final remarks' else 'stop'))
+                    ws.data_validation(1, at[h], last, at[h], dict(validate='list', source=f'=Lists!${col}$2:${col}${len(values) + 1}', **(dict(error_title=h, error_message=text) if text else dict(show_error=False))))
             if amounts:  # amber while the amounts typed do not add up to the line
                 cells = ','.join(f'${_col(j)}2' for j in amounts)
                 ws.conditional_format(1, 9, last, 9, dict(type='formula', criteria=f'=AND(COUNT({cells})>0,ROUND(ABS(SUM({cells}))-ABS($J2),2)<>0)', format=b.format(bg_color='#FFE2A8', bold=True)))
@@ -300,15 +302,15 @@ def wishes(c, data, allowed=None):
     """What the rows ask for, by line: ({line uid: wish}, problems, counts, headings not used)."""
     known = accounts.by_key(c)
     spot, amounts, unused = _spot(data['headers'], known)
-    if not any(k in spot for k in ('uid', 'doc', 'inv')):
-        raise ValueError('The list needs a column with the Line ID (or the document). Download the Excel list and fill that one.')
+    if not any(k in spot for k in ('uid', 'common', 'doc', 'inv')):
+        raise ValueError('The list needs a column with the Line ID (or the Common Line ID, or the document). Download the Excel list and fill that one.')
     if not (amounts or any(k in spot for k in ('entry', 'to', 'remarks', 'comment', 'notes'))):
         raise ValueError('The list has no Entry, account or Final remarks column to read.')
     by_name = {a['name'].casefold(): a for a in known.values() if a['kind'] != 'own'}
     transfer = next((a['key'] for a in known.values() if a['kind'] == 'transfer' and a['active']), None)
     subs = {s for s, _, _ in accounts.subnominals(c)}
     keys = {k: spot[k] for k in KEYS if k in spot}
-    out, bad, count, cache = {}, [], dict(rows=0, empty=0, missing=0, problems=0), {}
+    out, bad, count, cache, by_common = {}, [], dict(rows=0, empty=0, missing=0, problems=0), {}, False
     for n, row in enumerate(data['rows'], 2 if data.get('named', True) else 1):
         get = lambda k: row[spot[k]].strip() if k in spot else ''
         shares = [(k, row[i].strip()) for k, i in amounts.items() if row[i].strip()]
@@ -320,6 +322,9 @@ def wishes(c, data, allowed=None):
         name = ''
         try:
             where, args, name = notes._where(row, keys)
+            if where.startswith(notes.COMMON) and not by_common:
+                notes._by_common(c)
+                by_common = True
             found = c.execute("SELECT i.line_uid,i.sub FROM item i JOIN scope s ON s.sub=i.sub WHERE s.active=1 AND i.state IN ('open','pending') AND " + where, args).fetchall()
             mine = [r['line_uid'] for r in found if allowed is None or r['sub'] in allowed]
             if not mine:
@@ -387,6 +392,8 @@ def _change(r, w, known, ready):
     """The change to a line as a dict, or None when it is already as wished. r: the line with its account (tagged, to_sub, entry)."""
     if r['entry']:
         raise ValueError(f'The line is in entry {r["entry"]}. Cancel the entry first.')
+    if r['kept'] and (w['items'] or w['clear']):  # a comment does no harm
+        raise ValueError(f'The line is kept for entry {r["kept"]} of another subnominal. {FREE}')
     if w['version'] and w['version'] != str(r['annotation_version']):
         raise ValueError('The line changed after the list was downloaded.')
     line = Decimal(r['aed'])
@@ -466,7 +473,8 @@ def _said(x, known, ready):
     return '; '.join(text)[:300] + (' (taken as negative, like the line)' if x['flipped'] else '')
 
 
-LINE = "SELECT i.*,s.active,a.account,a.to_sub,coalesce(a.entry,'') entry FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE i.line_uid=?"
+KEPT = "coalesce((SELECT k.entry FROM entry_kept k JOIN entry n ON n.id=k.entry WHERE k.line_uid=i.line_uid AND n.state='waiting'),'')"
+LINE = f"SELECT i.*,s.active,a.account,a.to_sub,coalesce(a.entry,'') entry,{KEPT} kept FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE i.line_uid=?"
 
 
 def _plan(c, asked, allowed):

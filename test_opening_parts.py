@@ -147,8 +147,8 @@ class Opening(App):
 
     def test_a_new_year_takes_the_line_over(self):
         self.one(); self.save("UPDATE scope SET last='2027-03'")
-        self.op('year-setup', year='2026-27', reason='x'); self.op('balance-paste', kind='year', text='M164\t1000')
-        self.op('year-close', confirm='CLOSE 2026-27', reason='x', registers='{}')
+        import testkit_years as kit
+        kit.set_up(self.home, '2026-27', 'x', 'ana'); kit.balance(self.home, {'M164': '1000'}, '2027-03'); kit.close_app(self.bridge)
         self.home, old = self.bridge._home, self.home
         self.addCleanup(setattr, self, 'home', old)
         self.upload(self.row('2858000001', 1000))

@@ -4,6 +4,7 @@ from contextlib import closing
 from decimal import Decimal
 import closed
 import engine as e
+import holding
 import offsets as o
 import pool
 import wildcard
@@ -126,14 +127,16 @@ def _filter(field,column,value,near):
 
 def search(home,q,allowed=None):
  """The open lines Manual Reco can take. Each field of q that is one of KEYS filters by a part of what the column shows."""
- sub=e.normalize_sub(q.get('sub',''));page,size=o.paging(q.get('page',0),q.get('size',25));where="i.sub=? AND i.state='open' AND i.branch<>'Exchange Impact'";args=[sub]
+ sub=e.normalize_sub(q.get('sub',''));page,size=o.paging(q.get('page',0),q.get('size',25));where="i.sub=? AND i.state='open' AND i.branch<>'Exchange Impact'";args=[sub];kept=0
  if allowed is not None and sub not in allowed:raise ValueError('Subnominal is outside your assignments.')
  with closing(o.connect(home)) as c,c:
-  c.execute('BEGIN');o.active(c,sub);cols=columns(c)
+  c.execute('BEGIN');o.active(c,sub);cols=columns(c);held=holding.sql(c,'i.')
   for field in KEYS:
    value=str(q.get(field,'')).strip()
    if len(value)>500:raise ValueError('Filter too long.')
    if value:found,extra=_filter(field,cols[field],value,field=='doc' and q.get('conjunction')=='1');where+=' AND '+found;args+=extra
+  if held!='0' and q.get('kept')!='1':  # lines that wait for the posting of an entry are listed only when asked for
+   kept=c.execute(f'SELECT count(*) FROM item i WHERE {where} AND {held}',args).fetchone()[0];where+=f' AND NOT {held}'
   total=c.execute('SELECT count(*) FROM item i WHERE '+where,args).fetchone()[0]
   page=min(page,max(0,(total-1)//size))
   if q.get('selection')=='all-filtered':
@@ -142,7 +145,7 @@ def search(home,q,allowed=None):
    return dict(ids=[r[0] for r in rows],aed=[r[1] for r in rows],total=total)
   ids=[r[0] for r in c.execute('SELECT i.id FROM item i WHERE '+where+' ORDER BY i.id LIMIT ? OFFSET ?',(*args,size,page*size))]
   rows=[list(r) for r in c.execute(f"SELECT {','.join(cols[k] for k in KEYS)} FROM item i WHERE i.id IN ({','.join(map(str,ids)) or 'NULL'}) ORDER BY i.id")]
- return dict(rows=rows,keys=KEYS,headers=(*HEAD,*MORE.values()),total=total,page=page,limit=str(LIMIT))
+ return dict(rows=rows,keys=KEYS,headers=(*HEAD,*MORE.values()),total=total,page=page,limit=str(LIMIT),kept=kept)
 
 def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
  sub=e.normalize_sub(sub)
@@ -158,7 +161,7 @@ def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
   if net is None:raise ValueError(f'Select both positive and negative lines whose net difference is at most AED {tol}.')
   proof=hashlib.sha256(json.dumps([[(r['line_uid'],r['row_token'],r['aed'],r['annotation_version']) for r in rows],str(tol)]).encode()).hexdigest()
   # Lines waiting for the posting of an entry may be matched by hand: they then count as cleared there.
-  held=sorted({r[0] for r in c.execute("SELECT entry FROM item_account WHERE entry<>'' AND line_uid IN (SELECT value FROM json_each(?))",(json.dumps(ids),))})
+  held=sorted({x for u in ids if (x:=holding.of(c,u)[0])})
   if token is None:return dict(proof=proof,net=str(net),count=len(rows),limit=str(tol),maximum=str(maximum(c)),entries=held)
   if token!=proof:raise ValueError('Selection or tolerance changed. Preview again.')
   from intake import reason_text

@@ -89,7 +89,7 @@ def template(home, path, sub='', period='', run=''):
     period = e.period_key(period) if period.strip() else ''
     net, rows, gaps = _draft(home, run, sub, period) if run else ('', [], [])
     with closing(pool.db(home)) as c:
-        listed = [r['text'] for r in accounts.remarks(c)]
+        listed = accounts.choices(c)
     values = dict(sub=sub, period=period, net=net or '')
     with report_style.Book(path, 'Exceptions of a month', cover=False) as b:
         s, look = b.book.add_worksheet('Setup'), b.look
@@ -126,8 +126,7 @@ def template(home, path, sub='', period='', run=''):
         b.sheet('Exceptions', HEADERS, rows, (4, 5), widths=dict(enumerate((22, 24, 22, 11, 18, 24, 18, 18, 14, 32, 28, 28, 30, 18))), freeze=0,
                 text=(0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13))
         at = HEADERS.index('Final remarks')  # other texts stay possible: a month can bring remarks written before the list was kept
-        b.book.get_worksheet_by_name('Exceptions').data_validation(1, at, len(rows) + 2000, at, dict(validate='list', source=f'=Lists!$A$2:$A${len(listed) + 1}', error_type='information', error_title='Final remarks',
-                                                                   error_message='This text is not in the list of final remarks. An administrator can add it under Accounts & final remarks.'))
+        b.book.get_worksheet_by_name('Exceptions').data_validation(1, at, len(rows) + 2000, at, dict(validate='list', source=f'=Lists!$A$2:$A${len(listed) + 1}', show_error=False))
         b.sheet('Lists', ('Final remarks',), [(x,) for x in listed], listed=False)
         if gaps:
             b.sheet('Differences', g.BRIDGE, gaps, (6, 7, 8))

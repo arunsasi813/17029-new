@@ -2,8 +2,11 @@
 
   1. preview() gathers the open lines of a subnominal that carry the chosen remark and an account
      (tagging.py) and builds the accounting: one line on the 17029 side for each document, and one
-     for each account the document goes to. Accounts set up as "one line for the whole entry"
-     (Exchange) are added up over all documents.
+     for each account the document goes to. Every line has a reconciliation code: OF shows it with the posting,
+     and the app reads it as the document of the posting (generation.py). It is the document. Accounts set up as "one line
+     for the whole entry" (Exchange) are not posted by document: their lines are added up by currency, with one line on each
+     side under a code of its own, currency, day and subnominal: USD122926692 (code_of()). Without the option for it (switches.py) the
+     17029 side has the documents, and the account one line for all of them.
   2. generate() saves exactly what was previewed under a new entry ID. The lines get the comment and
      remark chosen and stay in the Exception Pool; export() writes the Excel file as often as needed.
   3. The ID stands in the description of every line of the entry. When an OF file with that description is loaded, fetch()
@@ -12,8 +15,8 @@
   4. When a later month brings the postings of that OF document into the pool, clear() offsets each
      document of the entry against its posting, with a reconciliation ID like any other.
 
-A transfer is also shown to the subnominal that receives it (incoming), until somebody there marks
-it as seen. An amount is positive for a debit, as the Accounted Value of OF: a line of AED 100.00 in
+A transfer is also shown to the subnominal that receives it, which keeps its own lines for it (allocations.py). With allocation
+switched off it is only listed there (incoming), until somebody marks it as seen. An amount is positive for a debit, as the Accounted Value of OF: a line of AED 100.00 in
 the pool is taken off 17029 with a credit of 100.00 and is debited to its account.
 """
 import getpass
@@ -29,8 +32,10 @@ from itertools import groupby
 from pathlib import Path
 
 import accounts
+import allocations
 import closed
 import engine as e
+import holding
 import offsets
 import of_feed
 import operations
@@ -39,13 +44,14 @@ import pool
 import report_style
 import review
 import shared_tags
+import switches
 import tagging
 
 HEAD = ('Entry', 'Subnominal', 'Month', 'Generated', 'By', 'Documents', 'Lines', 'Debit AED', 'OF reference', 'State')
-ROW_HEAD = ('Line', 'Document', 'Nominal', 'Subnominal', 'Cost centre', 'Debit AED', 'Credit AED', 'Account', 'Description')
-DOC_HEAD = ('Document', 'Lines', 'AED', 'Taken to')
-LINE_HEAD = ('Line ID', 'Period', 'Document', 'Invoice', 'Currency', 'Accounted AED', 'Account', 'Comment')
-CHECK_HEAD = ('Document', 'Open lines', 'Entry AED', 'Posted in OF AED', 'Difference AED', 'State')
+ROW_HEAD = ('Line', 'Document', 'Reconciliation code', 'Nominal', 'Subnominal', 'Cost centre', 'Debit AED', 'Credit AED', 'Account', 'Description')
+DOC_HEAD = ('Reconciliation code', 'Lines', 'AED', 'Taken to')
+LINE_HEAD = ('Line ID', 'Period', 'Document', 'Reconciliation code', 'Invoice', 'Currency', 'Accounted AED', 'Account', 'Comment')
+CHECK_HEAD = ('Reconciliation code', 'Open lines', 'Entry AED', 'Posted in OF AED', 'Difference AED', 'State')
 IN_HEAD = ('Entry', 'From', 'To', 'Month', 'Documents', 'Transfer AED', 'OF reference', 'State', 'Generated', 'By')
 IN_DOC_HEAD = ('Document', 'Transfer AED', 'Open lines here', 'Open AED here', 'After the entry AED', 'Result')
 SHOW = 200
@@ -103,11 +109,33 @@ def _choice(c, q, allowed):
                 skip=sorted({str(x) for x in q.get('skip') or []}))
 
 
+def code_of(sub, ccy, day=None):
+    """The reconciliation code of what a subnominal posts by currency: USD122926692 is USD, 29 Dec 2026 and M692."""
+    return f'{(ccy or "AED").strip().upper()}{(day or date.today()).strftime("%m%d%y")}{sub[1:]}'
+
+
+def _by_currency(c, lines, sub):
+    """The lines as they are posted: each with the code it goes under as ref, those of an account without documents by currency, after the others."""
+    if not switches.on(c, 'entry-currency'):
+        return lines
+    whole = {k for k, a in accounts.by_key(c).items() if a['single'] and a['kind'] == 'account'}
+    if not any(r['account'] in whole for r in lines):
+        return lines
+    out, later = [], {}
+    for r in lines:
+        if r['account'] in whole:
+            code = code_of(sub, r['ccy'])
+            later.setdefault(code, []).append(dict(r, ref=code, code=True, own=r['ref']))
+        else:
+            out.append(r)
+    return out + [r for code in sorted(later) for r in later[code]]
+
+
 def _lines(c, want):
     """The open lines with the remark, in document order: those with an account chosen here, and [lines, AED] of those without one."""
     sql = ("SELECT i.id,i.line_uid,i.period,i.doc,i.inv,i.ofdoc,i.ccy,i.aed,i.comment,i.remarks,i.annotation_version,a.account,a.to_sub,"
            "coalesce(nullif(trim(i.doc),''),nullif(trim(i.inv),''),nullif(trim(i.ofdoc),''),'') AS ref FROM item i LEFT JOIN item_account a ON a.line_uid=i.line_uid "
-           f"WHERE i.sub=? AND i.state IN ('open','pending') AND {accounts.carries('i.')} AND coalesce(a.entry,'')=''")
+           f"WHERE i.sub=? AND i.state IN ('open','pending') AND {accounts.carries('i.')} AND NOT {holding.busy(c, 'i.')}")
     args = [want['sub'], want['remark']]
     if want['period']:
         sql += ' AND i.period=?'; args.append(want['period'])
@@ -120,7 +148,7 @@ def _lines(c, want):
             out += 1
         else:
             taken.append(r)
-    return taken, bare, out, skip
+    return _by_currency(c, taken, want['sub']), bare, out, skip
 
 
 def _values(want, ident, **more):
@@ -138,12 +166,22 @@ def _day(at):
 
 
 def _side(a, values, aed):
-    """One accounting row: [document, nominal, subnominal, cost centre, currency, AED, description, account, to subnominal, 1 for the 17029 side]."""
+    """One accounting row: [reconciliation code, nominal, subnominal, cost centre, currency, AED, description, account, to subnominal, 1 for the
+    17029 side]. The code is the document, but for what is posted by currency (code_of())."""
     get = lambda k: accounts.fill(a[k], values)
     ident, text = values['ENTRY'], get('text')
     if ident not in text[:240]:  # OF gives the entry its document number, and the ID in the description says which entry it is
         text = f'{ident} {text}'.strip()
     return [values.get('DOC', ''), get('nominal'), get('sub'), get('centre'), values.get('CUR', ''), str(aed), text[:240], values.get('ACCOUNT', ''), values.get('TO', ''), int(a['kind'] == 'own')]
+
+
+def _coded(r):
+    """Whether a line goes under a code by currency."""
+    return isinstance(r, dict) and bool(r.get('code'))
+
+
+def _documents(lines):
+    return len({r['own'] if _coded(r) else r['ref'] for r in lines})
 
 
 def _accounting(lines, want, known, ident):
@@ -165,7 +203,7 @@ def _accounting(lines, want, known, ident):
             aed = sum((Decimal(r['aed']) for r in shares[key]), e.ZERO)
             said.append(f'{name} {aed:,.2f}')
             values = _values(want, ident, DOC=ref, ACCOUNT=a['name'], CUR=accounts.currency(r['ccy'] for r in shares[key]), TO=to, TONO=to[1:])
-            if a['single']:
+            if a['single'] and not _coded(members[0]):
                 side = _side(a, values, 0)
                 at = whole.setdefault((key[0], to, *side[1:4]), [side, e.ZERO, 0, a, values])
                 at[1] += aed; at[2] += 1
@@ -199,12 +237,12 @@ def _build(c, q, allowed, ident='E……'):
     return dict(want=want, lines=lines, rows=rows, docs=docs, bare=bare, others=out, known=known, problems=problems, proof=code, by=by, skipped=len(set(every) & skip), refs=len(every))
 
 
-def _shown(rows, start=1):
-    """Accounting rows as the screen lists them."""
+def _shown(rows, codes=(), start=1):
+    """Accounting rows as the screen lists them. codes: the reconciliation codes that are not a document."""
     out = []
     for n, (doc, nominal, sub, centre, _, aed, text, account, to, _) in enumerate(rows, start):
         aed = Decimal(aed)
-        out.append([n, doc, nominal, sub, centre, str(aed) if aed > 0 else '', str(-aed) if aed < 0 else '', ' '.join(x for x in (account, to) if x), text])
+        out.append([n, '' if doc in codes else doc, doc, nominal, sub, centre, str(aed) if aed > 0 else '', str(-aed) if aed < 0 else '', ' '.join(x for x in (account, to) if x), text])
     return out
 
 
@@ -219,12 +257,12 @@ def preview(home, q, allowed=None):
         c.execute('BEGIN')
         x = _build(c, q, allowed)
         want = x['want']
-        total = len(x['docs'])
+        total = len(x['docs'])  # the reconciliation codes; documents: how many documents they are for
         page = min(page, max(0, (total - 1) // size))
         return dict(sub=want['sub'], month=want['month'], month_text=accounts.month_text(want['month']), remark=want['remark'], after=want['after'], comment=_said(want, want['comment'], 'E……'),
-                    lines=len(x['lines']), docs=total, skipped=x['skipped'], filled=0 if want['comment'] else sum(accounts.holds_variables(r['comment']) for r in x['lines']), net=str(sum((Decimal(r['aed']) for r in x['lines']), e.ZERO)), debit=str(_debit(x['rows'])), entry_rows=len(x['rows']),
+                    lines=len(x['lines']), docs=_documents(x['lines']), codes=total, skipped=x['skipped'], filled=0 if want['comment'] else sum(accounts.holds_variables(r['comment']) for r in x['lines']), net=str(sum((Decimal(r['aed']) for r in x['lines']), e.ZERO)), debit=str(_debit(x['rows'])), entry_rows=len(x['rows']),
                     without=[x['bare'][0], str(x['bare'][1])], others=x['others'], problems=x['problems'], proof=x['proof'], by=[[k, n, str(v)] for k, (n, v) in x['by'].items()],
-                    headers=ROW_HEAD, rows=_shown(x['rows'][:SHOW]), doc_headers=DOC_HEAD, doc_rows=x['docs'][page * size:(page + 1) * size], total=total, page=page)
+                    headers=ROW_HEAD, rows=_shown(x['rows'][:SHOW], {r['ref'] for r in x['lines'] if _coded(r)}), doc_headers=DOC_HEAD, doc_rows=x['docs'][page * size:(page + 1) * size], total=total, page=page)
 
 
 def generate(home, q, proof, actor, allowed=None):
@@ -246,21 +284,23 @@ def generate(home, q, proof, actor, allowed=None):
         for r in x['lines']:
             name = tagging.named(known, r['account'], r['to_sub'])
             text = want['comment'] or (r['comment'] if accounts.holds_variables(r['comment']) else '')
-            key = (text, r['ref'], r['account'], r['to_sub'], r['ccy'])
+            own = r['own'] if _coded(r) else r['ref']
+            key = (text, own, r['account'], r['to_sub'], r['ccy'])
             if key not in notes:
-                notes[key] = accounts.fill(text, _values(want, ident, DOC=r['ref'], ACCOUNT=name, CUR=(r['ccy'] or 'AED').upper(), TO=r['to_sub'], TONO=(r['to_sub'] or '')[1:]))
+                notes[key] = accounts.fill(text, _values(want, ident, DOC=own, ACCOUNT=name, CUR=(r['ccy'] or 'AED').upper(), TO=r['to_sub'], TONO=(r['to_sub'] or '')[1:]))
             comment = notes[key] or r['comment']
             kept.append([r['line_uid'], r['ref'], r['period'], r['doc'], r['inv'], r['ccy'], r['aed'], r['account'], r['to_sub'], name, r['comment'], r['remarks'], comment])
             if r['to_sub']:
                 moves[r['to_sub'], r['ref']] += Decimal(r['aed'])
         c.execute('INSERT INTO entry(id,sub,month,remark,comment,docs,lines,debit,actor,payload) VALUES(?,?,?,?,?,?,?,?,?,?)',
-                  (ident, want['sub'], want['month'], want['after'], want['comment'], len(docs), len(kept), str(_debit(rows)), actor, pack(dict(rows=rows, lines=kept))))
+                  (ident, want['sub'], want['month'], want['after'], want['comment'], _documents(x['lines']), len(kept), str(_debit(rows)), actor, pack(dict(rows=rows, lines=kept, codes=sorted({r['ref'] for r in x['lines'] if _coded(r)})))))
         c.executemany('UPDATE item_account SET entry=?,ref=? WHERE line_uid=?', ((ident, k[1], k[0]) for k in kept))
         c.executemany('UPDATE item SET comment=?,remarks=?,annotation_version=annotation_version+1 WHERE line_uid=?', ((k[12], want['after'], k[0]) for k in kept))
         c.executemany('INSERT INTO entry_transfer VALUES(?,?,?,?)', ((ident, sub, ref, str(aed)) for (sub, ref), aed in moves.items()))
         c.execute("UPDATE offset_proposal SET state='superseded' WHERE sub=? AND state='pending'", (want['sub'],))
         told = shared_tags.by_entry(c, want['sub'], ident, {k[3] for k in kept}, actor) if q.get('share') == '1' else 0
-    return dict(id=ident, told=told, sub=want['sub'], month=want['month'], docs=len(docs), lines=len(kept), debit=str(_debit(rows)), to=sorted({k[0] for k in moves}))
+        found = allocations.settle(c, entry=ident) if moves else 0
+    return dict(id=ident, told=told, kept=found, left=len(moves) - found if moves else 0, sub=want['sub'], month=want['month'], docs=_documents(x['lines']), codes=len(docs), lines=len(kept), debit=str(_debit(rows)), to=sorted({k[0] for k in moves}))
 
 
 # ---- the Excel file ----------------------------------------------------------------------------------
@@ -272,7 +312,7 @@ def _cells(layout, rows, en):
     plain = [accounts.VARIABLE.fullmatch(value) for _, value in layout]
     for n, (doc, nominal, sub, centre, cur, aed, text, account, to, _) in enumerate(rows, 1):
         aed = Decimal(aed)
-        values = dict(_values(want, en['id'], DOC=doc, ACCOUNT=account, CUR=cur, TO=to, TONO=to[1:]), DATE=day, LINE=n, NOMINAL=nominal, SUBNOMINAL=sub, CENTRE=centre, TEXT=text)
+        values = dict(_values(want, en['id'], DOC=doc, RECO=doc, ACCOUNT=account, CUR=cur, TO=to, TONO=to[1:]), DATE=day, LINE=n, NOMINAL=nominal, SUBNOMINAL=sub, CENTRE=centre, TEXT=text)
         money = dict(DEBIT=aed if aed > 0 else None, CREDIT=-aed if aed < 0 else None, AMOUNT=aed)
         out = []
         for (_, value), one in zip(layout, plain):
@@ -296,7 +336,7 @@ def export(home, ident, dest, allowed=None):
     with report_style.Book(dest, f'Entry {en["id"]}', cover=False) as b:
         b.sheet('Entry', [h for h, _ in layout], _cells(layout, data['rows'], en), money=[i for i, (_, v) in enumerate(layout) if (m := accounts.VARIABLE.fullmatch(v)) and m[1].upper() in accounts.MONEY])
         b.sheet('Totals', ('Nominal', 'Subnominal', 'Account', 'Debit AED', 'Credit AED'), [[*k, *v] for k, v in by.items()] + [['Total', '', '', sum((v[0] for v in by.values()), e.ZERO), sum((v[1] for v in by.values()), e.ZERO)]])
-        b.sheet('Lines', LINE_HEAD, ([k[0], k[2], k[3], k[4], k[5], Decimal(k[6]), k[9], k[12]] for k in data['lines']))
+        b.sheet('Lines', LINE_HEAD, ([k[0], k[2], k[3], k[1], k[4], k[5], Decimal(k[6]), k[9], k[12]] for k in data['lines']))
         b.sheet('About', ('Field', 'Value'), report_style.grid(facts), listed=False)
     return Path(dest).name
 
@@ -381,8 +421,8 @@ def _found(c, en):
     """Whether the pool holds a posting of the entry's OF reference for a document that is still open."""
     refs = _spelled(refs_of(en['ref']))
     marks = ','.join('?' * len(refs))
-    return c.execute(f"SELECT 1 FROM item_account a JOIN item i ON i.line_uid=a.line_uid JOIN item p ON p.sub=i.sub AND p.doc IN (a.ref,'') AND {NUMBER.format('p')} IN ({marks}) AND {POSTED} "
-                     "WHERE a.entry=? AND a.entry<>'' AND i.state IN ('open','pending') LIMIT 1", (*refs, en['id'])).fetchone() is not None
+    return any(c.execute(f"SELECT 1 FROM item_account a JOIN item i ON i.line_uid=a.line_uid JOIN item p ON p.sub=i.sub AND {way} AND {NUMBER.format('p')} IN ({marks}) AND {POSTED} "
+                         "WHERE a.entry=? AND a.entry<>'' AND i.state IN ('open','pending') LIMIT 1", (*refs, en['id'])).fetchone() is not None for way in ("p.doc IN (a.ref,'')", "substr(p.doc,-10)=a.ref AND length(p.doc)>=13"))
 
 
 def _suggest(c, en):
@@ -442,7 +482,7 @@ def listing(home, q, allowed=None):
 
 LIST_HEAD = ('Entry', 'OF reference', 'Subnominal', 'Month', 'State', 'Documents', 'Lines', 'Debit AED', 'Open lines', 'Open AED', 'Generated', 'By', 'Remark', 'Comment on the lines',
              'Reference by', 'Reference on', 'Closed by', 'Closed on', 'Reason')
-MOVE_HEAD = ('Entry', 'OF reference', 'From', 'To', 'Month', 'Document', 'Transfer AED')
+MOVE_HEAD = ('Entry', 'OF reference', 'From', 'To', 'Month', 'Document', 'Transfer AED', 'State there', 'Kept AED')
 
 
 def export_list(home, q, dest, allowed=None):
@@ -458,7 +498,7 @@ def export_list(home, q, dest, allowed=None):
             rows.append([ident, ref, sub, month, words, docs, lines, Decimal(debit), left, e.from_cents(cents), day, people.show(actor), en['remark'], _said(en, en['comment'], ident, en['at']),
                          people.show(en['ref_by']) if en['ref_by'] else '', (en['ref_at'] or '')[:10], people.show(en['closed_by']) if en['closed_by'] else '', (en['closed_at'] or '')[:10], en['closed_reason']])
             if en['state'] != 'cancelled':
-                moves += [[ident, ref, sub, r['sub'], month, r['doc'], Decimal(r['aed'])] for r in c.execute('SELECT sub,doc,aed FROM entry_transfer WHERE entry=? ORDER BY sub,doc', (ident,))]
+                moves += [[ident, ref, sub, r[0], month, r[1], Decimal(r[2]), r[3], Decimal(r[4]) if r[4] else None] for r in _moved(home, c, en)]
     if not rows:
         raise ValueError('There is no entry to save.')
     with report_style.Book(dest, 'Entries', cover=False) as b:
@@ -558,12 +598,12 @@ def _match(c, en, tol):
     posted = c.execute(f"SELECT p.* FROM item p WHERE p.sub=? AND {NUMBER.format('p')} IN ({','.join('?' * len(refs))}) AND {POSTED} ORDER BY p.id", (en['sub'], *refs)).fetchall() if refs else []
     free, by = {p['id']: p for p in posted}, defaultdict(list)
     for p in posted:
-        by[(p['doc'] or '').strip()].append(p)
+        by[offsets.ten((p['doc'] or '').strip().upper())].append(p)
     groups, left = [], []
     total = lambda rows: sum((Decimal(r['aed']) for r in rows), e.ZERO)
     for ref, rows in groupby(mine, key=lambda r: r['entry_ref']):
         rows = list(rows)
-        net, here = total(rows), [p for p in by.get(ref, ()) if p['id'] in free]
+        net, here = total(rows), [p for p in by.get(offsets.ten(ref.strip().upper()), ()) if p['id'] in free]
         exact = next((p for p in here if Decimal(p['aed']) == -net), None)
         take = [exact] if exact and net else here if here and abs(net + total(here)) <= tol else None
         if take is None and not net and posted and len(rows) > 1:
@@ -668,6 +708,7 @@ def cancel(home, ident, reason, actor, allowed=None):
         state = 'cancelled' if back == en['lines'] else 'closed'
         c.execute('UPDATE entry SET state=?,closed_by=?,closed_at=CURRENT_TIMESTAMP,closed_reason=? WHERE id=?', (state, actor, reason, en['id']))
         shared_tags.entry_gone(c, en['id'])
+        allocations.gone(c, en['id'])
     return dict(id=en['id'], sub=en['sub'], lines=back, state=state)
 
 
@@ -678,10 +719,85 @@ def _before(c, en):
     return 'Cleared or taken out in an earlier year' if r and en['at'] < r[0] else 'Not in the entry any more'
 
 
+TRACK = ('Reconciliation code', 'Document', 'Line ID', 'Period', 'Invoice', 'Currency', 'Account', 'Entry AED', 'Line now', 'Posted in OF AED', 'Open now AED', 'State', 'Comment')
+MOVED = ('To', 'Document', 'Transfer AED', 'State there', 'Kept AED', 'Posted in OF AED')
+
+
+def _track(home, c, en, data):
+    """The exception lines the entry was generated from, with their state now. On the first line of each reconciliation code: what OF posted for it on
+    the side of the subnominal, and what is open for it now. Returns (rows, dict(codes, posted, open, cleared))."""
+    norm = lambda x: offsets.ten(str(x or '').strip().upper())
+    with closing(e.db(home)) as i:
+        seen = of_feed.posted(i, en['id'])
+    sent = defaultdict(int)
+    for sub, code, _, _, _, cents, _ in seen:
+        if sub == en['sub']:
+            sent[norm(code)] += cents
+    if not seen and en['ref']:  # loaded with an earlier version, or without the entry ID: what came into the pool with its document number
+        refs = _spelled(refs_of(en['ref']))
+        for doc, cents in c.execute(f"SELECT doc,{e.cents('aed')} FROM item p WHERE sub=? AND state IN ('open','offset') AND branch<>'Exchange Impact' AND {NUMBER.format('p')} IN ({','.join('?' * len(refs))}) AND line_uid NOT IN (SELECT line_uid FROM item_account WHERE entry=?)", (en['sub'], *refs, en['id'])):
+            sent[norm(doc)] += cents
+    codes, now = set(data.get('codes', ())), {}
+    for r in c.execute("SELECT i.line_uid,i.state,i.reco_group,i.aed FROM item_account a JOIN item i ON i.line_uid=a.line_uid WHERE a.entry=? AND a.entry<>''", (en['id'],)):
+        now[r['line_uid']] = r
+    gone, rows, first, figures = _before(c, en), [], set(), dict(codes=0, posted=0, open=0, cleared=0)
+    lines = sorted(data['lines'], key=lambda k: (k[1] in codes, k[1]))
+    took = defaultdict(int)
+    for k in lines:
+        took[k[1]] += int(Decimal(k[6]) * 100)
+    c.execute('CREATE TEMP TABLE IF NOT EXISTS track_code(code TEXT PRIMARY KEY) WITHOUT ROWID')
+    c.execute('DELETE FROM temp.track_code')
+    c.executemany('INSERT INTO temp.track_code VALUES(?)', ((x,) for x in took if x))
+    left = dict(c.execute(f"SELECT t.code,sum({e.cents('i.aed')}) FROM temp.track_code t CROSS JOIN item i ON i.doc=t.code WHERE +i.sub=? AND +i.state IN ('open','pending') GROUP BY t.code", (en['sub'],)).fetchall())
+    own = defaultdict(int)  # what is open of the lines that go under a code by currency
+    for k in lines:
+        if k[1] in codes and k[0] in now and now[k[0]]['state'] in ('open', 'pending'):
+            own[k[1]] += int(Decimal(now[k[0]]['aed']) * 100)
+    for k in lines:
+        code, r = k[1], now.get(k[0])
+        there = r is not None and r['state'] in ('open', 'pending')
+        cells = [code, k[3], k[0], k[2], k[4], k[5], k[9], k[6], 'Open' if there else _where_to(c, r) if r is not None else gone, '', '', '', k[12]]
+        if code not in first:
+            first.add(code)
+            figures['codes'] += 1
+            posted, open_ = sent.get(norm(code)), left.get(code, 0) + own.get(code, 0)
+            net = took[code]
+            state = ('Waiting for its posting' if net else 'Nets to zero') if posted is None else 'Posted as in the entry' if posted == -net else f'Posted with a difference of {e.from_cents(posted + net):,.2f}'
+            figures['posted'] += posted is not None; figures['open'] += open_
+            cells[9:12] = ['' if posted is None else str(e.from_cents(posted)), str(e.from_cents(open_)), state]
+        figures['cleared'] += r is not None and not there
+        rows.append(cells)
+    figures['open'] = str(e.from_cents(figures['open']))
+    other = sorted(k for k in sent if k not in {norm(x) for x in first})
+    return rows, dict(figures, lines=len(rows), others=[[x, str(e.from_cents(sent[x]))] for x in other][:20])
+
+
+def _where_to(c, r):
+    """What a line of an entry is now that is not open: the reconciliation that cleared it."""
+    if r['state'] != 'offset':
+        return 'Split or replaced'
+    n = c.execute('SELECT code,n FROM offset_group_number WHERE child=?', (r['reco_group'],)).fetchone()
+    return f'Cleared in {n[0]}/G{n[1]:03}' if n else 'Cleared'
+
+
+def _moved(home, c, en):
+    """What the entry transfers to other subnominals, and how it stands there."""
+    with closing(e.db(home)) as i:
+        sent = defaultdict(int)
+        for sub, code, _, _, _, cents, _ in of_feed.posted(i, en['id']):
+            sent[sub, offsets.ten(code)] += cents
+    if not allocations.on(c):
+        return [[r['sub'], r['doc'], r['aed'], '', '', str(e.from_cents(sent[r['sub'], offsets.ten(r['doc'])])) if (r['sub'], offsets.ten(r['doc'])) in sent else ''] for r in c.execute('SELECT * FROM entry_transfer WHERE entry=? ORDER BY sub,doc', (en['id'],))]
+    allocations._gather(c, 't.entry=?', (en['id'],))
+    return [[t['sub'], t['doc'], str(e.from_cents(-t['need'])), allocations.STATES[t['state']] + (f' ({allocations.HOW[t["how"]].lower()})' if t['state'] == 'kept' else ''), str(e.from_cents(t['kept'])) if t['kept'] else '',
+             str(e.from_cents(sent[t['sub'], offsets.ten(t['doc'])])) if (t['sub'], offsets.ten(t['doc'])) in sent else ''] for t in sorted(allocations._standing(c), key=lambda t: (t['sub'], t['doc']))]
+
+
 def detail(home, q, allowed=None):
-    """One entry: its facts, and a page of its accounting, its lines, or its documents against OF."""
+    """One entry: its facts, and a page of its exception lines as they stand now (track), its accounting (rows), its documents against OF (check), or
+    what it transfers (moved)."""
     page, size = offsets.paging(q.get('page', 0), q.get('size', 25))
-    view = q.get('view') or 'rows'
+    view = q.get('view') or 'track'
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN')
         en, data = _entry(c, q.get('id'), allowed, True)
@@ -689,11 +805,11 @@ def detail(home, q, allowed=None):
         key, words = _state(c, en, last[0] if last else '')
         out = dict({k: en[k] for k in LISTED.split(',')}, comment=_said(en, en['comment'], en['id'], en['at']), month_text=accounts.month_text(en['month']), key=key, words=words, suggest=_suggest(c, en) if key == 'reference' else '', to=[r[0] for r in c.execute('SELECT DISTINCT sub FROM entry_transfer WHERE entry=? ORDER BY sub', (en['id'],))])
         if view == 'rows':
-            headers, rows = ROW_HEAD, _shown(data['rows'])
-        elif view == 'lines':
-            now = dict(c.execute('SELECT i.line_uid,i.state FROM item_account a JOIN item i ON i.line_uid=a.line_uid WHERE a.entry=? AND a.entry<>?', (en['id'], '')).fetchall())
-            words, gone = {'offset': 'Cleared', 'open': 'Open', 'pending': 'Open'}, _before(c, en)
-            headers, rows = (*LINE_HEAD, 'State'), [[k[0], k[2], k[3], k[4], k[5], k[6], k[9], k[12], words.get(now.get(k[0]), gone)] for k in data['lines']]
+            headers, rows = ROW_HEAD, _shown(data['rows'], data.get('codes', ()))
+        elif view == 'track':
+            headers, (rows, out['track']) = TRACK, _track(home, c, en, data)
+        elif view == 'moved':
+            headers, rows = MOVED, _moved(home, c, en)
         elif view == 'check':
             groups, left, spare = _match(c, en, operations.tolerance(c, q.get('tolerance'))) if en['state'] == 'waiting' else ([], [], [])
             own = lambda rows: [r for r in rows if 'entry_ref' in r.keys()]
@@ -812,8 +928,11 @@ def todo(home, allowed=None):
         ready = accounts.remark(c, 'READY')
         rows = c.execute(f"SELECT i.sub,count(*),count(a.line_uid) FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE s.active=1 AND i.state IN ('open','pending') AND {accounts.carries('i.')} AND coalesce(a.entry,'')='' GROUP BY i.sub ORDER BY i.sub", (ready,)).fetchall()
         rows = [list(r) for r in rows if allowed is None or r[0] in allowed]
-    new = incoming(home, dict(show='new', size=10), allowed)
-    return dict(reference=count['reference'], found=count['found'], differs=count['differs'], late=count['late'], waiting=count['waiting'], tags=shared_tags.news(home, allowed), new=new['total'], new_rows=new['rows'][:5], ready=rows)
+        take, some, came = allocations.count(c, allowed)
+        shared = allocations.on(c)
+        c.rollback()
+    new = dict(total=0, rows=[]) if shared else incoming(home, dict(show='new', size=10), allowed)
+    return dict(allocate=take, allocate_some=some, arrived=came, allocation=shared, reference=count['reference'], found=count['found'], differs=count['differs'], late=count['late'], waiting=count['waiting'], tags=shared_tags.news(home, allowed), new=new['total'], new_rows=new['rows'][:5], ready=rows)
 
 
 def marks(c, rows):

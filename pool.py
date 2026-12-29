@@ -10,6 +10,7 @@ import engine as e
 import datastore
 import generation as g
 import headings
+import holding
 import manual_items
 import opening_workbook as ow
 import originals
@@ -109,6 +110,7 @@ def _schema(c):
  from review import prepare as prepare_review
  from switches import prepare as prepare_switches
  from shared_tags import prepare as prepare_shared
+ from allocations import prepare as prepare_kept
  from auto_remarks import prepare as prepare_auto
  from years import prepare as prepare_years
  from computed import prepare as prepare_computed
@@ -135,6 +137,7 @@ def _schema(c):
  prepare_review(c)
  prepare_switches(c)
  prepare_shared(c)
+ prepare_kept(c)
  prepare_auto(c)
  prepare_years(c)
  prepare_computed(c)
@@ -234,7 +237,7 @@ def opening_management(c,sub):
  elif not scope['active']:reason='Inactive subnominal is read-only.'
  elif c.execute('SELECT 1 FROM release WHERE sub=? UNION ALL SELECT 1 FROM variance_release WHERE sub=? LIMIT 1',(sub,sub)).fetchone():reason='A monthly release already depends on this opening pool.'
  elif c.execute("""SELECT 1 FROM item i WHERE i.sub=? AND (i.period IS NOT ? OR i.state IS NULL OR i.state NOT IN ('open','pending') OR i.parent IS NOT NULL OR i.split IS NOT NULL OR EXISTS(SELECT 1 FROM allocation a WHERE a.parent=i.id)) LIMIT 1""",(sub,scope['last'])).fetchone() or closed.by_sub(c,sub):reason='Reconciliation activity already depends on this opening pool.'
- if not reason and c.execute("SELECT 1 FROM item i JOIN item_account a USING(line_uid) WHERE i.sub=? AND a.entry<>'' LIMIT 1",(sub,)).fetchone():reason='An accounting entry already depends on this opening pool.'
+ if not reason and c.execute(f"SELECT 1 FROM item WHERE sub=? AND {holding.busy(c)} LIMIT 1",(sub,)).fetchone():reason='An accounting entry already depends on this opening pool.'
  rows=c.execute('SELECT count(*) FROM item WHERE sub=?',(sub,)).fetchone()[0]+sum(n for n,_ in closed.by_sub(c,sub).values())
  return dict(sub=sub,period=scope['last'],closing=scope['balance'],reason=reason,revision=str(latest or 0),rows=rows)
 
@@ -266,7 +269,7 @@ def opening_change(c,sub,revision,reason,action):
  if not 1<=len(reason.strip())<=500:raise ValueError('Enter a reason (1 to 500 characters).')
  event=c.execute('INSERT INTO opening_history(sub,action,period,balance,reason,actor) VALUES(?,?,?,?,?,?)',(sub,action,status['period'],status['closing'],reason.strip(),getpass.getuser())).lastrowid
  keep_lines(c,event,c.execute('SELECT * FROM item WHERE sub=?',(sub,)))
- c.execute('DELETE FROM item_account WHERE line_uid IN (SELECT line_uid FROM item WHERE sub=?)',(sub,))
+ for table in ('item_account','entry_kept'):c.execute(f'DELETE FROM {table} WHERE line_uid IN (SELECT line_uid FROM item WHERE sub=?)',(sub,))
  c.execute('DELETE FROM item WHERE sub=?',(sub,))
  return status
 
@@ -295,13 +298,13 @@ def export_opening(home,sub,revision,path):
 
 def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason='',rest=False):
  """Register the opening of a subnominal from a file. rest: what the file lacks to the balance becomes one line without documents."""
- import opening_parts,years
+ import opening_parts
  sub=e.normalize_sub(sub);p=e.period_key(p);control=ow.opening_amount(control);total=e.ZERO;count=0
  with closing(db(home)) as c,c,opening_source(path) as (q,rows):
   if path.suffix.lower()=='.xlsx' and not expected_sha:raise ValueError('Preview the opening workbook before registering it.')
   if expected_sha and ow.digest(path)!=expected_sha:raise ValueError('The opening file changed. Choose and preview it again.')
   if q and (q['sub']!=sub or q['period']!=p or ow.opening_amount(q['closing'])!=control):raise ValueError('Setup no longer matches the selected workbook. Edit the workbook and choose it again.')
-  c.execute('BEGIN IMMEDIATE');years.within(c,p,'Open it')
+  c.execute('BEGIN IMMEDIATE')
   if revision is not None:
    opening_change(c,sub,revision,reason,'replace')
    c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
@@ -328,7 +331,7 @@ def opening(home,sub,p,control,path,expected_sha=None,revision=None,reason='',re
 
 def release(home,run,sub,p,control=None,mode='exact',reason=''):
  """Add a month to the pool. control: its independent OF balance, by default the one loaded under OF Balances (balances.py)."""
- import split,years
+ import split
  if not re.fullmatch('[a-f0-9]{32}',run): raise ValueError('Invalid generation run.')
  sub=e.normalize_sub(sub);p=e.period_key(p)
  if control is None:
@@ -355,7 +358,6 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
   c.execute('BEGIN IMMEDIATE'); scope=c.execute('SELECT * FROM scope WHERE sub=?',(sub,)).fetchone()
   if not scope: raise ValueError('Register the opening pool first.')
   if not scope['active']: raise ValueError('Inactive subnominal is read-only.')
-  years.within(c,p,'Release it')
   if p!=next_month(scope['last']): raise ValueError('Release only the next consecutive month: '+next_month(scope['last']))
   if Decimal(scope['balance'])+net!=control: raise ValueError(f'{sub} / {p}: the balance before ({Decimal(scope["balance"]):,.2f}) plus the OF movement ({net:,.2f}) is {Decimal(scope["balance"])+net:,.2f}, and the OF balance loaded is {control:,.2f}. Opening/previous pool plus monthly OF movement does not tie to the independent closing balance.')
   head=json.dumps([sub,p],ensure_ascii=False)[:-1]+','  # how the lines of this scope begin: those of others are not read any further
@@ -377,8 +379,8 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
    if mode=='exchange': insert(c,sub,p,'Exchange Impact','','','','AED',None,residual,'Monthly variance '+run,'','open')
   c.execute('INSERT INTO release(sub,period,run,net,closing) VALUES(?,?,?,?,?)',(sub,p,run,str(net),str(control)))
   c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
-  import entries,manual_month
-  entries.tell(c,sub);manual_month.released(c,home,folder,sub,p)
+  import allocations,entries,manual_month
+  entries.tell(c,sub);allocations.settle(c,sub);manual_month.released(c,home,folder,sub,p)
  return f'{sub} / {p}: {count:,} line{"" if count==1 else "s"} added to the Exception Pool.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
 
 def _listed(sub,p,pending,doc='',remark='',account='',order='',kind='',c=None):
@@ -423,6 +425,8 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
    if any(linked.values()):out['linked']=[linked[r['id']] or '' for r in rr]
    import entries
    said=entries.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]);out['tags']=[said[r['line_uid']] for r in rr]
+   import allocations
+   if taken:=allocations.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]):out['taken']=[taken.get(r['line_uid']) for r in rr]  # an entry of another subnominal takes the document
    rules=review.Rules(c);out['reviews']=[rules.text(r['remarks']) for r in rr]
    if any(told:=shared_tags.beside(c,[(r['sub'],r['doc']) for r in rr])):out['shared']=told
   extra=more_notes.of(c,[r['line_uid'] for r in rr])

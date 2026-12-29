@@ -137,13 +137,25 @@ class Shown(App):
         got = self.bridge.call('dashboard-items', dict(kind='remark_age', group='review', by='line', pick='some', subs='M692', review='NEXT', remark=dashboard.REST, but=shown))
         self.assertEqual(got['value']['total'], 6)
 
+    def test_a_month_can_always_be_given(self):
+        """"Reviewed and cleared in" and a month is never in the list, and is taken all the same: also when its link was taken away."""
+        uid = self.item('2858000900', '4')
+        lists = self.op('accounts-lists')
+        self.assertEqual(lists['starts'], [['Reviewed and cleared in', NEXT]])
+        for v, text in enumerate(('Reviewed and cleared in Dec', 'reviewed and cleared in January 2027')):
+            self.op('annotation-save', uid=uid, version=str(v), comment='', remarks=text, notes='')
+            self.assertEqual((self.op('annotation-read', uid=uid)['remarks'], self.op('annotation-read', uid=uid)['review']), (text, NEXT))
+        self.assertIn('reviewed and cleared in January 2027', self.op('accounts-lists')['used'])
+        self.assertNotIn('reviewed and cleared in January 2027', [t for t, _ in self.op('accounts-read')['unlisted']])
+        self.op('review-save', links=json.dumps([['Reviewed and cleared in %', '']]))
+        self.op('annotation-save', uid=uid, version='2', comment='', remarks='Reviewed and cleared in Feb', notes='')
+        self.assertEqual((self.op('annotation-read', uid=uid)['review'], self.op('accounts-lists')['starts']), (UNDER, [['Reviewed and cleared in', UNDER]]))
+        self.refused('not in the list of final remarks', 'annotation-save', uid=uid, version='3', comment='', remarks='Something in Feb', notes='')
+
     def test_who_may_change_links(self):
         self.op('review-save', links=json.dumps([['With the bank', 'SALES']])); self.assertEqual(self.op('accounts-read')['review']['kinds'][0], ['OPEN', OPEN])
         rows = {r['text']: (r['kind'], r['link'], r['lines']) for r in self.op('accounts-read')['review']['rows']}
         self.assertEqual((rows['With the bank'], rows[UNDER], rows['Reviewed and cleared in Nov'][:2]), (('SALES', 'Linked', 1), ('UNDER', 'Fixed', 1), ('NEXT', 'Starts like "Reviewed and cleared in %"')))
-
-    def test_a_closed_year_keeps_the_links(self):
-        self.assertIn('review_link', years.KEPT); self.assertIn('line_more', years.OF_LINES)
 
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
-"""What an administrator switches on or off for everyone in the workspace.
+"""What is switched on or off for everyone in the workspace, by an administrator or, for ENTRIES, by who may work with entries.
 
 The last row of a name counts. A name without a row is as NAMES says.
 """
@@ -11,7 +11,12 @@ NAMES = {
     'auto-remarks': ('Final remarks from the next month tag, after each next month tagging', False),
     'auto-remarks-linked': ('A linked ticket in the next month counts as a next month tag for this', False),
     'shared-tags': ('Tags shared with the other subnominals of a document', True),
+    'entry-keep': ('Lines of an entry are kept for its posting', True),
+    'entry-currency': ('Exchange is posted by currency, with a reconciliation code of its own', True),
+    'entry-allocate': ('Allocation: the other subnominal keeps its lines for a transfer', True),
+    'entry-allocate-auto': ('Allocation: a line with exactly the amount is kept without asking', True),
 }
+ENTRIES = tuple(n for n in NAMES if n.startswith('entry-'))  # under Entries > Options
 TABLE = 'workspace_switch'
 
 
@@ -29,17 +34,19 @@ def on(c, name):
     return state(c)[name]
 
 
-def read(home):
+def read(home, names=None):
+    """names: only these; without them the ones an administrator switches."""
+    names = names or [n for n in NAMES if n not in ENTRIES]
     with closing(pool.db(home)) as c:
-        history = [[NAMES[n][0], 'On' if a else 'Off', actor, at[:16]] for n, a, actor, at in c.execute(f'SELECT name,active,actor,at FROM {TABLE} ORDER BY id DESC LIMIT 20') if n in NAMES]
+        history = [[NAMES[n][0], 'On' if a else 'Off', actor, at[:16]] for n, a, actor, at in c.execute(f'SELECT name,active,actor,at FROM {TABLE} ORDER BY id DESC LIMIT 400') if n in names][:20]
         return dict(on=state(c), history=history)
 
 
-def save(home, name, active, actor):
-    if name not in NAMES or str(active) not in ('0', '1'):
+def save(home, name, active, actor, names=None):
+    if name not in (names or [n for n in NAMES if n not in ENTRIES]) or str(active) not in ('0', '1'):
         raise ValueError('Choose one of the listed switches.')
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
         if on(c, name) != (str(active) == '1'):
             c.execute(f'INSERT INTO {TABLE}(name,active,actor) VALUES(?,?,?)', (name, int(active), actor))
-    return read(home)
+    return read(home, names)

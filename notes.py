@@ -2,7 +2,7 @@
 
 The list needs a column that says which line is meant (Line ID, Common Line ID, document or invoice; subnominal and
 month narrow it down) and one or more text columns. A Common Line ID (common_id.py), a document or an invoice means every
-open line that has it, the first one in every month. read() takes the list and finds the columns,
+open line that has it, the first one in every month. A list that has both a Line ID and a Common Line ID can be meant either way (BY). read() takes the list and finds the columns,
 check() says what would change without saving anything, and apply() saves exactly what was checked.
 An empty cell leaves the text as it is and [CLEAR] removes it. Every change is kept in the line's
 history like one made on the screen (reports.update). A final remark that is not in the list is told by itself, so that
@@ -40,6 +40,7 @@ FIELDS = {
 }
 TEXTS = (*reports.META, *more_notes.FIELDS, 'order')
 KEYS = ('uid', 'common', 'doc', 'inv', 'ofdoc')
+BY = {'line': 'Its own line', 'common': f'Every open line with its {common_id.NAME}'}  # what a row of a list with both IDs is for
 MODES = {'replace': 'Replace the text', 'append': 'Add after the text', 'fill': 'Only fill empty texts'}
 SHOW = 200
 HEAD = ('Row', 'Given', 'Line ID', 'Subnominal', 'Month', 'Document', 'AED', 'Result')
@@ -91,7 +92,7 @@ def columns(headers, rows):
 def described(data):
     """What the screen shows after a list is read."""
     return dict(name=data['name'], headers=data['headers'], rows=data['rows'][:8], count=len(data['rows']), columns=columns(data['headers'], data['rows']),
-                fields=[[k, v[0]] for k, v in FIELDS.items()], modes=[[k, v] for k, v in MODES.items()])
+                fields=[[k, v[0]] for k, v in FIELDS.items()], modes=[[k, v] for k, v in MODES.items()], by=[[k, v] for k, v in BY.items()])
 
 
 def _where(row, spot):
@@ -154,9 +155,11 @@ def _new(old, text, mode):
     return text
 
 
-def _plan(c, data, spot, mode, allowed):
+def _plan(c, data, spot, mode, allowed, by='line'):
     """(changes, rows to show, rows not used, counts, {final remark that is not listed: rows}). changes: (line uid, its revision, {field: text},
-    its subnominal)."""
+    its subnominal). by: a key of BY; a row without a Common Line ID, of a line without a document, is for its own line in any case."""
+    if by not in BY:
+        raise ValueError('Choose what each row is for.')
     if mode not in MODES:
         raise ValueError('Choose what happens to a text that is already there.')
     width = len(data['headers'])
@@ -181,7 +184,8 @@ def _plan(c, data, spot, mode, allowed):
         try:
             if any(len(v) > 2000 for v in given.values()):
                 raise ValueError('A text is longer than 2,000 characters.')
-            where, args, name = _where(row, spot)
+            own = {k: v for k, v in spot.items() if k not in ('uid', 'version')} if by == 'common' and 'common' in spot and row[spot['common']].strip() else spot
+            where, args, name = _where(row, own)
             if given.get('order', CLEAR) != CLEAR:
                 given['order'] = order_codes.clean(given['order'])
             text = given.get('remarks')
@@ -210,13 +214,13 @@ def _plan(c, data, spot, mode, allowed):
                 count['missing'] += 1
                 bad.append([n, name, '', '', '', '', '', 'Outside your subnominals' if found else 'No open line found'])
                 continue
-            version = row[spot['version']].strip() if 'version' in spot else ''
+            version = row[own['version']].strip() if 'version' in own else ''
             row_new = {}  # a row is used for all its lines or not at all
             codes = order_codes.of(c, [r['line_uid'] for r in mine]) if 'order' in texts else {}
             beside = more_notes.of(c, [r['line_uid'] for r in mine]) if any(k in texts for k in more_notes.FIELDS) else {}
             for r in mine:
                 uid = r['line_uid']
-                if version and 'uid' in spot and version != str(r['annotation_version']):
+                if version and 'uid' in own and version != str(r['annotation_version']):
                     raise ValueError('The line changed after the template was downloaded.')
                 held = row_new[uid] = dict(wanted.get(uid) or {**{k: r[k] for k in reports.META}, 'order': codes.get(uid, ''), **beside.get(uid, more_notes.NONE)})
                 for k, v in given.items():
@@ -254,18 +258,18 @@ def _proof(changes):
     return hashlib.sha256(json.dumps(changes, sort_keys=True).encode()).hexdigest()
 
 
-def check(home, data, spot, mode, allowed=None):
+def check(home, data, spot, mode, allowed=None, by='line'):
     with closing(pool.db(home)) as c:
         c.execute('BEGIN')
-        changes, shown, bad, count, unknown = _plan(c, data, spot, mode, allowed)
+        changes, shown, bad, count, unknown = _plan(c, data, spot, mode, allowed, by)
         c.rollback()
     return dict(count, proof=_proof(changes), headers=HEAD, lines_shown=shown, not_used=bad[:SHOW], new_remarks=[[t, n] for t, n in sorted(unknown.items(), key=lambda x: (-x[1], x[0]))][:SHOW], subs=sorted({x[3] for x in changes}))
 
 
-def apply(home, data, spot, mode, proof, allowed=None):
+def apply(home, data, spot, mode, proof, allowed=None, by='line'):
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        changes, _, _, count, _ = _plan(c, data, spot, mode, allowed)
+        changes, _, _, count, _ = _plan(c, data, spot, mode, allowed, by)
         if _proof(changes) != proof:
             raise ValueError('The lines changed after the check. Check the list again.')
         if not changes:

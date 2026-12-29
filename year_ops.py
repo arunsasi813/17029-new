@@ -1,4 +1,4 @@
-"""The financial years in the app: which one is open, looking at a closed one, closing, and following a closing another PC made.
+"""The closed financial years of a workspace in the app: looking at one, and taking a closing back. The app does not close years any more (years.py).
 
 The Bridge works in one year, the latest (Bridge._home). A page can show another one: it says so with every request (fy), and the request then
 reads the folder of that year. Only what reads is allowed there. On a shared workspace the PC has a copy of the databases of a year as it has
@@ -168,13 +168,13 @@ def older(b, asked, shown=None):
 # ---- what the page asks for ---------------------------------------------------------------------------------
 
 def listing(b, fy=''):
-    """The years for the choice at the top. fy: the one the page shows."""
+    """The years for the choice at the top, none where no year was closed. fy: the one the page shows."""
     found = b._known_years()
+    rows = [dict(fy=years.label(y['year']), current=y is found[-1], at=str(y.get('at') or '')[:10], by=y.get('by', '')) for y in found]
+    now = rows[-1]['fy'] if rows else ''
     with closing(pool.db(b._home)) as c:
-        now = years.year_of(c)
-        guess = now if now is not None else years.guess(c)
-    rows = [dict(fy=years.label(y['year']), current=y is found[-1], at=str(y.get('at') or '')[:10], by=y.get('by', '')) for y in found] or [dict(fy=years.label(guess), current=True, at='', by='')]
-    return dict(years=rows[::-1], now=rows[-1]['fy'], set=now is not None, shown=fy or rows[-1]['fy'], mark=mark(b))
+        stuck = years.is_closed(c)  # a closing that was interrupted: the year refuses changes, and none follows it
+    return dict(years=rows[::-1], now=now, shown=fy or now, mark=mark(b), stuck=stuck)
 
 
 def mark(b):
@@ -198,15 +198,6 @@ def _save(b):
 def _own(fn):
     fn.saves_itself = True
     return fn
-
-
-def _close(b, q):
-    def work():
-        entry = years.close(b._home, b._top, q.get('registers') or '{}', q.get('confirm', ''), q.get('reason', ''), b._actor, _save(b), b._say, shared_mode.base() if b._sharing_now else None)
-        b._say(f'Opening FY {years.label(entry["year"])}')
-        follow(b, b._say)
-        return dict(year=years.label(entry['year']), folder=str(years.place(b._top, entry)))
-    return b._start(_own(work))
 
 
 def _delete(b, q):
@@ -252,54 +243,18 @@ def _open(b, q, page):
     return b._start(_own(work))
 
 
-def _file(b, q, allowed):
-    path = b._dialog(slot='Closing lines')
-    if not path:
-        return None
-
-    def look():
-        with b._lock:
-            b._files.pop('closing lines', None)
-        found = years.add_lines(b._home, path, '', b._actor, allowed)
-        with b._lock:
-            b._files['closing lines'] = dict(path=path, proof=found['proof'], subs=found['subs'])
-        return dict(found, name=path.name)
-    return b._start(look)
-
-
-def _add(b, q, allowed):
-    with b._lock:
-        held = b._files.get('closing lines')
-    if not held or held['proof'] != q.get('proof'):
-        raise ValueError('Check the file first.')
-    return b._start(years.add_lines, b._home, held['path'], q.get('reason', ''), b._actor, allowed, held['proof'])
-
-
-def run(b, op, q, perms, page):
+def run(b, op, q, page):
     """An operation about the years. page: loads the page for a year."""
-    import workspace
-    mine_ = workspace.scope_set(perms)
     if op == 'year-list':
         return listing(b, q.get('shows', ''))
     if op == 'year-open':
         return _open(b, q, page)
     if op == 'year-follow':
         return b._start(_own(lambda: dict(changed=follow(b, b._say))))
-    if op == 'year-status':
-        return b._start(lambda: dict(years.status(b._home, b._top), lost=years.lost(b._home)[1] if len(b._known_years()) > 1 else {}))
-    if op == 'year-setup':
-        return years.set_up(b._home, q.get('year', ''), q.get('reason', ''), b._actor)
-    if op == 'year-lines-template':
-        dest = b._dialog(save=True, filename='17029_Closing_Exceptions.xlsx')
-        return b._start(years.line_template, b._home, b._xlsx_path(dest), mine_) if dest else None
-    if op == 'year-lines-file':
-        return _file(b, q, mine_)
-    if op == 'year-lines-add':
-        return _add(b, q, mine_)
+    if op == 'year-lost':
+        return years.lost(b._home)[1]
     if op == 'year-periods':
         return years.periods(b._home, [k for k in q.get('kinds', '').split(',') if k])
-    if op == 'year-close':
-        return _close(b, q)
     if op == 'year-delete':
         return _delete(b, q)
     if op == 'year-mend':

@@ -48,11 +48,11 @@ BY_SUB = {
     'reports': ('report_copy',),
     'self': ('sub_credit', 'sub_credit_log', 'subnominal_status', 'subnominal_audit', 'account_sub', 'sub_off'),
 }
-HANG = ('item', 'offset_batch_member', 'offset_group_number', 'proposal_ticket', 'group_reversal_item', 'opening_history_item', 'entry_transfer', 'entry_seen', 'allocation', 'input_used', 'closed_out', 'closed_shelf', 'closed_pack',
+HANG = ('item', 'offset_batch_member', 'offset_group_number', 'proposal_ticket', 'group_reversal_item', 'opening_history_item', 'entry_transfer', 'entry_seen', 'entry_kept', 'entry_kept_choice', 'allocation', 'input_used', 'closed_out', 'closed_shelf', 'closed_pack',
         'line_file', 'line_archive', 'annotation_audit', 'item_account', 'order_code', 'line_more', 'ar_given', 'original_file')
 GENERAL = ('account', 'review_link', 'workspace_switch', 'prepared_switch', 'closing_day', 'report_logo', 'account_audit', 'entry_column', 'gap_limit', 'id_registry', 'remark', 'manual_tolerance', 'value_run', 'ticket_file', 'fiscal', 'fiscal_log', 'register_audit', 'report_relationship',
            'report_relationship_audit', 'saved_report', 'saved_lookup', 'archive_log', 'rounded_to_2_decimals', 'year_closed', 'erased')
-OF_FILE = {'files': 'id', 'ccd_file_audit': 'file_id', 'intake': 'file', 'intake_archive': 'file', 'source_use': 'file', 'source_audit': 'file', 'active_generation_input': 'file', 'of_entry': 'file', 'of_movement': 'file'}
+OF_FILE = {'files': 'id', 'ccd_file_audit': 'file_id', 'intake': 'file', 'intake_archive': 'file', 'source_use': 'file', 'source_audit': 'file', 'active_generation_input': 'file', 'of_entry': 'file', 'of_entry_code': 'file', 'of_movement': 'file'}
 INPUTS_GENERAL = ('ccd_difference', 'ccd_replaced', 'emd_coupon', 'emd_file', 'emd_month', 'emd_read', 'emd_layout', 'fx_file', 'fx_rate', 'line_archive', 'line_file', 'original_file', 'paid_file', 'ref_audit', 'ref_settings', 'ref_upload', 'register_audit',
                   'soc_account', 'soc_archive', 'soc_audit', 'soc_batch', 'soc_line', 'review_layout', 'rounded_to_2_decimals', 'archive_log', 'year_closed')
 SOURCES = ('OF', 'SLP', 'Exchange IT')
@@ -258,7 +258,7 @@ def _pool(home, c, sub, what, breakups, say):
         say(f'Deleting the lines of {sub}')
         drop('input_used', 'split IN (SELECT a.id FROM allocation a JOIN item i ON i.id=a.parent WHERE i.line_uid IN (SELECT uid FROM temp.gone))')
         drop('allocation', 'parent IN (SELECT id FROM item WHERE line_uid IN (SELECT uid FROM temp.gone))')
-        for table in ('annotation_audit', 'item_account', 'order_code', 'line_more', 'ar_given'):
+        for table in ('annotation_audit', 'item_account', 'entry_kept', 'order_code', 'line_more', 'ar_given'):
             drop(table, 'line_uid IN (SELECT uid FROM temp.gone)')
         drop('proposal_ticket', 'id IN (SELECT id FROM offset_proposal WHERE sub=?)', sub)
         for table in ('group_reversal_item', 'offset_batch_member', 'offset_group_number'):
@@ -271,7 +271,7 @@ def _pool(home, c, sub, what, breakups, say):
         else:
             drop('group_reversal_item', 'child IN (SELECT child FROM group_reversal WHERE sub=?)', sub)
             drop('opening_history_item', 'event IN (SELECT id FROM opening_history WHERE sub=?)', sub)
-            for table in ('entry_transfer', 'entry_seen'):
+            for table in ('entry_transfer', 'entry_seen', 'entry_kept', 'entry_kept_choice'):
                 drop(table, 'entry IN (SELECT id FROM entry WHERE sub=?)', sub)
         c.execute("UPDATE id_registry SET last=min(last,(SELECT count(*) FROM item WHERE state='offset')) WHERE kind='unpacked'")
     if 'values' in what:

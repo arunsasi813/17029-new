@@ -38,6 +38,7 @@ def plain(text):
 
 
 FIXED = {plain(text): kind for kind, text in KINDS.items()}
+FREE = {plain(text) for text in STARTS}
 
 
 class Rules:
@@ -64,9 +65,10 @@ class Rules:
         return KINDS[self.of(remark)]
 
     def start(self, remark):
-        """The link by how a text starts that this text fits, or ''. Such a text can be given to a line without being listed by itself."""
+        """The link by how a text starts that this text fits, or ''. Such a text can be given to a line without being listed by itself. What the
+        app comes with ("Reviewed and cleared in" and a month) can always be given, also when an administrator took its link away."""
         text = plain(remark)
-        return next((shown for start, k, shown in self.starts if k and text.startswith(start) and len(text) > len(start)), '')
+        return next((shown for start, k, shown in self.starts if (k or plain(shown) in FREE) and text.startswith(start) and len(text) > len(start)), '')
 
 
 def attach(c):
@@ -103,7 +105,7 @@ def listing(c, rules=None):
     def row(text, how):
         p = plain(text)
         linked = 'Fixed' if p in FIXED else 'Linked' if own.get(p, ('', ''))[1] else 'Taken away' if p in own else 'Comes with the app' if p in default else ''
-        by = '' if linked in ('Fixed', 'Linked', 'Comes with the app') else rules.start(text)
+        by = '' if linked in ('Fixed', 'Linked', 'Comes with the app') or rules.of(text) == UNDER else rules.start(text)
         return dict(text=text, kind=rules.exact.get(p, '') if text.endswith('%') else rules.of(text), how=how, link=linked or (f'Starts like "{by}"' if by else 'Not linked'), own=p in own, fixed=p in FIXED, lines=counted.get(p, 0))
     for text in listed:
         rows.append(row(text, 'listed'))
@@ -122,7 +124,7 @@ def pairs(c, rules=None):
     """{final remark: its review comment} for the drop-downs of the screens."""
     import accounts
     rules = rules or Rules(c)
-    return {r['text']: KINDS[rules.of(r['text'])] for r in accounts.remarks(c)}
+    return {t: KINDS[rules.of(t)] for t in accounts.choices(c)}
 
 
 # ---- saving --------------------------------------------------------------------------------------------
@@ -176,6 +178,12 @@ def save(home, q, actor):
         for text, kind in done:
             accounts._note(c, 'Review comment', f'{" ".join(text.split())} → {KINDS[kind_of(kind)] if kind else "no link"}', actor)
     return dict(changed=len(done), text=f'{len(done):,} link{"" if len(done) == 1 else "s"} saved.' if done else 'That was linked so already.')
+
+
+def begins(rules):
+    """[[how a final remark may start, its review comment]] for the screens: the rest, such as a month, is typed."""
+    found = {plain(shown): [shown[:-1].rstrip(), KINDS[kind or UNDER]] for _, kind, shown in rules.starts if kind or plain(shown) in FREE}
+    return sorted(found.values())
 
 
 def condition(rules, c, kind, line=''):

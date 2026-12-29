@@ -4,8 +4,9 @@ of_movement  the net movement of each subnominal and month. With the balance of 
              should be, which is compared with the independent balance (balances.py) before a month is released.
 of_entry     the document numbers under which OF posted the entries of the app: every entry carries its ID in its description
              (entries.py), so a posting with that ID in a description names the entry. Nobody has to type the number.
+of_entry_code  the same by reconciliation code: what OF posted for each document of an entry, or for each currency.
 
-Files loaded by an earlier version have neither; read() goes through them once when they are asked for.
+Files loaded by an earlier version lack them; read() goes through these once when they are asked for.
 """
 import re
 from collections import defaultdict
@@ -27,6 +28,8 @@ def prepare(c):
     c.execute('CREATE TABLE IF NOT EXISTS of_movement(file INTEGER NOT NULL,sub TEXT NOT NULL,period TEXT NOT NULL,lines INTEGER NOT NULL,cents INTEGER NOT NULL,PRIMARY KEY(file,sub,period)) WITHOUT ROWID')
     c.execute('CREATE TABLE IF NOT EXISTS of_entry(file INTEGER NOT NULL,entry TEXT NOT NULL,sub TEXT NOT NULL,doc TEXT NOT NULL,lines INTEGER NOT NULL,cents INTEGER NOT NULL,'
               'PRIMARY KEY(file,entry,sub,doc)) WITHOUT ROWID')
+    c.execute('CREATE TABLE IF NOT EXISTS of_entry_code(file INTEGER NOT NULL,entry TEXT NOT NULL,sub TEXT NOT NULL,doc TEXT NOT NULL,code TEXT NOT NULL,period TEXT NOT NULL,lines INTEGER NOT NULL,cents INTEGER NOT NULL,'
+              'PRIMARY KEY(file,entry,sub,doc,code,period)) WITHOUT ROWID')
 
 
 # ---- the IDs of entries ------------------------------------------------------------------------------
@@ -74,6 +77,7 @@ class Feed:
     def __init__(self):
         self.moved = defaultdict(lambda: [0, 0])
         self.found = defaultdict(lambda: [0, 0])
+        self.codes = defaultdict(lambda: [0, 0])
         self.said = None  # the columns with a description
 
     def add(self, r):
@@ -82,19 +86,23 @@ class Feed:
         if self.said is None:
             self.said = [k for k in r if SAID.search(k)] or [k for k in r if k not in e.SPECS['OF'][1]]
         sub, cents = r['Sub Nominal'].upper(), int(e.money(r['Accounted Value']) * 100)
-        at = self.moved[sub, e.period_key(r['Financial Period'])]
+        period = e.period_key(r['Financial Period'])
+        at = self.moved[sub, period]
         at[0] += 1; at[1] += cents
         for k in self.said:
             if 'E' in (text := r[k].upper()):
                 for ident in named(text):
-                    hit = self.found[ident, sub, r.get('Document Number', '').strip()]
-                    hit[0] += 1; hit[1] += cents
+                    doc = r.get('Document Number', '').strip()
+                    for hit in (self.found[ident, sub, doc], self.codes[ident, sub, doc, r.get('Reconciliation Code', '').strip().upper(), period]):
+                        hit[0] += 1; hit[1] += cents
 
     def save(self, c, file):
         c.execute('DELETE FROM of_movement WHERE file=?', (file,))
-        c.execute('DELETE FROM of_entry WHERE file=?', (file,))
+        for table in ('of_entry', 'of_entry_code'):
+            c.execute(f'DELETE FROM {table} WHERE file=?', (file,))
         c.executemany('INSERT INTO of_movement VALUES(?,?,?,?,?)', ((file, *k, *v) for k, v in self.moved.items()))
         c.executemany('INSERT INTO of_entry VALUES(?,?,?,?,?,?)', ((file, *k, *v) for k, v in self.found.items()))
+        c.executemany('INSERT INTO of_entry_code VALUES(?,?,?,?,?,?,?,?)', ((file, *k, *v) for k, v in self.codes.items()))
 
 
 def _used(c):
@@ -105,7 +113,7 @@ def _used(c):
 
 def unread(c):
     """The OF files in use that were loaded before this was kept."""
-    have = {r[0] for r in c.execute('SELECT DISTINCT file FROM of_movement')}
+    have = {r[0] for r in c.execute('SELECT DISTINCT file FROM of_movement')} - {r[0] for r in c.execute('SELECT DISTINCT file FROM of_entry WHERE file NOT IN (SELECT file FROM of_entry_code)')}
     return [f for ident, (f, *_) in _used(c).items() if ident not in have]
 
 
@@ -172,6 +180,12 @@ def postings(c, idents):
             if r['file'] in used and r['doc']:
                 out.setdefault(ident, {}).setdefault((r['file'], used[r['file']][0]['name']), []).append((r['sub'], r['doc'], r['lines'], r['cents']))
     return out
+
+
+def posted(c, ident):
+    """[(subnominal, reconciliation code, document number, month, lines, cents, file)] of what the OF files in use have for an entry."""
+    used = _used(c)
+    return [(r['sub'], r['code'], r['doc'], r['period'], r['lines'], r['cents'], used[r['file']][0]['name']) for r in c.execute('SELECT * FROM of_entry_code WHERE entry=? ORDER BY sub,code,period', (ident,)) if r['file'] in used]
 
 
 def away(c, period):

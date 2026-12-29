@@ -54,7 +54,7 @@ class Feed(App):
 
     def test_the_id_is_in_every_description(self):
         ident = self.entry()
-        rows = entries.detail(self.home, dict(id=ident))['rows']
+        rows = entries.detail(self.home, dict(id=ident, view='rows'))['rows']
         self.assertTrue(rows and all(ident in r[-1] for r in rows), rows)
 
     def test_loading_of_gives_the_number(self):

@@ -154,7 +154,7 @@ def columns(headers):
     return out
 
 
-FIND = "SELECT i.*,s.active,coalesce(a.entry,'') entry FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE "
+FIND = f"SELECT i.*,s.active,coalesce(nullif(a.entry,''),{tagging.KEPT}) entry FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE "
 
 
 def _wishes(c, data, allowed):

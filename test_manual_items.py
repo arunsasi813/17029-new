@@ -119,8 +119,8 @@ class Manual(App):
         self.month(); uid = self.waiting()['uids'][0]
         self.op('ar-split', uid=uid, parts=json.dumps([dict(doc='2858000501', aed='100')]), reason='x')
         self.save("UPDATE scope SET last='2027-03'"); self.save("UPDATE scope SET balance=? WHERE sub='M164'", self.total())
-        self.op('year-setup', year='2026-27', reason='x'); self.op('balance-paste', kind='year', text=f'M164\t{self.total()}\nM205\t0')
-        self.op('year-close', confirm='CLOSE 2026-27', reason='x', registers='{}')
+        import testkit_years as kit
+        kit.set_up(self.home, '2026-27', 'x', 'ana'); kit.balance(self.home, {'M164': self.total(), 'M205': '0'}, '2027-03'); kit.close_app(self.bridge)
         old, self.home = self.home, self.bridge._home; self.addCleanup(setattr, self, 'home', old)
         r = self.waiting()
         self.assertEqual((r['total'], list(r['manual'])), (2, [2, '110.00']))

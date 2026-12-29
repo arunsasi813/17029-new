@@ -3,8 +3,8 @@
 Somebody takes the balances from OF, for all subnominals or for some, and loads them here from Excel, by copy and paste or by typing.
 Nothing is filled in by the app, because the balance is the check on what the app makes. pool.release() reads it from here.
 
-of_balance keeps every balance that was ever loaded; the latest one of a subnominal and month counts. kind: 'month' for the balance a
-month is released with, 'year' for the closing balance of a financial year (years.py).
+of_balance keeps every balance that was ever loaded; the latest one of a subnominal and month counts. kind is 'month'. Versions that closed
+financial years kept the closing balance of a year here too, as 'year': nothing reads those any more.
 """
 import getpass
 import re
@@ -20,7 +20,6 @@ import pool
 import report_style
 import sides
 
-KINDS = ('month', 'year')
 COLUMNS = ('Subnominal', 'Month', 'OF balance (AED)')
 HEAD = ('Subnominal', 'Released to', 'Balance there AED', 'Month', 'OF balance AED', 'Loaded', 'By', 'Movement in OF AED', 'Expected AED', 'Difference AED', 'State')
 NAMES = {'sub': r'sub ?-? ?nominal|sub|sub account|subnominal code', 'period': r'month|period|accounting month|accounting period|financial period', 'aed': r'(of )?(closing )?balance( ?\(?aed\)?)?|of closing( ?\(?aed\)?)?|independent (of )?(closing|balance).*|closing( ?\(?aed\)?)?|closing (value|amount)s?( ?\(?aed\)?)?|amount( ?\(?aed\)?)?'}
@@ -79,12 +78,12 @@ def listing(home, allowed=None):
     return dict(headers=HEAD, rows=rows, unread=waiting, log=log, log_headers=('Loaded', 'Subnominal', 'Month', 'OF balance AED', 'From', 'By'))
 
 
-def template(home, dest, month='', kind='month', allowed=None, year=''):
+def template(home, dest, month='', allowed=None):
     """An Excel list of the subnominals with the month each needs a balance for. The balances are left empty."""
     month = e.period_key(month) if str(month).strip() else ''
     with closing(pool.db(home)) as c:
         scopes, credits = c.execute('SELECT * FROM scope WHERE active=1' + sides.only(c)).fetchall(), sides.credits(c)
-        have = held(c, kind)
+        have = held(c)
     rows = []
     for r in sorted(scopes, key=lambda r: (len(r['sub']), r['sub'])):
         if allowed is None or r['sub'] in allowed:
@@ -93,7 +92,7 @@ def template(home, dest, month='', kind='month', allowed=None, year=''):
             rows.append([r['sub'], due, Decimal(x['aed']) if x else None, 'Credit' if r['sub'] in credits else 'Debit', credits.get(r['sub'], ''), r['last']])
     if not rows:
         raise ValueError('There is no active subnominal with an opening pool yet.')
-    title = f'OF closing balances of {year}' if year else 'OF balances'
+    title = 'OF balances'
     with report_style.Book(dest, title, cover=False) as b:
         b.sheet('Balances', (*COLUMNS, 'Side', 'Goes with', 'Released to'), rows, (2,), text=(0, 1))
         b.sheet('How to', ('Step',), [('Enter the balance of each subnominal as OF shows it at the end of the month, with its sign.',), ('Rows without a balance are left out. Rows can be added and removed.',),
@@ -159,25 +158,23 @@ def parse(data, month=''):
     return out
 
 
-def save(home, rows, source, actor, kind='month', allowed=None, only=None, file=None):
-    """Keep balances. rows: as parse() gives them; only: the one month they must be for. Returns how many were kept, were there already,
+def save(home, rows, source, actor, allowed=None, file=None):
+    """Keep balances. rows: as parse() gives them. Returns how many were kept, were there already,
     were left out because the subnominal is not in the app or not assigned, and those of a month that is released with another balance."""
     source = str(source or '')[:200]
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        have = held(c, kind)
+        have = held(c)
         scopes = {r['sub']: r for r in c.execute('SELECT * FROM scope')}
         kept, same, unknown, refused, outside = [], 0, set(), [], set()
         for _, sub, period, aed in rows:
-            if only and period != only:
-                raise ValueError(f'The list has a balance for {period}. The closing balances of the year are those of {only}.')
             if sub not in scopes:
                 unknown.add(sub)
                 continue
             if allowed is not None and sub not in allowed:
                 outside.add(sub)
                 continue
-            if kind == 'month' and period <= scopes[sub]['last']:
+            if period <= scopes[sub]['last']:
                 was = c.execute('SELECT closing FROM release WHERE sub=? AND period=?', (sub, period)).fetchone()
                 was = Decimal(was[0]) if was else Decimal(scopes[sub]['balance']) if period == scopes[sub]['last'] else None
                 if was is None or was == aed:
@@ -189,22 +186,22 @@ def save(home, rows, source, actor, kind='month', allowed=None, only=None, file=
             if now is not None and Decimal(now['aed']) == aed:
                 same += 1
                 continue
-            kept.append((sub, period, kind, str(aed), source, actor or getpass.getuser()))
+            kept.append((sub, period, 'month', str(aed), source, actor or getpass.getuser()))
         c.executemany('INSERT INTO of_balance(sub,period,kind,aed,source,actor) VALUES(?,?,?,?,?,?)', kept)
         if file is not None and kept:
             originals.keep(c, home, file, 'OF balances', '', actor, source)
     return dict(kept=len(kept), same=same, unknown=sorted(unknown, key=lambda s: (len(s), s)), outside=sorted(outside), refused=refused, months=sorted({k[1] for k in kept}), name=source)
 
 
-def typed(home, items, actor, kind='month', allowed=None, only=None):
+def typed(home, items, actor, allowed=None):
     """save() for balances typed on the screen: [dict(sub, period, aed)]."""
     if not isinstance(items, list) or not items or any(not isinstance(x, dict) for x in items):
         raise ValueError('Enter a balance first.')
     rows = [(n, e.normalize_sub(str(x.get('sub') or '')), e.period_key(str(x.get('period') or '')), e.typed_money(str(x.get('aed') or ''), 'balance')) for n, x in enumerate(items, 1)]
-    return save(home, rows, 'typed', actor, kind, allowed, only)
+    return save(home, rows, 'typed', actor, allowed)
 
 
-def pasted(home, text, month, actor, kind='month', allowed=None, only=None):
+def pasted(home, text, month, actor, allowed=None):
     """save() for cells copied from Excel, with their headings or as subnominal, month, balance or subnominal, balance."""
     first = str(text or '').strip('\r\n').split('\n', 1)[0]
     named = not re.match(r'\s*M\d{1,6}\b', first, re.I)
@@ -212,10 +209,10 @@ def pasted(home, text, month, actor, kind='month', allowed=None, only=None):
     if not named:
         width = max(map(len, data['rows']), default=0)
         data['headers'] = list(COLUMNS[:3]) if width >= 3 else [COLUMNS[0], COLUMNS[2]]
-    return save(home, parse(data, month), 'pasted', actor, kind, allowed, only)
+    return save(home, parse(data, month), 'pasted', actor, allowed)
 
 
-def from_file(home, path, month, actor, kind='month', allowed=None, only=None):
+def from_file(home, path, month, actor, allowed=None):
     """save() for an Excel or CSV list."""
     data = lookup.read_file(path)
-    return save(home, parse(data, month), data['name'], actor, kind, allowed, only, path)
+    return save(home, parse(data, month), data['name'], actor, allowed, path)

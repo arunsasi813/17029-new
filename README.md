@@ -556,11 +556,11 @@ These lines are like receivables: one amount, and the documents behind it have t
 - **Also show those with a ticket** lists the other PAX Manual lines too. They are open lines like any other, of type Others.
 - Like receivables, waiting manual items are not part of Reconciliation and Manual Reco until they have their documents.
 
-# Financial years
+# Workspaces with a closed financial year
 
-**Update every PC of a shared workspace.** An administrator starts this version first. It marks the shared folder, and a PC with an earlier version is refused from then on: that version does not know the years.
+Versions 2026.11 to 2026.12.12 could close a financial year. **The app does not do that any more:** a workspace goes on for as long as it is used, no month waits for a closing, and old months go to the archive when an administrator puts them there. Nothing about years is on the screens then.
 
-A financial year goes from April to March. Each year is a workspace of its own in a folder of its own, so the data of one year never makes the next one larger or slower:
+Where a year was closed, everything stays as it is:
 
 ```
 17029data\                the first year, where it always was
@@ -568,43 +568,10 @@ A financial year goes from April to March. Each year is a workspace of its own i
 17029data\17029-years.json   the list of the years
 ```
 
-- The app always opens in the **current year**. **Year** in the bar at the top opens a closed one.
-- In a closed year everything can be looked at, searched and downloaded. What would change it (upload, generate, release, reconcile, split, comments and so on) is greyed out, and the databases themselves refuse a change, whichever PC or window tries.
-- Ages in a closed year are those of its last day, 31 March.
-
-## Set it up once
-
-**Admin panel > Financial Year > Which financial year is it?** Say which year the workspace is in. From then on a month after March can be loaded, but is released only when the year is closed.
-
-## Close a year
-
-1. **OF Balances > Closing of the year.** Load the closing balance of every subnominal: from a file, by pasting, or typed. These are the opening balances of the next year.
-2. Where the open lines differ from OF, list the missing exceptions under **Explain the differences**. **Download the list to fill in** starts with one row for each difference. The rows of a subnominal have to add up to it. They are added to the pool after you have seen a check and entered a reason.
-3. **Admin panel > Financial Year** (administrators) shows what still stops the closing, and which subnominals are not released up to March.
-4. Choose for each register (LG, RAF, Paid Seat, EMD, Reissue Pool, CCD4009) **how many months the new year uses**: none, 1 to 9 months, a year, 18 months, 2 or 3 years, or everything. This can go back over several closed years.
-5. Enter a reason, type `CLOSE 2026-27` and select **Close**.
-
-| Goes over into the new year | Stays in the closed year |
-|---|---|
-| Open lines and pending invoices, as they are, with comments, final remarks, notes, accounts, order codes and register values | The Offset Pool and everything that was reconciled |
-| Entries that wait for OF, with their lines that are still open | Entries that are cleared |
-| Balances as the opening of the new year | Generation runs, released months, uploaded originals |
-| Staff, groups, features, accounts, final remarks, tolerances, report layouts, debit and credit links | Reports saved as on a date |
-
-- The app compares both years line by line before the new one is used. If anything goes wrong, the old year stays open as it was.
-- **Register files are not copied.** The new year reads the chosen months in the folder of the closed year. The other months are in its archive.
-- Do not move or rename the folders of closed years.
-- Closing 150,000 open lines took 4 seconds and 115 MB of memory.
-
-**To correct a closed year,** delete the new one under **Financial Year > Close FY … again**: type `DELETE 2027-28`. The closed year is open again, with the staff as it is now. Correct it and close it once more. What was done in the new year is lost for the app; a ZIP file of it is kept in `backups`.
-
-**On a shared workspace** one PC closes the year and the others get a message to go on in the new one. A PC downloads a closed year only when somebody opens it or searches in it, and drops the copy after 14 days without use.
-
-## Registers of earlier years for one run
-
-**Computations** use the files of the current year and the months chosen at the closing. The small calendar icon beside **Run** adds more months of earlier years for the next run only.
-
-**Document 360** has a button for each closed year, and **All**. It then also shows the Offset Pool, reconciliations, registers and files of these years, each marked with its year. **Look in the archive too** covers the months that are in the archive of the year shown.
+- The app opens in the latest year. **Year** in the bar at the top opens a closed one, where everything can be looked at, searched and downloaded but not changed.
+- **Computations** has a small calendar icon beside **Run** that adds months of the earlier years for one run. **Document 360** has a button for each closed year.
+- Do not move or rename the folders of closed years: the next year reads register files in them.
+- **Admin panel > Financial Year** is there only in such a workspace. It takes the latest closing back: type `DELETE 2027-28`. The closed year is open again as it was, with the staff as it is now. What was done in the new year is lost for the app; a ZIP file of it is kept in `backups`.
 
 # OF Balances in one place
 

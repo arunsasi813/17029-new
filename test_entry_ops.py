@@ -76,9 +76,9 @@ class Screens(App):
         r = self.op('lookup-run', definition=json.dumps(dict(table='exception', rules=[[dict(field='doc', how='ticket', input='Ticket')]], columns=['account', 'entry', 'entry_ref'], every=True)))
         self.assertIn(['RAF', done['id'], '551'], [x[-3:] for x in r['rows']])
         self.save("UPDATE scope SET balance='71' WHERE sub='M692'")
-        r = self.op('overview'); self.assertEqual((r['todo']['waiting'], r['todo']['new'], r['todo']['gaps']), ([done['id']], 1, [['M692', '1.00']]))
+        r = self.op('overview'); self.assertEqual((r['todo']['waiting'], r['todo']['allocate'], r['todo']['allocation'], r['todo']['gaps']), ([done['id']], 0, True, [['M692', '1.00']]))
         self.op('manual-tolerance-save', maximum='10', reason='Test'); self.assertEqual(self.op('manual-preview', sub='M692', ids=f'{self.b},{self.sql("SELECT line_uid FROM item WHERE aed=?", "50.00")[0][0]}', tolerance='10')['entries'], [done['id']])
-        self.level('operator', 'M200'); self.assertEqual(self.op('overview')['todo'], dict(reference=[], found=[], differs=[], late=[], waiting=[], tags=[], new=0, new_rows=[], ready=[], gaps=[]))
+        self.level('operator', 'M200'); self.assertEqual(self.op('overview')['todo'], dict(reference=[], found=[], differs=[], late=[], waiting=[], tags=[], new=0, new_rows=[], ready=[], gaps=[], allocate=0, allocate_some=[], arrived=0, allocation=True))
 
     def test_who_may_do_what(self):
         self.op('account-save', key='RAF', nominal='21150', single='0', active='1')
@@ -86,7 +86,7 @@ class Screens(App):
         ident = self.op('entry-generate', sub='M692', proof=self.op('entry-preview', sub='M692')['proof'])['id']; self.save("UPDATE scope SET balance='71' WHERE sub='M692'")
         self.level('operator', 'M164')
         # What others do can be read, as in the pool; the lists of an operator hold what is assigned to them.
-        self.assertEqual(self.op('entry-detail', id=ident, view='lines', page='0', size='25')['id'], ident)
+        self.assertEqual(self.op('entry-detail', id=ident, view='track', page='0', size='25')['id'], ident)
         self.assertEqual(self.op('gap-read', sub='M692')['sub'], 'M692')
         self.assertEqual((self.op('entry-list')['total'], self.op('entry-incoming', show='all')['total'], self.op('gap-list')['rows']), (0, 0, []))
         for op, q in (('entry-ref', dict(id=ident, ref='551')), ('entry-cancel', dict(id=ident, reason='Test')), ('gap-post', dict(sub='M692', kinds='unexplained', reason='Test')), ('entry-seen', dict(id=ident, sub='M200'))):

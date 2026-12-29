@@ -19,6 +19,7 @@ from pathlib import Path
 import accounts
 import datastore
 import engine as e
+import holding
 import entries
 import impact
 import linefiles
@@ -89,7 +90,7 @@ _CELLS = '||char(31)||'.join(('sub', f"replace({DOCUMENT},char(10),' ')", "coale
 def _texts(c):
     """The open lines, many in each text, for DuckDB to take apart."""
     account = "coalesce((SELECT account FROM item_account a WHERE a.line_uid=item.line_uid),'')" if c.execute('SELECT 1 FROM item_account LIMIT 1').fetchone() else "''"
-    held = "EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')" if account != "''" else '0'
+    held = holding.sql(c)
     linked = f"({related.LINKED.format('item.')} IS NOT NULL)" if c.execute('SELECT 1 FROM next_linked LIMIT 1').fetchone() else '0'
     last = 0
     while True:

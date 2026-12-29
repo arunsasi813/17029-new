@@ -28,7 +28,7 @@ WIDE=(42,34,34,34,34,22)  # their columns in the template
 TEMPLATE=('Line ID','Revision',common_id.NAME,'Subnominal','Period','Document','Invoice','Accounted AED','Current comment','Current final remarks','Current notes',*WRITE[:3],*(f'Current {n.lower()}' for n in more_notes.NAMES),*WRITE[3:5],'Current order code',WRITE[5])
 HOW=((', '.join(WRITE),'Fill in the yellow cells you want to change. An empty cell leaves the text as it is, [CLEAR] removes it. Final remarks takes a text of its list. A new one can be written too: the app then asks, when the file is loaded, whether to add it to the list.'),
  ('Line ID, Revision','Say which line it is. Do not change them: the revision prevents overwriting what somebody else entered meanwhile.'),
- (common_id.NAME,'S, R or O and the document: all Sale, all Refund or all other lines of a document. To write something for all of them, clear the Line ID and the Revision of a row. The text then goes to every open line of the subnominal with this ID, in every month.'),
+ (common_id.NAME,'S, R or O and the document: all Sale, all Refund or all other lines of a document. To write something for all of them, clear the Line ID and the Revision of a row. The text then goes to every open line of the subnominal with this ID, in every month. Or choose, when the file is loaded, that each row is for every line with its Common Line ID; the template can also be downloaded with one row for each.'),
  ('The other columns','Show what the line is and what it holds now. They are not read.'),
  ('A list of your own','In place of the Line ID a Common Line ID, Document, Invoice or OF DOC will do. The text then goes to every open line that has it; a Subnominal and a Period narrow it down.'),
  ('Loading it','Exception Pool > Comments and notes > Many lines. The check shows what would change before anything is saved.'))
@@ -199,7 +199,34 @@ def write_report(b,view,s,a,months,lines,detailed,basis,head=OPEN_HEAD):
  b.sheet('Report Basis',('Field','Value'),listed=False,rows=basis)
 
 
-def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False,doc='',empty=False):
+COMMON=(common_id.NAME,'Subnominal','Lines','Months','Document','Accounted AED','Current comment','Current final remarks','Current notes',*WRITE)
+
+
+def _write_cells(b,name,headers,write,last,allowed):
+ """The yellow columns of a template, and the drop-down of the final remarks. What is typed beside the list is taken: the check says what it does not know."""
+ ws=b.book.get_worksheet_by_name(name)
+ for i,w in zip(write,WIDE):ws.set_column(i,i,w,b.format(bg_color='#FFFBEA',border=1,border_color='#E7E0C8',num_format='@'))
+ i=headers.index('Final remarks');ws.data_validation(1,i,last,i,dict(validate='list',source=f'=Lists!$A$2:$A${len(allowed)+1}',show_error=False))
+
+
+def _by_common(b,c,where,args,empty,name):
+ """The template with one row for each Common Line ID of a subnominal, in the place of one for each line."""
+ one=lambda k:f"CASE WHEN min(coalesce({k},''))=max(coalesce({k},'')) THEN max(coalesce({k},'')) ELSE '(several)' END"
+ where+=" AND doc<>''";key=common_id.sql()
+ n=c.execute(f'SELECT count(*) FROM (SELECT 1 {where} GROUP BY sub,{key})',args).fetchone()[0]
+ if not n and not empty:raise ValueError('No open line with a document fits this choice.')
+ if n>1048575:raise ValueError('Filter by subnominal and period until the template fits one Excel sheet.')
+ rows=((*tuple(r)[:3],r[3] if r[3]==r[4] else f'{r[3]} to {r[4]}',r[5],e.from_cents(r[6]),*tuple(r)[7:],*[None]*len(WRITE)) for r in c.execute(f"SELECT {key} k,sub,count(*),min(period),max(period),min(doc),sum({e.cents('aed')}),{one('comment')},{one('remarks')},{one('notes')} {where} GROUP BY sub,k ORDER BY sub,min(period),k",args))
+ write=[COMMON.index(h) for h in WRITE];allowed=[*accounts.choices(c),'[CLEAR]']
+ b.sheet('Annotations',COMMON,rows,widths={0:15,2:8,3:20,4:16,5:16,6:28,7:28,8:24,**dict(zip(write,WIDE))},text=write,freeze=1)
+ _write_cells(b,'Annotations',COMMON,write,n+1000,allowed)
+ b.sheet('How to fill',('Column','What to enter'),(HOW[0],(common_id.NAME,'S, R or O and the document: all Sale, all Refund or all other lines of a document. What you write goes to every open line of the subnominal with this ID, in every month. Do not change it.'),
+  ('Current ...','What the lines hold now, "(several)" when they differ. Not read, like the other columns.')),widths={0:30,1:112},listed=False)
+ b.sheet('Lists',('Final remarks',),[(x,) for x in allowed],listed=False)
+ return name
+
+
+def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False,doc='',empty=False,common=False):
  doc=wildcard.clean(doc)
  sub=clip(sub);period=e.period_key(period) if period.strip() else ''
  with closing(offsets.connect(home)) as c:today=_today(c)
@@ -214,16 +241,14 @@ def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False
    if doc:more,extra=wildcard.pool(doc);f+=' AND '+more;args+=extra
    if empty:f+=' AND 0'
    f="FROM item JOIN scope USING(sub) WHERE state IN ('open','pending') AND active=1"+f
+   if common:return _by_common(b,c,f,args,empty,Path(dest).name)
    n=c.execute('SELECT count(*) '+f,args).fetchone()[0]
    if not n and not empty:raise ValueError('No open line fits this choice.')
    if n>1048575:raise ValueError('Filter by subnominal and period until the template fits one Excel sheet.')
    at={h:i for i,h in enumerate(TEMPLATE)};write=[at[h] for h in WRITE]
    rows=((*tuple(r)[:7],Decimal(r['aed']),*tuple(r)[8:11],None,None,None,r[12],r[13],None,None,r[11],None) for r in c.execute(f'SELECT line_uid,annotation_version,{common_id.sql()},sub,period,doc,inv,aed,comment,remarks,notes,{order_codes.SQL.format("item.line_uid")},{",".join(more_notes.sql("item.line_uid"))} '+f+' ORDER BY item.id',args))
    b.sheet('Annotations',TEMPLATE,rows,widths={0:13,1:9,2:15,5:16,6:16,7:15,8:28,9:28,10:24,14:24,15:24,18:18,**dict(zip(write,WIDE))},text=write,freeze=1)
-   ws=b.book.get_worksheet_by_name('Annotations')
-   for i,w in zip(write,WIDE):ws.set_column(i,i,w,b.format(bg_color='#FFFBEA',border=1,border_color='#E7E0C8',num_format='@'))
-   allowed=[r['text'] for r in accounts.remarks(c)]+['[CLEAR]'];i=at['Final remarks']
-   ws.data_validation(1,i,n+1000,i,dict(validate='list',source=f'=Lists!$A$2:$A${len(allowed)+1}',error_type='warning',error_title='Final remarks',error_message='This text is not in the list. Keep it when it is a new final remark: the app asks, when the file is loaded, whether to add it.'))
+   allowed=[*accounts.choices(c),'[CLEAR]'];_write_cells(b,'Annotations',TEMPLATE,write,n+1000,allowed)
    b.sheet('How to fill',('Column','What to enter'),HOW,widths={0:30,1:112},listed=False)
    b.sheet('Lists',('Final remarks',),[(x,) for x in allowed],listed=False)
   elif kind=='report':

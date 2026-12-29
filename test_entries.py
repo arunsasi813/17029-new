@@ -1,6 +1,7 @@
 """Entries: the accounting built from reviewed lines, its file, and its way through OF back into the pool."""
 import json
 from contextlib import closing
+from datetime import date
 from decimal import Decimal
 
 from openpyxl import load_workbook
@@ -11,6 +12,7 @@ import offsets
 import pool
 import reopen
 import split
+import switches
 import tagging
 from testkit import Home
 
@@ -45,7 +47,7 @@ class Base(Home):
 
 
 class Accounting(Base):
-    def test_one_document_line_per_side_and_exchange_in_one_line(self):
+    def several(self):
         a = self.item('2858212345', '110', 'M692', ccy='USD', fc='30')
         self.give(a, None, '', ('RAF', '30', ''), ('LG', '20', ''), ('REVENUE', '60', ''))
         for doc, aed, ccy in (('2858212346', '4.10', 'USD'), ('2858212346', '-1.05', 'usd'), ('2858212347', '2', 'EUR'), ('2858212347', '1', 'USD'), ('2858212348', '0.5', ''), ('2858212349', '-9', 'USD')):
@@ -54,8 +56,43 @@ class Accounting(Base):
         self.item('2858212399', '3', 'M692')  # without the remark
         done = self.make(month='2026-12')
         self.assertEqual((done['id'], done['docs'], done['lines'], done['to']), ('E2A2A', 6, 10, ['M164']))
-        x = entries.detail(self.home, dict(id='E2A2A', size=100))
-        rows = [r[1:7] + [r[8]] for r in x['rows']]
+        self.b = b
+        x = entries.detail(self.home, dict(id='E2A2A', size=100, view='rows')); self.assertEqual(x['headers'], entries.ROW_HEAD)
+        return x, [r[1:8] + [r[9]] for r in x['rows']]
+
+    def test_exchange_by_currency_under_a_code_of_its_own(self):
+        """Exchange has no line for each document: one for each currency on both sides, found again by its reconciliation code."""
+        x, rows = self.several()
+        day = date.today().strftime('%m%d%y'); aed, eur, usd = (f'{k}{day}692' for k in ('AED', 'EUR', 'USD'))
+        self.assertEqual(entries.code_of('M164', 'usd', date(2026, 12, 29)), 'USD122926164')
+        self.assertEqual(rows, [
+            *[[d, d, *r] for d, *r in (
+                ['2858212345', '17029', 'M692', '', '', '110.00', 'E2A2A RAF, LG, Revenue 2858212345'], ['2858212345', '21150', 'R01', '', '30.00', '', 'E2A2A RAF 2858212345'],
+                ['2858212345', '21160', '', '', '20.00', '', 'E2A2A LG 2858212345'], ['2858212345', '40010', 'PAX', '', '60.00', '', 'E2A2A Revenue 2858212345'],
+                ['2858212350', '17029', 'M692', '', '75.25', '', 'E2A2A Other subnominal M164 2858212350'], ['2858212350', '17029', 'M164', '', '', '75.25', 'E2A2A Other subnominal 2858212350'])],
+            ['', aed, '17029', 'M692', '', '', '0.50', f'E2A2A Exchange {aed}'], ['', aed, '59000', 'ZAED', '', '0.50', '', f'E2A2A Exchange AED {aed}'],
+            ['', eur, '17029', 'M692', '', '', '2.00', f'E2A2A Exchange {eur}'], ['', eur, '59000', 'ZEUR', '', '2.00', '', f'E2A2A Exchange EUR {eur}'],
+            ['', usd, '17029', 'M692', '', '4.95', '', f'E2A2A Exchange {usd}'], ['', usd, '59000', 'ZUSD', '', '', '4.95', f'E2A2A Exchange USD {usd}']])  # 4.10 - 1.05 + 1.00 - 9.00
+        self.assertEqual(sum(Decimal(r[5] or 0) - Decimal(r[6] or 0) for r in rows), 0)
+        self.assertEqual((self.seen['docs'], self.seen['codes'], self.seen['total'], self.seen['doc_rows'][2:]), (6, 5, 5, [[aed, 1, '0.50', 'Exchange 0.50'], [eur, 1, '2.00', 'Exchange 2.00'], [usd, 4, '-4.95', 'Exchange -4.95']]))
+        # The file for OF has the code as well, also with columns of one's own that say <DOC>.
+        path = self.home / 'entry.xlsx'; entries.export(self.home, 'E2A2A', path); wb = load_workbook(path)
+        at = [c.value for c in wb['Entry'][1]].index('Reconciliation Code'); self.assertEqual({r[at].value for r in wb['Entry'].iter_rows(min_row=2)}, {'2858212345', '2858212350', aed, eur, usd})
+        self.assertEqual([c.value for c in wb['Lines'][1]], list(entries.LINE_HEAD))
+        accounts.save_layout(self.home, [['Code', '<DOC>'], ['Nominal', '<NOMINAL>'], ['Net', '<AMOUNT>']], 'boss'); entries.export(self.home, 'E2A2A', path)
+        self.assertIn(usd, [r[0].value for r in load_workbook(path)['Entry'].iter_rows()])
+        # The lines keep the comment for their own document, and the entry shows them under their code.
+        track = entries.detail(self.home, dict(id='E2A2A', size=100)); self.assertEqual((track['view'], track['headers'], track['total']), ('track', entries.TRACK, 10))
+        mine = [r for r in track['rows'] if r[0] == usd]
+        self.assertEqual([(r[1], r[7], r[8], r[10], r[11]) for r in mine], [('2858212346', '4.10', 'Open', '-4.95', 'Waiting for its posting'), ('2858212346', '-1.05', 'Open', '', ''), ('2858212347', '1.00', 'Open', '', ''), ('2858212349', '-9.00', 'Open', '', '')])
+        # A currency can be left out like a document.
+        entries.cancel(self.home, 'E2A2A', 'Again', 'tester')
+        x = entries.preview(self.home, dict(sub='M692', skip=[usd])); self.assertEqual((x['codes'], x['skipped'], x['docs']), (4, 1, 4))
+
+    def test_exchange_in_one_line_without_the_option(self):
+        switches.save(self.home, 'entry-currency', '0', 'boss', switches.ENTRIES)
+        x, rows = self.several(); b = self.b
+        self.assertTrue(all(r[0] == r[1] for r in rows)); rows = [r[1:] for r in rows]
         self.assertEqual(rows, [
             ['2858212345', '17029', 'M692', '', '', '110.00', 'E2A2A RAF, LG, Revenue 2858212345'],
             ['2858212345', '21150', 'R01', '', '30.00', '', 'E2A2A RAF 2858212345'],
@@ -195,7 +232,38 @@ class Arrival(Base):
         with self.assertRaisesRegex(ValueError, 'E2A2A is cancelled'):
             entries.set_ref(self.home, '5', 'tester', ident='E2A2A')
 
+    def test_exchange_posted_by_currency_is_found_by_its_code(self):
+        """The posting has the code and no document of the lines: it clears them, also when nobody knows its OF number."""
+        x, y, z = self.item('21', '3', 'M692', ccy='USD'), self.item('22', '-1', 'M692', ccy='USD'), self.item('23', '4', 'M692', ccy='EUR')
+        for uid in (x, y, z):
+            self.give(uid, 'EXCHANGE')
+        ident = self.make(month='2026-10', accounts=['EXCHANGE'])['id']; usd, eur = entries.code_of('M692', 'USD'), entries.code_of('M692', 'EUR')
+        self.posted(usd, '-2', '777'); self.posted(eur, '-4', '777')
+        self.assertEqual({s['id']: s['suggest'] for s in entries.listing(self.home, {})['states']}[ident], '777')
+        entries.set_ref(self.home, '777', 'tester', ident=ident)
+        t = entries.detail(self.home, dict(id=ident)); self.assertEqual([(r[0], r[9], r[10], r[11]) for r in t['rows'] if r[11]], [(eur, '-4.00', '0.00', 'Posted as in the entry'), (usd, '-2.00', '0.00', 'Posted as in the entry')])
+        self.assertEqual((t['track']['codes'], t['track']['posted'], t['track']['open'], t['track']['others']), (2, 2, '0.00', []))
+        out = offsets.generate(self.home, 'M692', '0', 'exchange'); self.assertEqual((out['entries'], out['entry_docs'], out['entry_lines'], [self.line(u)[0] for u in (x, y, z)]), (1, 2, 5, ['offset'] * 3))
+        t = entries.detail(self.home, dict(id=ident)); self.assertEqual([r[8] for r in t['rows']], [f"Cleared in {out['entry_codes']}/G001", *[f"Cleared in {out['entry_codes']}/G002"] * 2]); self.assertEqual(t['track']['cleared'], 3)
+
+    def test_the_line_values_now_against_the_document(self):
+        """What the entry took, what OF posted, and what is open for the document now, also of lines that are not in the entry."""
+        self.item('12', '7', 'M692'); entries.set_ref(self.home, '551', 'tester', ident='E2A2A'); self.posted('176-11', '-60', '551')
+        rows = entries.detail(self.home, dict(id='E2A2A'))['rows']
+        self.assertEqual([(r[0], r[2], r[7], r[8], r[9], r[10], r[11]) for r in rows], [('11', self.a, '100.00', 'Open', '', '100.00', 'Waiting for its posting'), ('12', self.b, '-40.00', 'Open', '', '-18.00', 'Waiting for its posting'), ('12', self.c, '15.00', 'Open', '', '', '')])
+        t = entries.detail(self.home, dict(id='E2A2A'))['track']; self.assertEqual(t['others'], [['176-11', '-60.00']])
+        self.posted('11', '-60', '551'); self.assertEqual(entries.detail(self.home, dict(id='E2A2A'))['rows'][0][9:12], ['-60.00', '40.00', 'Posted with a difference of 40.00'])
+
+    def test_lines_go_free_without_the_option(self):
+        """Without it the reconciliation takes the lines of an entry like any other, as somebody may want."""
+        refund = self.item('11', '-100', 'M692')
+        self.assertEqual(offsets.generate(self.home, 'M692', '0', 'exchange')['auto'], 0)
+        switches.save(self.home, 'entry-keep', '0', 'boss', switches.ENTRIES)
+        self.assertEqual((offsets.generate(self.home, 'M692', '0', 'exchange')['auto'], self.line(refund)[0], self.line(self.a)[0]), (1, 'offset', 'offset'))
+        self.assertEqual(self.states()[0][2], '1 of 3 lines cleared. Not seen in OF yet')
+
     def test_the_receiving_subnominal_is_told(self):
+        switches.save(self.home, 'entry-allocate', '0', 'boss', switches.ENTRIES)  # with it: test_allocations.py
         mine = self.item('11', '-100', 'M164')
         x = entries.incoming(self.home, {}, {'M164'})
         self.assertEqual((x['total'], x['rows'][0][:8]), (1, ['E2A2A', 'M692', 'M164', 'Oct 2026', 1, '100.00', '', 'Entry taken']))

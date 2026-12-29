@@ -332,7 +332,7 @@ def _tied(c):
         raise RuntimeError('Pool lines have columns this version cannot pack: ' + ', '.join(unknown))
     c.execute('CREATE TEMP TABLE IF NOT EXISTS tied(line_uid TEXT PRIMARY KEY) WITHOUT ROWID')
     c.execute('DELETE FROM temp.tied')
-    c.execute('INSERT OR IGNORE INTO temp.tied SELECT line_uid FROM item_account UNION ALL SELECT line_uid FROM item_split UNION ALL SELECT line_uid FROM gap_post WHERE line_uid IS NOT NULL '
+    c.execute('INSERT OR IGNORE INTO temp.tied SELECT line_uid FROM item_account UNION ALL SELECT line_uid FROM entry_kept UNION ALL SELECT line_uid FROM item_split UNION ALL SELECT line_uid FROM gap_post WHERE line_uid IS NOT NULL '
               'UNION ALL SELECT p.line_uid FROM main.item x JOIN main.item p ON p.id=x.parent WHERE x.parent IS NOT NULL '
               'UNION ALL SELECT p.line_uid FROM allocation x JOIN main.item p ON p.id=x.parent')
 

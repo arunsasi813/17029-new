@@ -7,19 +7,22 @@ import json
 from contextlib import closing
 
 import accounts
+import allocations
 import balances
 import datastore
 import dated
 import emd
 import engine as e
 import entries
+import holding
 import lookup
 import note_ops
 import of_gap
+import offsets
 import pool
 import register_values
+import switches
 import tagging
-import years
 import workspace
 
 LIST, CHECK, CHANGES = 'accounts list', 'accounts check', 'report comparison'
@@ -223,43 +226,46 @@ def _coupons(b, q, perms, allowed):
     return b._start(work)
 
 
-def _balances(b, q, perms):
-    """(kind, the month they must be for, the subnominals this person works on in both tabs)."""
+def _both(perms):
+    """The subnominals this person works on, in both tabs."""
     import workspace
-    mine = workspace.scope_set(perms)
-    if q.get('kind') != 'year':
-        return 'month', None, mine
-    with closing(pool.db(b._data)) as c:  # the closing balances of the year
-        year = years.year_of(c)
-        return 'year', years.last(year if year is not None else years.guess(c)), mine
+    return workspace.scope_set(perms)
 
 
 def _balance_template(b, q, perms, allowed):
-    kind, only, mine = _balances(b, q, perms)
-    month = only or q.get('month', '').strip()
-    dest = b._dialog(save=True, filename=('17029_Closing_Balances' if only else '17029_OF_Balances') + ('_' + month if month else '') + '.xlsx')
-    return b._start(balances.template, b._data, b._xlsx_path(dest), month, kind, allowed, 'FY ' + years.label(years.of_month(only)) if only else '') if dest else None
+    month = q.get('month', '').strip()
+    dest = b._dialog(save=True, filename='17029_OF_Balances' + ('_' + month if month else '') + '.xlsx')
+    return b._start(balances.template, b._data, b._xlsx_path(dest), month, allowed) if dest else None
 
 
 def _balance_file(b, q, perms, allowed):
-    kind, only, mine = _balances(b, q, perms)
     path = b._dialog(slot='Balances')
-    return b._start(balances.from_file, b._data, path, only or q.get('month', ''), b._actor, kind, mine, only) if path else None
+    return b._start(balances.from_file, b._data, path, q.get('month', ''), b._actor, _both(perms)) if path else None
 
 
-def _balance_paste(b, q, perms, allowed):
-    kind, only, mine = _balances(b, q, perms)
-    return b._start(balances.pasted, b._data, q.get('text', ''), only or q.get('month', ''), b._actor, kind, mine, only)
+def _options(b):
+    r = switches.read(b._data, switches.ENTRIES)
+    return dict(options=[dict(name=n, text=switches.NAMES[n][0], on=r['on'][n], usual=switches.NAMES[n][1]) for n in switches.ENTRIES], history=r['history'])
 
 
-def _balance_save(b, q, perms, allowed):
-    kind, only, mine = _balances(b, q, perms)
-    return b._start(balances.typed, b._data, _json(q, 'items', []), b._actor, kind, mine, only)
+def _option_save(b, q, perms, allowed):
+    """Switch an option of the entries. When allocation is switched on, the transfers that wait get their lines at once."""
+    def work():
+        switches.save(b._data, q.get('name', ''), q.get('active', ''), b._actor, switches.ENTRIES)
+        found = 0
+        if str(q.get('active')) == '1' and q.get('name') in (holding.ALLOCATE, allocations.AUTO):
+            with closing(offsets.connect(b._data)) as c, c:
+                c.execute('BEGIN IMMEDIATE')
+                found = allocations.settle(c)
+        return dict(_options(b), kept=found)
+    return b._start(work)
 
 
 OPS = {
     'balance-list': lambda b, q, perms, allowed: balances.listing(b._data, allowed),
-    'balance-template': _balance_template, 'balance-file': _balance_file, 'balance-paste': _balance_paste, 'balance-save': _balance_save,
+    'balance-template': _balance_template, 'balance-file': _balance_file, 
+    'balance-paste': lambda b, q, perms, allowed: b._start(balances.pasted, b._data, q.get('text', ''), q.get('month', ''), b._actor, _both(perms)),
+    'balance-save': lambda b, q, perms, allowed: b._start(balances.typed, b._data, _json(q, 'items', []), b._actor, _both(perms)),
     'entry-find': lambda b, q, perms, allowed: b._start(entries.look, b._data, b._say),
     'values-options': _values_options, 'values-run': _values_run, 'values-export': _values_export, 'emd-coupons': _coupons,
     'values-summary': lambda b, q, perms, allowed: register_values.summary(b._data, q, hidden(perms)),
@@ -292,6 +298,14 @@ OPS = {
     'entry-incoming-detail': lambda b, q, perms, allowed: entries.incoming_detail(b._data, _numbers(q), allowed),
     'entry-seen': lambda b, q, perms, allowed: entries.seen(b._data, q.get('id'), q.get('sub', ''), b._actor, allowed),
     'entry-todo': lambda b, q, perms, allowed: entries.todo(b._data, allowed),
+    'entry-allocations': lambda b, q, perms, allowed: allocations.listing(b._data, _numbers(q), allowed),
+    'entry-allocation': lambda b, q, perms, allowed: allocations.detail(b._data, q, allowed),
+    'entry-allocate': lambda b, q, perms, allowed: b._start(allocations.allocate, b._data, q, b._actor, allowed),
+    'entry-allocation-free': lambda b, q, perms, allowed: b._start(allocations.release, b._data, q, b._actor, allowed),
+    'entry-allocation-none': lambda b, q, perms, allowed: b._start(allocations.leave, b._data, q, b._actor, allowed),
+    'entry-allocation-clear': lambda b, q, perms, allowed: b._start(allocations.clear, b._data, q, b._actor, allowed),
+    'entry-options': lambda b, q, perms, allowed: _options(b),
+    'entry-option-save': _option_save,
     'gap-list': lambda b, q, perms, allowed: of_gap.listing(b._data, allowed),
     'gap-read': lambda b, q, perms, allowed: of_gap.read(b._data, q.get('sub', ''), allowed),
     'gap-post': lambda b, q, perms, allowed: b._start(lambda: of_gap.post(b._data, q.get('sub', ''), q.get('kinds', '').split(','), q.get('reason', ''), b._actor, allowed, perms['level'] == 'admin', q.get('proof'))),

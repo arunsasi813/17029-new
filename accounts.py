@@ -28,7 +28,7 @@ VARIABLES = {
     'SUBNO': 'the same without the letter, for example 692',
     'TO': 'subnominal that receives a transfer, for example M164',
     'TONO': 'the same without the letter, for example 164',
-    'DOC': 'document',
+    'DOC': 'document; for what is posted by currency its reconciliation code',
     'ACCOUNT': 'name of the account, for example RAF',
     'ENTRY': 'entry ID, for example E4K7P',
     'MONTH': 'month of the entry, for example Dec 2026',
@@ -45,6 +45,7 @@ COLUMNS = {
     'CREDIT': 'credit AED',
     'AMOUNT': 'debit less credit, AED',
     'TEXT': 'description of the line',
+    'RECO': 'reconciliation code of the line: the document, or for what is posted by currency its currency, day and subnominal, for example USD122926692',
 }
 MONEY = ('DEBIT', 'CREDIT', 'AMOUNT')
 VARIABLE = re.compile(r'<\s*([A-Za-z]+)\s*>')
@@ -70,7 +71,7 @@ REMARKS = (
     *(dict(key=key, text=text, active=1, place=n) for n, (key, text) in enumerate(review.KINDS.items(), 4)),  # the review comments
 )
 LAYOUT = (('Entry ID', '<ENTRY>'), ('Line', '<LINE>'), ('Accounting Month', '<MONTH>'), ('Nominal', '<NOMINAL>'), ('Subnominal', '<SUBNOMINAL>'), ('Cost Centre', '<CENTRE>'),
-          ('Currency', 'AED'), ('Debit', '<DEBIT>'), ('Credit', '<CREDIT>'), ('Reconciliation Code', '<DOC>'), ('Description', '<TEXT>'))
+          ('Currency', 'AED'), ('Debit', '<DEBIT>'), ('Credit', '<CREDIT>'), ('Reconciliation Code', '<RECO>'), ('Description', '<TEXT>'))
 # Headings of the Excel list of open lines: an account cannot have one of these names (tagging.py). VALUES: those of its columns with what the registers hold.
 VALUES = re.compile(r'(lg|raf|short / over|paid seat|emd) (doc|related) (coupon [1-4] |total )?(aed|fc)|conjunction (ticket|aed|fc)|registers computed|entered value')
 RESERVED = {'line id', 'revision', 'subnominal', 'period', 'month', 'document', 'invoice', 'of doc', 'branch', 'sale / refund', 'currency', 'accounted aed', 'aed', 'current remarks', 'current final remarks', 'final remarks', 'final remark',
@@ -167,6 +168,18 @@ def remarks(c, every=False):
     return [r for r in rows if every or r['active'] and r['key'] != 'CLEARED']
 
 
+def in_use(c, rules=None):
+    """The final remarks of open lines that are not listed but may be given, such as "Reviewed and cleared in Nov": [text], those most lines have first."""
+    rules, listed = rules or review.Rules(c), {r['text'].casefold() for r in remarks(c, True)}
+    found = c.execute("SELECT trim(remarks) t,count(*) n FROM item INDEXED BY item_remark WHERE state IN ('open','pending') AND trim(remarks)<>'' GROUP BY t ORDER BY n DESC,t").fetchall()
+    return [t for t, _ in found if t.casefold() not in listed and rules.start(t)][:60]
+
+
+def choices(c):
+    """The final remarks a drop-down offers: the list, and those of in_use()."""
+    return [r['text'] for r in remarks(c)] + in_use(c)
+
+
 def remark(c, key):
     """The text of a remark the app itself sets: READY with an account, WAITING with an entry, CLEARED when that is offset."""
     return _merged(c, 'remark', REMARKS)[key]['text']
@@ -193,7 +206,7 @@ def canonical(c, text):
             return r['text']
     if len(text) <= 200 and review.Rules(c).start(text):
         return text
-    raise Unlisted(text, f'"{text[:80]}" is not in the list of final remarks. Choose a listed one, or ask an administrator to add it under Accounts & final remarks.')
+    raise Unlisted(text, f'"{text[:80]}" is not in the list of final remarks. Choose a listed one, write "Reviewed and cleared in" and a month, or ask an administrator to add it under Accounts & final remarks.')
 
 
 def carries(line=''):
@@ -226,7 +239,7 @@ def lists(home):
     import switches
     with closing(pool.db(home)) as c:
         return dict(accounts=[dict(key=a['key'], name=a['name'], kind=a['kind'], coded=bool(a['nominal'].strip())) for a in offered(c)],
-                    remarks=[r['text'] for r in remarks(c)], reviews=review.pairs(c), kinds=[[k, t] for k, t in review.KINDS.items()], switches=switches.state(c), subs=subnominals(c), ready=remark(c, 'READY'), waiting=remark(c, 'WAITING'),
+                    remarks=[r['text'] for r in remarks(c)], used=in_use(c), starts=review.begins(review.Rules(c)), reviews=review.pairs(c), kinds=[[k, t] for k, t in review.KINDS.items()], switches=switches.state(c), subs=subnominals(c), ready=remark(c, 'READY'), waiting=remark(c, 'WAITING'),
                     variables=[[k, v] for k, v in VARIABLES.items()])
 
 

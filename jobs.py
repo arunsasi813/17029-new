@@ -27,7 +27,7 @@ KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-loa
         'values-export': 'Excel file of the registers', 'register-export': 'Excel file of the register', 'lookup-export': 'Excel file of the lookup'}
 HEAVY = frozenset(('prepared-clear', 'generate', 'files-load', 'upload', 'reco-generate', 'reco-check', 'reco-all-approve', 'pool-release', 'ar-clear', 'ar-ccd', 'notes-apply', 'split-apply', 'tag-apply', 'reopen-apply', 'part-add', 'values-run',
                    'ccd-diff-load', 'entry-find', 'emd-coupons', 'ticket-recalculate', 'next-tag', 'manual-suggest', 'manual-suggest-take', 'auto-remarks-save'))
-ALONE = {'erase-apply': 'Deleting data of a subnominal', 'restore-apply': 'Restoring a backup', 'year-close': 'Closing the year', 'year-delete': 'Deleting a year', 'year-mend': 'Opening a year again', 'year-follow': 'Opening the current year',
+ALONE = {'erase-apply': 'Deleting data of a subnominal', 'restore-apply': 'Restoring a backup', 'year-delete': 'Deleting a year', 'year-mend': 'Opening a year again', 'year-follow': 'Opening the current year',
          'storage-compact': 'Compacting the data', 'storage-clean': 'Cleaning up', 'archive-put': 'Archive', 'archive-back': 'Archive', 'settings-folder-save': 'Changing the data folder'}
 
 # What the others are called, on the screen Jobs. A name that says what a person asked for.

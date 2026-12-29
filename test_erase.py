@@ -166,8 +166,6 @@ class Erase(App, Scene):
             self.assertEqual({r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite%'")} - lists, set())
         with closing(e.db(self.home)) as c:
             self.assertEqual({r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite%'")} - erase.OF_FILE.keys() - set(erase.INPUTS_GENERAL), set())
-        import years
-        self.assertEqual({*years.EMPTY, *years.OF_LINES, *years.OF_ENTRIES, *years.CARRIED, *years.KEPT} - lists, set())
 
 
 class Switches(App):

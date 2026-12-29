@@ -69,7 +69,7 @@ class TwoPCs(unittest.TestCase):
         self.assertEqual((done['id'], done['to']), ('E2A2A', ['M164']))
         self.both()
         todo = self.run_op(self.b, 'overview', {})['todo']
-        self.assertEqual((todo['reference'], todo['new'], [r[:3] for r in todo['new_rows']]), (['E2A2A'], 1, [['E2A2A', 'M692', 'M164']]))
+        self.assertEqual((todo['reference'], todo['allocate'], self.run_op(self.b, 'entry-allocations', dict(show='kept'))['rows'][0][:9]), (['E2A2A'], 0, ['E2A2A', 'M692', 'M164', '12', '-25.00', 0, '0.00', '25.00', 'Kept for the entry (kept by the app)']))
         self.run_op(self.b, 'entry-seen', dict(id='E2A2A', sub='M164'))
         self.assertEqual(self.run_op(self.b, 'entry-ref', dict(id='E2A2A', ref='551'))['found'], 0)
         # The posting arrives; PC A clears the entry, both subnominals agree.
@@ -78,7 +78,6 @@ class TwoPCs(unittest.TestCase):
         self.assertEqual((cleared['docs'], cleared['left'], float(cleared['difference'])), (3, 0, 0))
         self.both()
         self.assertEqual([(r[0], s['key']) for r, s in zip(*(self.run_op(self.b, 'entry-list', dict(show='all'))[k] for k in ('rows', 'states')))], [('E2A2A', 'cleared')])
-        self.assertEqual(self.run_op(self.b, 'overview', {})['todo']['new'], 0)
         self.assertEqual([r[9] for r in self.run_op(self.b, 'pool-list', dict(sub='M692', page='0', size='25'))['rows']], ['60.00'])
 
     def test_entries_generated_on_both_pcs_at_the_same_moment(self):

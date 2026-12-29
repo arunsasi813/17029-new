@@ -1,5 +1,5 @@
-"""The app with financial years: closing, looking at a closed year, Document 360 over the years, and two PCs on a shared folder."""
-import json
+"""The app on a workspace whose financial year an earlier version closed: looking at the closed year, Document 360 over the years, taking the closing
+back, and two PCs on a shared folder."""
 import os
 import unittest
 from contextlib import closing
@@ -8,18 +8,15 @@ from unittest import mock
 
 import datastore
 import desktop
-import offsets
 import pool
 import replica
 import shared_mode
-import sides
+import testkit_years as kit
 import tickets
-import year_ops
-import years
 from testkit import App
 
 END = '2027-03'
-CLOSE = dict(confirm='CLOSE 2026-27', reason='audited', registers='{"Reissue":"1"}')
+USED = '{"Reissue":"1"}'
 
 
 def fill(b):
@@ -52,18 +49,18 @@ class Base(App):
         fill(self.bridge)
         self.op('reco-generate', sub='M164', tolerance='0', mode='no-line')
         self.upload('2026-06', '2858000000', '2858000001'); self.upload(END, '2858000008', '2858000009')
-        self.op('year-setup', year='2026-27', reason='start')
-        self.op('balance-paste', text='M164\t70\nM205\t5', kind='year')
+        kit.set_up(self.bridge._home, '2026-27', 'start', 'ana')
+        kit.balance(self.bridge._home, {'M164': '70', 'M205': '5'}, END)
+
+    def close(self):
+        return kit.close_app(self.bridge, USED)
 
 
 class OnePC(Base):
     def test_closing_and_looking_back(self):
-        self.assertEqual(self.op('year-list')['years'][0]['current'], True)
+        self.assertEqual({k: self.op('year-list')[k] for k in ('years', 'now', 'stuck')}, dict(years=[], now='', stuck=False))
         self.prepare()
-        s = self.op('year-status')
-        self.assertEqual((s['year'], s['ready'], s['months']['Reissue']), ('2026-27', True, [['2026-06', 1, 1, 0], [END, 1, 1, 0]]))
-        self.refused('Type CLOSE', 'year-close', **dict(CLOSE, confirm='x'))
-        self.assertEqual(self.op('year-close', **CLOSE)['year'], '2027-28')
+        self.assertEqual(self.close()['year'], '2027-28')
         self.assertEqual(self.bridge._home, self.home / 'FY2027-28')
         r = self.op('year-list')
         self.assertEqual(([(y['fy'], y['current']) for y in r['years']], r['now'], r['shown'], r['mark']), ([('2027-28', True), ('2026-27', False)], '2027-28', '2027-28', 'FY2027-28'))
@@ -90,7 +87,7 @@ class OnePC(Base):
 
     def test_document_360_over_the_years(self):
         self.prepare()
-        self.op('year-close', **CLOSE)
+        self.close()
         keys = lambda **q: {s['key']: s['count'] for s in self.op('360-search', **q)['sections']}
         self.assertEqual(keys(doc='2858000003'), {})
         self.assertEqual(keys(doc='2858000003', years='all'), {'offset@2026-27': 2, 'reco@2026-27': 1})
@@ -106,7 +103,7 @@ class OnePC(Base):
 
     def test_one_run_reads_earlier_months_too(self):
         self.prepare()
-        self.op('year-close', **CLOSE)
+        self.close()
         self.assertEqual(self.op('year-periods', kinds='Reissue,LG'), {'Reissue': [['2026-06', 1]]})
         r = self.op('ticket-recalculate', sub='M164')
         self.assertEqual((r['matched'], r['note']), (0, 'Not searched: Reissue Pool of 2026-06, in the archive.'))
@@ -119,32 +116,15 @@ class OnePC(Base):
 
     def test_deleting_the_new_year(self):
         self.prepare()
-        self.op('year-close', **CLOSE)
+        self.close()
         self.op('settings-user-save', account='corp\\new.person', group_name='Viewers', enabled='1')
         self.refused('Type DELETE 2027-28', 'year-delete', confirm='x', reason='y')
         out = self.op('year-delete', confirm='DELETE 2027-28', reason='one more item')
         self.assertEqual((out['year'], self.bridge._home, (self.home / 'FY2027-28').exists()), ('2026-27', self.home, False))
         self.assertIn('corp\\new.person', [u['account'] for u in self.op('settings-users')['users']])  # staff stays as it is now
         self.op('reco-generate', sub='M205', tolerance='0', mode='no-line')
-        self.op('year-close', **CLOSE)
+        self.close()
         self.assertEqual(self.bridge._home, self.home / 'FY2027-28')
-
-    def test_a_person_who_may_not(self):
-        self.prepare()
-        # Whoever closes sees what is missing, also without the part for loading the balances. Others do not.
-        self.op('feature-save', scope='everyone', changes=json.dumps({'years.balances': False}))
-        self.assertEqual(self.op('year-status')['year'], '2026-27')
-        import features
-        off = {'years.balances': 'everyone'}
-        features.check(dict(level='admin', off=off, name='x'), 'year-status', {})
-        with self.assertRaisesRegex(ValueError, 'switched off'):
-            features.check(dict(level='operator', off=off, name='x'), 'year-status', {})
-        self.op('feature-save', scope='everyone', changes=json.dumps({'years.balances': True}))
-        self.op('year-close', **CLOSE)
-        self.op('feature-save', scope='everyone', changes=json.dumps({'years.open': False, 'doc360.years': False, 'pool.years': False}))
-        self.refused('Open a closed year', 'year-open', to='2026-27', tab='debit')
-        self.refused('earlier financial years', '360-search', doc='2858000001', years='all')
-        self.refused('Read earlier financial years', 'ticket-recalculate', sub='M164', years='{"Reissue":["2026-06"]}')
 
 
 class Shared(Base):
@@ -182,6 +162,10 @@ class Shared(Base):
         self.assertTrue(r['ok'], r)
         return r['value']
 
+    def closed(self, name, b):
+        with mock.patch.dict(os.environ, LOCALAPPDATA=str(self.base / name)), mock.patch.object(replica.Sharing, 'start'):
+            return kit.close_app(b, USED)
+
     def share(self):
         with mock.patch.dict(os.environ, LOCALAPPDATA=str(self.base / 'first')):
             return shared_mode._share_years(self.bridge, self.root)
@@ -190,7 +174,7 @@ class Shared(Base):
         self.prepare()
         self.share()
         a, _ = self.pc('a'); b, _ = self.pc('b')
-        self.assertEqual(self.good('a', a, 'year-close', **CLOSE)['year'], '2027-28')
+        self.assertEqual(self.closed('a', a)['year'], '2027-28')
         self.assertEqual(sorted(p.name for p in self.root.iterdir() if not p.name.startswith('.')), sorted(['17029-shared.json', '17029-years.json', 'FY2027-28', 'coord', 'lines', 'log', 'snap', *(n for n in datastore.AREAS if (self.root / n).is_dir())]))
         self.assertFalse((self.root / 'FY2027-28' / 'lines').exists())  # the register files stay where they are
         uid = self.good('a', a, 'pool-list')['rows'][0][12]
@@ -220,7 +204,7 @@ class Shared(Base):
         self.prepare()
         self.share()
         a, _ = self.pc('a')
-        self.good('a', a, 'year-close', **CLOSE)
+        self.closed('a', a)
         b, _ = self.pc('b')
         uid = self.good('b', b, 'pool-list')['rows'][0][12]
         out = self.good('a', a, 'year-delete', confirm='DELETE 2027-28', reason='again')
@@ -229,11 +213,11 @@ class Shared(Base):
         self.assertTrue(self.good('b', b, 'year-follow')['changed'])
         self.assertEqual(self.good('b', b, 'annotation-read', uid=uid)['comment'], 'open again')
         self.good('b', b, 'annotation-save', uid=uid, version='1', comment='and here', remarks='', notes='')
-        self.assertEqual(self.good('b', b, 'year-close', **CLOSE)['year'], '2027-28')
+        self.assertEqual(self.closed('b', b)['year'], '2027-28')
 
     def test_a_workspace_with_years_is_shared_whole(self):
         self.prepare()
-        self.op('year-close', **CLOSE)
+        self.close()
         self.share()
         a, plan = self.pc('a')
         self.assertEqual((plan['root'], self.good('a', a, 'pool-list')['total']), (self.root / 'FY2027-28', self.op('pool-list')['total']))

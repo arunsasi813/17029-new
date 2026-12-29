@@ -1,5 +1,5 @@
 /* Screens for accounts and entries: the accounts and final remarks an administrator keeps, accounts on open lines,
-   entries with their OF reference, transfers from other subnominals, the difference with OF, and reports saved
+   entries with their OF reference (alloc_ui.js adds what follows one, Allocation and the options), the difference with OF, and reports saved
    as on a date. appearance.py adds this file after cases_ui.js, whose helpers it uses (window.kit). */
 (function () {
   'use strict';
@@ -16,10 +16,24 @@
     [lists, me] = await Promise.all([route('accounts-lists', {}), route('settings-status', {})]);
     el('all-subs').replaceChildren(...lists.subs.map(([code, name]) => new Option(name || code, code)));
   }
-  /* A drop-down of the final remarks. A text a line carries that is no longer listed stays selectable. */
+  /* A drop-down of the final remarks. A text a line carries that is no longer listed stays selectable. "Reviewed and cleared in" and a month is
+     never in the list: the last choice asks for the month (typed). first: further choices, for a filter, where nothing is typed. */
+  const TYPE = '\u0001', startOf = text => lists.starts.find(([s]) => text.toLowerCase().startsWith(s.toLowerCase() + ' ')), reviewOf = text => lists.reviews[text] || startOf(text)?.[1] || 'Under review';
   function remarkPick(select, value = '', blank = 'No final remark', first = []) {
-    const own = [...first.map(x => x[0]), ...lists.remarks];
-    return options(select, [['', blank], ...first, ...lists.remarks.map(t => [t, t]), ...(value && !own.includes(value) ? [[value, `${value} (not in the list)`]] : [])], value);
+    const all = [...lists.remarks, ...lists.used], own = [...first.map(x => x[0]), ...all];
+    options(select, [['', blank], ...first, ...all.map(t => [t, t]), ...(value && !own.includes(value) ? [[value, startOf(value) ? value : `${value} (not in the list)`]] : []), ...(first.length ? [] : lists.starts.map(([t]) => [TYPE + t, `${t} … (enter the month)`]))], value);
+    select.was = select.value; if (!first.length && !select.typed) { select.typed = true; select.addEventListener('change', monthText, true); }
+    return select;
+  }
+  function monthText(e) {
+    const select = e.currentTarget; if (!select.value.startsWith(TYPE)) { select.was = select.value; return; }
+    e.stopImmediatePropagation(); const start = select.value.slice(1); select.value = select.was;
+    const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2026, i, 15).toLocaleDateString('en-GB', { month: 'short' })), at = input('at', { required: true, maxlength: '60', list: 'month-names', value: MONTHS[new Date().getMonth()], spellcheck: 'false' });
+    ask(start, 'The final remark is this text and what you enter, for example a month.', [node('datalist', { id: 'month-names' }, ...MONTHS.map(m => new Option(m))), field(start, at)], 'Use it', null, null, x => {
+      const text = `${start} ${x.at.trim().replace(/\s+/g, ' ')}`; if (![...select.options].some(o => o.value === text)) select.add(new Option(text, text), select.options[1]);
+      select.value = select.was = text; select.dispatchEvent(new Event('input', { bubbles: true })); select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    at.select();
   }
   /* The five review comments, as a filter of the pool: every line whose final remark belongs to one. */
   const reviewPairs = () => lists.kinds.map(([k, text]) => ['REVIEW:' + k, 'Review comment: ' + text]);
@@ -43,11 +57,11 @@
       prev.disabled = !at; next.disabled = (at + 1) * pageSize >= r.total;
     } };
   }
-  /* A window with a form. send(values) gives [operation, parameters, what to do with the result]. */
-  function ask(title, note, parts, label, send, danger) {
+  /* A window with a form. send(values) gives [operation, parameters, what to do with the result]; here: a function that takes the values itself. */
+  function ask(title, note, parts, label, send, danger, here) {
     const said = line(), go = node('button', { class: danger ? 'danger' : 'primary', text: label }), shut = button('Cancel', () => box.close());
     const form = node('form', { onsubmit: e => {
-      e.preventDefault(); const [op, q, done] = send(formValues(form));
+      e.preventDefault(); if (here) { const x = formValues(form); box.close(); return here(x); } const [op, q, done] = send(formValues(form));
       work([go, shut], said, op, q, async r => { box.close(); await done(r); });
     } }, node('div', { class: 'dialog-head' }, node('div', {}, node('h2', { text: title }), note ? node('p', { text: note }) : null)), node('div', { class: 'dialog-body' }, ...parts), node('div', { class: 'dialog-foot' }, said, shut, go));
     const box = node('dialog', { class: 'form-dialog', 'aria-label': title, onclose: () => box.remove() }, form);
@@ -92,13 +106,15 @@
   }
   window.poolTable = (r, original) => {
     const shown = i => r.tags.some(t => t[i]), entry = shown(1), come = shown(2), end = poolHeaders.length;
-    const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come ? ['From other subnominals'] : []), ...(r.orders ? ['Order code'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source', ...(r.linked ? [LINKED] : [])];
-    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come ? [r.tags[i][2]] : []), ...(r.orders ? [r.orders[i]] : []), ...x.slice(end), ...(r.linked ? [r.linked[i]] : [])]);
+    const headers = [...poolHeaders, 'Account', ...(entry ? ['Entry'] : []), ...(come || r.taken ? ['From other subnominals'] : []), ...(r.orders ? ['Order code'] : []), ...(original ? ['Original ticket'] : []), 'Next month', 'Next month coverage', 'Next month source', ...(r.linked ? [LINKED] : [])];
+    const rows = r.rows.map((x, i) => [...x.slice(0, end), r.tags[i][0], ...(entry ? [r.tags[i][1]] : []), ...(come || r.taken ? [r.tags[i][2]] : []), ...(r.orders ? [r.orders[i]] : []), ...x.slice(end), ...(r.linked ? [r.linked[i]] : [])]);
     const inEntry = new Set(r.rows.filter((x, i) => r.tags[i][1]).map(x => x[ID]));
     headers.splice(ID + 1, 0, COMMON); rows.forEach((x, i) => x.splice(ID + 1, 0, r.common[i]));  // after the Line ID, so that what comes before keeps its place
     const put = (after, name, cells) => { const at = headers.indexOf(after) + 1; headers.splice(at, 0, name); rows.forEach((x, i) => x.splice(at, 0, cells[i])); };
     put('Final remarks', REVIEW, r.reviews); if (r.extra) { put('Notes', MORE[1], r.extra.map(x => x[1])); put('Notes', MORE[0], r.extra.map(x => x[0])); } if (r.shared) put('OF GL Date', SHARED, r.shared);
-    const next = headers.indexOf('Next month');
+    const next = headers.indexOf('Next month'), taken = new Map(r.rows.map((x, i) => [x[ID], r.taken?.[i]]).filter(x => x[1]));
+    const mark = (x, row) => { const t = taken.get(row[ID]); if (!t) return node('span', { text: x || '–' }); const [state, id, from, aed, doc] = t, kept = state === 'kept';
+      return button(kept ? `Kept for ${id}` : `${id} takes ${amount(aed)}`, () => window.openAllocation({ entry: id, sub: row[1], doc }, () => { counts(); return loadLocal('pool', localPages.pool); }), { class: 'taken-mark', 'data-kept': kept ? '1' : null, title: kept ? `This line waits for the posting of entry ${id} of ${from}` : `${from} has taken an entry of AED ${amount(aed)} for this document. Choose the lines it is for` }); };
     const pick = row => {
       const uid = row[ID]; if (!writes() || inEntry.has(uid)) return '';
       const box = node('input', { type: 'checkbox', class: 'pick', 'aria-label': 'Tick line ' + uid, onchange: () => { box.checked ? ticks.set(uid, [row[1], row[4] || row[5] || row[6], row[9]]) : ticks.delete(uid); drawTicks(); } });
@@ -107,9 +123,9 @@
     queueMicrotask(drawTicks);  // once the table is on the page
     const more = r.groups && window.registersBeside(r, { sub: 1, doc: 4, ccy: 7, fc: 8 });  // what the registers held, to the right of these columns
     const host = table([...headers, ...(more ? more.headers : [])], more ? rows.map(x => [...x, ...more.start(x)]) : rows, {
-      onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry, [COMMON]: showCommon }, ...(more ? { beside: more.beside, cells: more.cells } : {}),
+      onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry, [COMMON]: showCommon }, rowData: row => { const t = taken.get(row[ID]); return t ? { taken: t[0] } : null; }, ...(more ? { beside: more.beside } : {}), cells: { ...(more ? more.cells : {}), 'From other subnominals': mark },
       give: ['Branch', 'Order code', 'Original ticket', 'Period', COMMON, REVIEW, 'From other subnominals', LINKED, 'Next month', 'Entry', 'Final remarks'],
-      primary: ['Subnominal', 'Period', ...(entry || come ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', COMMON, 'Original ticket', 'Final remarks', REVIEW, 'Account', 'Entry', 'From other subnominals', SHARED, ...(r.orders ? ['Order code'] : []), ...(rows.some(x => x[next]) ? ['Next month'] : []), ...(r.linked ? [LINKED] : [])] });
+      primary: ['Subnominal', 'Period', ...(entry || come || r.taken ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', COMMON, 'Original ticket', 'Final remarks', REVIEW, 'Account', 'Entry', 'From other subnominals', SHARED, ...(r.orders ? ['Order code'] : []), ...(rows.some(x => x[next]) ? ['Next month'] : []), ...(r.linked ? [LINKED] : [])] });
     more ? more.follow(host) : el('pool-values').replaceChildren();
     return host;
   };
@@ -128,7 +144,7 @@
   /* The line form of Comments and notes: its final remarks, and what the line is taken to. */
   window.lineShown = async d => {
     await load(); const pick = annEdit.elements.remarks, told = el('annotation-review'); remarkPick(pick, d.remarks);
-    pick.onchange = () => { told.textContent = `Review comment: ${pick.value === d.remarks ? d.review : lists.reviews[pick.value] || 'Under review'}`; }; pick.onchange();
+    pick.onchange = () => { told.textContent = `Review comment: ${pick.value === d.remarks ? d.review : reviewOf(pick.value)}`; }; pick.onchange();
     const r = await route('tag-read', { uid: d.line_uid }).catch(() => null), g = r?.given;
     el('annotation-account').textContent = g ? `Account: ${g.name}${g.entry ? `, in entry ${g.entry}` : ''}. Given by ${window.person(g.actor)}.` : 'No account is given yet.';
     el('line-account-open').disabled = !r || !!g?.entry;
@@ -283,7 +299,8 @@
 
   /* ---- entries: a new one ---- */
   const page = el('entries-box'), entrySaid = line(), entryView = node('div');
-  const slim = { Line: 54, Document: 122, Nominal: 84, Subnominal: 98, 'Cost centre': 92, 'Debit AED': 110, 'Credit AED': 110, Lines: 62, 'Line ID': 108, Period: 78, Invoice: 118, Currency: 78, 'Accounted AED': 116, 'Open lines': 92, 'Transfer AED': 122 };
+  const CODE = { 'Reconciliation code': x => window.codeCell(x) };
+  const slim = { 'Reconciliation code': 134, Line: 54, Document: 122, Nominal: 84, Subnominal: 98, 'Cost centre': 92, 'Debit AED': 110, 'Credit AED': 110, Lines: 62, 'Line ID': 108, Period: 78, Invoice: 118, Currency: 78, 'Accounted AED': 116, 'Open lines': 92, 'Transfer AED': 122 };
   const newSaid = line(), preview = node('div'), left = new Set();  // documents left out of the entry
   const newForm = node('form', {}), newRemark = node('select', { name: 'remark' }), newAfter = node('select', { name: 'after' }), newAccounts = node('div', { class: 'tick-list' }), newVariables = node('div');
   const newShare = check('share', 'Tell the other subnominals that have these documents open', true, 'They see the tag "Entry … taken" beside the document in their Exception Pool');
@@ -309,13 +326,13 @@
       ...(r.others ? [node('p', { class: 'sub', text: `${some(r.others, 'line')} of accounts not ticked ${r.others === 1 ? 'is' : 'are'} left for another entry.` })] : []),
       ...(left.size ? [node('p', { class: 'sub' }, `Left out: ${[...left].slice(0, 12).map(x => x || 'lines without a document').join(', ')}${left.size > 12 ? ` and ${left.size - 12} more` : ''}. `, button('Take them again', () => { left.clear(); show(0); }))] : []),
       ...(r.docs ? [table(['Account', 'Lines', 'AED'], r.by), node('p', { class: 'sub', text: r.comment ? `The lines get the final remark "${r.after}" and the comment "${r.comment}".` : `The lines get the final remark "${r.after}" and keep their comments${r.filled ? `; the variables in ${some(r.filled, 'comment')} are filled in` : ''}.` }), mine ? node('div', { class: 'pager' }, go, again, status) : reads(r.sub)] : [])),
-      ...(r.docs ? [node('h2', { text: `Documents (${count(r.docs)})` }), ...(mine ? [node('p', { class: 'sub', text: 'Untick a document to leave it out of this entry.' })] : []), turn.box, table(r.doc_headers, r.doc_rows, { ...doc360, pick: mine ? pick : null, pickOn: 'Document', widths: { Document: 170, Lines: 62, AED: 130 } }),
-        node('h2', { text: `Accounting (${r.entry_rows > r.rows.length ? `first ${count(r.rows.length)} of ` : ''}${count(r.entry_rows)} lines)` }), table(r.headers, r.rows, { ...doc360, widths: slim })] : []));
+      ...(r.docs ? [node('h2', { text: `Reconciliation codes (${count(r.codes)})` }), node('p', { class: 'sub', text: (mine ? 'Untick one to leave it out of this entry. ' : '') + (r.codes < r.docs || r.doc_rows.some(x => /^[A-Z]{3}\d{8,}$/.test(x[0])) ? 'The code is the document. What is posted by currency has a code of currency, day and subnominal.' : 'The code is the document.') }), turn.box, table(r.doc_headers, r.doc_rows, { cells: CODE, pick: mine ? pick : null, pickOn: 'Reconciliation code', widths: { 'Reconciliation code': 190, Lines: 62, AED: 130 } }),
+        node('h2', { text: `Accounting (${r.entry_rows > r.rows.length ? `first ${count(r.rows.length)} of ` : ''}${count(r.entry_rows)} lines)` }), table(r.headers, r.rows, { ...doc360, cells: CODE, widths: slim })] : []));
     go.disabled = stop;
   }
   function generated(d) {
     left.clear(); const status = line(), save = button('Save the entry to Excel', () => work(save, status, 'entry-export', { id: d.id }, saved(status)), { class: 'primary', 'data-part': 'entries.export files.save' });
-    preview.replaceChildren(node('section', { class: 'panel result' }, node('h2', { text: `Entry ${d.id} is generated` }), node('p', { text: `${some(d.docs, 'document')}, ${some(d.lines, 'line')}, debit AED ${amount(d.debit)}. The lines stay in the Exception Pool until the posting of ${d.id} arrives from OF.` + (d.to.length ? ` ${d.to.join(', ')} ${d.to.length === 1 ? 'sees' : 'see'} the transfer on the Overview and under From other subnominals.` : '') + (d.told ? ` The other subnominals of ${some(d.told, 'document')} see the tag "Entry ${d.id} taken".` : '') }),
+    preview.replaceChildren(node('section', { class: 'panel result' }, node('h2', { text: `Entry ${d.id} is generated` }), node('p', { text: `${some(d.docs, 'document')}, ${some(d.lines, 'line')}, debit AED ${amount(d.debit)}. The lines stay in the Exception Pool until the posting of ${d.id} arrives from OF.` + (d.to.length ? ` ${d.to.join(', ')}: ${d.kept ? `the lines for ${some(d.kept, 'transfer')} are kept already.` : ''} ${d.left ? `${d.kept ? 'The other' : 'The'} ${some(d.left, 'transfer')} ${d.left === 1 ? 'is' : 'are'} listed under Allocation.` : ''}` : '') + (d.told ? ` The other subnominals of ${some(d.told, 'document')} see the tag "Entry ${d.id} taken".` : '') }),
       node('p', { text: 'Post the file in OF and leave the entry ID in the descriptions. The app finds the OF document number when the OF file with the posting is uploaded, and the lines are cleared once that month is in the pool.' }), node('div', { class: 'pager' }, save, button('Open the entry', () => openEntry(d.id)), button('Show its lines', () => openLines({ sub: d.sub, account: d.id }))), status));
     preview.scrollIntoView({ block: 'nearest' }); counts();
   }
@@ -344,7 +361,7 @@
     try {
       const r = await route('entry-list', { ...formValues(listFilter), page: at, size: pageSize }), by = new Map(r.states.map(s => [s.id, s]));
       const [heads, rows] = cut(r, ['Entry', 'Subnominal', 'Month', 'Documents', 'Debit AED', 'OF reference', 'State']); listTurn.show(r);
-      const grid = table(heads, rows, { actions: row => [button('Open', () => openEntry(row[0])), by.get(row[0]).key === 'found' && writes() ? clearing(row[0], '', entrySaid, () => listEntries(at)) : null, button('Excel', e => work(e.currentTarget, entrySaid, 'entry-export', { id: row[0] }, saved(entrySaid)), { 'data-part': 'entries.export files.save' })], actionsWidth: 200, widths: { Entry: 92, Subnominal: 98, Month: 86, Documents: 92, 'Debit AED': 116 } });
+      const grid = table(heads, rows, { links: { Entry: id => openEntry(id) }, actions: row => [button('Open', () => openEntry(row[0])), by.get(row[0]).key === 'found' && writes() ? clearing(row[0], '', entrySaid, () => listEntries(at)) : null, button('Excel', e => work(e.currentTarget, entrySaid, 'entry-export', { id: row[0] }, saved(entrySaid)), { 'data-part': 'entries.export files.save' })], actionsWidth: 200, widths: { Entry: 92, Subnominal: 98, Month: 86, Documents: 92, 'Debit AED': 116 } });
       if (writes()) grid.querySelectorAll('tbody tr').forEach((tr, i) => { const s = by.get(rows[i][0]); if (s.key === 'reference') tr.cells[heads.indexOf('OF reference')].replaceChildren(refCell(s)); });
       listGrid.replaceChildren(r.total ? grid : node('p', { text: which.value === 'open' ? 'No entry waits for its posting.' : 'No entry has been generated yet.' }));
     } catch (e) { entrySaid.textContent = e.message; }
@@ -353,17 +370,18 @@
     status.textContent = `${d.id}: ${some(d.docs, 'document')} with ${some(d.lines, 'line')} moved to the Offset Pool under ${d.code}.` + (Number(d.difference) ? ` Exchange Impact AED ${amount(d.difference)}.` : '') + (d.left ? ` ${some(d.left, 'document stays', 'documents stay')} open.` : ''); }), { class: 'primary', 'data-part': 'entries.clear' }); return b; };
 
   /* ---- one entry ---- */
-  async function openEntry(id, view = 'rows') {
+  async function openEntry(id, view = 'track') {
     entrySaid.textContent = '';
     const body = node('div'), said = line(), turn = pager(at => part(shown, at));
     let shown = view, facts = null;
-    const parts = tabs([['rows', 'Accounting'], ['lines', 'Lines'], ['check', 'Compared with OF']], key => part(key, 0));
+    const parts = tabs([['track', 'Exception lines'], ['rows', 'Accounting'], ['check', 'Compared with OF'], ['moved', 'To other subnominals']], key => part(key, 0));
     entryView.replaceChildren(body); entryTab = 'list'; mark('list');
     async function part(key, at) {
       try {
         const r = await route('entry-detail', { id, view: key, page: at, size: pageSize, tolerance: near.value }); shown = key;
         if (!facts || facts.key !== r.key || facts.ref !== r.ref) head(r); facts = r; turn.show(r);
-        rows.replaceChildren(...(key === 'check' ? [node('p', { class: 'sub', text: r.state !== 'waiting' ? 'Every line of the entry is dealt with.' : r.ref ? 'Each document of the entry beside what OF posted for it. A document is cleared when both total zero, within the tolerance.' : 'Enter the OF reference to compare the entry with its posting.' })] : []), table(r.headers, r.rows, { ...doc360, widths: slim }));
+        rows.replaceChildren(...(key === 'check' ? [node('p', { class: 'sub', text: r.state !== 'waiting' ? 'Every line of the entry is dealt with.' : r.ref ? 'Each reconciliation code of the entry beside what OF posted for it. It is cleared when both total zero, within the tolerance.' : 'Enter the OF reference to compare the entry with its posting.' })] : []), ...(key === 'track' ? window.entryTrack(r) : [table(r.headers, r.rows, { ...doc360, cells: CODE, widths: { ...slim, To: 80, 'Kept AED': 116, 'Posted in OF AED': 128 } })]));
+        parts.buttons.moved.hidden = !r.to.length;
       } catch (e) { said.textContent = e.message; }
     }
     const near = input('tolerance', { inputmode: 'decimal', placeholder: '0.01', maxlength: '20', onchange: () => shown === 'check' && part('check', 0) }), rows = node('div'), top = node('section', { class: 'panel' });
@@ -377,7 +395,7 @@
         ...(open && !may(r.sub) ? [reads(r.sub)] : open ? [node('form', { onsubmit: e => { e.preventDefault(); work(save, said, 'entry-ref', { id: r.id, ref: ref.value }, async d => { facts = null; await part(d.found ? 'check' : shown, 0); if (d.found) parts.open('check'); said.textContent = referenced(d); counts(); }); } },
           node('div', { class: 'forms' }, node('label', { 'data-part': 'entries.reference' }, r.suggest && !r.ref ? 'OF document number (found in the pool with the same amounts)' : 'OF document number', ref), save, ...(r.ref ? [field('Tolerance AED', near), clearing(r.id, () => near.value, said, () => { facts = null; return part(shown, 0); })] : []))),
           node('details', { 'data-part': 'entries.cancel' }, node('summary', { text: 'Cancel this entry' }), node('p', { class: 'sub', text: 'Its lines that are not cleared yet get back the comment and final remark they had, and keep their account. Use this when the entry was not posted, or was posted wrongly and reversed.' }),
-            node('form', { onsubmit: e => { e.preventDefault(); const go = e.submitter; work(go, said, 'entry-cancel', { id: r.id, reason: e.currentTarget.elements.reason.value }, async d => { facts = null; await part('lines', 0); parts.open('lines'); said.textContent = `${some(d.lines, 'line')} taken out of ${d.id}.`; counts(); }); } }, node('div', { class: 'forms' }, reason(), node('button', { class: 'danger', text: 'Cancel the entry' }))))] : []), said);
+            node('form', { onsubmit: e => { e.preventDefault(); const go = e.submitter; work(go, said, 'entry-cancel', { id: r.id, reason: e.currentTarget.elements.reason.value }, async d => { facts = null; await parts.open('track'); said.textContent = `${some(d.lines, 'line')} taken out of ${d.id}.`; counts(); }); } }, node('div', { class: 'forms' }, reason(), node('button', { class: 'danger', text: 'Cancel the entry' }))))] : []), said);
     }
     body.append(node('div', { class: 'pager' }, button('Back to the entries', () => tab.open('list'), { class: 'back' })), top, parts.bar, turn.box, rows);
     await parts.open(view); window.scrollTo(0, 0);
@@ -410,19 +428,25 @@
 
   let entryTab = 'list', wanted = '';  // wanted: the entry another screen asks for
   const showEntry = id => { wanted = id; entryTab = 'list'; navigate('entries'); window.scrollTo(0, 0); };
-  const tab = tabs([['list', 'Entries'], ['new', 'New entry'], ['in', 'From other subnominals']], key => {
+  let into = null;  // the group and subnominal another screen asks for on the tab Allocation
+  const tab = tabs([['list', 'Entries'], ['new', 'New entry'], ['in', 'Allocation'], ['options', 'Options']], async key => {
     entryTab = key; entrySaid.textContent = '';
     if (key === 'list') { entryView.replaceChildren(node('p', { class: 'sub', text: 'Each entry has a short ID in its descriptions, such as E4K7P. When an OF file with that ID is uploaded, the entry gets the OF document number from it.' }), listFilter, listTurn.box, listGrid, node('details', { 'data-part': 'entries.reference' }, node('summary', { text: 'Enter OF references by hand' }), node('p', { class: 'sub', text: 'Only where OF does not show the entry ID. One entry on each line with its OF document number, or the first two columns copied from the saved list. An entry posted as several documents takes all their numbers, separated by commas.' }), many, node('div', { class: 'pager' }, manyGo))); manyGo.disabled = !writes(); return listEntries(0); }
     if (key === 'new') return entryView.replaceChildren(node('section', { class: 'panel' }, newForm, newSaid), preview);
+    if (key === 'options') { const own = await window.entryOptions(); if (entryTab === key) entryView.replaceChildren(...own); return; }
+    const wish = into || []; into = null; const own = await window.allocationTab(...wish); if (entryTab !== key) return;
+    if (own) return entryView.replaceChildren(...own);
     entryView.replaceChildren(inFilter, inTurn.box, inGrid); return listIncoming(0);
   });
   const mark = key => { for (const [k, b] of Object.entries(tab.buttons)) b.setAttribute('aria-pressed', String(k === key)); };
   tab.buttons.new.dataset.part = 'entries.generate'; tab.buttons.in.dataset.part = 'entries.incoming';
+  window.entryScreen = { may, writes, counts: () => counts() }; window.showEntry = id => showEntry(id);
+  window.showAllocation = (which, sub = '') => { into = [which, sub]; entryTab = 'in'; navigate('entries'); };
   page.append(tab.bar, entrySaid, entryView);
   /* The numbers on the buttons, open entries and new transfers, and on the menu what needs somebody. */
   let looked = 0, soon = 0;
   function onMenu(r) {
-    const b = document.querySelector('nav button[data-page=entries]'), n = r.reference.length + r.found.length + r.differs.length + r.late.length + r.new;
+    const b = document.querySelector('nav button[data-page=entries]'), n = r.reference.length + r.found.length + r.differs.length + r.late.length + r.new + r.allocate + r.arrived;
     if (n) b.dataset.count = n > 99 ? '99+' : n; else delete b.dataset.count;
     b.title = n ? `Entries: ${n} to do` : 'Entries'; looked = Date.now();
   }
@@ -432,7 +456,7 @@
     try {
       const r = await route('entry-todo', {}), open = ['reference', 'found', 'differs', 'late', 'waiting'].reduce((n, k) => n + r[k].length, 0);
       onMenu(r);
-      tab.buttons.list.textContent = open ? `Entries (${count(open)} open)` : 'Entries'; tab.buttons.in.textContent = r.new ? `From other subnominals (${count(r.new)} new)` : 'From other subnominals';
+      tab.buttons.list.textContent = open ? `Entries (${count(open)} open)` : 'Entries'; tab.buttons.in.textContent = r.allocation ? r.allocate ? `Allocation (${count(r.allocate)})` : 'Allocation' : r.new ? `From other subnominals (${count(r.new)} new)` : 'From other subnominals'; tab.buttons.in.toggleAttribute('data-due', !!r.allocate);
     } catch (e) { /* the list says what is wrong */ }
   }
   async function openEntries() {
@@ -606,6 +630,8 @@
     one(r.differs, `${some(r.differs.length, 'entry was', 'entries were')} posted in OF with other amounts.`, 'Compare', 'bad');
     one(r.late, `${some(r.late.length, 'entry is', 'entries are')} not found in OF, though the month is released.`, 'Check', 'bad');
     one(r.reference, `${some(r.reference.length, 'entry has', 'entries have')} no OF reference yet.`, 'Enter');
+    add(r.allocate, `${some(r.allocate, 'transfer')} of other subnominals ${r.allocate === 1 ? 'waits' : 'wait'} for your lines: ${r.allocate_some.slice(0, 3).map(([id, from, to]) => `${from} to ${to} (${id})`).join(', ')}${r.allocate_some.length > 3 ? ' …' : ''}`, 'Choose the lines', () => window.showAllocation('todo'));
+    add(r.arrived, `${some(r.arrived, 'transfer has', 'transfers have')} the posting in the pool, and the lines kept for ${r.arrived === 1 ? 'it' : 'them'} can be cleared.`, 'Clear', () => window.showAllocation('kept'), 'good');
     add(r.new, `${some(r.new, 'transfer', 'transfers')} from other subnominals ${r.new === 1 ? 'is' : 'are'} new: ${r.new_rows.map(x => `${x[1]} to ${x[2]} (${x[0]})`).slice(0, 3).join(', ')}${r.new > 3 ? ' …' : ''}`, 'See', () => show('in'));
     for (const [sub, n, from] of (r.tags || []).slice(0, 4)) add(1, `${sub}: ${some(n, 'document has', 'documents have')} a new tag from ${from.split(',').join(', ')}.`, 'See', () => window.openShared(sub));
     const few = (list, draw) => { list.slice(0, 4).forEach(draw); if (list.length > 4) add(1, `${some(list.length - 4, 'more subnominal')} like this.`, 'See', () => navigate(list === r.gaps ? 'pool-gap' : 'pool-tags')); };

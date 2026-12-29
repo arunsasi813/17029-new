@@ -15,6 +15,7 @@ from pathlib import Path
 
 import datastore
 import engine as e
+import holding
 import offsets
 import report_style
 
@@ -116,7 +117,7 @@ def run(home, sub, tolerance, mode, basis='document', at_once='all', others=Fals
             kept.put('line', c.execute(f"SELECT '{NOW}',f.n,f.key,CASE f.kind WHEN 'Other' THEN 'Others' ELSE f.kind END,s.id,s.v FROM temp.fits f CROSS JOIN temp.scan s ON s.key=f.key AND s.kind=f.kind ORDER BY f.n,s.id"))
             kept.put('stay', _stays(c, others, e.typed_money(tolerance, 'tolerance')))
         kept.put('line', _proposed(c, 'sub=?', (e.normalize_sub(sub),)))
-        held = c.execute("SELECT count(DISTINCT i.doc),count(*) FROM item i JOIN item_account a ON a.line_uid=i.line_uid WHERE a.entry<>'' AND i.sub=? AND i.state='open'", (e.normalize_sub(sub),)).fetchone()
+        held = c.execute(f"SELECT count(DISTINCT doc),count(*) FROM item WHERE sub=? AND state='open' AND {holding.sql(c)}", (e.normalize_sub(sub),)).fetchone()
         return dict(_figures(kept, c, e.normalize_sub(sub), mode, NOW), proof=proof, basis=basis, tolerance=str(tolerance), at_once=at_once, others=others, held=list(held),
                     **{k: str(v) if isinstance(v, Decimal) else v for k, v in out.items() if k in ('entries', 'entry_docs', 'entry_codes', 'mixed', 'left', 'unclassified', 'note')})
     try:

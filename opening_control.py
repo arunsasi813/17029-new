@@ -6,6 +6,7 @@ import json
 
 import closed
 import engine as e
+import holding
 import offsets
 import pool
 import sides
@@ -36,13 +37,13 @@ def info(c,sub,tokens=False):
  at='period<=?' if over else 'period=?';where=f" FROM item WHERE sub=? AND {at} AND parent IS NULL AND state<>'opening-retired' AND branch<>'Exchange Impact' AND coalesce(reco_group,'') NOT LIKE 'REV-%'"
  files,cases,fils=closed.month(c,sub,period,over);aed=e.cents('aed')  # closed lines in files: each is offset, and none is a part of another
  if not tokens:  # the list of openings needs the totals only
-  free="state IN ('open','pending') AND NOT coalesce(split,0) AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')"
+  free=f"state IN ('open','pending') AND NOT coalesce(split,0) AND NOT {holding.busy(c)}"
   total,locked,held=c.execute(f'SELECT sum({aed}),sum(NOT ({free})),sum(CASE WHEN {free} THEN 0 ELSE {aed} END)'+where,(sub,period)).fetchone()
   actual,locked,protected=e.from_cents((total or 0)+fils),(locked or 0)+files,e.from_cents((held or 0)+fils)
  else:  # of the offset lines only their number and total: they cannot be amended
   n,total=c.execute(f"SELECT count(*),coalesce(sum({aed}),0){where} AND state='offset'",(sub,period)).fetchone()
   locked,actual=n+files,e.from_cents(total+fils);protected=actual;digest.update(str((locked,total+fils)).encode())
- held={u for (u,) in c.execute("SELECT i.line_uid FROM item i JOIN item_account a USING(line_uid) WHERE i.sub=? AND a.entry<>''",(sub,))} if tokens else ()  # in an entry: not to be amended
+ held={u for (u,) in c.execute(f"SELECT line_uid FROM item WHERE sub=? AND state IN ('open','pending') AND {holding.busy(c)}",(sub,))} if tokens else ()  # in an entry or kept for one: not to be amended
  for r in c.execute('SELECT *'+where+" AND state<>'offset' ORDER BY id",(sub,period)) if tokens else ():
   can=r['state'] in ('open','pending') and not r['split'] and r['line_uid'] not in held;actual+=Decimal(r['aed'])
   digest.update(json.dumps(dict(r),sort_keys=True).encode())

@@ -17,6 +17,7 @@ import archive
 import closed
 import common_id
 import engine as e
+import holding
 import more_notes
 import order_codes
 import datastore
@@ -198,9 +199,9 @@ def ten(doc):
 
 
 def scan(c,home,sub,basis):
- # temp.scan: the open lines to match, with what they are matched by (key), their type and AED in fils. A snapshot, so changing their state does not disturb it.
+ # temp.scan: the open lines to match, without those that are kept for an entry, with what they are matched by (key), their type and AED in fils. A snapshot, so changing their state does not disturb it.
  c.execute(f"""CREATE TEMP TABLE found AS SELECT id,doc,tag,branch,{e.cents('aed')} AS v FROM item WHERE sub=? AND state='open' AND trim(doc)<>'' AND branch<>'Exchange Impact'
-  AND NOT EXISTS(SELECT 1 FROM item_account a WHERE a.line_uid=item.line_uid AND a.entry<>'')""",(sub,))
+  AND NOT {holding.sql(c)}""",(sub,))
  c.execute('CREATE TEMP TABLE kinds(tag TEXT,branch TEXT,kind TEXT)')
  c.executemany('INSERT INTO temp.kinds VALUES(?,?,?)',[(r['tag'],r['branch'],category(r)) for r in c.execute('SELECT DISTINCT tag,branch FROM temp.found')])
  # A ticket is the same with and without its airline code, unless the subnominal has it open of two airlines.
@@ -289,8 +290,10 @@ def generate(home,sub,tolerance,mode,basis='document',at_once='all',others=False
   c.execute('DELETE FROM proposal_ticket WHERE id IN (SELECT id FROM offset_proposal WHERE sub=?)',(sub,))
   c.execute('DELETE FROM offset_proposal WHERE sub=?',(sub,))  # this run makes new ones
   # Lines in an entry wait for its posting: those that arrived are offset first, the others are left alone.
-  import entries,operations
-  done=entries.clear_all(c,sub,period,min(tol,operations.maximum(c)))
+  import allocations,entries,operations
+  allocations.settle(c,sub)
+  done=entries.clear_all(c,sub,period,min(tol,operations.maximum(c)));came=allocations.clear_in(c,sub,period,min(tol,operations.maximum(c)))
+  done={k:done[k]+came[k] for k in done}
   out['entries']=done['entries'];out['entry_docs']=done['docs'];out['entry_codes']=', '.join(done['codes']);out['entry_lines']=done['lines'];out['entry_difference']=done['difference']
   scan(c,home,sub,basis)
   if basis=='conjunction':out['proposed'],out['mixed']=conjunctions(c,sub,tol)
@@ -332,6 +335,7 @@ def proposal(c,key,links=None):
  for ident,token in json.loads(r['members']):
   item=c.execute("SELECT * FROM item WHERE id=? AND row_token=? AND state='open' AND sub=?",(ident,token,r['sub'])).fetchone()
   if not item or (item['doc'] not in paired(r['doc']) if paired(r['doc']) else (tickets.resolve(links or c,item['doc'])!=r['doc'] if by_ticket else ten(item['doc'])!=ten(r['doc']))):raise ValueError('Proposal items changed. Regenerate the list before approval.')
+  if holding.of(c,item['line_uid'])[0] and c.execute(f'SELECT 1 FROM item WHERE id=? AND {holding.sql(c)}',(ident,)).fetchone():raise ValueError('A line of the proposal is kept for an entry now. Regenerate the list before approval.')
   rows.append(item)
  return r,rows
 

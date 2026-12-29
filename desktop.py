@@ -342,7 +342,7 @@ class Bridge:
             empty=q.get('empty')=='1'
             if not empty:workspace.require_scope(perms,q.get('sub',''))
             dest=self._dialog(save=True,filename='17029_Comments_Template.xlsx')
-            return self._start(reports.export,self._data,'template',q.get('sub',''),q.get('period',''),self._xlsx_path(dest),False,'all',False,q.get('doc',''),empty) if dest else None
+            return self._start(reports.export,self._data,'template',q.get('sub',''),q.get('period',''),self._xlsx_path(dest),False,'all',False,q.get('doc',''),empty,q.get('each')=='common') if dest else None
         def keep(data,named=True):
             data['named']=named
             with self._lock:self._files['notes list']=data;self._files.pop('notes check',None)
@@ -362,15 +362,15 @@ class Bridge:
         with self._lock:data=self._files.get('notes list');checked=self._files.get('notes check')
         if not data:raise ValueError('Choose the Excel file or paste the cells first.')
         if op=='notes-check':
-            spot,mode=json.loads(q.get('columns','{}')),q.get('mode','replace')
+            spot,mode,by=json.loads(q.get('columns','{}')),q.get('mode','replace'),q.get('by') or 'line'
             def look():
-                found=notes.check(self._data,data,spot,mode,allowed)
-                with self._lock:self._files['notes check']=dict(proof=found['proof'],subs=found['subs'],spot=spot,mode=mode,new=[t for t,_ in found['new_remarks']])
+                found=notes.check(self._data,data,spot,mode,allowed,by)
+                with self._lock:self._files['notes check']=dict(proof=found['proof'],subs=found['subs'],spot=spot,mode=mode,by=by,new=[t for t,_ in found['new_remarks']])
                 return found
             return self._start(look)
         if op=='notes-apply':
             if not checked or checked['proof']!=q.get('proof'):raise ValueError('Check the list first.')
-            return self._start(notes.apply,self._data,data,checked['spot'],checked['mode'],checked['proof'],allowed)
+            return self._start(notes.apply,self._data,data,checked['spot'],checked['mode'],checked['proof'],allowed,checked['by'])
         raise ValueError('Unknown operation.')
 
     def _splits(self,op,q,perms,allowed):
@@ -634,7 +634,7 @@ class Bridge:
         finally: self._tl.op=None
 
     def _dispatch(self, op, q, perms, allowed):
-        if op.startswith('year-'):return year_ops.run(self,op,q,perms,lambda fy:self._page(q.get('tab') or 'debit',{'page':q['page']} if q.get('page') in ('year','balances') else None,fy))
+        if op.startswith('year-'):return year_ops.run(self,op,q,lambda fy:self._page(q.get('tab') or 'debit',{'page':q['page']} if q.get('page')=='year' else None,fy))
         if op=='settings-status':
             admin=perms['level']=='admin'
             pending=workspace.configured(self._profile) if admin and self._profile else None
@@ -1091,8 +1091,8 @@ def listed(value):
     return value
 
 
-def _check_years(home):
-    """Part of --self-test: a year is closed, opened to look at, and deleted again."""
+def _check_computations(home):
+    """Part of --self-test: an opening entered as one amount, its documents, and the computations."""
     home.mkdir();b=Bridge(home)
     def ask(op,**q):
         r=b.call(op,q)
@@ -1103,7 +1103,7 @@ def _check_years(home):
         return r
     def good(op,**q):
         r=ask(op,**q)
-        if not r['ok']:raise RuntimeError(f'Year check failure in {op}: {r["error"]}')
+        if not r['ok']:raise RuntimeError(f'Computation check failure in {op}: {r["error"]}')
         return r['value']
     try:
         with closing(pool.db(home)) as c,c:
@@ -1114,12 +1114,6 @@ def _check_years(home):
         good('part-add',proof=made['proof'],reason='Self-test')
         done=good('compute-start',subs='M164,M205',kinds='reissue,registers,others')
         if done['done']!=6 or good('part-list')[0]['left']!='150.00':raise RuntimeError(f'Computation check failure: {done["text"]}')
-        good('year-setup',year='2026-27',reason='Self-test');good('balance-paste',kind='year',text='M164\t100.00\nM205\t250.00')
-        good('year-close',confirm='CLOSE 2026-27',reason='Self-test',registers='{}')
-        if b._home!=home/'FY2027-28' or good('pool-list')['total']!=3 or good('pool-list',fy='2026-27')['total']!=3:raise RuntimeError('Year check failure')
-        if 'closed' not in ask('reco-generate',sub='M164',tolerance='0',mode='no-line',fy='2026-27').get('error',''):raise RuntimeError('A closed year can be changed')
-        good('year-delete',confirm='DELETE 2027-28',reason='Self-test')
-        if b._home!=home or (home/'FY2027-28').exists():raise RuntimeError('Year check failure: not deleted')
     finally:b._close()
 
 
@@ -1196,7 +1190,7 @@ def main():
                 theirs.sync()
                 if 'Self test' not in {g['name'] for g in workspace.access_list(other,workspace.account())['groups']}: raise RuntimeError('Shared workspace check failure')
             finally: datastore.share_with(None)
-            _check_years(Path(temp)/'years')
+            _check_computations(Path(temp)/'computations')
         if sys.platform=='win32': import webview
         return
     import webview

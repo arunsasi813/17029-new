@@ -62,7 +62,7 @@ class Catalogue(unittest.TestCase):
     def test_everyone_comes_before_the_person_and_the_person_before_the_group(self):
         rules = {('group', 'clerks', 'pool.split'): False, ('group', 'clerks', 'pool.next'): False, ('person', 'a', 'pool.next'): True, ('person', 'a', 'pool.gap'): False,
                  ('everyone', '', 'reco.conjunction'): False, ('person', 'a', 'reco.conjunction'): True, ('group', 'clerks', 'entries.view'): False, ('person', 'a', 'entries.generate'): True}
-        entries = {k: 'group' for k in f.NAMES if f.NEEDS[k] == 'entries.view'} | {'entries.view': 'group'}  # what is on that screen goes with it
+        entries = {k: 'group' for k in f.NAMES if f.NEEDS[k] == 'entries.view'} | {'entries.view': 'group', 'entries.allocate': 'group'}  # what is on that screen goes with it
         self.assertEqual(f.switched_off(rules, 'Clerks', 'A'), {'pool.split': 'group', 'pool.splits': 'group', 'pool.gap': 'person', 'pool.post': 'person', 'reco.conjunction': 'everyone', **entries})
         self.assertEqual(f.switched_off(rules, 'Clerks', 'b'), {'pool.split': 'group', 'pool.splits': 'group', 'pool.next': 'group', 'pool.auto': 'group', 'reco.conjunction': 'everyone', **entries})
         self.assertEqual(f.switched_off(rules, 'Others'), {'reco.conjunction': 'everyone'})

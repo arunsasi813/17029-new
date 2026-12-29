@@ -308,6 +308,10 @@ def _accounts(p, mine, args, variants):
                        f"LEFT JOIN entry n ON n.id=a.entry WHERE {mine} ORDER BY item.sub,item.id", args):
         state = 'No entry yet' if not r['entry'] else 'Cleared' if r['state'] == 'offset' else 'Waiting for OF' if r['ref'] else 'OF reference missing'
         yield [variants.get(r['doc'], r['doc'] or r['inv'] or r['ofdoc']), r['line_uid'], r['sub'], r['aed'], tagging.named(known, r['account'], r['to_sub']), r['entry'], r['month'] or '', r['ref'] or '', state, r['actor'], r['at'][:10]]
+    for r in p.execute("SELECT item.doc,item.inv,item.ofdoc,item.line_uid,item.sub,item.aed,item.state,k.entry,k.actor,k.at,n.month,n.ref,n.sub AS source,n.state AS stands,item.id FROM item JOIN entry_kept k ON k.line_uid=item.line_uid "
+                       f"JOIN entry n ON n.id=k.entry WHERE {mine} ORDER BY item.sub,item.id", args):
+        state = 'Cleared' if r['state'] == 'offset' else 'Kept for the entry' if r['stands'] == 'waiting' else 'Entry cancelled'
+        yield [variants.get(r['doc'], r['doc'] or r['inv'] or r['ofdoc']), r['line_uid'], r['sub'], r['aed'], f'From {r["source"]}', r['entry'], r['month'], r['ref'], state, r['actor'], r['at'][:10]]
 
 
 def _notes(p, uids, args):

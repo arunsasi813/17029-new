@@ -17,6 +17,7 @@ from decimal import Decimal
 
 import accounts
 import engine as e
+import holding
 import opening_workbook as ow
 import order_codes
 import originals
@@ -48,11 +49,9 @@ def _line(c, sub):
 def register(home, sub, period, closing_, actor):
     """Register the opening of a subnominal as one amount."""
     import operations
-    import years
     sub, period, aed = e.normalize_sub(sub), e.period_key(period), ow.opening_amount(closing_)
     with closing(pool.db(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        years.within(c, period, 'Open it')
         if c.execute('SELECT 1 FROM scope WHERE sub=?', (sub,)).fetchone():
             raise ValueError('Opening already registered for this subnominal.')
         if not operations.enabled(c, sub):
@@ -94,7 +93,7 @@ def template(home, dest, allowed=None):
     if not rows:
         raise ValueError('No opening waits for its documents.')
     with closing(pool.db(home)) as c:
-        remarks = [(r['text'],) for r in accounts.remarks(c)]
+        remarks = [(t,) for t in accounts.choices(c)]
     with report_style.Book(dest, 'Documents of an opening', cover=False) as b:
         b.sheet(SHEET, HEAD, [[r['sub'], *[None] * (len(HEAD) - 1)] for r in rows], (5, 6), text=(0, 1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13))
         b.sheet('Still without documents', ('Subnominal', 'Opening month', 'Opening AED', 'Uploaded AED', 'Without documents AED'), [[r['sub'], r['period'], *(Decimal(r[k]) for k in ('opening', 'uploaded', 'left'))] for r in rows],
@@ -232,7 +231,7 @@ def back(home, ident, reason, actor, allowed=None):
         if allowed is not None and r['sub'] not in allowed:
             raise ValueError('The upload is outside your assigned subnominals.')
         where, args = 'id BETWEEN ? AND ? AND sub=?', (r['first'], r['first'] + r['count'] - 1, r['sub'])
-        n, free, fils = c.execute(f"SELECT count(*),sum(state IN ('open','pending') AND parent IS NULL AND NOT coalesce(split,0) AND line_uid NOT IN (SELECT line_uid FROM item_account WHERE entry<>'')),"
+        n, free, fils = c.execute(f"SELECT count(*),sum(state IN ('open','pending') AND parent IS NULL AND NOT coalesce(split,0) AND NOT {holding.busy(c)}),"
                                   f"sum({e.cents('aed')}) FROM item WHERE {where}", args).fetchone()
         if n != r['count'] or free != n or e.from_cents(fils) != Decimal(r['aed']):
             raise ValueError('Lines of this upload were reconciled, split, changed or put into an entry. Undo that first.')
