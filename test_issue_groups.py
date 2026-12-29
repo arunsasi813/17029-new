@@ -2,11 +2,14 @@
 import base64
 import hashlib
 import json
+import os
 import random
+import shutil
 from collections import defaultdict
 from contextlib import closing
 from datetime import date
 from decimal import Decimal as D
+from pathlib import Path
 from unittest import mock
 
 from openpyxl import load_workbook
@@ -96,7 +99,7 @@ class Groups(Base):
         a, b = self.item(T(1), '100', period='2026-07'), self.item(T(1), '-100', branch='CCD', period='2026-08'); far = [self.item(T(k), v) for k in range(20, 30) for v in ('5', '-5')]
         n, m = self.open(), self.open('By document'); self.add(n, a); self.add(m, text=T(1)); offsets.generate(self.home, 'M164', '0', 'exchange'); want = {k: {x: self.read(k)[x] for x in ('rows', 'cases', 'movement', 'ages', 'cleared_aed')} for k in (n, m)}
         with closing(offsets.connect(self.home)) as c, c:
-            c.execute('BEGIN IMMEDIATE'); self.assertEqual(closed.sweep(c, self.home, 1), len(far) + 2)
+            c.execute('BEGIN IMMEDIATE'); closed.sweep(c, self.home, 1)
         self.assertEqual(self.sql('SELECT count(*) FROM main.item')[0][0], 0); self.assertEqual({k: {x: self.read(k)[x] for x in want[k]} for k in want}, want)
         code = self.read(n)['cases'][0][0]; whole = self.open('The case'); self.assertEqual(self.add(whole, text=code)['lines'], 2); self.assertEqual(self.uids(whole), {a: 'Cleared', b: 'Cleared'}); self.assertEqual(self.add(whole, text=code.split('/')[0])['lines'], len(far))
         late = self.open('Linked afterwards'); self.assertEqual(self.add(late, b, far[0])['lines'], 2); self.assertEqual(self.uids(late), {b: 'Cleared', far[0]: 'Cleared'}); self.assertEqual(ig.listing(self.home, dict(find=T(1)))['total'], 1)
@@ -130,6 +133,8 @@ class Groups(Base):
     def test_movement_and_ages(self):
         """What comes in with its month and goes out when it was offset, against a plain count of the lines."""
         rnd, n, uids, day = random.Random(3), self.open(), [], {}
+        for name in ('LEAST', 'SWEEP'):  # nothing goes to files while the days are changed in the database below
+            held = mock.patch.object(closed, name, 10**9); held.start(); self.addCleanup(held.stop)
         for k in range(60):
             v, p = str(rnd.randrange(-900, 900) or 1), f'2026-{rnd.randrange(3, 10):02d}'; uids.append(self.item(T(k), v, rnd.choice(('M164', 'M692')), period=p))
             if k % 3 == 0:
@@ -147,6 +152,9 @@ class Groups(Base):
         ages = r['ages']; self.assertEqual([x[0] for x in ages['rows']], ['M164', 'M692', 'All']); self.assertEqual((ages['rows'][-1][2], ages['rows'][-1][3]), (r['open'], r['open_aed']))
         for x in ages['rows']:
             self.assertEqual((sum(c[0] for c in x[1]), str(sum((D(c[1]) for c in x[1]), D('0.00')))), (x[2], x[3]))
+        with closing(offsets.connect(self.home)) as c, c:
+            c.execute('BEGIN IMMEDIATE'); self.assertGreater(closed.sweep(c, self.home, 1), 0)
+        again = self.read(n); self.assertEqual([again[k] for k in ('movement', 'ages', 'cases', 'rows')], [r[k] for k in ('movement', 'ages', 'cases', 'rows')])
 
     def test_the_list(self):
         a, b = self.item(T(1), '10'), self.item(T(2), '-3', 'M692'); one = self.open('Refunds of the bank', owner='ben'); two = self.open('Other', about='swift copy'); self.add(one, a, b); self.add(two, text=T(2)); ig.say(self.home, one, 'Hello', 'ben')
@@ -194,11 +202,11 @@ class Files(Base):
         a, b, data = self.item(T(1), '1'), self.item(T(2), '2'), bytes(random.Random(1).randbytes(300_000)); path = self.file('big one.xlsx', data); self.add_file('line', a, path); self.add_file('line', b, path); self.assertEqual(self.add_file('line', b, path)['same'], [path.name])
         self.assertEqual(len(self.stored()), 1); one, two = (attachments.listing(self.home, 'line', u)['rows'][0] for u in (a, b)); out = self.file('out.xlsx'); attachments.save(self.home, one['id'], out); self.assertEqual(out.read_bytes(), data)
         with mock.patch.object(attachments, 'viewed', lambda: self.home.parent / f'{self.home.name}-look'):
-            seen = attachments.view(self.home, one['id']); self.assertEqual((seen.read_bytes() == data, seen.suffix), (True, '.xlsx')); import shutil; shutil.rmtree(attachments.viewed())
+            seen = attachments.view(self.home, one['id']); self.assertEqual((seen.read_bytes() == data, seen.suffix), (True, '.xlsx')); shutil.rmtree(attachments.viewed())
         with self.assertRaisesRegex(ValueError, 'outside the data folder'):
             attachments.save(self.home, one['id'], self.home / 'x.xlsx')
         attachments.remove(self.home, one['id'], 'ana'); self.assertEqual(len(self.stored()), 1); self.assertEqual(self.names('line', a), [])
-        import os; at = datastore.area(self.home, 'attachments') / self.stored()[0]; attachments.tidy(self.home, self.stored()); self.assertEqual(len(self.stored()), 1); os.utime(at, (1, 1))
+        at = datastore.area(self.home, 'attachments') / self.stored()[0]; attachments.tidy(self.home, self.stored()); self.assertEqual(len(self.stored()), 1); os.utime(at, (1, 1))
         with self.assertRaisesRegex(ValueError, 'Only the person who attached'):
             attachments.remove(self.home, two['id'], 'ben')
         attachments.remove(self.home, two['id'], 'boss', True); self.assertEqual(self.stored(), []); self.assertEqual(self.sql('SELECT gone_by FROM attachment ORDER BY id'), [('ana',), ('boss',)])
@@ -209,7 +217,6 @@ class Files(Base):
         """The other PC does not know yet that the file has a second place: it stays, and goes later."""
         a, b = self.item(T(1), '1'), self.item(T(2), '2'); self.add_file('line', a, ('a.txt', b'one')); self.add_file('line', b, ('a.txt', b'one')); path = self.stored()
         self.save('DELETE FROM attachment'); self.assertEqual(attachments.tidy(self.home, path), (0, 0)); self.assertEqual(self.stored(), path)
-        import os
         os.utime(datastore.area(self.home, 'attachments') / path[0], (1, 1)); self.assertEqual(attachments.tidy(self.home, path), (1, 3)); self.assertEqual(self.stored(), [])
 
     def test_what_cannot_be_attached(self):
@@ -244,7 +251,6 @@ class Files(Base):
 
     def test_what_nothing_is_attached_to_goes(self):
         area = datastore.area(self.home, 'attachments'); a = self.item(T(1), '1'); self.add_file('line', a, ('a.txt', b'one')); lost = area / 'zz' / 'lost'; lost.mkdir(parents=True); (lost / 'x.txt').write_bytes(b'12345'); self.assertEqual(attachments.tidy(self.home), (0, 0))
-        import os
         for p in area.rglob('*'):
             os.utime(p, (1, 1))
         self.assertEqual(attachments.tidy(self.home), (1, 5)); self.assertEqual(len(self.stored()), 1); self.assertFalse(lost.parent.exists())
@@ -273,7 +279,14 @@ class Screen(App):
             saved = self.home.parent / f'{self.home.name}-{f.name}'; self.assertEqual(self.op('attach-save', id=r['files'][0]['id'])['name'], saved.name); self.assertEqual(saved.read_bytes(), b'%PDF'); saved.unlink()
             for q in (dict(id=n), dict(state='all')):
                 out = self.home.parent / f'{self.home.name}-{self.op("issue-export", **q).split("-", 1)[-1]}'; self.assertTrue(out.is_file()); out.unlink()
-        self.refused('on Windows only', 'attach-open', id=r['files'][0]['id']); self.assertEqual(self.op('issue-list')['total'], 1); self.assertEqual(self.op('issue-drop', id=n, links=json.dumps([['line', b]]))['gone'], 1)
+        opened = []
+        with mock.patch.object(attachments, 'viewed', lambda: self.home.parent / f'{self.home.name}-look'):
+            with mock.patch('os.startfile', opened.append, create=True):  # what Windows opens a file with: a copy, with its name
+                self.assertEqual(self.op('attach-open', id=r['files'][0]['id'])['name'], f.name); self.assertEqual((Path(opened[0]).read_bytes(), Path(opened[0]).is_relative_to(attachments.viewed())), (b'%PDF', True))
+            shutil.rmtree(attachments.viewed())
+        if not hasattr(os, 'startfile'):
+            self.refused('on Windows only', 'attach-open', id=r['files'][0]['id'])
+        self.assertEqual(self.op('issue-list')['total'], 1); self.assertEqual(self.op('issue-drop', id=n, links=json.dumps([['line', b]]))['gone'], 1)
         self.assertEqual(self.op('issue-state', id=n, state='closed', text='Done')['state'], 'closed'); self.refused('cannot be read', 'issue-drop', id=n, links='{}'); self.assertEqual(self.op('attach-remove', id=r['files'][0]['id'])['rows'], [])
 
     def test_who_may(self):

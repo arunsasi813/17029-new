@@ -3,7 +3,6 @@ with the bridge, the request, the permissions and the subnominals the person is 
 subnominal, whoever opens it."""
 import json
 import os
-import sys
 
 import attachments
 import issue_groups
@@ -35,7 +34,7 @@ def _attach(b, q, perms, allowed):
 
 
 def _open(b, q, perms, allowed):
-    if sys.platform != 'win32':
+    if not hasattr(os, 'startfile'):
         raise ValueError('Files are opened on Windows only. Save a copy instead.')
     path = attachments.view(b._data, q.get('id'))
     os.startfile(str(path))
