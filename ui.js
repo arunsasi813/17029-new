@@ -167,6 +167,23 @@
         picture, node('span', {}, name, node('small', { text: note })));
     }));
   }
+  /* The page styles, and how a page comes in: for any theme. */
+  const now = key => root.dataset[key] || { shape: 'soft', motion: 'rise' }[key];
+  async function wear(key, value) {
+    root.dataset[key] = value; prefs[key] = value;
+    for (const b of document.querySelectorAll(`[data-${key}-pick]`)) b.setAttribute('aria-pressed', String(b.dataset[key + 'Pick'] === value));
+    const failed = await save({ [key]: value }); el('theme-status').textContent = failed ? 'It changed, but could not be saved: ' + failed : '';
+  }
+  function shapeCards(host) {
+    host.replaceChildren(...look.shapes.map(([key, name, text]) => node('button', { type: 'button', class: 'style-card', 'data-shape-pick': key, 'aria-pressed': String(key === now('shape')), title: text, onclick: () => wear('shape', key) },
+      node('span', { class: 'shape-art', 'data-art': key, 'aria-hidden': 'true' }, node('i'), node('i')), node('span', {}, name, host.id ? node('small', { text }) : null))));
+  }
+  function motionRow() {
+    const said = () => { el('motion-note').textContent = look.motions.find(m => m[0] === now('motion'))[2] + '.'; };
+    el('motion-row').replaceChildren(...look.motions.map(([key, name, text]) => node('button', { type: 'button', 'data-motion-pick': key, 'aria-pressed': String(key === now('motion')), title: text, onclick: async () => {
+      await wear('motion', key); said(); const page = el('page-settings'); page.hidden = true; void page.offsetWidth; page.hidden = false;  // shows what it looks like
+    } }, name))); said();
+  }
   function styleCards() {
     el('style-grid').replaceChildren(...look.styles.map(s => {
       const c = s.head ? { title: '#' + s.title, head: '#' + s.head, band: '#' + s.band } : { title: '#fff', head: '#e9e9e9', band: '#fff' };
@@ -208,7 +225,8 @@
     if (!pop.hidden) return hideThemes();
     try { await appearance(); } catch (e) { return; }
     const grid = node('div', { class: 'theme-grid' });
-    pop.replaceChildren(node('h2', { text: 'Theme' }), grid); themeCards(grid);
+    const shapes = node('div', { class: 'style-grid' });
+    pop.replaceChildren(node('h2', { text: 'Theme' }), grid, node('h2', { text: 'Page style' }), shapes); themeCards(grid); shapeCards(shapes);
     const at = themeButton.getBoundingClientRect();
     pop.style.top = at.bottom + 8 + 'px'; pop.style.right = Math.max(12, innerWidth - at.right) + 'px';
     pop.hidden = false; themeButton.setAttribute('aria-expanded', 'true');
@@ -219,8 +237,8 @@
 
   window.shellPreferences = async p => {
     prefs = p; paint(p.theme || 'system');
-    root.dataset.rail = p.rail; root.dataset.effects = p.effects; effects.checked = p.effects === 'on';
-    try { await appearance(); themeCards(el('theme-grid')); styleCards(); void logos(); } catch (e) { el('theme-status').textContent = e.message; }
+    root.dataset.rail = p.rail; root.dataset.effects = p.effects; if (p.shape) root.dataset.shape = p.shape; if (p.motion) root.dataset.motion = p.motion; effects.checked = p.effects === 'on';
+    try { await appearance(); themeCards(el('theme-grid')); shapeCards(el('shape-grid')); motionRow(); styleCards(); void logos(); } catch (e) { el('theme-status').textContent = e.message; }
   };
 
   /* ---- overview ---- */

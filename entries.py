@@ -420,9 +420,13 @@ POSTED = "p.state='open' AND p.branch<>'Exchange Impact' AND NOT EXISTS(SELECT 1
 def _found(c, en):
     """Whether the pool holds a posting of the entry's OF reference for a document that is still open."""
     refs = _spelled(refs_of(en['ref']))
-    marks = ','.join('?' * len(refs))
-    return any(c.execute(f"SELECT 1 FROM item_account a JOIN item i ON i.line_uid=a.line_uid JOIN item p ON p.sub=i.sub AND {way} AND {NUMBER.format('p')} IN ({marks}) AND {POSTED} "
-                         "WHERE a.entry=? AND a.entry<>'' AND i.state IN ('open','pending') LIMIT 1", (*refs, en['id'])).fetchone() is not None for way in ("p.doc IN (a.ref,'')", "substr(p.doc,-10)=a.ref AND length(p.doc)>=13"))
+    # The postings first: there are few or none, while the entry can have as many lines as the subnominal.
+    here = {r[0] for r in c.execute(f"SELECT p.doc FROM item p WHERE p.sub=? AND p.state='open' AND {NUMBER.format('p')} IN ({','.join('?' * len(refs))}) AND {POSTED}", (en['sub'], *refs))} if refs else ()
+    if not here:
+        return False
+    ours = (r[0] for r in c.execute("SELECT a.ref FROM item_account a JOIN item i ON i.line_uid=a.line_uid WHERE a.entry=? AND a.entry<>'' AND i.state IN ('open','pending')", (en['id'],)))
+    names = {x for d in here for x in ((d, d[-10:]) if len(d) >= 13 else (d,))}
+    return next(ours, None) is not None if '' in here else any(ref in names for ref in ours)
 
 
 def _suggest(c, en):
@@ -762,7 +766,7 @@ def _track(home, c, en, data):
             figures['codes'] += 1
             posted, open_ = sent.get(norm(code)), left.get(code, 0) + own.get(code, 0)
             net = took[code]
-            state = ('Waiting for its posting' if net else 'Nets to zero') if posted is None else 'Posted as in the entry' if posted == -net else f'Posted with a difference of {e.from_cents(posted + net):,.2f}'
+            state = ('Not posted yet' if net else 'Nets to zero') if posted is None else 'Posted, agrees' if posted == -net else f'Differs by {e.from_cents(posted + net):,.2f}'
             figures['posted'] += posted is not None; figures['open'] += open_
             cells[9:12] = ['' if posted is None else str(e.from_cents(posted)), str(e.from_cents(open_)), state]
         figures['cleared'] += r is not None and not there

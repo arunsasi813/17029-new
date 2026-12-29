@@ -4,12 +4,18 @@ An option an administrator switches on (switch()). While it is off nothing of th
 are until somebody removes them (clear(), under Settings > Storage).
 
     <shared folder, or the data folder>/prepared-360/<SHAPE>/
-        docs/<place>/<ticket>.json.gz    what view360.gather() found, with everything a person sees of it later (view360.told())
+        docs/<subnominal>/<place>/<ticket>.json.gz    what view360.gather() found, with everything a person sees of it later (view360.told())
         index/<place>.json.gz            the files of a place, what each depends on, and up to which uploads that was looked at
         uploads/<state>.json.gz          the uploads that were in use at that state
         claims/<place>.json              which app works on a place now
 
-A ticket is in the place of its last digits (PLACES), so its file is found without asking anything.
+A ticket is in the folder of the subnominal that has it open, the first one when several have (wanted()), and there in the place of its last
+digits (PLACES). The answer is about all of them. A file for each ticket, and not a table of many: one is read in a few accesses and a fraction
+of a millisecond, and a change of one writes less than a kilobyte or two. In a Parquet file for each subnominal the same took fifty accesses and
+4 to 17 ms, and each change would write the whole of it again (measured with 20,000 answers).
+
+Versions up to 2026.12.12 had the places without the subnominals (BEFORE). Their files are moved, not made again: place after place, before the
+place is brought up to date (_organise()). A search finds a file in both.
 
 When a file may be used
     An answer depends on two things. The rows of its documents in the databases, those of the ticket, its originals and reissues, and the numbers
@@ -60,7 +66,8 @@ import view360
 import years
 
 FOLDER = 'prepared-360'
-SHAPE = 2        # of the files. Another number when view360.gather() gives something else than before: test_prepared.py notices it
+SHAPE = 3        # of the files. Another number when view360.gather() gives something else than before, or they lie differently: test_prepared.py notices it
+BEFORE = 2       # the same files without the folders of the subnominals
 PLACES = 256     # folders the tickets are spread over, by their number
 BATCH = 4        # tickets between two looks whether the person needs the computer
 CHUNK = 40       # tickets the registers are asked for in one go
@@ -110,8 +117,13 @@ def place_of(name):
     return f'{int(name[-10:]) % PLACES:02x}'
 
 
-def _file(root, name):
-    return root / 'docs' / place_of(name) / f'{name}.json.gz'
+def _file(root, name, sub):
+    return root / 'docs' / sub / place_of(name) / f'{name}.json.gz'
+
+
+def _old(home, name):
+    """The file of a ticket as BEFORE had it."""
+    return base(home) / str(BEFORE) / 'docs' / place_of(name) / f'{name}.json.gz'
 
 
 def _read(path):
@@ -140,6 +152,14 @@ def _write(path, value):
                 tmp.unlink(missing_ok=True)
                 return 0
             time.sleep(wait)
+
+
+def _names(path):
+    """The folders in a folder."""
+    try:
+        return sorted(x.name for x in os.scandir(path) if x.is_dir())
+    except OSError:
+        return []
 
 
 def _digest(value, size=8):
@@ -279,13 +299,16 @@ def answer(home, text, hide=()):
     if not name or not on(home) or s and (s.paused or s.info().get('error')):  # a folder that does not answer would keep the person waiting
         return None
     root = folder(home)
-    kept = _read(_file(root, name))
-    if not kept:
-        return None
     with closing(offsets.connect(home)) as p, closing(e.db(home)) as c:
         ready(p, c)
         p.execute('BEGIN')
         c.execute('BEGIN')
+        sub = home_of(p, name)
+        kept = _read(_file(root, name, sub)) if sub else None
+        if not kept:
+            kept, root = _read(_old(home, name)) if sub else None, base(home) / str(BEFORE)
+            if not kept:
+                return None
         now = state_of(uploads_of(p, c))
         if key(kept['numbers'], marks(p, c, kept['numbers'])) != kept['key']:
             return None
@@ -302,15 +325,51 @@ def answer(home, text, hide=()):
 OPEN = f"state IN ('open','pending') AND doc<>'' AND {TICKET.format('doc')}"
 
 
+LIVE = f"{OPEN} AND coalesce(next_source,'')=''"
+
+
+class Open:
+    """The tickets that are open, by place, each with the subnominal whose folder it is in: the first that has it open. Those with an airline code
+    are there with it and without. A ticket whose open lines are all tagged as next month is left out: the next month clears it, so hardly anybody
+    looks it up. A search for it is done as always."""
+
+    def __init__(self, p):
+        self.subs, found = [r[0] for r in p.execute(f'SELECT DISTINCT sub FROM main.item WHERE {LIVE} ORDER BY sub')], {}
+        number = {s: n for n, s in enumerate(self.subs)}
+        for d, sub in p.execute(f'SELECT doc,min(sub) FROM main.item WHERE {LIVE} GROUP BY doc'):
+            d = d.replace('-', '')
+            for x in {d, d[-10:]}:
+                some = found.setdefault(place_of(x), ([], array('H')))
+                some[0].append(x); some[1].append(number[sub])
+        self.names, self.at = {}, {}
+        for place in list(found):  # two lists side by side, which take less memory than pairs
+            names, at = found.pop(place)
+            order = sorted(range(len(names)), key=lambda i: (names[i], at[i]))
+            first = [i for n, i in enumerate(order) if not n or names[order[n - 1]] != names[i]]
+            self.names[place], self.at[place] = [names[i] for i in first], array('H', (at[i] for i in first))
+
+    def of(self, place):
+        return self.names.get(place, [])
+
+    def sub(self, name):
+        """The subnominal of a ticket, '' when it is not open."""
+        some = self.names.get(place_of(name), ())
+        i = bisect_left(some, name)
+        return self.subs[self.at[place_of(name)][i]] if i < len(some) and some[i] == name else ''
+
+
 def wanted(p):
-    """The tickets that are open, by place: {place: sorted}. Those with an airline code are there with it and without. A ticket whose open lines
-    are all tagged as next month is left out: the next month clears it, so hardly anybody looks it up. A search for it is done as always."""
-    out = {}
-    for (d,) in p.execute(f"SELECT DISTINCT doc FROM main.item WHERE {OPEN} AND coalesce(next_source,'')=''"):
-        d = d.replace('-', '')
-        for x in {d, d[-10:]}:
-            out.setdefault(place_of(x), []).append(x)
-    return {k: sorted(set(v)) for k, v in out.items()}
+    """{place: sorted tickets} of Open."""
+    return Open(p).names
+
+
+def home_of(p, name):
+    """The subnominal whose folder a ticket is in, asked for one ticket: as Open has it."""
+    ways, args = ['doc IN (?,?)'], [name, f'{name[:3]}-{name[3:]}']
+    if len(name) == 10:
+        ways.append('substr(doc,-10)=? AND length(doc)>=13'); args.append(name)
+    found = [r[0] for way, some in zip(ways, (args[:2], args[2:])) for r in p.execute(f'SELECT min(sub) FROM main.item WHERE {way} AND {LIVE.replace("state IN", "+state IN")}', some) if r[0]]
+    return min(found, default='')
 
 
 class Work:
@@ -319,7 +378,7 @@ class Work:
     def __init__(self, home, who='', free=lambda: True, rest=lambda took: None, seen=None):
         self.home, self.root, self.who, self.free, self.rest = Path(home), folder(home), who or uuid.uuid4().hex[:8], free, rest
         self.claims = {} if seen is None else seen  # what other apps said when they were seen first: {place: (text, when)}
-        self.made = self.removed = 0
+        self.made = self.removed = self.moved = 0
         self._touched, self._stored = {}, set()
 
     # ---- which app works on what
@@ -382,7 +441,11 @@ class Work:
     def look(self, place, names):
         """(index, tickets to make, whether the index is to be written) of a place. names: the tickets that are open."""
         index = _read(self.root / 'index' / f'{place}.json.gz') or dict(uploads='', docs={}, listed=0)
+        moved = self._organise(place, index)
         docs = index['docs']
+        for n in [n for n in docs if docs[n][5] != self.open.sub(n)]:  # it is not open any more, or its folder is another one now
+            self._remove(place, n, docs.pop(n)[5])
+            moved = True
         with closing(offsets.connect(self.home)) as p, closing(e.db(self.home)) as c:
             ready(p, c)
             p.execute('BEGIN')
@@ -393,48 +456,94 @@ class Work:
         touched = self._since(index['uploads'], now, uploads) if kept and index['uploads'] != now else False
         good = set()
         for n in kept:
-            mark, made, numbers, used, _ = docs[n]
+            mark, made, numbers, used, *_ = docs[n]
             if mark != key(numbers, known) or made != now and touched is not False and (touched is None or any(map(touched.has, numbers)) or not touched.gone.isdisjoint(used)):
                 continue
             good.add(n)
         todo = [n for n in names if n not in good]
         gone = [n for n in docs if n not in good]
-        changed = bool(gone) or index['uploads'] != now
-        index.update(uploads=now, docs={n: docs[n] for n in docs if n in good})
+        changed = moved or bool(gone) or index['uploads'] != now
         open_ = set(names)
         for n in gone:
             if n not in open_:
-                self._remove(place, n)
+                self._remove(place, n, docs[n][5])
+        index.update(uploads=now, docs={n: docs[n] for n in docs if n in good})
         return index, todo, changed
 
-    def _remove(self, place, name):
+    def _remove(self, place, name, sub):
         try:
-            (self.root / 'docs' / place / f'{name}.json.gz').unlink()
+            (self.root / 'docs' / sub / place / f'{name}.json.gz').unlink()
             self.removed += 1
         except OSError:  # gone already, or read at this moment: _stray() finds it later
             pass
 
     def _there(self, place):
-        """The tickets that have a file in a place. What a write that was cut off left goes."""
-        out = set()
+        """{ticket: its subnominals} of the files in a place. What a write that was cut off left goes."""
+        out = {}
+        for sub in _names(self.root / 'docs'):
+            try:
+                for x in os.scandir(self.root / 'docs' / sub / place):
+                    if x.name.endswith('.json.gz'):
+                        out.setdefault(x.name.removesuffix('.json.gz'), []).append(sub)
+                    elif time.time() - x.stat().st_mtime > 3600:
+                        _unlink(x.path)
+            except OSError:
+                pass
+        return out
+
+    def _organise(self, place, index):
+        """Move what an earlier version prepared in a place into the folders of the subnominals, with what its index says of it. Nothing is
+        made again for it. Returns whether something was moved."""
+        old = base(self.home) / str(BEFORE)
         try:
-            for x in os.scandir(self.root / 'docs' / place):
-                if x.name.endswith('.json.gz'):
-                    out.add(x.name.removesuffix('.json.gz'))
-                elif time.time() - x.stat().st_mtime > 3600:
-                    _unlink(x.path)
+            files = {x.name.removesuffix('.json.gz'): x.path for x in os.scandir(old / 'docs' / place) if x.name.endswith('.json.gz')}
+        except OSError:
+            return False
+        was = _read(old / 'index' / f'{place}.json.gz') if files else None
+        docs, moves = (was or {}).get('docs', {}), []
+        same = bool(was) and (not index['docs'] or index['uploads'] == was['uploads'])  # one index says up to which uploads all its files were looked at
+        for name, path in files.items():
+            sub = self.open.sub(name)
+            if sub and same and name in docs and name not in index['docs']:
+                moves.append((name, path, sub))
+            else:  # not open any more, or made here meanwhile
+                _unlink(path)
+        if moves:
+            index['uploads'] = was['uploads']
+        for (state,) in {(x[1],) for x in docs.values()} | {(index['uploads'],)}:
+            if state and not (self.root / 'uploads' / f'{state}.json.gz').is_file() and (known := _read(old / 'uploads' / f'{state}.json.gz')) is not None:
+                _write(self.root / 'uploads' / f'{state}.json.gz', known)
+
+        def move(one):
+            name, path, sub = one
+            target = _file(self.root, name, sub)
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(path, target)
+                return name, sub
+            except OSError:  # somebody reads it at this moment: with the next round
+                return None
+        with ThreadPoolExecutor(8) as pool:
+            for done in pool.map(move, moves):
+                if done:
+                    index['docs'][done[0]] = [*docs[done[0]][:5], done[1]]
+                    self.moved += 1
+        try:
+            os.rmdir(old / 'docs' / place)
         except OSError:
             pass
-        return out
+        return bool(moves)
 
     def take(self, place):
         """Bring one place up to date. Returns (tickets made, whether everything was done)."""
-        names = self.open.get(place, [])
+        names = self.open.of(place)
         index, todo, changed = self.look(place, names)
         there = self._there(place) if todo or time.time() - index.get('listed', 0) > 86400 else None
         if there is not None:
-            for name in there - set(names):
-                self._remove(place, name)
+            for name, subs in there.items():
+                for sub in subs:
+                    if sub != self.open.sub(name):
+                        self._remove(place, name, sub)
             index['listed'], changed = int(time.time()), True
         made, first = 0, True
         while todo and self.free():
@@ -442,7 +551,7 @@ class Work:
                 return made, False
             first = False
             some, todo = todo[:CHUNK], todo[CHUNK:]
-            left = self._chunk(place, some, index, there or set())
+            left = self._chunk(place, some, index, there or {})
             made += len(some) - len(left)
             todo = left + todo
             changed = True
@@ -457,11 +566,11 @@ class Work:
         with view360.reading(self.home) as r:
             now, _ = self._state(r.p, r.c)
             done = set()
-            have = [n for n in names if n in there]  # made with a related ticket of another place
+            have = [n for n in names if self.open.sub(n) in there.get(n, ())]  # made with a related ticket of another place
             for n in have:
-                kept = _read(_file(self.root, n))
+                kept = _read(_file(self.root, n, self.open.sub(n)))
                 if kept and kept['uploads'] == now and kept['key'] == key(kept['numbers'], marks(r.p, r.c, kept['numbers'])):
-                    index['docs'][n] = [kept['key'], now, kept['numbers'], kept['used'], kept.get('size', 0)]
+                    index['docs'][n] = [kept['key'], now, kept['numbers'], kept['used'], kept.get('size', 0), self.open.sub(n)]
                     done.add(n)
             rest = [n for n in names if n not in done]
             about = view360.ahead(r, rest) if rest else {}  # ticket: (it with those it belongs to, these and the numbers beside them)
@@ -493,30 +602,30 @@ class Work:
         return list(out)[:view360.MAX_TICKETS]
 
     def _is_open(self, name):
-        some = self.open.get(place_of(name), ())
-        i = bisect_left(some, name)
-        return i < len(some) and some[i] == name
+        return bool(self.open.sub(name))
 
     def _make(self, r, name, numbers, mark, now):
         """Search one ticket and write its file. Returns what the index says on it, None when it could not be written."""
+        sub = self.open.sub(name)
         try:
             data = view360.gather(r, name)
         except ValueError:  # it cannot be answered, such as a number with several originals: the search says so
-            (self.root / 'docs' / place_of(name) / f'{name}.json.gz').unlink(missing_ok=True)
-            return [mark, now, numbers, [], 0]
+            _file(self.root, name, sub).unlink(missing_ok=True)
+            return [mark, now, numbers, [], 0, sub]
         used = _used(r, numbers)
-        size = _write(_file(self.root, name), dict(name=name, key=mark, uploads=now, numbers=numbers, used=used, data=data))
+        size = _write(_file(self.root, name, sub), dict(name=name, key=mark, uploads=now, numbers=numbers, used=used, data=data))
         if not size:
             return None
         self.made += 1
-        return [mark, now, numbers, used, size]
+        return [mark, now, numbers, used, size, sub]
 
     # ---- all places
 
     def round(self, start=None, due=lambda place: True):
         """Go once through the places that are due, from any of them. Gives (place, tickets made, whether it is complete) after each."""
         with closing(offsets.connect(self.home)) as p:
-            self.open = wanted(p)
+            self.open = Open(p)
+        left = set(_names(base(self.home) / str(BEFORE) / 'docs'))
         first = random.randrange(PLACES) if start is None else start
         for i in range(PLACES):
             place = f'{(first + i) % PLACES:02x}'
@@ -524,7 +633,7 @@ class Work:
                 continue
             if not self.free():
                 return
-            if not self.open.get(place) and not (self.root / 'index' / f'{place}.json.gz').is_file():
+            if not self.open.of(place) and place not in left and not (self.root / 'index' / f'{place}.json.gz').is_file():
                 yield place, 0, True
             elif not self.claim(place):
                 yield place, 0, False
@@ -536,7 +645,14 @@ class Work:
                 yield place, made, complete
 
     def tidy(self, now):
-        """After every place was looked at with the uploads of now: the lists of earlier ones are not needed any more."""
+        """After every place was looked at with the uploads of now: the lists of earlier ones are not needed any more, and neither is what the
+        earlier version left, once no app with it wrote there for a week."""
+        old = base(self.home) / str(BEFORE)
+        try:
+            if old.is_dir() and not _names(old / 'docs') and all(time.time() - x.stat().st_mtime > 7 * 86400 for x in os.scandir(old / 'index')):
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
         try:
             for x in os.scandir(self.root / 'uploads'):
                 if x.name != f'{now}.json.gz' and time.time() - x.stat().st_mtime > 86400:
@@ -698,7 +814,11 @@ def progress(home):
     """dict(on, open: tickets that are open, left: those left out as next month, ready: those with a file, bytes, uploads: those looked at with the uploads of now)."""
     active = on(home)
     found = _indexes(folder(home)) if base(home).is_dir() else []
-    docs = {n: x[4] for i in found for n, x in i['docs'].items()}
+    docs, by = {n: x[4] for i in found for n, x in i['docs'].items()}, {}
+    for x in (x for i in found for x in i['docs'].values()):
+        one = by.setdefault(x[5], [0, 0])
+        one[0] += 1; one[1] += x[4]
+    old = base(home) / str(BEFORE) / 'docs'
     with closing(offsets.connect(home)) as p, closing(e.db(home)) as c:
         ready(p, c)
         now = state_of(uploads_of(p, c))
@@ -706,7 +826,7 @@ def progress(home):
         left = p.execute(f"SELECT count(*) FROM (SELECT substr(doc,-10) FROM main.item WHERE {OPEN} GROUP BY 1 HAVING min(coalesce(next_source,''))<>'')").fetchone()[0]
         last = linefiles.rows_of(p, f"SELECT active,actor,at FROM main.{TABLE} ORDER BY id DESC LIMIT 1", ())
     current = {n for i in found if i['uploads'] == now for n in i['docs']}
-    return dict(on=active, left=left, open=len(open_), ready=sum(n in current for n in open_), files=len(docs), bytes=sum(docs.values()), folder=str(base(home)), last=list(last[0]) if last else None)
+    return dict(on=active, left=left, open=len(open_), ready=sum(n in current for n in open_), files=len(docs), bytes=sum(docs.values()), by=[[s, *v] for s, v in sorted(by.items(), key=lambda x: (len(x[0]), x[0]))], move=len(_names(old)), folder=str(base(home)), last=list(last[0]) if last else None)
 
 
 def size(home, earlier=()):
@@ -714,7 +834,7 @@ def size(home, earlier=()):
     files = total = 0
     for one in (base(home), *earlier):
         for shape in one.iterdir() if one.is_dir() else ():
-            if shape.is_dir():
+            if shape.is_dir() and _names(shape / 'docs'):  # not an index whose files were moved
                 for i in _indexes(shape):
                     files, total = files + len(i['docs']), total + sum(x[4] for x in i['docs'].values())
     return files, total
@@ -740,13 +860,13 @@ def _remove(folders, say=lambda text: None, free=lambda: True):
             away.append(target)
         away += [x for x in one.parent.glob(GONE + '*') if x not in away]
     for one in away:
-        places = [d for d in one.glob('*/docs/*') if d.is_dir()]
+        places = [d for d in (*one.glob('*/docs/*/*'), *one.glob('*/docs/*'), *one.glob('docs/*')) if d.is_dir()]  # with the subnominals, without them, and one form alone
         for n, d in enumerate(places, 1):
             stopping.check()
             if not free():
                 return count, False
             say(f'Removing the prepared files, folder {n} of {len(places)}')
-            names = [x.path for x in os.scandir(d)]
+            names = [x.path for x in os.scandir(d) if x.is_file()]
             with ThreadPoolExecutor(8) as pool:
                 list(pool.map(_unlink, names))
             count += len(names)

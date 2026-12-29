@@ -18,14 +18,20 @@ ROOT = '<html lang="en" data-theme="light" data-density="compact">'
 # theme: (name, description, scheme). ui.css has one token block for each.
 THEMES = {
     'light': ('Pearl', 'Clean white and indigo', 'light'),
+    'mist': ('Sea Mist', 'Soft teal on white', 'light'),
+    'sand': ('Warm Sand', 'Cream paper and terracotta', 'light'),
     'dark': ('Midnight', 'Deep navy for long hours', 'dark'),
     'glass': ('Frosted Glass', 'Translucent panels on soft colour', 'light'),
     'aurora': ('Aurora Glass', 'Dark glass with a northern glow', 'dark'),
-    'titanium': ('Titanium', 'Brushed silver and steel blue', 'light'),
-    'gold': ('Graphite & Gold', 'Black metal with gold accents', 'dark'),
-    'copper': ('Rose Copper', 'Warm bronze and copper', 'light'),
+    'plum': ('Plum Night', 'Deep violet and rose', 'dark'),
+    'forest': ('Forest', 'Dark green and mint', 'dark'),
     'contrast': ('High contrast', 'Strongest contrast, no effects', 'light'),
 }
+GONE = {'titanium': 'mist', 'copper': 'sand', 'gold': 'plum'}  # the metal ones of versions up to 2026.12.12: what a PC that used one gets
+# page style: (name, description), a set of tokens in part 23 of ui.css
+SHAPES = {'soft': ('Soft', 'Rounded cards with a light shadow'), 'crisp': ('Crisp', 'Small corners and thin lines, no shadows'), 'float': ('Floating', 'Large round cards that float'), 'ledger': ('Ledger', 'Ruled tables like a book of accounts')}
+# how a page comes in: (name, description), in part 24
+MOTIONS = {'rise': ('Rise', 'The parts of a page rise one after the other'), 'slide': ('Slide', 'A page slides in from the side'), 'zoom': ('Zoom', 'A page grows into place'), 'fade': ('Fade', 'A page fades in'), 'none': ('Still', 'Nothing moves but charts')}
 
 
 def page(folder=FOLDER, logo=branding.LOGO):
@@ -47,5 +53,5 @@ def dress(html, prefs, tab='dash', go=None, year=''):
     credit); go: the lines to open there, a dict(page, sub, period, doc, remark). year: the closed financial year it shows, '' for the current one."""
     theme = prefs['theme']
     return html.replace(ROOT, f'<html lang="en" data-wanted="{theme}" data-theme="{"light" if theme == "system" else theme}" data-density="compact" '
-                              f'data-rail="{prefs["rail"]}" data-effects="{prefs["effects"]}" '
+                              f'data-rail="{prefs["rail"]}" data-effects="{prefs["effects"]}" data-shape="{prefs["shape"]}" data-motion="{prefs["motion"]}" '
                               f'data-tab="{tab}" data-side="{"credit" if tab == "credit" else "debit"}" data-go="{escape(json.dumps(go)) if go else ""}" data-year="{escape(year)}">', 1)

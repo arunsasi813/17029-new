@@ -126,7 +126,7 @@ class Stopping(App):
         self.assertEqual([*area.iterdir()], [])
 
     def test_some_are_not_stopped(self):
-        go = threading.Event(); ident = self.begin(lambda: go.wait(10), 'year-close')
+        go = threading.Event(); ident = self.begin(lambda: go.wait(10), 'year-delete')
         self.assertFalse(self.op('jobs-all')['running'][0]['stop']); self.refused('cannot be stopped half way', 'job-stop', id=ident); go.set()
 
     def test_the_list_names_what_ran(self):

@@ -441,3 +441,17 @@ def marks(c, rows):
         if t and not holding.of(c, uid)[0] and not _posting(c, uid, t[0]):
             out[uid] = ('take', *t)
     return out
+
+
+NAME = 'Entry of another subnominal'  # the column in the download of the Exception Pool
+
+
+def sql(c, line='item.'):
+    """SQL: what marks() says of a line, as a text for a file. '' when there is nothing to say of any line."""
+    import entries
+    if not on(c) or not c.execute("SELECT 1 FROM entry_transfer t JOIN entry n ON n.id=t.entry WHERE n.state='waiting' LIMIT 1").fetchone():
+        return ''
+    itself = f"NOT (n.ref<>'' AND {line}ofdoc<>'' AND instr(', '||n.ref||',',', '||{line}ofdoc||',')+instr(', '||n.ref||',',', '||{entries.NUMBER.format(line[:-1])}||',')>0)"  # the posting of the entry
+    return (f"coalesce((SELECT 'Kept for '||k.entry||' of '||n.sub FROM entry_kept k JOIN entry n ON n.id=k.entry WHERE k.line_uid={line}line_uid AND n.state='waiting'),"
+            f"(SELECT t.entry||' of '||n.sub||' takes AED '||t.aed FROM entry_transfer t JOIN entry n ON n.id=t.entry WHERE t.sub={line}sub AND {line}doc<>'' AND t.doc={line}doc AND n.state='waiting' AND {UNKEPT} AND {itself} "
+            "AND NOT EXISTS(SELECT 1 FROM entry_kept_choice x WHERE x.entry=t.entry AND x.sub=t.sub AND x.doc=t.doc AND x.what='left') ORDER BY n.at LIMIT 1),'')")

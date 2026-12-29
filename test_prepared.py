@@ -178,7 +178,7 @@ class Answers(Base):
     def test_registers_come_and_go(self):
         docs = self.rich()
         self.bring()
-        kept = [prepared._read(p) for p in prepared.folder(self.home).glob('docs/*/*.json.gz')]
+        kept = [prepared._read(p) for p in prepared.folder(self.home).glob('docs/*/*/*.json.gz')]
         self.slp('RAF', (T(3), '8.00'), ('176' + T(99), '1.00'), month='2026-10')
         self.assertEqual(self.same(docs), 0)  # nobody has looked yet for whom the new file has something
         self.assertIn(self.bring().made - sum(T(3) in x['numbers'] for x in kept), range(3))  # the ticket, and those whose answer names the number just beside
@@ -196,7 +196,7 @@ class Answers(Base):
     def test_a_ticket_leaves_the_pool(self):
         self.item(T(1), '5'); self.item(T(2), '5'); self.item(T(2), '-1'); self.links((T(1), T(300)))
         self.bring()
-        there = lambda: sorted(p.name[:10] for p in prepared.folder(self.home).glob('docs/*/*.json.gz'))
+        there = lambda: sorted(p.name[:10] for p in prepared.folder(self.home).glob('docs/*/*/*.json.gz'))
         self.assertEqual(there(), [T(1), T(2)])
         with closing(pool.db(self.home)) as c, c:
             c.execute("UPDATE item SET state='offset' WHERE doc=?", (T(1),)); c.execute("UPDATE item SET state='offset' WHERE doc=? AND aed='5'", (T(2),))
@@ -205,12 +205,67 @@ class Answers(Base):
         self.assertEqual(self.bring().made, 0)
         progress = prepared.progress(self.home)
         self.assertEqual((progress['open'], progress['ready'], progress['files']), (1, 1, 1))
-        self.assertEqual(progress['bytes'], sum(p.stat().st_size for p in prepared.folder(self.home).glob('docs/*/*')))
-        (prepared.folder(self.home) / 'docs' / prepared.place_of(T(2)) / f'{T(1)}.json.gz').write_bytes(b'x')  # a stray one, found once a day or with other work
+        self.assertEqual(progress['bytes'], sum(p.stat().st_size for p in prepared.folder(self.home).glob('docs/*/*/*')))
+        (prepared.folder(self.home) / 'docs' / 'M164' / prepared.place_of(T(2)) / f'{T(1)}.json.gz').write_bytes(b'x')  # a stray one, found once a day or with other work
         index = prepared.folder(self.home) / 'index' / f'{prepared.place_of(T(2))}.json.gz'
         prepared._write(index, dict(prepared._read(index), listed=0))
         self.bring()
         self.assertEqual(there(), [T(2)])
+
+    def back(self, *places):
+        """What a version before SHAPE 3 left: the same files without the folders of the subnominals."""
+        new, old = prepared.folder(self.home), prepared.base(self.home) / str(prepared.BEFORE)
+        for p in list(new.glob('docs/*/*/*.json.gz')):
+            to = old / 'docs' / p.parent.name / p.name; to.parent.mkdir(parents=True, exist_ok=True); p.rename(to)
+        for p in new.glob('index/*'):
+            index = prepared._read(p); index['docs'] = {n: x[:5] for n, x in index['docs'].items()}; prepared._write(old / 'index' / p.name, index)
+        for p in new.glob('uploads/*'):
+            prepared._write(old / 'uploads' / p.name, prepared._read(p))
+        __import__('shutil').rmtree(new); return old
+
+    def lying(self):
+        return sorted('/'.join(p.parts[-3:]) for p in prepared.folder(self.home).glob('docs/*/*/*.json.gz'))
+
+    def test_folders_by_subnominal(self):
+        self.item(T(1), '5'); self.item(T(5), '5', 'M205'); self.item(T(9), '5', 'M205'); self.item(T(9), '-5'); self.item('176' + T(14), '7', 'M205')  # apart: an answer is also about the numbers beside
+        self.bring(); at = lambda sub, n: f'{sub}/{prepared.place_of(n)}/{n}.json.gz'
+        self.assertEqual(self.lying(), sorted([at('M164', T(1)), at('M205', T(5)), at('M164', T(9)), at('M205', T(14)), at('M205', '176' + T(14))]))
+        self.same([T(1), T(5), T(9), T(14), '176' + T(14)], True)
+        with closing(offsets.connect(self.home)) as c:
+            some = prepared.Open(c); names = [n for x in some.names.values() for n in x]
+            self.assertEqual({n: some.sub(n) for n in (*names, T(99))}, {**{n: prepared.home_of(c, n) for n in names}, T(99): ''}); self.assertEqual(prepared.home_of(c, T(99)), '')
+        self.assertEqual(prepared.progress(self.home)['by'], [['M164', 2, sum(p.stat().st_size for p in prepared.folder(self.home).glob('docs/M164/*/*'))], ['M205', 3, sum(p.stat().st_size for p in prepared.folder(self.home).glob('docs/M205/*/*'))]])
+        with closing(pool.db(self.home)) as c, c:  # M164 is done with it, M205 is not: the file moves on
+            c.execute("UPDATE item SET state='offset' WHERE doc=? AND sub='M164'", (T(9),))
+        work = self.bring(); self.assertEqual((work.made, work.removed), (1, 1)); self.assertIn(at('M205', T(9)), self.lying()); self.assertNotIn(at('M164', T(9)), self.lying()); self.same([T(9)], True)
+
+    def test_what_is_there_is_sorted_not_made_again(self):
+        self.rich()
+        for n in range(200, 360, 4):
+            self.item(T(n), '5', ('M164', 'M205')[n % 8 // 4])
+        self.bring(); before = self.lying(); names = {f.split('/')[-1].split('.')[0] for f in before}; old = self.back()
+        self.assertEqual(self.lying(), [])
+        self.same(sorted(names)[:9], True)  # found where they were before anything was moved
+        gone, changed = T(200), T(208)
+        with closing(pool.db(self.home)) as c, c:
+            c.execute("UPDATE item SET state='offset' WHERE doc=?", (gone,)); c.execute("UPDATE item SET comment='new' WHERE doc=?", (changed,))
+        with mock.patch.object(view360, 'gather', side_effect=view360.gather) as asked:
+            work = self.bring()
+        self.assertEqual((asked.call_count, work.made, work.moved), (1, 1, len(names) - 1))  # only the one that changed
+        self.assertEqual(self.lying(), [f for f in before if gone not in f]); self.assertEqual(list((old / 'docs').iterdir()), [])
+        self.same(sorted(names - {gone}), True); self.assertEqual((self.bring().made, prepared.progress(self.home)['move']), (0, 0))
+        # The rest goes when no app of an earlier version wrote there for a week.
+        self.assertTrue(old.is_dir()); work = self.bring(); work.tidy('x'); self.assertTrue(old.is_dir())
+        for p in (old / 'index').iterdir():
+            __import__('os').utime(p, (1, 1))
+        work.tidy('x'); self.assertFalse(old.is_dir())
+
+    def test_sorting_while_uploads_changed(self):
+        """A register file that came between: what it touches is made again, the rest only moves. And a version before writes on beside this one."""
+        docs = [T(n) for n in range(1, 90, 3)]; [self.item(d, '5') for d in docs]; self.bring(); self.back(); self.links((T(500), docs[1]))
+        work = self.bring(); self.assertEqual((work.moved, work.made), (30, 1)); self.same(docs, True)
+        old = prepared._old(self.home, docs[4]); old.parent.mkdir(parents=True, exist_ok=True); prepared._write(old, dict(name=docs[4], key='x', uploads='y', numbers=[docs[4]], used=[], data={}))
+        index = prepared.folder(self.home) / 'index' / f'{prepared.place_of(docs[4])}.json.gz'; self.assertEqual(self.bring().made, 0); self.assertFalse(old.is_file()); self.assertTrue(index.is_file()); self.same([docs[4]], True)
 
     def test_related_tickets_are_made_together(self):
         for n in (1, 2, 40, 47):
@@ -218,7 +273,7 @@ class Answers(Base):
         self.links((T(1), T(40)), (T(40), T(2)))
         work = prepared.Work(self.home)
         with closing(offsets.connect(self.home)) as c:
-            work.open = prepared.wanted(c)
+            work.open = prepared.Open(c)
         work.take(prepared.place_of(T(1)))
         self.assertEqual(self.same([T(1), T(2), T(40)], True), 3)
         self.assertIsNone(prepared.answer(self.home, T(47)))
@@ -244,10 +299,10 @@ class Answers(Base):
             data = view360.gather(r, T(1))
         sections = [[x['section']['key'], x['section']['title'], x['section']['headers']] for x in data['sections']]
         got = hashlib.sha256(json.dumps([form(data), sections]).encode()).hexdigest()[:12]
-        self.assertEqual((prepared.SHAPE, got), (2, SHAPE_2))
+        self.assertEqual((prepared.SHAPE, got), (3, SHAPE_3))
 
 
-SHAPE_2 = 'e71db563f329'
+SHAPE_3 = 'e71db563f329'
 
 
 class Apps(Base):

@@ -6,16 +6,19 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.12'
+NUMBER = '2026.12.13'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Suggested matches in Manual Reco: documents that net to 0.00 or within your tolerance, also a Sale against a Refund, to accept one by one or many at once',
-    'Manual Reco: choose the columns of the list, and filter by any part of a text',
-    'Review comment: one of five fixed comments for every open line, which follows from its final remark; the Dashboard shows them, and each opens to its final remarks',
-    'Two more columns for each line: Additional comments and Additional notes',
-    'Share a tag with the other subnominals of a document, for example that the entry is taken; they see it in a column of its own',
-    'An option for administrators: final remarks for sales and refunds of the subsequent month follow from the next month tag',
-    'A new final remark in an uploaded list can be added to the list of final remarks at once',
+    'Lines of an entry are kept for its posting: the reconciliation and the suggested matches leave them alone',
+    'Click an entry to see the exception lines behind it, what OF posted for each reconciliation code, and what is open now',
+    'Exchange is posted by currency, with a reconciliation code of currency, day and subnominal, such as USD122926692',
+    'Allocation: the subnominal that receives a transfer keeps its own lines for it. An exact amount needs no action; otherwise tick the lines and split off a difference',
+    'Each of these can be switched on or off under Entries > Options',
+    '"Reviewed and cleared in" and a month can be entered in every drop-down of final remarks',
+    'Comments by Common Line ID: a template with one row for all lines of a document',
+    'New themes without the metal ones, four page styles for any theme, and a choice of motion',
+    'Document 360 in advance: the files are sorted by subnominal, without making them again',
+    'Financial years are no longer closed: a workspace simply goes on',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

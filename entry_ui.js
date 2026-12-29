@@ -482,7 +482,7 @@
       node('div', { class: 'forms' }, field('Name', give('name', a?.name, { required: true, maxlength: '30', placeholder: 'e.g. RAF' })), own ? null : field('Position in the lists', give('place', a?.place, { inputmode: 'numeric', maxlength: '3', placeholder: 'Last' }))),
       node('div', { class: 'forms with-variables' }, field('Nominal', give('nominal', a?.nominal, { placeholder: 'e.g. 16064' })), field('Subnominal', give('sub', a?.sub, { placeholder: 'e.g. Z<CUR>' })), field('Cost centre', give('centre', a?.centre))),
       node('div', { class: 'with-variables' }, field('Description of the entry line', give('text', a ? a.text : '<ENTRY> <ACCOUNT> <DOC>', { maxlength: '200' }))), vars.box,
-      ...(own ? [] : [check('single', 'One line for the whole entry', a?.single, 'The amounts of all documents are added up, as for Exchange. With <CUR> in the subnominal there is one line for each currency.'), check('active', 'In use', a ? a.active : true, 'An account not in use is no longer offered; lines and entries that have it keep it.')])],
+      ...(own ? [] : [check('single', 'One line for the whole entry', a?.single, 'The amounts of all documents are added up, as for Exchange: one line for each currency, on both sides. See Entries > Options.'), check('active', 'In use', a ? a.active : true, 'An account not in use is no longer offered; lines and entries that have it keep it.')])],
       a ? 'Save the account' : 'Add the account', q => ['account-save', { key: a?.key || '', ...q, single: q.single || '0', active: own ? '1' : q.active || '0' }, answer]);
   }
   const KIND = key => book.review.kinds.find(k => k[0] === key)?.[1] || '';

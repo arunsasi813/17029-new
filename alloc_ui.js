@@ -12,11 +12,11 @@
 
   /* ---- 1. the exception lines of an entry, as they stand now ---- */
   window.entryTrack = r => {
-    const t = r.track, at = r.headers.indexOf('State'), tone = { Waiting: 'wait', 'Posted as': 'good', 'Posted with': 'bad', Nets: null };
+    const t = r.track, at = r.headers.indexOf('State'), tone = { 'Not posted': 'wait', 'Posted, agrees': 'good', Differs: 'bad', Nets: null };
     const words = x => { const key = Object.keys(tone).find(k => (x || '').startsWith(k)); return x ? node('span', { class: 'chip', 'data-tone': key ? tone[key] : null, text: x }) : ''; };
     return [node('div', { class: 'tiles small' }, tile('Exception lines', count(t.lines), `${count(t.cleared)} cleared`, t.cleared === t.lines ? 'good' : null), tile('Posted in OF', `${count(t.posted)} of ${count(t.codes)}`, 'reconciliation codes', t.posted === t.codes ? 'good' : null), tile('Open now for them', `AED ${amount(t.open)}`, 'all open lines of these documents')),
       ...(t.others.length ? [node('p', { class: 'confirm', text: `OF has more under this entry: ${t.others.map(([x, v]) => `${x || 'no code'} AED ${amount(v)}`).join(', ')}.` })] : []),
-      table(r.headers, r.rows, { ...doc360, primary: ['Reconciliation code', ...(r.rows.some(x => x[0] !== x[1]) ? ['Document'] : ['Period']), 'Line ID', 'Account', 'Entry AED', 'Line now', 'Posted in OF AED', 'Open now AED', 'State'], widths: { 'Reconciliation code': 128, Document: 112, 'Line ID': 102, Period: 76, Account: 138, 'Entry AED': 98, 'Line now': 92, 'Posted in OF AED': 104, 'Open now AED': 100, State: 168 },
+      table(r.headers, r.rows, { ...doc360, primary: ['Reconciliation code', ...(r.rows.some(x => x[0] !== x[1]) ? ['Document'] : ['Period']), 'Line ID', 'Account', 'Entry AED', 'Line now', 'Posted in OF AED', 'Open now AED', 'State'], widths: { 'Reconciliation code': 124, Document: 106, 'Line ID': 106, Period: 76, Account: 122, 'Entry AED': 94, 'Line now': 80, 'Posted in OF AED': 100, 'Open now AED': 94, State: 150 }, give: ['Line now', 'Document', 'Period', 'Account'],
         cells: { 'Reconciliation code': (x, row) => row[at] ? codeCell(x) : node('span', { class: 'again', text: x || '' }), State: words, 'Line now': x => node('span', { class: x === 'Open' ? null : 'done-line', text: x }) }, rowData: row => row[at] ? { first: '1' } : null, onID: uid => { navigate('pool-notes'); loadAnnotation(uid); } })];
   };
 

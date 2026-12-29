@@ -84,7 +84,7 @@ class Accounting(Base):
         # The lines keep the comment for their own document, and the entry shows them under their code.
         track = entries.detail(self.home, dict(id='E2A2A', size=100)); self.assertEqual((track['view'], track['headers'], track['total']), ('track', entries.TRACK, 10))
         mine = [r for r in track['rows'] if r[0] == usd]
-        self.assertEqual([(r[1], r[7], r[8], r[10], r[11]) for r in mine], [('2858212346', '4.10', 'Open', '-4.95', 'Waiting for its posting'), ('2858212346', '-1.05', 'Open', '', ''), ('2858212347', '1.00', 'Open', '', ''), ('2858212349', '-9.00', 'Open', '', '')])
+        self.assertEqual([(r[1], r[7], r[8], r[10], r[11]) for r in mine], [('2858212346', '4.10', 'Open', '-4.95', 'Not posted yet'), ('2858212346', '-1.05', 'Open', '', ''), ('2858212347', '1.00', 'Open', '', ''), ('2858212349', '-9.00', 'Open', '', '')])
         # A currency can be left out like a document.
         entries.cancel(self.home, 'E2A2A', 'Again', 'tester')
         x = entries.preview(self.home, dict(sub='M692', skip=[usd])); self.assertEqual((x['codes'], x['skipped'], x['docs']), (4, 1, 4))
@@ -241,7 +241,7 @@ class Arrival(Base):
         self.posted(usd, '-2', '777'); self.posted(eur, '-4', '777')
         self.assertEqual({s['id']: s['suggest'] for s in entries.listing(self.home, {})['states']}[ident], '777')
         entries.set_ref(self.home, '777', 'tester', ident=ident)
-        t = entries.detail(self.home, dict(id=ident)); self.assertEqual([(r[0], r[9], r[10], r[11]) for r in t['rows'] if r[11]], [(eur, '-4.00', '0.00', 'Posted as in the entry'), (usd, '-2.00', '0.00', 'Posted as in the entry')])
+        t = entries.detail(self.home, dict(id=ident)); self.assertEqual([(r[0], r[9], r[10], r[11]) for r in t['rows'] if r[11]], [(eur, '-4.00', '0.00', 'Posted, agrees'), (usd, '-2.00', '0.00', 'Posted, agrees')])
         self.assertEqual((t['track']['codes'], t['track']['posted'], t['track']['open'], t['track']['others']), (2, 2, '0.00', []))
         out = offsets.generate(self.home, 'M692', '0', 'exchange'); self.assertEqual((out['entries'], out['entry_docs'], out['entry_lines'], [self.line(u)[0] for u in (x, y, z)]), (1, 2, 5, ['offset'] * 3))
         t = entries.detail(self.home, dict(id=ident)); self.assertEqual([r[8] for r in t['rows']], [f"Cleared in {out['entry_codes']}/G001", *[f"Cleared in {out['entry_codes']}/G002"] * 2]); self.assertEqual(t['track']['cleared'], 3)
@@ -250,9 +250,9 @@ class Arrival(Base):
         """What the entry took, what OF posted, and what is open for the document now, also of lines that are not in the entry."""
         self.item('12', '7', 'M692'); entries.set_ref(self.home, '551', 'tester', ident='E2A2A'); self.posted('176-11', '-60', '551')
         rows = entries.detail(self.home, dict(id='E2A2A'))['rows']
-        self.assertEqual([(r[0], r[2], r[7], r[8], r[9], r[10], r[11]) for r in rows], [('11', self.a, '100.00', 'Open', '', '100.00', 'Waiting for its posting'), ('12', self.b, '-40.00', 'Open', '', '-18.00', 'Waiting for its posting'), ('12', self.c, '15.00', 'Open', '', '', '')])
+        self.assertEqual([(r[0], r[2], r[7], r[8], r[9], r[10], r[11]) for r in rows], [('11', self.a, '100.00', 'Open', '', '100.00', 'Not posted yet'), ('12', self.b, '-40.00', 'Open', '', '-18.00', 'Not posted yet'), ('12', self.c, '15.00', 'Open', '', '', '')])
         t = entries.detail(self.home, dict(id='E2A2A'))['track']; self.assertEqual(t['others'], [['176-11', '-60.00']])
-        self.posted('11', '-60', '551'); self.assertEqual(entries.detail(self.home, dict(id='E2A2A'))['rows'][0][9:12], ['-60.00', '40.00', 'Posted with a difference of 40.00'])
+        self.posted('11', '-60', '551'); self.assertEqual(entries.detail(self.home, dict(id='E2A2A'))['rows'][0][9:12], ['-60.00', '40.00', 'Differs by 40.00'])
 
     def test_lines_go_free_without_the_option(self):
         """Without it the reconciliation takes the lines of an entry like any other, as somebody may want."""

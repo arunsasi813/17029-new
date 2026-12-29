@@ -55,6 +55,23 @@ class Look(unittest.TestCase):
         listed = self.ok('appearance')
         self.assertEqual([t[0] for t in listed['themes']], list(appearance.THEMES)); self.assertEqual(listed['styles'][0]['key'], 'executive')
 
+    def test_page_styles_and_motion(self):
+        css = (appearance.FOLDER / 'ui.css').read_text(encoding='utf-8')
+        for key in set(appearance.SHAPES) - {'soft'}:
+            self.assertIn(f'html[data-shape={key}]{{', css)
+        for key in set(appearance.MOTIONS) - {'none'}:
+            self.assertIn(f'[data-motion={key}]', css)
+        self.ok('save-appearance', {'shape': 'ledger', 'motion': 'slide'}); saved = desktop.read_preferences(self.b._prefs_path)
+        self.assertIn('data-shape="ledger" data-motion="slide"', appearance.dress(appearance.page(), saved))
+        self.assertFalse(self.b.call('save-appearance', {'shape': 'round'})['ok'])
+        r = self.ok('appearance'); self.assertEqual(([x[0] for x in r['shapes']], [x[0] for x in r['motions']]), (list(appearance.SHAPES), list(appearance.MOTIONS)))
+
+    def test_a_pc_that_used_a_metal_theme_gets_another(self):
+        path = self.home / 'p.json'
+        for was, now in appearance.GONE.items():
+            path.write_text(json.dumps({'theme': was})); self.assertEqual(desktop.read_preferences(path)['theme'], now); self.assertIn(now, appearance.THEMES); self.assertNotIn(was, appearance.THEMES)
+        self.assertNotIn('sheen', (appearance.FOLDER / 'ui.css').read_text(encoding='utf-8'))
+
     def test_damaged_preferences_fall_back(self):
         path = self.home / 'p.json'
         path.write_text(json.dumps({'theme': 'neon', 'dash_kind': 3, 'density': 'comfortable', 'report_style': ['gold'], 'rail': '1'}))

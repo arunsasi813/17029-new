@@ -220,7 +220,11 @@ class Arrival(Base):
         a, b = self.item('11', '-100', B), self.item('12', '-7', B); ident = self.take(('11', '100'), ('12', '9'))['id']
         r = pool.list_rows(self.home, B, pending=False); by = {x[12]: t for x, t in zip(r['rows'], r['taken'])}
         self.assertEqual(by, {a: ('kept', ident, A, '100.00', '11'), b: ('take', ident, A, '9.00', '12')})
+        from openpyxl import load_workbook
+        offsets.export_data(self.home, 'pool', B, '', self.home / 'p.xlsx'); rows = list(load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True)); at, uid = rows[0].index(allocations.NAME), rows[0].index('Line ID')
+        self.assertEqual({x[uid]: x[at] for x in rows[1:]}, {a: f'Kept for {ident} of {A}', b: f'{ident} of {A} takes AED 9.00'})
         came = self.posted(ident, '12', '9'); r = pool.list_rows(self.home, B, pending=False); self.assertIsNone(dict(zip((x[12] for x in r['rows']), r['taken']))[came])
+        offsets.export_data(self.home, 'pool', B, '', self.home / 'p.xlsx'); rows = list(load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True)); self.assertIsNone({x[uid]: x[at] for x in rows[1:]}[came])
         x = entries.detail(self.home, dict(id=ident, view='moved')); self.assertEqual((x['headers'], x['rows']), (entries.MOVED, [[B, '11', '100.00', 'Kept for the entry (kept by the app)', '-100.00', ''], [B, '12', '9.00', 'Choose the lines', '', '']]))
 
 

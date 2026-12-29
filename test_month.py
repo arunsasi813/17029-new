@@ -114,7 +114,7 @@ class ReconcileFirst(App):
                     c.execute("UPDATE item SET next_source='CCD',next_period='2026-10' WHERE line_uid=?", (uid,))
         prepared.switch(self.home, True, 'ana')
         prepared.bring(self.home)
-        there = sorted(p.name[:-8] for p in prepared.folder(self.home).glob('docs/*/*.json.gz'))
+        there = sorted(p.name[:-8] for p in prepared.folder(self.home).glob('docs/*/*/*.json.gz'))
         self.assertEqual(there, ['2858000002', '2858000003', '2858000004'])  # another line of it is not tagged
         got = prepared.progress(self.home)
         self.assertEqual((got['open'], got['ready'], got['left']), (3, 3, 2))

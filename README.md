@@ -1,3 +1,109 @@
+# Entries that keep their lines, Allocation, Exchange by currency, and page styles (version 2026.12.13)
+
+**Update every PC of a shared workspace.** An earlier version works on the same folder, but its reconciliation does not know the lines that are kept for the entry of another subnominal, and matches them.
+
+## The lines of an entry are kept for it
+
+The lines an entry was generated from stay in the Exception Pool until its posting arrives from OF. Until then the reconciliation, its proposals and the suggested matches leave them alone, and no other entry takes them. **Manual Reco** does not list them; a tick above the list, **Also list … lines kept for the posting of an entry**, shows them when you want to match one by hand all the same.
+
+## Follow an entry
+
+**Entries:** click the entry ID. It opens with **Exception lines**, the lines the entry was generated from:
+
+| Column | What it shows |
+|---|---|
+| Reconciliation code | What OF has as Reconciliation Code of the posting: the document, or for Exchange the currency code below |
+| Document, Line ID, Account, Entry AED | The line as it went into the entry |
+| Line now | Open, or the reconciliation that cleared it |
+| Posted in OF AED | What OF posted for the code. It is there as soon as the OF file is loaded, also before the month is released |
+| Open now AED | What is open for the document now, also of lines that are not in the entry |
+| State | Not posted yet; Posted, agrees; or Differs by an amount |
+
+Amounts that belong to a code are on its first line. The cards above count the lines that are cleared and the codes that are posted. Anything else OF has under the entry is named.
+
+**Accounting** has the reconciliation code of every line, and so has the Excel file. **To other subnominals** shows how each transfer stands there.
+
+The app knows a posting by the entry ID in its description. An OF file that was loaded with an earlier version is read again for its codes with **Look in the loaded OF files**.
+
+## Exchange by currency
+
+An account that has **one line for the whole entry**, such as Exchange, is not posted by document any more. Its lines are added up by currency, with one line for each currency on the 17029 side and one on the side of the account. Their reconciliation code is **currency, day (MMDDYY) and subnominal**: `USD122926692` is USD, 29 December 2026, M692. The posting comes back with that code and clears all lines behind it.
+
+In the columns of the entry file, `<RECO>` is the reconciliation code. `<DOC>` gives the same on these lines, so a file layout of your own needs no change.
+
+## Allocation: transfers from other subnominals
+
+When M692 generates an entry that takes AED 100.00 of a document to M164, its posting will bring +100.00 to M164 and clear a line of -100.00 there. That line is now **kept for the entry**.
+
+- **Without asking,** when one open line of the document has the amount, or all its open lines together have it, up to AED 0.10. The document is found with and without its airline code.
+- **You choose,** when several lines could be it, when the amount differs, or when the line already has an account. **Entries > Allocation** counts what waits, and so do the menu and the Overview.
+
+In the **Exception Pool** of M164 the lines are marked: green and **Kept for E4K7P**, or amber and **E4K7P takes 100.00**. A click on the mark opens the choice. The download has it in the column "Entry of another subnominal".
+
+| The ticked lines | What you can do |
+|---|---|
+| have the amount, up to AED 0.10 | Keep them |
+| are more | **Split the difference off as a new open line.** You choose which line it comes off. A line of -150.00 becomes -100.00, kept, and -50.00, open |
+| are less | **Keep them all the same.** What the posting has more stays open when it arrives |
+| are not the right ones | **Look for other lines** of the subnominal, by document or invoice |
+
+**Nothing here is for it** takes a transfer off the list. **Take them out** makes kept lines free again; the app then does not choose by itself for that transfer any more.
+
+A kept line cannot be split, given an account or taken into another entry. Comments can be written on it. When the entry is cancelled, its lines are free.
+
+**When the posting arrives,** the reconciliation of the receiving subnominal clears it against the kept lines before anything else. **Allocation > Clear what arrived** does it at once. A difference of up to AED 0.10 becomes an Exchange Impact line.
+
+## Options of the entries
+
+**Entries > Options** has a switch for each of these. They count for everyone in the workspace; all four are on at first.
+
+| Switch | Off |
+|---|---|
+| Keep the lines of an entry for its posting | They can be matched like any other line |
+| Post Exchange by currency | A 17029 line for each document, and one line for the account |
+| Allocation | Transfers are only listed, as before |
+| Keep an exact line without asking | Somebody chooses the lines of every transfer |
+
+Under **Admin panel > Features** an administrator says who may choose lines and who may change the options.
+
+## Reviewed and cleared in a month
+
+"Reviewed and cleared in" and a month is never in the list of final remarks and can always be given. Every drop-down of final remarks ends with **Reviewed and cleared in … (enter the month)**. Texts that open lines already have are offered as well. In the Excel lists you type it into the cell; Excel does not object any more. Its review comment stays "Reviewed and cleared in Subsequent month".
+
+## Comments by Common Line ID
+
+- **Comments and notes > Download the template > One row for each: Common Line ID** gives one row for all Sale, Refund or other lines of a document in a subnominal, in every month. What you write goes to all of them.
+- In a list that has both a Line ID and a Common Line ID, **Each row is for** says which one counts.
+- The list of **Accounts for entries** can have a Common Line ID in place of the Line ID too, when a row gives an account to whole lines.
+
+## Themes, page styles and motion
+
+**Settings > Appearance**, or the palette at the top right:
+
+- **Themes:** Pearl, Sea Mist, Warm Sand, Midnight, Frosted Glass, Aurora Glass, Plum Night, Forest, High contrast, or Follow Windows. The three metal themes are gone; a PC that used one opens in Sea Mist, Warm Sand or Plum Night.
+- **Page style,** for any theme: Soft, Crisp (thin lines, no shadows), Floating (large round cards) or Ledger (ruled tables).
+- **Motion:** Rise, Slide, Zoom, Fade or Still. Windows, lists and messages move in as well. The tick **Glass blur and motion** turns all of it off, and it is off when Windows is set to show no animations.
+
+## Document 360 in advance: folders by subnominal
+
+The prepared answers are now in a folder for each subnominal: `prepared-360\3\docs\M164\…`. A ticket that several subnominals have open is in the first of them, and its answer covers all. **What was prepared before is moved, not made again:** each app sorts a part while its person does nothing. 60,000 files took 5 seconds on a local disk. Searches find the files in both places meanwhile. The screen shows how many files each subnominal has.
+
+**JSON or Parquet?** One small file for each ticket stays the better choice. Measured with 20,000 answers:
+
+| | A JSON file for each ticket | One Parquet file for each subnominal |
+|---|---|---|
+| Read one answer | 0.03 ms | 4 to 17 ms |
+| Accesses to the file, which count on a shared folder | 7 | 53 |
+| One ticket changed | writes under 1 KB | writes the whole file again: 8.6 MB, 0.2 s |
+| Space | 0.8 KB, 4 KB on disk | 0.4 KB |
+
+Parquet needs less space, and is what the app uses for the registers and the closed lines, which are read by the million and never change one by one.
+
+## Financial years
+
+The app does not close financial years any more. A workspace goes on for as long as it is used, no month waits for a closing, and the year is no longer at the top. See [Workspaces with a closed financial year](#workspaces-with-a-closed-financial-year) for the ones where a year was closed.
+
+
 # Suggested matches, review comments, shared tags and two more columns (version 2026.12.12)
 
 ## Suggested matches in Manual Reco
@@ -82,7 +188,7 @@ When a document is open in several subnominals, one can tell the others what is 
 - **What is asked for is one row of small buttons** above the slide: subnominals, values, count by and ages. **Slides** chooses which slides and cards are shown.
 - **At a glance** starts with three cards: the last released month in its financial year, how far it is reconciled, and the open balance beside the balance in OF. The other cards are small. The room below has two charts: the balance in OF, and the open balance by subnominal. In a low window the charts are left out, so that nothing scrolls.
 - The charts have their totals above them.
-- **Motion:** cards, bars and lines move in when a slide opens, and figures count up, in less than a second. **Settings > Appearance > Glass blur, metal sheen and motion** turns it off, and it is off when Windows is set to show no animations.
+- **Motion:** cards, bars and lines move in when a slide opens, and figures count up, in less than a second. **Settings > Appearance > Glass blur and motion** turns it off, and it is off when Windows is set to show no animations.
 
 ## Balance movement
 
@@ -218,7 +324,7 @@ On a computer with 4 cores, made-up data:
 
 The gain is larger on a PC without copies of the register files: a search has to fetch them, a prepared answer does not.
 
-**On the shared folder** the files are in `prepared-360`. Earlier versions of the app do not know them and go on as before.
+**On the shared folder** the files are in `prepared-360`, since version 2026.12.13 in a folder for each subnominal. Earlier versions of the app do not know them and go on as before.
 
 # The Dashboard as slides, Impact, and linked tickets in the next month
 
@@ -1009,6 +1115,7 @@ Codes, descriptions, file columns and comments can hold variables:
 | `<SUB>`, `<SUBNO>` | subnominal of the entry: M692, 692 |
 | `<TO>`, `<TONO>` | subnominal that receives a transfer |
 | `<DOC>`, `<ACCOUNT>`, `<ENTRY>` | document, name of the account, entry ID |
+| `<RECO>` | only in the columns of the file: the reconciliation code of the line |
 | `<MONTH>`, `<PERIOD>`, `<DATE>` | Dec 2026, 2026-12, the day the entry is generated |
 
 The Exchange account starts with the subnominal `Z<CUR>`, so a USD document goes to ZUSD.
@@ -1037,7 +1144,7 @@ A line with several amounts is split into one line for each account. **What the 
 
 **New entry.** Choose the subnominal and the remark, for example "Reviewed entry to be generated". Optional: the month of the entry, one period, some of the accounts, the remark afterwards, and a comment such as `Reviewed and cleared in <MONTH>`. **Preview the entry** shows the accounting and each document; untick a document to leave it out. **Generate the entry** saves exactly what was previewed.
 
-- Each document has one line on the 17029 side and one for each account. Exchange has one line for the whole entry, for each currency.
+- Each document has one line on the 17029 side and one for each account. Exchange has one line for each currency on both sides.
 - A positive amount is a debit, as in OF. An open line of AED 100.00 is credited on 17029 and debited to its account.
 - **Save the entry to Excel** can be used as often as needed. The workbook has the entry, its totals and the lines behind it.
 
@@ -1058,7 +1165,7 @@ A line with several amounts is split into one line for each account. **What the 
 
 **Reconciliation** clears the entries of its subnominal first, each document against its posting, under one reconciliation ID. **Cancel this entry** gives the lines that are not cleared their earlier comment and remark back; they keep their account.
 
-**From other subnominals.** A transfer is shown to the subnominal that receives it as soon as the entry is generated, with what its own open lines come to after it. When the posting arrives there, its comment says which entry it comes from. **Mark as seen** takes the transfer off the list. The number beside **Entries** in the menu, and the list on the Overview, show what needs somebody.
+**Allocation.** A transfer is shown to the subnominal that receives it as soon as the entry is generated, and the lines it is for are kept there: see [Allocation](#allocation-transfers-from-other-subnominals). When the posting arrives, its comment says which entry it comes from. The number beside **Entries** in the menu, and the list on the Overview, show what needs somebody.
 
 ## Difference with OF
 
@@ -1190,7 +1297,7 @@ Exports and screens have one AED column. It is the accounted AED with its sign, 
 
 ## Themes
 
-The palette at the top right, or **Settings > Appearance**, changes the theme: Pearl, Midnight, Frosted Glass, Aurora Glass, Titanium, Graphite & Gold, Rose Copper, High contrast, or Follow Windows. The choice is saved for this PC only. On a slow or remote connection, untick **Glass blur, metal sheen and motion**.
+The palette at the top right, or **Settings > Appearance**, changes the theme and the page style (see [the newest section](#themes-page-styles-and-motion)). The choice is saved for this PC only. On a slow or remote connection, untick **Glass blur and motion**.
 
 In a window that is too narrow for a list, its less important columns move into **View details**, so that amounts and dates stay in one piece.
 
