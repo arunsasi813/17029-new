@@ -473,7 +473,7 @@ def in_groups(c,rows):
 
 def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None):
  # hide: for the pool, what is left out of the columns with the values of the registers (register_values.columns); None: without these columns.
- import allocations,other_subs,register_values,related,shared_tags,tagging
+ import allocations,issue_groups,other_subs,register_values,related,shared_tags,tagging
  hide=other_subs.hidden(home,hide);doc=wildcard.clean(doc)
  with closing(connect(home)) as c:more,extra=tagging.condition(remark,account,c=c)
  if doc and kind=='pool':part,args=wildcard.pool(doc);more+=' AND '+part;extra+=args
@@ -495,10 +495,10 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
      if value:where+=f' AND {col}=?';params.append(value)
     c.create_function('original_of',1,tickets.among(x.lines,c.execute('SELECT count(*) '+where,params).fetchone()[0],(r[0] for r in c.execute('SELECT doc '+where,params))))
     c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
-    told=shared_tags.sql(c);taken=allocations.sql(c);beside=[] if hide is None else [name for _,some in register_values.columns(hide) for _,name,_ in some];order=pool.in_order(sub,period)
-    heads=ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Original Document','Next month','Next month coverage','Next month source',related.LINKED_NAME,'Account','Entry','Order code',*more_notes.NAMES,*((shared_tags.NAME,) if told else ()),*((allocations.NAME,) if taken else ()))
+    told=shared_tags.sql(c);taken=allocations.sql(c);groups=issue_groups.sql(c);beside=[] if hide is None else [name for _,some in register_values.columns(hide) for _,name,_ in some];order=pool.in_order(sub,period)
+    heads=ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Original Document','Next month','Next month coverage','Next month source',related.LINKED_NAME,'Account','Entry','Order code',*more_notes.NAMES,*((shared_tags.NAME,) if told else ()),*((allocations.NAME,) if taken else ()),*((issue_groups.NAME,) if groups else ()))
     b.sheet('Exception Pool',(*heads,*beside),lambda cells:cells.rows(c,
-     (*ITEM_KEYS,'reco_group','line_uid',common_id.sql(),'comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',f"coalesce({related.LINKED.format('item.')},'')",*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),order_codes.SQL.format('item.line_uid'),*more_notes.sql('item.line_uid'),*((told,) if told else ()),*((taken,) if taken else ())),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
+     (*ITEM_KEYS,'reco_group','line_uid',common_id.sql(),'comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',f"coalesce({related.LINKED.format('item.')},'')",*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),order_codes.SQL.format('item.line_uid'),*more_notes.sql('item.line_uid'),*((told,) if told else ()),*((taken,) if taken else ()),*((groups,) if groups else ())),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))

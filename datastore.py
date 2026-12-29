@@ -56,7 +56,7 @@ _fence = threading.local()
 _sharings = []  # replica.Sharing objects: the shared workspaces this process works on (tests use two)
 _staff = {}  # workspace of a closed year -> that of the current one, see staff_of()
 _earlier = {}  # workspace -> folders of the years before it, see follow()
-AREAS = ('objects', 'exception-runs', 'receivables-input', 'saved-reports', 'uploaded-files')
+AREAS = ('objects', 'exception-runs', 'receivables-input', 'saved-reports', 'uploaded-files', 'attachments')
 
 
 def share_with(sharing):

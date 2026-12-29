@@ -215,9 +215,9 @@
   const splitBox = el('split-panel'), splitAsk = el('split-lookup'), splitAsked = el('split-status');
   splitBox.append(node('div', { class: 'split-head' }, splitTitle, splitNote), splitBody, splitFoot);
   function closeSplit() { splitBox.hidden = true; splitAsk.elements.sub.value = ''; }
-  async function afterSplit(text) {
+  async function afterSplit(text, more = null) {
     closeSplit(); lineEdit = null; annEdit.hidden = true; annLookup.elements.uid.value = splitAsk.elements.uid.value = '';
-    await splits(); splitAsked.textContent = text;
+    await splits(); splitAsked.replaceChildren(text, ...(more ? [' ', more] : []));
   }
   /* at: where the editor stands. at.rest: what the parts leave over stays pending (receivables). */
   const inPool = { box: splitBox, title: splitTitle, note: splitNote, body: splitBody, foot: splitFoot, close: closeSplit, done: afterSplit };
@@ -273,7 +273,7 @@
           table(x.headers, x.duplicates, doc360), field('Reason to accept the duplicates', accept));
         twice.hidden = false; go.textContent = 'Split with these duplicates'; accept.focus();
       });
-      work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(get()), reason: reason.value }, x => at.done(`Line ${r.line_uid} is split into ${x.count} parts.`));
+      work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(get()), reason: reason.value }, x => at.done(`Line ${r.line_uid} is split into ${x.count} parts.`, window.may('manual.match') ? button('Match them in Manual Reco', () => window.manualShow(x.sub, { uid: r.line_uid })) : null));
     }
     at.title.textContent = 'Line ' + r.line_uid; at.note.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '') + (r.gl_date ? ` · GL date ${glDate(r.gl_date)}` : '');
     add(); if (!at.rest) add();
@@ -463,6 +463,8 @@
         });
       } }, node('div', { class: 'forms' }, field('Reason for reopening', reason), apply)));
   }
+  const group = button('Add to an issue group', () => { const all = written(); if (!all.length) { reopenSaid.textContent = 'Tick groups in the table below, or enter their codes.'; return; } window.issueCases(all, () => { picked.clear(); codes.value = ''; for (const b of document.querySelectorAll('#offsets-grid .pick')) b.checked = false; reopenSaid.textContent = ''; }); }, { 'data-part': 'issues.edit', 'data-write': '' });
+  reopenCheck.after(group);
   el('reopen-box').append(node('p', { class: 'sub', text: 'Tick groups in the table below, or enter their codes. A code without a group, such as 000001, reopens every group of it. The history keeps the offset and the reason.' }), reopenForm, reopenSaid, reopenPlan);
 
   /* ---- a newer CCD file of a loaded month: compare it, load what differs ---- */
@@ -594,6 +596,8 @@
   const COLUMNS = { open: [...MAIN.slice(0, 7), 'State', 'Line ID'], offset: [...MAIN.slice(0, 7), 'Reconciliation ID', 'Actual offset date'], replaced: [...MAIN.slice(0, 7), 'State', 'Line ID'],
     accounts: ['Ticket', 'Line ID', 'Subnominal', 'Accounted AED', 'Account', 'Entry', 'Accounting Month', 'OF Reference', 'State'] };
   const edit = uid => { navigate('pool-notes'); loadAnnotation(uid); };
+  /* Its issue groups and files, asked for once for each answer. */
+  let besideOf = ['', null]; const beside = doc => { if (besideOf[0] !== doc) besideOf = [doc, window.aboutDoc(doc)]; return besideOf[1]; };
   function draw(r) {
     shown = r;
     const colour = shade(r), note = line(), main = r.members.find(m => m.relationship === 'Entered') || r.members[0];
@@ -608,7 +612,7 @@
       node('section', { class: 'panel d360-head' }, node('div', { class: 'd360-title' }, node('div', {}, node('h2', { text: r.searched }), node('p', { class: 'sub', text: r.original && r.original !== main?.ticket ? `Original ticket ${r.original}` : { ticket: 'Ticket', invoice: 'Invoice' }[r.kind] || 'Document' })), node('div', { class: 'pager' }, r.prepared ? node('span', { class: 'chip', title: 'Prepared in advance and compared with the data of this moment', text: '⚡ Prepared' }) : null, pdf, xlsx)), note,
         node('ul', { class: 'd360-facts' }, ...r.facts.map(t => node('li', { text: t }))),
         r.position.length ? table(['Subnominal', 'Open lines', 'Open AED', 'Offset lines', 'Offset AED'], r.position, colour ? { rowColor: row => colour(row[0]) } : {}) : null),
-      node('section', { class: 'panel' }, node('h2', { text: `Related documents (${count(r.members.length)})` }), table(r.documents.headers, r.documents.rows, doc360)),
+      node('section', { class: 'panel' }, node('h2', { text: `Related documents (${count(r.members.length)})` }), table(r.documents.headers, r.documents.rows, doc360)), beside(main?.ticket || r.searched),
       ...(r.sections.length ? [node('div', { class: 'chip-row' }, node('span', { text: 'Go to' }), ...r.sections.map(s => button(`${s.title} (${count(s.count || s.others)})`, () => { const d = el('d360-' + s.key); d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'start' }); })))] : []),
       ...r.sections.map(section),
       node('p', { class: 'sub', text: f ? `Looked inside ${some(f.files, 'uploaded file')}.` + (f.trouble.length ? ' Not read: ' + f.trouble.join('; ') : '') : r.files.count ? 'The uploaded files were not searched.' : '' }));
@@ -619,7 +623,7 @@
   }
   async function search(list = null) {
     const doc = ask.elements.doc.value.trim(), mine = ++turn; if (!doc) return;
-    view.hidden = true; view.replaceChildren(); shown = null; fromList = list; viewSaid.textContent = 'Searching…';
+    view.hidden = true; view.replaceChildren(); shown = null; besideOf = ['', null]; fromList = list; viewSaid.textContent = 'Searching…';
     try {
       const got = await route('360-search', { doc, ...(archives.checked ? { archives: '1' } : {}), ...(window.years360?.() ? { years: window.years360() } : {}) }), r = got.sections ? got : await poll(got.id, viewSaid); if (mine !== turn) return;  // a prepared answer is there at once
       if (r.matches) { viewSaid.textContent = r.total ? '' : `No document in the pools and registers fits ${r.searched}.` + (r.archive && !r.archives ? ` The archive was not searched (${r.archive}).` : ''); if (r.total) matches(r); return; }

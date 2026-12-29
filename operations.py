@@ -139,6 +139,11 @@ def _marks(c,ids):
  return [out[n] for n in ids]
 
 
+# The parts of a split line are found by its Line ID as well, and by that of the line it was split from itself.
+_PART=("i.parent IS NOT NULL AND EXISTS(WITH RECURSIVE up(id) AS (SELECT i.parent UNION ALL SELECT p.parent FROM up JOIN main.item p ON p.id=up.id WHERE p.parent IS NOT NULL) "
+ "SELECT 1 FROM up JOIN main.item p ON p.id=up.id WHERE {})")
+
+
 def search(home,q,allowed=None):
  """The lines of a subnominal for Manual Reco: every one the Exception Pool lists. Each field of q that is one of KEYS filters by a part of what
  the column shows. show: only one of KINDS. Lines of an entry are listed, but a selection of all leaves them to its posting unless show asks for them."""
@@ -147,6 +152,9 @@ def search(home,q,allowed=None):
  if allowed is not None and sub not in allowed:raise ValueError('Subnominal is outside your assignments.')
  with closing(o.connect(home)) as c,c:
   c.execute('BEGIN');o.active(c,sub);cols=columns(c);held=holding.sql(c,'i.')
+  if q.get('issue'):  # only the lines of an issue group
+   import issue_groups
+   where+=' AND i.id IN (SELECT value FROM json_each(?))';args.append(json.dumps(issue_groups.lines_of(c,q['issue'],sub)))
   for field in KEYS:
    value=str(q.get(field,'')).strip()
    if len(value)>500:raise ValueError('Filter too long.')
@@ -154,10 +162,11 @@ def search(home,q,allowed=None):
    near=field=='doc' and q.get('conjunction')=='1';found,extra=_filter(field,cols[field],value,near)
    if field=='doc' and not near:  # a line without a document shows its invoice there, and is found by it as in the Exception Pool
     more,also=_filter('inv',cols['inv'],value,False);found=f"({found} OR trim(coalesce(i.doc,''))='' AND {more})";extra=[*extra,*also]
+   if field=='uid':more,also=_filter(field,'p.line_uid',value,False);found=f'({found} OR {_PART.format(more)})';extra=[*extra,*also]
    where+=' AND '+found;args+=extra
   kind=_KIND.format(held);counts=dict(c.execute(f'SELECT {kind} AS kind,count(*) FROM item i WHERE {where} GROUP BY 1',args).fetchall())
   if show:where+=f' AND {kind}=?';args.append(show)
-  total=counts.get(show,0) if show else sum(counts.values())
+  total=counts.get(show,0) if show else sum(counts.values());newest=c.execute('SELECT coalesce(max(id),0) FROM item WHERE sub=?',(sub,)).fetchone()[0]
   page=min(page,max(0,(total-1)//size))
   if q.get('selection')=='all-filtered':
    # Only what the selection needs of each line: with many thousands the rest would take long to hand over.
@@ -166,7 +175,7 @@ def search(home,q,allowed=None):
    return dict(ids=[r[0] for r in rows],aed=[r[1] for r in rows],total=total,left=total-len(rows))
   ids=[r[0] for r in c.execute('SELECT i.id FROM item i WHERE '+where+' ORDER BY i.id LIMIT ? OFFSET ?',(*args,size,page*size))]
   rows=[list(r) for r in c.execute(f"SELECT {','.join(cols[k] for k in KEYS)} FROM item i WHERE i.id IN ({','.join(map(str,ids)) or 'NULL'}) ORDER BY i.id")];marks=_marks(c,ids)
- return dict(rows=rows,marks=marks,keys=KEYS,headers=(*HEAD,*MORE.values()),total=total,page=page,limit=str(LIMIT),kinds=[[k,name,counts[k]] for k,name in KINDS.items() if counts.get(k)],every=sum(counts.values()))
+ return dict(rows=rows,marks=marks,keys=KEYS,headers=(*HEAD,*MORE.values()),total=total,page=page,limit=str(LIMIT),kinds=[[k,name,counts[k]] for k,name in KINDS.items() if counts.get(k)],every=sum(counts.values()),newest=newest)
 
 def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
  sub=e.normalize_sub(sub)

@@ -33,9 +33,10 @@
   }
 
   /* The balance in OF at the end of each month as a line, and below it how much it moved. total: as movement.table() gives it.
-     small: without the captions. click: what a month does, called with its part of total. */
-  function moveChart(total, { small = false, click = null } = {}) {
-    const box = node('div', { class: 'move-chart' + (small ? ' small' : ''), role: 'group', 'aria-label': 'Balance in OF by month' }), tip = node('div', { class: 'month-tip', hidden: true });
+     small: without the captions. click: what a month does, called with its part of total.
+     name: what it shows. about: gives the lines [name, text] that are said about a month, for a balance that is not one of OF. */
+  function moveChart(total, { small = false, click = null, name = 'Balance in OF by month', about = null } = {}) {
+    const box = node('div', { class: 'move-chart' + (small ? ' small' : ''), role: 'group', 'aria-label': name }), tip = node('div', { class: 'month-tip', hidden: true });
     const shown = () => {
       const w = box.clientWidth, h = box.clientHeight; if (w < 80 || h < 80 || !total.length) return;
       const left = 52, right = small ? 14 : 20, names = 20, head = small ? 0 : 20, room = h - names - head * 2 - 14, up = Math.round(room * 0.6), down = room - up, step = (w - left - right) / total.length, mid = i => left + step * (i + 0.5);
@@ -55,7 +56,7 @@
         const words = `${month(x.month)}: moved ${amount(x.moved)}, balance ${amount(x.closing)}`, hit = node(click ? 'button' : 'span', { ...(click ? { type: 'button', onclick: () => click(x) } : { tabindex: '0', role: 'img' }), class: 'move-hit', 'aria-label': words, style: `left:${(left + step * i).toFixed(1)}px;width:${step.toFixed(1)}px` });
         const tell = () => {
           const row = (name, v) => node('div', {}, node('span', { text: name }), node('b', { text: v }));
-          tip.replaceChildren(node('strong', { text: month(x.month) }), row('Before', amount(x.opening)), Number(x.joined) ? row('Openings added', amount(x.joined)) : '', row('Movement', amount(x.moved)), row('Balance', amount(x.closing)), node('small', { text: x.loaded ? `Balance loaded, not released${x.loaded < x.n ? ` for ${count(x.loaded)} of ${count(x.n)}` : ''}` : x.of > 1 ? `${count(x.n)} of ${count(x.of)} subnominals released` : 'Released' }));
+          if (about) tip.replaceChildren(node('strong', { text: month(x.month) }), ...about(x).map(r => row(...r))); else tip.replaceChildren(node('strong', { text: month(x.month) }), row('Before', amount(x.opening)), Number(x.joined) ? row('Openings added', amount(x.joined)) : '', row('Movement', amount(x.moved)), row('Balance', amount(x.closing)), node('small', { text: x.loaded ? `Balance loaded, not released${x.loaded < x.n ? ` for ${count(x.loaded)} of ${count(x.n)}` : ''}` : x.of > 1 ? `${count(x.n)} of ${count(x.of)} subnominals released` : 'Released' }));
           tip.hidden = false; const l = mid(i), tw = tip.offsetWidth; tip.style.left = (l + 14 + tw > w ? Math.max(0, l - tw - 14) : l + 14) + 'px'; tip.style.top = Math.max(0, Math.min(h - tip.offsetHeight, at[i][1] - tip.offsetHeight / 2)) + 'px';
         }, shut = () => { tip.hidden = true; };
         hit.addEventListener('pointerenter', tell); hit.addEventListener('focus', tell); hit.addEventListener('pointerleave', shut); hit.addEventListener('blur', shut); return hit;

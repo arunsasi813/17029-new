@@ -68,6 +68,14 @@ class Lines(Kinds, Home):
             self.assertEqual(list(self.listed(doc=text)), want)
         r = op.search(self.home, dict(sub='M164', selection='all-filtered')); self.assertEqual((set(r['ids']), r['total'], r['left']), (set(x.values()) - {x['entry']}, 5, 1))
 
+    def test_a_split_line_is_found_by_its_parts_and_its_old_number(self):
+        """A Spreadsheet line of the opening is split, one of its parts again: all that is open is in the list, and each part is found by the Line ID of the line it comes from."""
+        a = self.item('SPREAD 1', '100', branch='Spreadsheet', tag=''); before = op.search(self.home, dict(sub='M164'))['newest']
+        first = split.split(self.home, a, [dict(aed='40'), dict(aed='60', doc='2858000001')], 'x', 'me')['parts']; second = split.split(self.home, first[1], [dict(aed='10'), dict(aed='50')], 'x', 'me')['parts']
+        self.assertEqual(set(self.listed()), {first[0], *second}); self.assertGreater(op.search(self.home, dict(sub='M164'))['newest'], before)
+        self.assertEqual(set(self.listed(uid=a)), {first[0], *second}); self.assertEqual(set(self.listed(uid=first[1])), set(second)); self.assertEqual(set(self.listed(uid=second[0])), {second[0]}); self.assertEqual(self.listed(uid='L9'), {})
+        other = self.item('2858000002', '-40'); self.match(first[0], other); self.assertEqual(set(self.listed()), set(second))
+
     def test_a_line_that_waits_for_its_documents(self):
         """An invoice cleared by hand is offset as it is. Brought back, it waits for its documents again and not as an open line without a document."""
         a, b, rest = self.waits('100', '7001'), self.item('2858000001', '-100'), self.waits('30', '7002'); self.save('UPDATE item SET reason=? WHERE line_uid=?', split.REST, rest)

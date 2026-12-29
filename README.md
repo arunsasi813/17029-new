@@ -1,3 +1,60 @@
+# Issue Groups, attachments, and split lines in Manual Reco (version 2026.12.16)
+
+## A split line in Manual Reco
+
+The parts of a split line get Line IDs of their own. Manual Reco kept showing the list it had loaded before the split, with the old line in it, so the parts seemed to be missing while the Exception Pool showed them. Now:
+
+- Manual Reco reads its list again whenever you come back to it. If lines were split, released or offset meanwhile, what you had ticked is cleared and the screen says so.
+- The filter by Line ID finds the parts by the **old Line ID** too, also when a part was split again.
+- After a split there is a button **Match them in Manual Reco**. It opens the list with exactly these parts.
+
+## Issue Groups
+
+A new screen under **Pools & matching**. When several lines or documents have the same issue, put them in a group and follow them together. Nothing else changes through a group: no amount, no match, no entry and no month depends on it, and a line can be in several groups.
+
+**What can be linked**
+
+| You link | What the group follows |
+|---|---|
+| A line | The line wherever it goes. When it is split, or a receivable gets its breakup, its parts take its place |
+| A document | All its lines, with and without the airline code, in every subnominal or in one, and also those of later months |
+
+- **From the Exception Pool:** tick lines, on as many pages and in as many subnominals as you like, and choose **Add to an issue group**. The new column **Issue group** shows which group a line is in, and it is in the download as well.
+- **From the group:** **Add lines** takes a pasted list of documents, invoices, Line IDs or reconciliation codes such as `000004/G002`. Lines that are cleared already are found too.
+- **From the Offset Pool** (Reopen offset cases), **Document 360** and the page of one line.
+
+**What a group shows**
+
+- What is open and what is cleared, the documents, the subnominals and the oldest open month.
+- **Lines**: open, waiting for documents, and cleared, each with its reconciliation. This includes lines that are packed into files or are in the archive.
+- **Movement & ageing**: a line comes in with its accounting month and goes out in the month it was offset. Below it, what is open by subnominal and age.
+- **Offset cases**: the reconciliations that cleared lines of the group, with how many lines each has in all.
+- **Comments**: with who and when, together with what was done (lines added, files attached, closed). You can take your own comments back, an administrator any.
+- **Files** of the group, and **Linked**: what was linked, by whom, to take out again.
+- **Match in Manual Reco** opens Manual Reco with only the lines of the group.
+- **Excel** saves the group with a sheet for each of these; **Save the list to Excel** does it for all groups of the list.
+
+A group is open until somebody closes it, and can be opened again. The list can be searched by title, number, document or Line ID.
+
+## Attachments
+
+Files can be attached to a group, a line or a document: **Attach files**, drop them on the box, or paste a screenshot with Ctrl V.
+
+- A line is found in the Exception Pool: tick it and choose **Files**, or click its Line ID. A document is found in Document 360. The column **Files** in the Exception Pool appears as soon as a line on the page has one.
+- A file of a document is seen on all its lines, in every subnominal. A part of a split line shows the files of the line it came from.
+- Every file is kept as it is and only once, however often it is attached. In a shared workspace it is on the shared folder only, in `attachments`. It is part of the backup, and Settings > Storage shows the space it takes.
+- **Open** opens a copy; the attached file stays as it is. Programs and scripts are refused. You can take out your own files, an administrator any. The file is deleted once nothing is attached to it any more.
+- A file you choose can have any size; one that is dropped or pasted at most 40 MB.
+
+## Who may use it
+
+Two new features in the Admin Panel: **Issue groups** (see, edit, save to Excel) and **Attachments** (see, attach). They are on for everybody at first. Viewers can look, open and save, but not change.
+
+PCs with version 2026.12.15 can work on the same shared folder; they do not show the groups.
+
+With 100,000 open lines and 100 groups, a page of the Exception Pool opens as fast as before, a usual group in 0.1 seconds, and a group with 15,000 lines in 1.4 seconds.
+
+
 # Manual Reco lists every line of the Exception Pool (version 2026.12.15)
 
 Manual Reco left out some lines that the Exception Pool shows. Now both list the same lines of a subnominal. A mark below the Line ID says what is special about one:

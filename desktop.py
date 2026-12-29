@@ -202,7 +202,7 @@ class Bridge:
             'SLP':('SLP3209 text files (*.txt;*.dlt)',),
             'Exchange IT':('Excel workbooks (*.xlsx)',),
             'Backup':('Workspace backups (*.zip)',),'New version':('Program (*.exe)',),'Logo':('Pictures (*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.svg)',),
-            'Lookup list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),
+            'Lookup list':('Lists (*.xlsx;*.xlsm;*.csv;*.txt)',),'Attachment':('All files (*.*)',),
             **{role:(text,) for role,(text,_) in uploads.ROLES.items()},
             uploads.ANY:(uploads.ANY_FILES,),
         }
@@ -703,7 +703,7 @@ class Bridge:
         if op=='open-tab':
             # Debit and Credit are the same page for two sets of subnominals: it opens anew, so that nothing of the one stays on the other.
             tab,go=q.get('tab'),json.loads(q.get('go') or 'null')
-            if tab not in ('debit','credit') or go is not None and (not isinstance(go,dict) or any(k not in ('page','sub','period','doc','remark') or not isinstance(v,str) or len(v)>500 for k,v in go.items())):
+            if tab not in ('debit','credit') or go is not None and (not isinstance(go,dict) or any(k not in ('page','sub','period','doc','remark','issue','case') or not isinstance(v,str) or len(v)>500 for k,v in go.items())):
                 raise ValueError('Choose Debit or Credit.')
             return self._page(tab,go,q.get('year') or '')
         if op=='overview':return dict(hidden=True) if 'home.figures' in perms['off'] else features.trim_overview(overview.read(self._data,allowed),perms['off'])

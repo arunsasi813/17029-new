@@ -116,6 +116,8 @@ def _schema(c):
  from computed import prepare as prepare_computed
  from other_subs import prepare as prepare_others
  from opening_parts import prepare as prepare_parts
+ from issue_groups import prepare as prepare_issues
+ from attachments import prepare as prepare_attachments
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -143,6 +145,8 @@ def _schema(c):
  prepare_computed(c)
  prepare_others(c)
  prepare_parts(c)
+ prepare_issues(c)
+ prepare_attachments(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)
  _index(c)
@@ -429,6 +433,9 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
    if taken:=allocations.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]):out['taken']=[taken.get(r['line_uid']) for r in rr]  # an entry of another subnominal takes the document
    rules=review.Rules(c);out['reviews']=[rules.text(r['remarks']) for r in rr]
    if any(told:=shared_tags.beside(c,[(r['sub'],r['doc']) for r in rr])):out['shared']=told
+   import issue_groups,attachments
+   if any(found:=issue_groups.marks(c,[(r['line_uid'],r['sub'],r['doc']) for r in rr]) or ()):out['issues']=found
+   if any(files:=attachments.counts(c,[(r['line_uid'],r['doc']) for r in rr])):out['files']=files
   extra=more_notes.of(c,[r['line_uid'] for r in rr])
   if extra:out['extra']=[[extra.get(r['line_uid'],more_notes.NONE)[k] for k in more_notes.FIELDS] for r in rr]
   if pending:

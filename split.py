@@ -200,6 +200,10 @@ def rejoin(c, r, reason, actor):
     waits = not parent['doc'] and (parent['branch'] == 'Receivables' or manual_items.waited(parent))
     import tagging
     tagging.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
+    import attachments
+    import issue_groups
+    issue_groups.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
+    attachments.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
     for table in ('order_code', more_notes.TABLE):
         c.executemany(f'DELETE FROM {table} WHERE line_uid=?', [(p['line_uid'],) for p in parts])
     c.executemany('DELETE FROM item WHERE id=?', [(p['id'],) for p in parts])

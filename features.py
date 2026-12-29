@@ -79,6 +79,13 @@ FEATURES = (
         ('allocate', 'Allocation: choose the lines that are kept', 'entries.incoming'),
         ('options', 'Options of the entries: change them', 'entries.view'),
         ('export', 'Save entries to Excel', 'entries.view'))),
+    ('issues', 'Issue groups', 'Lines and documents of one matter, followed together', (
+        ('view', 'See the groups', ''),
+        ('edit', 'Open and close groups, add and take out lines, comment', 'issues.view'),
+        ('export', 'Save groups to Excel', 'issues.view'))),
+    ('attach', 'Attachments', 'Files attached to issue groups, lines and documents', (
+        ('view', 'See, open and save them', ''),
+        ('add', 'Attach files, and take out your own', 'attach.view'))),
     ('offsets', 'Offset Pool', 'Completed reconciliations', (
         ('view', 'See reconciliations and their lines', ''),
         ('export', 'Download to Excel', 'offsets.view'),
@@ -148,7 +155,7 @@ TABLES = {'exception': ('pool.view',), 'opening_lines': ('pool.view',), 'all_ite
 # The parts a screen is for: it is offered while one of them is on. The other screens are for everybody, or for administrators.
 PAGES = {'dash': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances',
          'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'compute': 'pool.next|pool.reissue|pool.compute|pool.others', 'pool-split': 'pool.split', 'pool-notes': 'pool.notes|pool.bulk',
-         'pool-checks': 'pool.inter|pool.conjunction', 'pool-registers': 'pool.registers', 'pool-share': 'pool.share', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'offsets': 'offsets.view',
+         'pool-checks': 'pool.inter|pool.conjunction', 'pool-registers': 'pool.registers', 'pool-share': 'pool.share', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'issues': 'issues.view', 'offsets': 'offsets.view',
          'ar': 'ar.view', 'lg': 'lg.view', 'raf': 'raf.view', 'paid': 'paid.view', 'emd': 'emd.view', 'tickets': 'reissue.view', 'short': 'short.view', 'doc360': 'doc360.search',
          'reports': '|'.join(k for k in NAMES if k.startswith('reports.') and k != 'reports.export'), 'lookup': 'lookup.run', 'admin': 'setup.opening', 'accounts': 'setup.accounts'}
 
@@ -251,6 +258,10 @@ OPS = {
     'entry-clear': ['entries.clear'], 'entry-cancel': ['entries.cancel'], 'entry-incoming': ['entries.incoming'], 'entry-incoming-detail': ['entries.incoming'], 'entry-seen': ['entries.incoming'], 'entry-allocations': ['entries.incoming'], 'entry-allocation': ['entries.incoming'], 'entry-options': ['entries.view'], 'entry-option-save': ['entries.options'],
     **dict.fromkeys(('entry-allocate', 'entry-allocation-free', 'entry-allocation-none', 'entry-allocation-clear'), ['entries.allocate']),
     'entry-export': ['entries.export'], 'entry-list-export': ['entries.export'],
+    # issue groups and attachments
+    **dict.fromkeys(('issue-list', 'issue-names', 'issue-read'), ['issues.view']), 'issue-about': ['issues.view|attach.view'], 'issue-export': ['issues.export'],
+    **dict.fromkeys(('issue-save', 'issue-state', 'issue-say', 'issue-unsay', 'issue-add', 'issue-drop'), ['issues.edit']),
+    **dict.fromkeys(('attach-list', 'attach-open', 'attach-save'), ['attach.view']), **dict.fromkeys(('attach-add', 'attach-paste', 'attach-remove'), ['attach.add']),
     # offset lines and receivables
     'reco-offsets': ['offsets.view'], 'reconciled-detail': ['offsets.view'], 'reconciled-export': ['offsets.export'], 'export-offsets': ['offsets.export'], 'reopen-check': ['offsets.reopen'], 'reopen-apply': ['offsets.reopen'],
     'ar-pending': ['ar.view'], 'ar-export': ['ar.view'], 'ar-clear': ['ar.breakup'], 'ar-ccd': ['ar.ccd'], 'manual-take': ['ar.breakup'],

@@ -64,7 +64,7 @@
   /* Open the Exception Pool with a filter: sub, period, doc, remark. */
   window.openLines = go => {
     const f = el('pool-filter').elements; for (const k of ['sub', 'period', 'doc', 'remark', 'account']) f[k].value = go[k] || '';
-    localPages.pool = leftAt = 0; navigate(go.page === 'ar-manual' ? 'ar' : go.page || 'pool'); if (go.page === 'ar-manual') window.showManual();
+    localPages.pool = leftAt = 0; if (go.case) return window.openCase(go.case); if (go.page === 'manual') return window.manualShow(go.sub, go.issue ? { issue: go.issue } : {}); navigate(go.page === 'ar-manual' ? 'ar' : go.page || 'pool'); if (go.page === 'ar-manual') window.showManual();
   };
   let begun = false;
   function begin() {

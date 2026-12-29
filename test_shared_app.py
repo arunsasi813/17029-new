@@ -676,6 +676,41 @@ class NewScreens(TwoPCs):
         self.assertEqual(self.run_op(a, 'originals', {}), [])
         self.assertEqual(fingerprints(a._data), fingerprints(b._data))
 
+    def test_a_group_with_its_files_is_followed_on_both(self):
+        a, b = self.a, self.b
+        folder = Path(self.tmp.name)
+        given = folder / 'bank reply.msg'
+        given.write_bytes(b'mail' * 1000)
+        with closing(pool.db(a._data)) as c, c:
+            c.execute("INSERT INTO scope VALUES('M164','2026-08',1,'0')")
+            for i, aed in enumerate(('10.00', '20.00')):
+                pool.insert(c, 'M164', '2026-08', 'SLP', f'285800000{i}', '', '', 'AED', '1', aed, 'x', i, 'open')
+        b._sharing.sync()
+        uids = [r[12] for r in self.run_op(b, 'pool-list', {'size': '25'})['rows']]
+        n = self.run_op(a, 'issue-save', {'title': 'One matter'})['id']
+        self.run_op(a, 'issue-add', {'id': n, 'uids': uids[0]})
+        b._sharing.sync()
+        b._dialog = lambda **k: [given]
+        self.assertEqual(self.run_op(b, 'attach-add', {'kind': 'group', 'key': n, 'note': 'Reply'})['added'], 1)
+        self.run_op(b, 'issue-add', {'id': n, 'uids': uids[1]})
+        self.run_op(b, 'issue-say', {'id': n, 'text': 'Seen on the other PC'})
+        a._sharing.sync()
+        r = self.run_op(a, 'issue-read', {'id': n})
+        self.assertEqual((r['open_aed'], [f['name'] for f in r['files']], r['notes'][0]['text']), ('30.00', [given.name], 'Seen on the other PC'))
+        # The file is on the shared folder only, and comes back byte for byte.
+        kept = [p for p in (self.root / 'attachments').rglob('*') if p.is_file()]
+        self.assertEqual(len(kept), 1)
+        self.assertFalse(any((Path(x._data) / 'attachments').exists() for x in (a, b)))
+        out = folder / 'back.msg'
+        a._dialog = lambda **k: out
+        self.run_op(a, 'attach-save', {'id': str(r['files'][0]['id'])})
+        self.assertEqual(out.read_bytes(), given.read_bytes())
+        self.run_op(b, 'attach-remove', {'id': str(r['files'][0]['id'])})
+        self.assertFalse(kept[0].exists())
+        a._sharing.sync()
+        self.assertEqual(self.run_op(a, 'attach-list', {'kind': 'group', 'key': n})['rows'], [])
+        self.assertEqual(fingerprints(a._data)['pool'], fingerprints(b._data)['pool'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -12,6 +12,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import attachments
 import closed
 import compact
 import dashboard
@@ -90,6 +91,7 @@ def status(home, days=KEEP_DAYS, earlier=()):
         ('Uploaded files the app works with', where, [datastore.area(home, 'objects'), datastore.area(home, 'receivables-input')]),
         ('Generated runs', where, [datastore.area(home, 'exception-runs')]),
         ('Reports saved as on a date', where, [datastore.area(home, 'saved-reports')]),
+        ('Attachments of issue groups, lines and documents', where, [datastore.area(home, 'attachments')]),
         ('Register lines (LG, RAF, EMD, Paid Seat, Reissue, CCD)', 'data folder', [linefiles.folder(home, t) for t in linefiles.TABLES if t not in (closed.TABLE, register_values.TABLE, other_subs.TABLE)]),
         ('Computed register values', 'data folder', [linefiles.folder(home, t) for t in (register_values.TABLE, other_subs.TABLE)]),
         ('Closed lines of the Offset Pool', 'data folder', [linefiles.folder(home, closed.TABLE)]),
@@ -136,4 +138,5 @@ def clean(home, days, expected, say=lambda text: None, what='drafts'):
         say(f'Removing {what[:-1]} {i} of {len(found)}')
         folder.unlink() if folder.is_file() else shutil.rmtree(folder)
         freed += size
+    freed += attachments.tidy(home)[1]  # files nothing is attached to any more
     return dict(removed=len(found), freed=freed)

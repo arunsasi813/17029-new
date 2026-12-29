@@ -84,7 +84,7 @@
   const poolForm = el('pool-filter').elements, tickBar = el('pool-ticks');
   const ticks = new Map();  // Line ID -> [subnominal, document, AED], over all pages; null when the ID was typed
   let every = null;         // in place of ticks: every line of a pool filter, as {filter, lines, aed, sub}
-  const ID = poolHeaders.indexOf('Line ID'), COMMON = 'Common Line ID', LINKED = 'Next month linked ticket', REVIEW = 'Review comment', MORE = ['Additional comments', 'Additional notes'], SHARED = 'Tag of other subnominals';
+  const ID = poolHeaders.indexOf('Line ID'), COMMON = 'Common Line ID', LINKED = 'Next month linked ticket', REVIEW = 'Review comment', MORE = ['Additional comments', 'Additional notes'], SHARED = 'Tag of other subnominals', ISSUES = 'Issue group', CLIPS = 'Files';
   function poolPicks() {
     remarkPick(poolForm.remark, poolForm.remark.value, 'All final remarks', [['(Blank)', 'Without a final remark'], ...reviewPairs()]);
     const value = poolForm.account.value, pairs = [['', 'All lines'], ['NONE', 'Without an account'], ['ANY', 'With an account'], ['ENTRY', 'In an entry'], ...accountPairs()];
@@ -102,7 +102,7 @@
     const boxes = [...document.querySelectorAll('#pool-grid .pick')], page = node('input', { type: 'checkbox', onchange: () => { for (const b of boxes) if (b.checked !== page.checked) { b.checked = page.checked; b.dispatchEvent(new Event('change')); } } });
     page.checked = boxes.length > 0 && boxes.every(b => b.checked);
     tickBar.replaceChildren(...(boxes.length ? [node('label', { class: 'inline-switch' }, page, 'Tick this page')] : []),
-      ...(ticks.size ? [node('strong', { text: ticked() }), button('Give them an account', () => { every = null; navigate('pool-tags'); }, { class: 'primary' }), lists.switches['shared-tags'] ? button('Share a tag', () => window.shareLines([...ticks.keys()]), { 'data-part': 'pool.share' }) : null, button('Untick all', () => { ticks.clear(); for (const b of boxes) b.checked = false; drawTicks(); })] : []));
+      ...(ticks.size ? [node('strong', { text: ticked() }), button('Give them an account', () => { every = null; navigate('pool-tags'); }, { class: 'primary' }), lists.switches['shared-tags'] ? button('Share a tag', () => window.shareLines([...ticks.keys()]), { 'data-part': 'pool.share' }) : null, button('Add to an issue group', () => window.issueLines([...ticks.keys()], ticked() + '.', () => { ticks.clear(); drawTicks(); }), { 'data-part': 'issues.edit' }), ticks.size === 1 ? button('Files', () => { const [uid, x] = [...ticks][0]; window.lineFiles(uid, x?.[3] || ''); }, { 'data-part': 'attach.view' }) : null, button('Untick all', () => { ticks.clear(); for (const b of boxes) b.checked = false; drawTicks(); })].filter(Boolean) : []));
   }
   window.poolTable = (r, original) => {
     const shown = i => r.tags.some(t => t[i]), entry = shown(1), come = shown(2), end = poolHeaders.length;
@@ -112,20 +112,21 @@
     headers.splice(ID + 1, 0, COMMON); rows.forEach((x, i) => x.splice(ID + 1, 0, r.common[i]));  // after the Line ID, so that what comes before keeps its place
     const put = (after, name, cells) => { const at = headers.indexOf(after) + 1; headers.splice(at, 0, name); rows.forEach((x, i) => x.splice(at, 0, cells[i])); };
     put('Final remarks', REVIEW, r.reviews); if (r.extra) { put('Notes', MORE[1], r.extra.map(x => x[1])); put('Notes', MORE[0], r.extra.map(x => x[0])); } if (r.shared) put('OF GL Date', SHARED, r.shared);
-    const next = headers.indexOf('Next month'), taken = new Map(r.rows.map((x, i) => [x[ID], r.taken?.[i]]).filter(x => x[1]));
+    if (r.files && window.may('attach.view')) put(COMMON, CLIPS, r.files); if (r.issues && window.may('issues.view')) put(COMMON, ISSUES, r.issues.map(x => x.map(g => g[0]).join(', ')));
+    const issues = new Map(r.rows.map((x, i) => [x[ID], r.issues?.[i] || []])), next = headers.indexOf('Next month'), taken = new Map(r.rows.map((x, i) => [x[ID], r.taken?.[i]]).filter(x => x[1]));
     const mark = (x, row) => { const t = taken.get(row[ID]); if (!t) return node('span', { text: x || '–' }); const [state, id, from, aed, doc] = t, kept = state === 'kept';
       return button(kept ? `Kept for ${id}` : `${id} takes ${amount(aed)}`, () => window.openAllocation({ entry: id, sub: row[1], doc }, () => { counts(); return loadLocal('pool', localPages.pool); }), { class: 'taken-mark', 'data-kept': kept ? '1' : null, title: kept ? `This line waits for the posting of entry ${id} of ${from}` : `${from} has taken an entry of AED ${amount(aed)} for this document. Choose the lines it is for` }); };
     const pick = row => {
       const uid = row[ID]; if (!writes() || inEntry.has(uid)) return '';
-      const box = node('input', { type: 'checkbox', class: 'pick', 'aria-label': 'Tick line ' + uid, onchange: () => { box.checked ? ticks.set(uid, [row[1], row[4] || row[5] || row[6], row[9]]) : ticks.delete(uid); drawTicks(); } });
+      const box = node('input', { type: 'checkbox', class: 'pick', 'aria-label': 'Tick line ' + uid, onchange: () => { box.checked ? ticks.set(uid, [row[1], row[4] || row[5] || row[6], row[9], row[4]]) : ticks.delete(uid); drawTicks(); } });
       box.checked = ticks.has(uid); return box;
     };
     queueMicrotask(drawTicks);  // once the table is on the page
     const more = r.groups && window.registersBeside(r, { sub: 1, doc: 4, ccy: 7, fc: 8 });  // what the registers held, to the right of these columns
     const host = table([...headers, ...(more ? more.headers : [])], more ? rows.map(x => [...x, ...more.start(x)]) : rows, {
-      onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry, [COMMON]: showCommon }, rowData: row => { const t = taken.get(row[ID]); return t ? { taken: t[0] } : null; }, ...(more ? { beside: more.beside } : {}), cells: { ...(more ? more.cells : {}), 'From other subnominals': mark },
-      give: ['Branch', 'Order code', 'Original ticket', 'Period', COMMON, REVIEW, 'From other subnominals', LINKED, 'Next month', 'Entry', 'Final remarks'],
-      primary: ['Subnominal', 'Period', ...(entry || come || r.taken ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', COMMON, 'Original ticket', 'Final remarks', REVIEW, 'Account', 'Entry', 'From other subnominals', SHARED, ...(r.orders ? ['Order code'] : []), ...(rows.some(x => x[next]) ? ['Next month'] : []), ...(r.linked ? [LINKED] : [])] });
+      onID: uid => { navigate('pool-notes'); loadAnnotation(uid); }, ...doc360, pick, pickOn: 'Subnominal', links: { Entry: showEntry, [COMMON]: showCommon }, rowData: row => { const t = taken.get(row[ID]); return t ? { taken: t[0] } : null; }, ...(more ? { beside: more.beside } : {}), cells: { ...(more ? more.cells : {}), 'From other subnominals': mark, [ISSUES]: (x, row) => node('span', { class: 'issue-chips' }, ...issues.get(row[ID]).slice(0, 2).map(g => window.kit.chipOf(g[0], '', g[2], g[1])), issues.get(row[ID]).length > 2 ? node('small', { text: `+${issues.get(row[ID]).length - 2}`, title: issues.get(row[ID]).slice(2).map(g => g.slice(0, 2).join(' ')).join(', ') }) : '', x ? '' : '–'), [CLIPS]: (x, row) => x ? button(`📎 ${x}`, () => window.lineFiles(row[ID], row[4]), { class: 'clip-mark', title: some(x, 'file'), 'data-part': 'attach.view' }) : node('span', { text: '–' }) },
+      give: ['Branch', 'Order code', 'Original ticket', 'Period', COMMON, REVIEW, 'From other subnominals', LINKED, 'Next month', 'Entry', CLIPS, 'Final remarks'],
+      primary: ['Subnominal', 'Period', ...(entry || come || r.taken || r.issues ? [] : ['Branch']), 'Document number', 'Accounted AED', 'Line ID', COMMON, ISSUES, CLIPS, 'Original ticket', 'Final remarks', REVIEW, 'Account', 'Entry', 'From other subnominals', SHARED, ...(r.orders ? ['Order code'] : []), ...(rows.some(x => x[next]) ? ['Next month'] : []), ...(r.linked ? [LINKED] : [])] });
     more ? more.follow(host) : el('pool-values').replaceChildren();
     return host;
   };
@@ -148,7 +149,7 @@
     const r = await route('tag-read', { uid: d.line_uid }).catch(() => null), g = r?.given;
     el('annotation-account').textContent = g ? `Account: ${g.name}${g.entry ? `, in entry ${g.entry}` : ''}. Given by ${window.person(g.actor)}.` : 'No account is given yet.';
     el('line-account-open').disabled = !r || !!g?.entry;
-    document.querySelector('#annotation-account+.line-values')?.remove(); el('annotation-account').after(window.valuesOf(d));
+    document.querySelector('#annotation-account+.line-values')?.remove(); el('annotation-account').after(window.valuesOf(d)); document.querySelector('.line-about')?.remove(); el('annotation-edit').after(window.aboutLine(d.line_uid));
   };
   el('line-account-open').onclick = () => { if (!lineEdit) return; const { line_uid: uid, sub, doc, aed } = lineEdit; ticks.clear(); ticks.set(uid, aed === undefined ? null : [sub, doc, aed]); every = null; navigate('pool-tags'); };
 

@@ -17,6 +17,7 @@ import shutil
 from contextlib import closing
 from pathlib import Path
 
+import attachments
 import closed
 import compact
 import datastore
@@ -41,7 +42,7 @@ WHAT = {
 # Tables of the pool by the column sub, for each part; what hangs on them is in _pool().
 BY_SUB = {
     'pools': ('reco_run', 'offset_proposal', 'offset_batch', 'offset_group', 'group_reversal', 'item_split', 'manual_impact', 'manual_impact_post', 'gap_post', 'opening_history', 'opening_part', 'release', 'variance_release',
-              'closed_sum', 'closed_code', 'auto_remark_run', 'next_run', 'next_linked', 'next_linked_run', 'reissue_refresh', 'entry', 'shared_tag', 'shared_tag_seen', 'scope'),
+              'closed_sum', 'closed_code', 'auto_remark_run', 'next_run', 'next_linked', 'next_linked_run', 'reissue_refresh', 'entry', 'shared_tag', 'shared_tag_seen', 'issue_link', 'attachment', 'scope'),
     'offsets': ('closed_sum', 'closed_code'),
     'values': ('computed', 'value_set', 'other_set', 'next_run', 'next_linked', 'next_linked_run', 'reissue_refresh'),
     'balances': ('of_balance',),
@@ -50,7 +51,7 @@ BY_SUB = {
 }
 HANG = ('item', 'offset_batch_member', 'offset_group_number', 'proposal_ticket', 'group_reversal_item', 'opening_history_item', 'entry_transfer', 'entry_seen', 'entry_kept', 'entry_kept_choice', 'allocation', 'input_used', 'closed_out', 'closed_shelf', 'closed_pack',
         'line_file', 'line_archive', 'annotation_audit', 'item_account', 'order_code', 'line_more', 'ar_given', 'original_file')
-GENERAL = ('account', 'review_link', 'workspace_switch', 'prepared_switch', 'closing_day', 'report_logo', 'account_audit', 'entry_column', 'gap_limit', 'id_registry', 'remark', 'manual_tolerance', 'value_run', 'ticket_file', 'fiscal', 'fiscal_log', 'register_audit', 'report_relationship',
+GENERAL = ('issue_group', 'issue_note', 'account', 'review_link', 'workspace_switch', 'prepared_switch', 'closing_day', 'report_logo', 'account_audit', 'entry_column', 'gap_limit', 'id_registry', 'remark', 'manual_tolerance', 'value_run', 'ticket_file', 'fiscal', 'fiscal_log', 'register_audit', 'report_relationship',
            'report_relationship_audit', 'saved_report', 'saved_lookup', 'archive_log', 'rounded_to_2_decimals', 'year_closed', 'erased')
 OF_FILE = {'files': 'id', 'ccd_file_audit': 'file_id', 'intake': 'file', 'intake_archive': 'file', 'source_use': 'file', 'source_audit': 'file', 'active_generation_input': 'file', 'of_entry': 'file', 'of_entry_code': 'file', 'of_movement': 'file'}
 INPUTS_GENERAL = ('ccd_difference', 'ccd_replaced', 'emd_coupon', 'emd_file', 'emd_month', 'emd_read', 'emd_layout', 'fx_file', 'fx_rate', 'line_archive', 'line_file', 'original_file', 'paid_file', 'ref_audit', 'ref_settings', 'ref_upload', 'register_audit',
@@ -334,13 +335,14 @@ def erase(home, sub, what, reason, confirm, proof, actor, save=lambda label, fn:
         used = {r[0] for r in c.execute('SELECT run FROM release UNION SELECT run FROM variance_release')}
     copies = _copies(home, sub, files, breakups) if 'files' in what else []
     runs = [(p, alone) for p, alone in _runs(home, sub) if 'pools' in what or p.name not in used] if 'drafts' in what else []
-    ids, reports = [x['id'] for x in files], []
+    ids, reports, clips = [x['id'] for x in files], [], []
 
     def the_pool():
         reports.clear()
         with closing(offsets.connect(home)) as c, c:
             c.execute('BEGIN IMMEDIATE')
             prepare(c)
+            clips[:] = attachments.paths_of(c, sub) if 'pools' in what else ()
             reports.extend(_pool(home, c, sub, what, breakups, say))
             originals._schema(c)
             c.executemany(f'DELETE FROM {originals.TABLE} WHERE id=?', [(r['id'],) for dataset, r in copies if dataset == 'pool'])
@@ -391,6 +393,7 @@ def erase(home, sub, what, reason, confirm, proof, actor, save=lambda label, fn:
         remove(datastore.area(home, 'receivables-input') / f'{s}.xlsx')
     for name in reports:
         remove(datastore.area(home, 'saved-reports') / name)
+    freed += attachments.tidy(home, clips)[1]
     there = {r['path'] for _, r in originals._rows(home)}
     for path in {r['path'] for _, r in copies} - there:
         p = datastore.area(home, originals.FOLDER) / path

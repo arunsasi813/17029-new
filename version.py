@@ -6,13 +6,12 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.15'
+NUMBER = '2026.12.16'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Manual Reco lists every line of the Exception Pool: also those in an entry, waiting for documents, and Exchange Impact lines, each with a mark',
-    'Buttons above the list show how many there are of each, and only those',
-    'Such lines can be matched by hand, and a reopened case puts each one back where it was',
-    'A line without a document is found by its invoice',
+    'Issue Groups: lines and documents of one matter, in one or several subnominals, followed until they are cleared, with movement, ageing, offset cases and comments',
+    'Attachments: files and screenshots for a group, a line or a document',
+    'Manual Reco shows the parts of a line as soon as it is split, and finds them by the old Line ID',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

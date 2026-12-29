@@ -151,6 +151,7 @@
   const shell = window.shellOpen, tools = window.toolOpen;
   window.shellOpen = id => {
     shell(id); forWho();
+    if (id === 'manual') void window.manualAgain();
     if (id === 'manual') route('manual-tolerance', {}).then(r => { tol.title = `At most AED ${amount(r.maximum)}, set by an administrator`; }, () => {});
     if (id === 'compute') route('accounts-lists', {}).then(r => { autoState.textContent = 'Lines that say they are accounted in the subsequent month without a next month tag become Under review; lines of the current month with the tag, whose document has no open line in an earlier month, get the remark for a Sales-Invoice or a Refunds-Credit note. ' + (r.switches['auto-remarks'] ? 'It is switched on: it runs by itself after every next month tagging.' : 'It is switched off, so it runs only from here. An administrator can switch it on under Accounts & final remarks > Options.'); }, () => {});
   };
