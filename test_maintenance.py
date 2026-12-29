@@ -1,5 +1,6 @@
 """Maintenance: what is planned and running, who is disconnected, and two PCs on one shared folder while it goes on."""
 import json
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -82,9 +83,15 @@ class OnePC(App):
 
 class TwoPCs(tse.TwoPCs):
     """PC a does maintenance, PC b is disconnected."""
+    def looked(self, b):
+        """What the app says once it has looked, however long that takes on this machine."""
+        if b._desk._looking:
+            b._desk._looking.join()
+        b._desk._at = 0.0; b._desk.look(); b._desk._looking.join()
+        return self.op(b, 'coord-status')
+
     def look(self, b):
-        b._desk._at = 0.0
-        return self.op(b, 'coord-status')['service']['maintenance']
+        return self.looked(b)['service']['maintenance']
 
     def op(self, b, op, **q):
         r = b.call(op, {k: str(v) for k, v in q.items()})
@@ -127,8 +134,7 @@ class TwoPCs(tse.TwoPCs):
         self.assertEqual(self.look(self.b)['status'], 'Half done')
         # Over: connected again, with what was saved meanwhile.
         self.op(self.a, 'maintenance-end')
-        self.b._desk._at = 0.0
-        status = self.op(self.b, 'coord-status'); told = status['service']['maintenance']
+        status = self.looked(self.b); told = status['service']['maintenance']
         self.assertEqual((told['phase'], told['away']), ('', False))
         self.assertIn('Maintenance is over', ' '.join(n['text'] for n in status['notices']))
         self.b._sharing.sync()
@@ -137,13 +143,28 @@ class TwoPCs(tse.TwoPCs):
         self.a._sharing.sync()
         self.assertIn('After it', self.op(self.a, 'accounts-lists')['remarks'])
 
+    def test_connecting_again_is_tried_until_it_works(self):
+        """The copy on this PC is in use at the first look after the maintenance: the app stays disconnected, says so, and connects at the next look."""
+        self.op(self.a, 'maintenance-save', start='', minutes='30', reason='Moving files', auto='1'); self.assertTrue(self.look(self.b)['away'])
+        self.op(self.a, 'maintenance-end')
+        with patch.object(self.b._sharing, 'resume', side_effect=OSError('in use')), self.assertLogs(level='ERROR'):
+            status = self.looked(self.b)
+        self.assertTrue(status['service']['maintenance']['away']); self.assertEqual([n for n in status['notices'] if 'over' in n['text']], []); self.no(self.b, '.', 'remark-add', texts=json.dumps(['x']))
+        seen = []
+        with patch.object(self.b._sharing, 'resume', lambda real=self.b._sharing.resume: (seen.append(self.b._desk.watch.away), real())):
+            status = self.looked(self.b)
+        self.assertEqual((seen, status['service']['maintenance']['away'], self.b._sharing.paused), ([True], False, '')); self.assertIn('Maintenance is over', ' '.join(n['text'] for n in status['notices']))
+        self.op(self.b, 'remark-add', texts=json.dumps(['After it']))
+
     def test_a_folder_that_does_not_answer_holds_nobody_up(self):
         """Every request comes back while the folder still does not answer: how fast the PC is does not matter."""
         import threading
         answers, asked = threading.Event(), []
+        for b in (self.a, self.b):
+            b._desk._looking and b._desk._looking.join()  # the last one before is over
         with patch.object(m, 'read', lambda base: asked.append(1) or answers.wait(120) and {} or {}), patch.object(service, 'WAIT', .1):
             try:
-                self.b._desk._at = 0.0
+                self.b._desk._at = 0.0; self.a._desk._at = time.monotonic()  # only b asks
                 for _ in range(5):
                     self.op(self.b, 'pool-list', size='25')
                     self.assertTrue(self.b._desk._looking.is_alive())

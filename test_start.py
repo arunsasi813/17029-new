@@ -88,7 +88,9 @@ class Start(unittest.TestCase):
         self.main()
         maintenance.schedule(self.root, 'corp\\boss', 'PC-1', '', 30, 'Moving files')
         seen, before = {}, sorted(p for p in self.root.rglob('*') if p.is_file())
-        self.meanwhile = lambda w: seen.update(self.status(w)['maintenance'], list=w.api.call('pool-list', {'size': '25'}), save=w.api.call('remark-add', {'texts': '["x"]'}))
+        def told(w):  # what the window says once it has looked at the folder, however long that takes
+            self.status(w); w.api._desk._looking and w.api._desk._looking.join(); return self.status(w)['maintenance']
+        self.meanwhile = lambda w: seen.update(told(w), list=w.api.call('pool-list', {'size': '25'}), save=w.api.call('remark-add', {'texts': '["x"]'}))
         _, w = self.main()
         self.assertEqual((seen['phase'], seen['away'], seen['list']['ok'], seen['save']['ok']), ('running', True, True, False))
         self.assertIn('Moving files. Your app is disconnected', seen['save']['error'])

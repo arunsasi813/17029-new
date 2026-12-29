@@ -238,11 +238,12 @@ class Watch:
             if not info or info.get('id') != s.ident or info.get('app') != replica.APP:
                 self.changed = 'The shared workspace was changed during the maintenance. Close the app and start it again to work on it.'
                 return
-        self.b._coord.resume()
-        self.away, self.changed = False, ''
+        # away is the last: whoever sees it gone finds everything connected. When something fails here, the next look tries it all again.
         if s:
             s.resume()
+        self.b._coord.resume()
         self.b._coord._notify('online', 'Maintenance is over. The app is connected to the shared folder again.')
+        self.away, self.changed = False, ''
         logging.info('Connected to the shared folder again')
 
     def check(self, writes):
