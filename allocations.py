@@ -448,10 +448,13 @@ NAME = 'Entry of another subnominal'  # the column in the download of the Except
 
 def sql(c, line='item.'):
     """SQL: what marks() says of a line, as a text for a file. '' when there is nothing to say of any line."""
-    import entries
     if not on(c) or not c.execute("SELECT 1 FROM entry_transfer t JOIN entry n ON n.id=t.entry WHERE n.state='waiting' LIMIT 1").fetchone():
         return ''
-    itself = f"NOT (n.ref<>'' AND {line}ofdoc<>'' AND instr(', '||n.ref||',',', '||{line}ofdoc||',')+instr(', '||n.ref||',',', '||{entries.NUMBER.format(line[:-1])}||',')>0)"  # the posting of the entry
-    return (f"coalesce((SELECT 'Kept for '||k.entry||' of '||n.sub FROM entry_kept k JOIN entry n ON n.id=k.entry WHERE k.line_uid={line}line_uid AND n.state='waiting'),"
-            f"(SELECT t.entry||' of '||n.sub||' takes AED '||t.aed FROM entry_transfer t JOIN entry n ON n.id=t.entry WHERE t.sub={line}sub AND {line}doc<>'' AND t.doc={line}doc AND n.state='waiting' AND {UNKEPT} AND {itself} "
-            "AND NOT EXISTS(SELECT 1 FROM entry_kept_choice x WHERE x.entry=t.entry AND x.sub=t.sub AND x.doc=t.doc AND x.what='left') ORDER BY n.at LIMIT 1),'')")
+    subs = [r[0] for r in c.execute("SELECT DISTINCT t.sub FROM entry_transfer t JOIN entry n ON n.id=t.entry WHERE n.state='waiting'")]
+    some = c.execute("SELECT i.line_uid,i.sub,i.doc FROM item i JOIN entry_kept k ON k.line_uid=i.line_uid UNION SELECT i.line_uid,i.sub,i.doc FROM item i "
+                     f"WHERE i.sub IN ({','.join('?' * len(subs))}) AND i.state IN ('open','pending') AND i.doc<>'' AND (EXISTS(SELECT 1 FROM entry_transfer t WHERE t.sub=i.sub AND t.doc=i.doc) "
+                     f"OR EXISTS(SELECT 1 FROM entry_transfer t WHERE t.sub=i.sub AND t.doc={offsets.TEN.format('i.doc')}))", subs).fetchall()
+    c.execute('CREATE TEMP TABLE IF NOT EXISTS taken(line_uid TEXT PRIMARY KEY,said TEXT NOT NULL) WITHOUT ROWID')
+    c.execute('DELETE FROM temp.taken')
+    c.executemany('INSERT INTO temp.taken VALUES(?,?)', ((uid, f'Kept for {ident} of {sub}' if what == 'kept' else f'{ident} of {sub} takes AED {aed}') for uid, (what, ident, sub, aed, _) in marks(c, some).items()))
+    return f"coalesce((SELECT said FROM temp.taken WHERE line_uid={line}line_uid),'')"

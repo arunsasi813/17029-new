@@ -291,5 +291,21 @@ class OnScreen(App):
         self.assertIn(['2858000011', mine, B, '-100.00', f'From {A}', ident, '2026-10', '', 'Kept for the entry'], [r[:9] for r in s['accounts']['rows']])
 
 
+class Download(Base):
+    def test_the_download_says_what_the_screen_says(self):
+        """Documents with their airline code, lines that are in an entry themselves, the posting, and what was left: column and marks agree for every line."""
+        from openpyxl import load_workbook
+        some = [('2858000001', '10'), ('2858000002', '20'), ('2858000003', '30'), ('2858000004', '40'), ('2858000005', '50')]
+        mine = [self.item('176' + some[0][0], '-10', B), self.item('176-' + some[1][0], '-25', B), self.item(some[2][0], '-31', B), self.item(some[3][0], '-41', B), self.item(some[3][0], '3', B), self.item(some[4][0], '-7', B), self.item('2858000009', '-1', B)]
+        tagging.give(self.home, [mine[2]], dict(account='RAF'), 'ben'); q = dict(sub=B, month='2026-10'); other = entries.generate(self.home, q, entries.preview(self.home, q)['proof'], 'ben')['id']
+        ident = self.take(*some)['id']; allocations.leave(self.home, dict(id=ident, sub=B, doc=some[4][0]), 'ben'); came = self.posted(ident, some[3][0], '40')
+        with closing(pool.db(self.home)) as c:
+            want = {uid: f'Kept for {x[1]} of {x[2]}' if x[0] == 'kept' else f'{x[1]} of {x[2]} takes AED {x[3]}' for uid, x in allocations.marks(c, [tuple(r) for r in c.execute("SELECT line_uid,sub,doc FROM item WHERE sub=? AND state IN ('open','pending')", (B,))]).items()}
+        offsets.export_data(self.home, 'pool', B, '', self.home / 'p.xlsx'); rows = list(load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True)); at, uid = rows[0].index(allocations.NAME), rows[0].index('Line ID')
+        self.assertEqual({x[uid]: x[at] for x in rows[1:] if x[at]}, want)
+        self.assertEqual(want, {mine[0]: f'Kept for {ident} of {A}', mine[1]: f'{ident} of {A} takes AED 20.00', mine[3]: f'{ident} of {A} takes AED 40.00', mine[4]: f'{ident} of {A} takes AED 40.00'})
+        self.assertNotIn(came, want); self.assertNotIn(mine[2], want); self.assertTrue(other)
+
+
 if __name__ == '__main__':
     unittest.main()
