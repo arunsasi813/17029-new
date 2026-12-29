@@ -788,8 +788,13 @@ class Worker:
             work = Work(self.b._home, f'{self.b._coord.pc} {self.b._coord.session}', self.free, self._rest, self._claims)
             steps = work.round(due=lambda place: self._due(place, state))
             while self.free():
-                with self._lock:  # for one place at a time
+                if not self._lock.acquire(blocking=False):  # a job has just taken the databases for itself: do not stand in its queue
+                    self.now = 'waits'
+                    break
+                try:  # for one place at a time
                     step = next(steps, None)
+                finally:
+                    self._lock.release()
                 if step is None:
                     break
                 place, made, whole = step

@@ -221,13 +221,13 @@ class Runs(App):
         real = other_subs.compute
 
         def slow(*a, **k):
-            begun.set(); self.assertTrue(go.wait(20))
+            begun.set(); self.assertTrue(go.wait(90))
             return real(*a, **k)
         other_subs.compute = slow
         self.addCleanup(setattr, other_subs, 'compute', real)
         b = self.bridge
         job = b.call('compute-start', {'subs': 'M164,M205', 'kinds': 'others', 'from': 'compute debit'})['value']
-        self.assertTrue(begun.wait(20))
+        self.assertTrue(begun.wait(90))
         now = self.op('jobs-now')
         self.assertEqual([(x['op'], x['name'], x['page'], x['tab'], x['part'], x['done'], x['kept']) for x in now], [('compute-start', 'Computations', 'compute', 'debit', 0, False, True)])
         self.assertIn('M164: Other subnominals', now[0]['step'])
@@ -263,13 +263,13 @@ class Runs(App):
 
     def test_a_result_nobody_took_stays_until_it_is_seen(self):
         ident = self.bridge.call('reco-generate', {'sub': 'M164', 'tolerance': '0', 'mode': 'no-line', 'from': 'reco debit'})['value']['id']
-        self.bridge._jobs[ident].result(20)
+        self.bridge._jobs[ident].result(120)
         now = self.op('jobs-now')
         self.assertEqual([(x['id'], x['done'], x['step'], x['page']) for x in now], [(ident, True, '0 groups offset, 0 proposals wait for approval.', 'reco')])
         self.assertEqual(self.op('jobs-now', seen=ident), [])
         # The page took the result while another screen was open: it is still offered, until its own screen asks.
         ident = self.bridge.call('reco-generate', {'sub': 'M164', 'tolerance': '0', 'mode': 'no-line', 'from': 'reco debit'})['value']['id']
-        self.bridge._jobs[ident].result(20)
+        self.bridge._jobs[ident].result(120)
         self.op('job', id=ident, **{'from': 'pool debit'})
         self.assertEqual([x['id'] for x in self.op('jobs-now')], [ident])
         self.op('job', id=ident, **{'from': 'reco debit'})

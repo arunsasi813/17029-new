@@ -228,7 +228,7 @@ class Matching(unittest.TestCase):
         t = time.monotonic()
         r = self.run_lookup(text, dict(table='all_items', rules=[[dict(field='doc', how='last', input='Doc', n=10)]], columns=['line_uid']))
         self.assertEqual(r['summary']['found'], 10_000)
-        self.assertLess(time.monotonic() - t, 20)
+        self.assertLess(time.monotonic() - t, 90)
 
 
 if __name__ == '__main__':

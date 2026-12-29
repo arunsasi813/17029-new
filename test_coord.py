@@ -79,7 +79,7 @@ class CoordTest(unittest.TestCase):
         self.assertFalse(a.holds('sub-M1'))  # moving to another subnominal releases the first
         self.assertEqual(a.leave(), ['M2']); self.assertFalse(a.holds('sub-M2'))
         a.acquire(['sub-M3'], 'Manual reconciliation'); a.finish(['sub-M3'], keep=True)
-        end = time.monotonic() + 5
+        end = time.monotonic() + 90
         while a.holds('sub-M3') and time.monotonic() < end: time.sleep(0.05)
         self.assertFalse(a.holds('sub-M3')); self.take_eventually(b, 'sub-M3', 1.0)
 
@@ -175,15 +175,15 @@ class BridgeLockTest(unittest.TestCase):
         gate, started = threading.Event(), threading.Event()
 
         def work():
-            started.set(); gate.wait(10)
+            started.set(); gate.wait(90)
             with closing(pool.db(data)) as c, c:
                 c.execute("INSERT INTO scope VALUES('M164','2026-09',1,'0')")
             return 'saved'
         job = coord_ops.run(a, 'subnominal-save', {'sub': 'M164'}, lambda: a._start(work))
-        self.assertTrue(started.wait(5)); self.assertTrue(a._coord.holds('sub-M164'))
+        self.assertTrue(started.wait(90)); self.assertTrue(a._coord.holds('sub-M164'))
         b._coord.force_release('sub-M164', 'administrator test')
         gate.set()
-        with self.assertRaises(coord.LeaseLost): a._jobs[job['id']].result(10)  # refused while creating the pool
+        with self.assertRaises(coord.LeaseLost): a._jobs[job['id']].result(120)  # refused while creating the pool
         fds = Path('/proc/self/fd')
         if fds.is_dir():  # the opener closed its connection when setup was refused (datastore.prepared)
             open_files = []

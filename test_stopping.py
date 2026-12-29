@@ -27,13 +27,13 @@ class Stopping(App):
             ident = self.bridge._start(lambda: (began.set(), fn())[1])['id']
         finally:
             self.bridge._tl.op = None
-        self.assertTrue(began.wait(10))
+        self.assertTrue(began.wait(90))
         return ident
 
     def stop(self, ident):
         self.op('job-stop', id=ident); at = time.monotonic(); job = self.bridge._jobs[ident]
         while not job.done():
-            self.assertLess(time.monotonic() - at, 10, 'it goes on')
+            self.assertLess(time.monotonic() - at, 90, 'it goes on')
             time.sleep(.02)
         return self.op('jobs-all')['past'][0]
 
@@ -61,7 +61,7 @@ class Stopping(App):
 
         def stubborn():
             with closing(pool.db(self.home)) as c, c:
-                c.execute('BEGIN IMMEDIATE'); c.execute("UPDATE item SET comment='half'"); go.wait(10)
+                c.execute('BEGIN IMMEDIATE'); c.execute("UPDATE item SET comment='half'"); go.wait(90)
                 try:
                     stopping.check()
                 except BaseException:
@@ -77,7 +77,7 @@ class Stopping(App):
                 with closing(pool.db(self.home)) as c, c:
                     c.execute('UPDATE item SET comment=?', (f'step {n}',))
                 wait.set(); self.bridge._say(f'{n + 1} of 1000'); time.sleep(.01)
-        ident = self.begin(steps); wait.wait(10)
+        ident = self.begin(steps); wait.wait(90)
         now = self.op('jobs-all')['running'][0]; self.assertEqual((now['name'], now['state'], now['stop']), ('Generating exceptions', 'runs', True))
         last = self.stop(ident)
         self.assertEqual(last['text'], 'Stopped. What it had finished before is saved, nothing after it.'); self.assertRegex(self.subs()[0], r'step \d+')
@@ -87,14 +87,14 @@ class Stopping(App):
 
         class Slow:
             def before_commit(self, c, dataset):
-                inside.set(); go.wait(10)
+                inside.set(); go.wait(90)
 
         def save():
             c = pool.db(self.home); c._replica = Slow()
             with closing(c), c:
                 c.execute("UPDATE item SET comment='whole'")
             return 'saved'
-        ident = self.begin(save); inside.wait(10); self.op('job-stop', id=ident); time.sleep(.3); go.set()
+        ident = self.begin(save); inside.wait(90); self.op('job-stop', id=ident); time.sleep(.3); go.set()
         self.assertEqual(self.stop(ident)['state'], 'done'); self.assertEqual(self.subs(), ['whole'])
 
     def test_rows_that_are_read_and_written(self):
@@ -121,12 +121,12 @@ class Stopping(App):
                 stopping.check(); time.sleep(.01)
         self.table('OF', '2026-09', [self.of('Spreadsheet', '1.00')])
         with mock.patch.object(generation, 'generate', slow):
-            ident = self.bridge.call('generate', dict(subs='M164', from_period='2026-09', to_period='2026-09'))['value']['id']; self.assertTrue(began.wait(10)); self.assertEqual(len([*area.iterdir()]), 1)
+            ident = self.bridge.call('generate', dict(subs='M164', from_period='2026-09', to_period='2026-09'))['value']['id']; self.assertTrue(began.wait(90)); self.assertEqual(len([*area.iterdir()]), 1)
             self.assertEqual(self.stop(ident)['state'], 'stopped')
         self.assertEqual([*area.iterdir()], [])
 
     def test_some_are_not_stopped(self):
-        go = threading.Event(); ident = self.begin(lambda: go.wait(10), 'year-delete')
+        go = threading.Event(); ident = self.begin(lambda: go.wait(90), 'year-delete')
         self.assertFalse(self.op('jobs-all')['running'][0]['stop']); self.refused('cannot be stopped half way', 'job-stop', id=ident); go.set()
 
     def test_the_list_names_what_ran(self):

@@ -480,18 +480,18 @@ class TwoPCs(unittest.TestCase):
         def job():  # a background job that saves twice, like generation over several scopes
             workspace.save_group(self.a._data, actor, group('Job 1'))
             saved_once.set()
-            finish.wait(10)
+            finish.wait(90)
             workspace.save_group(self.a._data, actor, group('Job 2'))
             return 'done'
         t = threading.Thread(target=lambda: self.a._sharing.run('generate', job, long=True))
         t.start()
-        self.assertTrue(saved_once.wait(10))
+        self.assertTrue(saved_once.wait(90))
         with mock.patch.object(replica, 'WAIT_FOR_SAVE', 0.5):
             r = self.b.call('settings-group-save', group('From B'))
         self.assertFalse(r['ok'])
         self.assertIn('is saving a large change (generate)', r['error'])
         finish.set()
-        t.join(10)
+        t.join(90)
         self.run_op(self.b, 'settings-group-save', group('From B'))
         self.a._sharing.sync()
         self.assertEqual(fingerprints(self.a._data), fingerprints(self.b._data))

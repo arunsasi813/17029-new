@@ -134,8 +134,8 @@ class Installing(unittest.TestCase):
 
     def run_(self, path=None):
         import subprocess
-        code = subprocess.run([sys.executable, str(path or self.app), '--update-test', str(self.base)], timeout=60).returncode
-        end = time.monotonic() + 30
+        code = subprocess.run([sys.executable, str(path or self.app), '--update-test', str(self.base)], timeout=180).returncode
+        end = time.monotonic() + 90
         while not (self.base / 'result.json').is_file() and time.monotonic() < end:
             time.sleep(.05)
         said = json.loads((self.base / 'result.json').read_text()); (self.base / 'result.json').unlink()
@@ -200,7 +200,7 @@ class InTheApp(App):
         self.picks(self.given); self.op('release-pick'); self.op('release-publish', version='2099.1.1', notes='New', required='1')
         self.refused('Version 2099.1.1 of the app is required', 'pool-list', size='25')
         self.assertTrue(self.op('coord-status')['service']['release']['required'])
-        self.op('update-start'); end = time.monotonic() + 10
+        self.op('update-start'); end = time.monotonic() + 90
         while self.bridge._desk.updater.state['state'] == 'running' and time.monotonic() < end:
             time.sleep(.02)
         self.assertIn('runs from its source', self.op('coord-status')['service']['update']['text'])

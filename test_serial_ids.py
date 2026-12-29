@@ -26,7 +26,7 @@ class SerialIDs(unittest.TestCase):
         barrier=Barrier(8)
         def worker(i):
             with closing(offsets.connect(self.home)) as c:
-                barrier.wait(timeout=10)
+                barrier.wait(timeout=90)
                 for _ in range(20):
                     with c:
                         c.execute('BEGIN IMMEDIATE');add(c,'M164' if i%2 else 'M692')

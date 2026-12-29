@@ -116,7 +116,7 @@ class Start(unittest.TestCase):
         self.offer(True)
         with mock.patch.object(updates, 'own', lambda: Path(self.tmp.name) / 'Project.exe'), mock.patch.object(updates, 'install', lambda base, release, args, say: say('x', .5)):
             def click(w):
-                w.api.update(); end = time.monotonic() + 10
+                w.api.update(); end = time.monotonic() + 90
                 while not w.gone and time.monotonic() < end:
                     time.sleep(.05)
             self.meanwhile = click

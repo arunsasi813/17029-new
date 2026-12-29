@@ -228,7 +228,7 @@ class Bridge(Home):
             raise ValueError(r['error'])
         v = r['value']
         if isinstance(v, dict) and set(v) == {'id'}:
-            return bridge._jobs[v['id']].result(30)
+            return bridge._jobs[v['id']].result(120)
         return v
 
     def picks(self, bridge, path):

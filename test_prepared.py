@@ -399,12 +399,12 @@ class Apps(Base):
             self.assertIn(['Document 360, prepared in advance', 'data folder', 8], [r[:3] for r in self.op('storage-status')['rows']])
             self.refused('Switch the option off first', 'prepared-clear')
             self.assertFalse(self.op('prepared-switch', on='0')['on'])
-            worker._thread.join(5)
+            worker._thread.join(90)
             self.assertFalse(worker._thread.is_alive())
             self.assertEqual(self.op('prepared-clear'), dict(removed=8))
         self.assertNotIn('prepared', self.op('360-search', doc=T(1)))
 
-    def wait(self, ok, seconds=20):
+    def wait(self, ok, seconds=90):  # only so that a test ends: how fast the PC is does not matter
         end = time.monotonic() + seconds
         while not ok():
             self.assertLess(time.monotonic(), end, self.bridge._ahead.state())
@@ -421,9 +421,9 @@ class Apps(Base):
             go, stay = threading.Event(), threading.Event()
             with sides.whole():
                 self.bridge._tl.op = 'erase-apply'  # one of the jobs that are alone with the databases
-                self.bridge._start(lambda: (go.set(), stay.wait(20)))
+                self.bridge._start(lambda: (go.set(), stay.wait(120)))
                 self.bridge._tl.op = None
-            self.assertTrue(go.wait(10))
+            self.assertTrue(go.wait(90))
             self.wait(lambda: worker.now == 'waits')
             made = worker.made
             time.sleep(.4)
@@ -434,6 +434,18 @@ class Apps(Base):
         with mock.patch.object(prepared.Worker, 'QUIET', 30.0):
             worker.aside()
             self.assertFalse(worker.free())  # the person has just done something
+
+    def test_a_job_that_comes_in_between(self):
+        """A job takes the databases for itself right after the worker looked whether it may work: the worker leaves, and does not wait until the job is over."""
+        for n in range(1, 10):
+            self.item(T(n), '5')
+        worker = self.bridge._ahead; worker.now = 'works'
+        with mock.patch.object(prepared.Worker, 'free', lambda self: True):
+            with worker.hold():
+                t = threading.Thread(target=lambda: worker._round(worker._state())); t.start(); t.join(90)
+                self.assertFalse(t.is_alive()); self.assertEqual((worker.now, worker.made), ('waits', 0))
+            self.assertTrue(worker._round(worker._state())); self.assertEqual(worker.made, 9)
+        self.same([T(n) for n in range(1, 10)], True)
 
     def test_rights(self):
         self.item(T(1), '5'); self.slp('RAF', (T(1), '5.00')); self.bring()
