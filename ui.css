@@ -1499,7 +1499,8 @@ html[data-shape=crisp] nav button{border-radius:4px}
 html[data-shape=float]{--r-sm:11px;--r-md:16px;--r-lg:22px;--r-xl:28px;--panel-line:transparent;--sh-1:0 2px 6px -1px rgba(16,22,48,.1),0 10px 22px -14px rgba(16,22,48,.3);--sh-2:0 4px 12px -2px rgba(16,22,48,.09),0 26px 54px -26px rgba(16,22,48,.45)}
 html[data-shape=float]:is([data-theme=dark],[data-theme=plum],[data-theme=forest],[data-theme=aurora]){--sh-1:0 2px 8px rgba(0,0,0,.4),0 12px 24px -14px #000;--sh-2:0 4px 14px rgba(0,0,0,.42),0 30px 60px -28px #000}
 html[data-shape=float] :is(.tile,.panel,.close-panel,.table-wrap){border-color:color-mix(in srgb,var(--line) 45%,transparent)}
-html[data-shape=float] .page button:not(.line-link,.taken-mark,.twist,.theme-card,.style-card,.tile,.stat){border-radius:var(--r-pill)}
+/* Half of a button's height or more, so buttons have round ends; what is as tall as a card keeps the corners of one. */
+html[data-shape=float] .page button:not(.line-link,.taken-mark,.twist,.theme-card,.style-card,.tile,.stat,.bar-row,.month-bar,.move-hit){border-radius:var(--r-lg)}
 html[data-shape=float] nav button{border-radius:var(--r-pill)}
 html[data-shape=ledger]{--r-sm:2px;--r-md:2px;--r-lg:2px;--r-xl:3px;--r-pill:3px;--sh-1:none;--sh-2:none;--edge:none}
 html[data-shape=ledger] .page{border-width:1px 1px 1px;border-top:3px solid var(--accent)}
