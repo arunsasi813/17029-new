@@ -13,6 +13,7 @@ import archive
 import closed
 import common_id
 import engine as e
+import gl_dates
 import offsets
 import related
 import datastore
@@ -30,6 +31,7 @@ MORE_NOTES=('additional_comments','additional_notes')
 OPEN_FILTER="i.state IN ('open','pending')"
 ITEM_FIELDS='line_uid sub period doc inv ofdoc ccy fc aed state branch tag gl_date comment remarks notes original_ticket next_source next_period reco_group filename line'
 ITEM_EXTRAS={k:'i.'+k for k in ITEM_FIELDS.split()}
+ITEM_EXTRAS['gl_date']=gl_dates.sql('i.')
 ITEM_EXTRAS['common_id']=common_id.sql('i.')
 ITEM_EXTRAS['next_month']="CASE WHEN i.next_source='' THEN '' ELSE 'Yes' END"
 # The account of a line and the entry it is in (tagging.py, entries.py).
@@ -301,6 +303,7 @@ def execute(home,raw,dest=None):
    if k in number and op in ('from','to'):raise ValueError('Range filters are available for dates and text; use Equals for amounts.')
    if op=='equals' and k.split('.')[-1] in DOCUMENTS and wildcard.used(needle):op='like'
    if op=='equals':filtered.add(k)
+   if k.split('.')[-1]=='gl_date' and op!='like':needle=gl_dates.sought(needle,op in ('from','to'))
    tests.append((k,op,needle))
   fc_sensitive=any(op!='count' and (k=='fc' or (k=='_formula' and re.search(r'\bfc\b',formula))) for k,op in measures)
   ccy='ccy' if 'ccy' in known else 'currency' if 'currency' in known else None
@@ -314,6 +317,7 @@ def execute(home,raw,dest=None):
      fields={**own,**related_fields};where=[condition];args=[]
      for k,op,needle in tests:
       text=f'CAST({fields[k]} AS TEXT)'
+      if k.split('.')[-1]=='gl_date' and op in ('from','to'):text=gl_dates.sortable(fields[k])
       if op=='like':more,extra=wildcard.match(text,needle);where.append(more);args+=extra
       elif op=='blank':where.append(f"coalesce({text},'')=''")
       else:where.append({'equals':f'{text}=?','contains':f'instr(lower({text}),lower(?))>0','from':f'{text}>=?','to':f'{text}<=?'}[op]);args.append(needle)

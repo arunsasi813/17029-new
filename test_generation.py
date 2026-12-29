@@ -40,7 +40,7 @@ class RawGeneration(unittest.TestCase):
         before=g.batch(self.home,g.scopes('M692',sep),uuid4().hex)
         self.assertEqual(before['summary'][0][2],'BLOCKED')
         missing=before['unmatched'][0]
-        self.assertEqual((missing[2],missing[5],missing[6]),('3950992627R','000111','09/18/2026'))
+        self.assertEqual((missing[2],missing[5],missing[6]),('3950992627R','000111','09/18/26'))
         self.assertEqual(missing[11:14],['-100.00','-60.00','-40.00'])
         self.assertIn('2026-10: not uploaded',missing[14])
         path=self.home/'missing.xlsx'; g.export(self.home,before['run'],path)
@@ -50,7 +50,7 @@ class RawGeneration(unittest.TestCase):
         self.ccd('2026-11','10002','40')
         result=g.batch(self.home,g.scopes('M692,M691','2026-10,2026-09'),uuid4().hex)
         self.assertEqual(len(result['summary']),4)
-        self.assertEqual([(x[5],x[15]) for x in result['detail'] if x[3]=='CCD'],[('000111','09/18/2026')]*2)
+        self.assertEqual([(x[5],x[15]) for x in result['detail'] if x[3]=='CCD'],[('000111','09/18/26')]*2)
         self.assertEqual(result['issues'],[])
         self.assertTrue(all(Decimal(x[7])==0 for x in result['summary']))
         self.assertEqual([(x[13],x[11]) for x in result['detail'] if x[3]=='CCD'],[(sep,'-120.00'),('2026-11','-80.00')])
@@ -126,7 +126,7 @@ class RawGeneration(unittest.TestCase):
                 directory.joinpath('issues.jsonl').write_text(json.dumps([sub,period,'OF_TIE_OUT',sub,'difference']))
                 pool.release(self.home,run,sub,period,'185150.56',mode,'Reviewed')
                 result=pool.list_rows(self.home,sub,pending=False)
-                self.assertEqual(result['rows'][0][-1],'09/18/2026')
+                self.assertEqual(result['rows'][0][-1],'09/18/26')
                 self.assertEqual([r[9] for r in result['rows'] if r[3]=='Exchange Impact'],['0.09'] if mode=='exchange' else [])
                 self.assertEqual(result['accepted_gap'],'0' if mode=='exchange' else '-0.09')
 

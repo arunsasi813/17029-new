@@ -275,7 +275,7 @@
       });
       work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(get()), reason: reason.value }, x => at.done(`Line ${r.line_uid} is split into ${x.count} parts.`, window.may('manual.match') ? button('Match them in Manual Reco', () => window.manualShow(x.sub, { uid: r.line_uid })) : null));
     }
-    at.title.textContent = 'Line ' + r.line_uid; at.note.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '') + (r.gl_date ? ` · GL date ${glDate(r.gl_date)}` : '');
+    at.title.textContent = 'Line ' + r.line_uid; at.note.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '') + (r.gl_date ? ` · GL date ${r.gl_date}` : '');
     add(); if (!at.rest) add();
     const fill = at.rest && r.branch !== 'SLP' && window.may('ar.ccd') ? button('Fill in from the CCD files', () => work([fill, go], status, 'ar-suggest', { uid: r.line_uid }, x => {
       if (!x.parts.length) { status.textContent = 'The loaded CCD files have no document for this invoice.'; return; }
@@ -556,13 +556,13 @@
     void loadLocal('ar');
   }
   window.showManual = () => showAr('manual');
-  const GL = 'OF GL Date', glDate = v => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v || ''), d = m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : ''; return d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : v || ''; };  // OF writes month/day/year
+  const GL = 'OF GL Date';
   const AR_MAIN = ['Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', GL, 'Currency', 'Entered value', 'Accounted AED', 'Pending reason'], SLP_NAME = { 'Invoice / Credit Note': 'Reference', 'OF DOC': 'Other Reference', 'Pending reason': 'Status' };
   window.arTable = (headers, r) => {
     const manual = arKind.value !== '', n = r.manual[0]; arView.buttons.manual.textContent = 'Manual items' + (n ? ` (${count(n)})` : ''); arView.box.hidden = document.documentElement.dataset.side === 'credit' && !n && !manual;
     const own = x => manual ? SLP_NAME[x] || x : x, docs = arKind.value === 'manual-all'; headers = headers.map(own);
     let rows = r.rows; const at = headers.indexOf(GL), to = headers.indexOf(own('OF DOC')) + 1;  // the GL date beside the numbers of OF
-    if (at >= 0) { const move = list => { const x = [...list], [v] = x.splice(at, 1); x.splice(to, 0, v); return x; }; headers = move(headers); rows = rows.map(x => { const y = move(x); y[to] = glDate(y[to]); return y; }); } const uid = new Map(), waits = new Map();
+    if (at >= 0) { const move = list => { const x = [...list], [v] = x.splice(at, 1); x.splice(to, 0, v); return x; }; headers = move(headers); rows = rows.map(move); } const uid = new Map(), waits = new Map();
     if (docs) headers = [...headers, 'Document']; if (r.orders) headers = [...headers, 'Order code'];
     rows = rows.map((x, i) => { const y = [...x, ...(docs ? [r.docs[i]] : []), ...(r.orders ? [r.orders[i]] : [])]; uid.set(y, r.uids[i]); waits.set(y, !r.docs?.[i]); return y; });
     const main = AR_MAIN.map(own); if (docs) main.splice(2, 0, 'Document'); if (r.orders) main.push('Order code');

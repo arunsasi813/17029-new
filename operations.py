@@ -4,6 +4,7 @@ from contextlib import closing
 from decimal import Decimal
 import closed
 import engine as e
+import gl_dates
 import holding
 import offsets as o
 import pool
@@ -105,7 +106,7 @@ def columns(c):
  import common_id,more_notes,order_codes,report_builder,review,shared_tags
  review.attach(c);extra=more_notes.sql('i.line_uid')
  return {'uid':'i.line_uid',**{k:'i.'+k for k in FIELDS},'aed':'i.aed','fc':'i.fc','review':'review_text(i.remarks)','comment':'i.comment','notes':'i.notes','comment2':extra[0],'notes2':extra[1],'order':order_codes.SQL.format('i.line_uid'),
-  'gl':'i.gl_date','common':common_id.sql('i.'),'next':'i.next_period','source':'i.next_source','original':'i.original_ticket','account':report_builder.ITEM_EXTRAS['account'],'entry':report_builder.ITEM_EXTRAS['entry'],'shared':shared_tags.sql(c,'i.') or "''"}
+  'gl':gl_dates.sql('i.'),'common':common_id.sql('i.'),'next':'i.next_period','source':'i.next_source','original':'i.original_ticket','account':report_builder.ITEM_EXTRAS['account'],'entry':report_builder.ITEM_EXTRAS['entry'],'shared':shared_tags.sql(c,'i.') or "''"}
 
 
 def _filter(field,column,value,near):
@@ -114,6 +115,7 @@ def _filter(field,column,value,near):
   if field=='doc' and near:raise ValueError('Conjunction tickets need a whole ticket number. Remove the wildcard, or untick the option.')
   return (wildcard.ticket if field=='doc' else wildcard.match)(column,value)
  if field in ('aed','fc'):value=value.replace(',','')
+ if field=='gl':value=gl_dates.sought(value)
  if field=='period':
   try:return column+'=?',[e.period_key(value)]
   except ValueError:pass  # a part of it
@@ -243,7 +245,9 @@ def settle(c,sub,codes,reason):
  if not rows:raise ValueError('No manual reco differences are waiting for this subnominal.')
  total=sum((Decimal(r['amount']) for r in rows),e.ZERO);code=o.next_code(c);uid=''
  if total:
-  i=pool.insert(c,sub,period,'Exchange Impact','','','','AED',None,total,'Manual impact '+code,'','open',reason,gl_date=date.today().isoformat(),reco_group=code)
+  # As of the reconciliation the difference comes from, of several the last one.
+  day=c.execute('SELECT max(day) FROM offset_batch WHERE id IN (SELECT value FROM json_each(?))',(json.dumps([r['code'] for r in rows]),)).fetchone()[0] or date.today().isoformat()
+  i=pool.insert(c,sub,period,'Exchange Impact','','','','AED',None,total,'Manual impact '+code,'','open',reason,gl_date=day,reco_group=code)
   uid=c.execute('SELECT line_uid FROM item WHERE id=?',(i,)).fetchone()[0]
  c.execute('INSERT INTO manual_impact_post(code,sub,period,amount,count,line_uid,actor,reason) VALUES(?,?,?,?,?,?,?,?)',(code,sub,period,str(total),len(rows),uid,getpass.getuser(),reason))
  c.executemany("UPDATE manual_impact SET state='posted',settled_by=? WHERE code=? AND state='waiting'",((code,r['code']) for r in rows))

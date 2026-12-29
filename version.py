@@ -6,12 +6,12 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.16'
+NUMBER = '2026.12.17'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Issue Groups: lines and documents of one matter, in one or several subnominals, followed until they are cleared, with movement, ageing, offset cases and comments',
-    'Attachments: files and screenshots for a group, a line or a document',
-    'Manual Reco shows the parts of a line as soon as it is split, and finds them by the old Line ID',
+    'OF GL Date is shown as MM/DD/YY everywhere, and is a real date in Excel',
+    'Exch docs-IT lines take the GL Date of OF by the Feeder Ref No. (EXCFTNNUM and EXCFINYER)',
+    'Lines without a GL Date show the last day of their month; Exchange Impact lines the end of the released month, or the date of the reconciliation',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

@@ -1,3 +1,4 @@
+import gl_dates
 import intake
 from archive import aside, missing, spans, BACK
 """Generate document detail from archived originals, without mutating the pool."""
@@ -40,6 +41,14 @@ def excel_rows(path, fields, also=(), prefer=('Select slpmoptrn',)):
 EXCHANGE=('PROTYP','DOCNUM','EXCAMT','ACCCOD','FTNDAT')
 AUX={'Exchange IT':EXCHANGE}  # the columns of a workbook that is a source of a month
 EXCHANGE_REF='EXCFTNNUM'  # of an Exchange IT line: the Reference No of the PGE Invoice line in SLP it belongs to
+EXCHANGE_YEAR='EXCFINYER'  # its financial year, 26-27: with the reference it is the Feeder Ref No. of OF, 4151192627
+
+
+def feeder_ref(number,year):
+    """The Feeder Ref No. of OF for a reference and its financial year, as the Exchange IT file has them. '' when one is missing."""
+    number=ref_key(number); year=re.sub(r'\D','',str(int(year) if isinstance(year,float) and year==int(year) else year or ''))
+    year=year[2:4]+year[-2:] if len(year)==8 else year[2:] if len(year)==6 else year
+    return number.zfill(6)+year if number.isdigit() and len(number)<=6 and len(year)==4 else ''
 
 
 def ref_key(x):
@@ -324,7 +333,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
     try:
         of=required(c,'OF',period,sub)[0]
         # Manual grouping follows the original OF query; spreadsheet branch remains row-level.
-        manual={}; targets={}; dates={}; parents=defaultdict(list); feeder_dates=defaultdict(set); invoice_owners=defaultdict(set)
+        manual={}; targets={}; dates={}; parents=defaultdict(list); feeder_dates=defaultdict(set); invoice_owners=defaultdict(set); feeder_gl=defaultdict(set)  # by the whole Feeder Ref No., and by its reference alone
         path=archive(home,of,used); feed=lines.of_rows(path,period,sub) if lines else None
         for n,r in e.rows(path,'OF') if feed is None else feed:
             if r['Nominal']!='17029' or month(r['Financial Period'])!=period: continue
@@ -346,6 +355,7 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                 b=booked.setdefault(key,[e.ZERO,e.ZERO,[],[],[]]);b[0]+=ev;b[1]+=av;b[2].append(n)
                 if doc and doc not in b[3]:b[3].append(doc)
                 if gl and gl not in b[4]:b[4].append(gl)
+            if re.fullmatch(r'\d{10}',feeder) and gl:feeder_gl[feeder].add(gl);feeder_gl[feeder[:6]].add(gl)
             if re.fullmatch(r'\d{10}',feeder) and gl and source.upper()=='RAPID':
                 feeder_dates[feeder[:6],feeder[6:8]+'-'+feeder[8:],r['Cost Center'],ccy,r['Reconciliation Code']].add(gl)
             if source.casefold()=='receivables' and not is_ccd:
@@ -401,12 +411,13 @@ def generate(c,home,sub,period,profile,emit,issue,claimed,unmatched=lambda row: 
                             else: row('SLP',doc,'','',tag,r['Currency Code'],fc,None,v,f,n,next(iter(linked)) if len(linked)==1 else '')
                             s=covered[key]; s[0]+=fc; s[1]+=v
                     else:
-                        for n,r in excel_rows(path,AUX[role],(EXCHANGE_REF,)):
+                        for n,r in excel_rows(path,AUX[role],(EXCHANGE_REF,EXCHANGE_YEAR)):
                             if str(r['ACCCOD'] or '').strip()!='17029-'+sub[1:] or month(r['FTNDAT'])!=period: continue
                             kind=str(r['PROTYP'] or '').strip().upper();v=money(r['EXCAMT'])
                             if kind not in ('R','S'): told('EXCHANGE_TAG',str(n),'Expected S or R in PROTYP.');continue
                             v=-v if kind=='R' else v; exchange+=v; by_ref[ref_key(r[EXCHANGE_REF])]+=v
-                            line=('Exch docs-IT',str(r['DOCNUM'] or ''),'','','Refund' if kind=='R' else 'Sale','AED',None,None,v,f,n)
+                            line=('Exch docs-IT',str(r['DOCNUM'] or ''),'','','Refund' if kind=='R' else 'Sale','AED',None,None,v,f,n,
+                                  gl_dates.latest(feeder_gl.get(feeder_ref(r[EXCHANGE_REF],r[EXCHANGE_YEAR]) or ref_key(r[EXCHANGE_REF]).zfill(6),())))
                             if from_of: held.append((ref_key(r[EXCHANGE_REF]),line))
                             else: row(*line)
             except (ValueError,OSError) as err: told('INPUT',role,str(err))
@@ -604,10 +615,15 @@ def _batch(home,selection,runid,allow_missing_slp_doc=False,treat=(),way='differ
     if totals:
         with (folder/'ccd.json').open('w',encoding='utf-8') as f: json.dump(dict(totals=totals,treat=sorted(treat)),f)
     with (folder/'summary.json').open('w',encoding='utf-8') as f: json.dump(summary,f)
-    return dict(run=runid,summary=summary,detail=samples,issues=problems,unmatched=missing,unmatched_headers=UNMATCHED,invoices=invoices,invoice_headers=INVOICES,cards=cards,card_headers=CARDS,totals=totals,total_headers=TOTALS,
+    return dict(run=runid,summary=summary,detail=[with_date(r,DETAIL) for r in samples],issues=problems,unmatched=[with_date(r,UNMATCHED) for r in missing],unmatched_headers=UNMATCHED,invoices=invoices,invoice_headers=INVOICES,cards=cards,card_headers=CARDS,totals=totals,total_headers=TOTALS,
                 differences=bridged,difference_headers=BRIDGE,advice=seen.advice(summary,treat|({'placeholder'} if allow_missing_slp_doc else set())),treat=sorted(treat),way=way,exchange=told)
 
 batch.saves_itself=True  # desktop.Bridge does not wrap it in one long shared save
+
+
+def with_date(row,headers):
+    """A row of a run with its OF GL Date as it is shown; what the run keeps stays as OF has it."""
+    at=headers.index('OF GL Date'); return [*row[:at],gl_dates.text(row[at],row[1]),*row[at+1:]]
 
 
 class _Run:
@@ -639,7 +655,7 @@ class _Run:
         if self.has('ccd-invoices.jsonl'):
             b.sheet('Invoices not matched',INVOICES,self.records('ccd-invoices.jsonl'),(5,6,7,8,9,10),freeze=3,capacity=capacity)
             b.sheet('CCD lines not matched',CARDS,self.records('ccd-lines.jsonl'),(6,7,12,13,14,15),freeze=4,capacity=capacity)
-        if self.has('ccd-unmatched.jsonl'): b.sheet('OF lines not matched',UNMATCHED,self.records('ccd-unmatched.jsonl'),(8,9,11,12,13),capacity=capacity)
+        if self.has('ccd-unmatched.jsonl'): b.sheet('OF lines not matched',UNMATCHED,(with_date(r,UNMATCHED) for r in self.records('ccd-unmatched.jsonl')),(8,9,11,12,13),capacity=capacity)
     def differences(self,b,capacity):
         gap=self.has('differences.jsonl') and list(self.records('differences.jsonl'))
         if gap: b.sheet('Differences',BRIDGE,gap,(6,7,8),capacity=capacity)
@@ -649,7 +665,7 @@ def export(home,runid,dest,capacity=1048575):
     run=_Run(home,runid); told=run.told
     with run.book(dest,'Generated Exceptions') as b:
         b.sheet('Run Summary',SUMMARY,run.summary,(5,6,7),capacity=capacity)
-        b.sheet('Exception Detail',DETAIL+(('Comment','Final remarks','Notes') if (run.folder/'manual.json').is_file() else ()),run.records('detail.jsonl'),(9,10,11,17),freeze=2,capacity=capacity)
+        b.sheet('Exception Detail',DETAIL+(('Comment','Final remarks','Notes') if (run.folder/'manual.json').is_file() else ()),(with_date(r,DETAIL) for r in run.records('detail.jsonl')),(9,10,11,17),freeze=2,capacity=capacity)
         run.issues(b,capacity); run.unmatched(b,capacity); run.differences(b,capacity)
         if told:
             b.sheet('Exchange by currency',told['by_headers'],told['by'],tuple(range(4,4+len(rates.WAYS))),capacity=capacity)

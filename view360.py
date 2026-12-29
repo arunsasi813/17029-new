@@ -30,6 +30,7 @@ import emd
 import engine as e
 import entries
 import generation as g
+import gl_dates
 import intake
 import linefiles
 import offsets
@@ -257,7 +258,7 @@ def _sections(home, p, c, shut, invoices, also, variants, carriers, archives=Fal
     away = {r[0] for r in p.execute(f"SELECT line_uid FROM temp.{closed.TABLE} WHERE pack IN (SELECT file FROM main.{linefiles.ARCHIVE} WHERE tbl=?)", (closed.TABLE,))} if archives and shut.any else ()
 
     def finance(where, args=()):
-        for r in ct.values(home, p, where, args, archives, lambda d: tickets.resolve(p, d)):  # their links are there already
+        for r in ct.values(home, p, where, args, archives, lambda d: tickets.resolve(p, d), raw=True):  # their links are there already
             yield [variants.get(r[3], r[3] or r[7] or r[6]), *r[1:STATE], STATES.get(r[STATE], r[STATE]) + (MARK if r[UID] in away else ''), *r[STATE + 1:]]
     mine = '(item.doc IN (SELECT raw FROM family_lookup)'
     extra = []
@@ -564,6 +565,16 @@ def gather(r, text):
                 airlines=sorted({t[:3] for t, m in variants.items() if len(t) == 13 and typed and len(typed) == 10 and m == typed}))
 
 
+def _dated(section):
+    """A section with the OF GL Date of its lines as it is shown. What gather() finds has it as it is stored, so that the answers prepared.py keeps
+    are the same for every version."""
+    heads = section['headers']
+    if 'OF GL Date' not in heads:
+        return section
+    at, period = heads.index('OF GL Date'), heads.index('Period')
+    return dict(section, rows=[[*r[:at], gl_dates.text(r[at], r[period]), *r[at + 1:]] for r in section['rows']])
+
+
 def told(home, data, text, hide=(), archives=False, older=None):
     """The answer to a search from what gather() found, for a person who may not see the sections hide."""
     shown = [x for x in data['sections'] if x['section']['key'] not in hide]
@@ -571,7 +582,7 @@ def told(home, data, text, hide=(), archives=False, older=None):
     lines = {(key, t, sub): (n, Decimal(aed), {ccy: Decimal(v) for ccy, v in fc.items()}) for key, t, sub, n, aed, fc in data['lines'] if key not in hide}
     out = dict(searched=str(text).strip(), kind=data['kind'], original=data['original'], cut=data['cut'],
                members=[dict(ticket=t, relationship=rel, near=beside, pools={x['section']['key']: x['per'][t] for x in shown if t in x['per']}) for t, rel, beside in data['members']],
-               sections=[x['section'] for x in shown], invoices=sorted({*data['invoices'], *(i for x in shown for i in x['invoices'])})[:40], searched_files=None, airlines=data['airlines'])
+               sections=[_dated(x['section']) for x in shown], invoices=sorted({*data['invoices'], *(i for x in shown for i in x['invoices'])})[:40], searched_files=None, airlines=data['airlines'])
     out['position'], out['facts'] = _position(out, lines, near, hide)
     out['archives'], out['archive'] = archives, _archive(home)
     if out['archive']:
@@ -797,7 +808,7 @@ def _search_files(home, view, say):
                 for line, r, term in _lines_of(path, f['role'], terms):
                     if f['role'] == 'OF':
                         if r['Nominal'] == '17029':
-                            add('OF', [called(term), r['Financial Period'], r['Sub Nominal'], r['Batch Source'], r.get('Document Number', ''), r.get('Invoice Number', ''), r.get('GL Date', ''), r['Currency'], r['Entered Value'], _aed(r['Accounted Value']), r['Reconciliation Code'], f['name'], line])
+                            add('OF', [called(term), r['Financial Period'], r['Sub Nominal'], r['Batch Source'], r.get('Document Number', ''), r.get('Invoice Number', ''), gl_dates.text(r.get('GL Date', '')), r['Currency'], r['Entered Value'], _aed(r['Accounted Value']), r['Reconciliation Code'], f['name'], line])
                     else:
                         add('SLP', [called(term), r['Account Code'], r['JV Source'], r['Other Reference'], r['Reference No'], r['Fin. Year'], r['Currency Code'], r['Amount'], _aed(r['Amount in Default Currency']), f['coverage'], f['name'], line])
             except (OSError, ValueError, KeyError) as exc:

@@ -17,6 +17,7 @@ import archive
 import closed
 import common_id
 import engine as e
+import gl_dates
 import holding
 import more_notes
 import order_codes
@@ -82,6 +83,11 @@ def eligible(rows,tol):
  return net if amounts and min(amounts)<0<max(amounts) and abs(net)<=tol else None
 
 
+# The columns of a line as they are listed. at: the table with its point, for example i. or none.
+def item_sql(at=''):
+ return tuple(gl_dates.sql(at) if k=='gl_date' else at+k for k in ITEM_KEYS)
+
+
 def move(c,sub,doc,rows,net,tol,mode,reason,auto,period,batch=None):
  if mode not in ('exchange','no-line'):raise ValueError('Select an Exchange Impact treatment.')
  ident=('AUTO-' if auto else 'MAN-')+uuid4().hex[:16].upper();day=date.today().isoformat()
@@ -93,7 +99,7 @@ def move(c,sub,doc,rows,net,tol,mode,reason,auto,period,batch=None):
   c.execute('INSERT INTO offset_batch_member VALUES(?,?)',(ident,batch))
   c.execute('INSERT INTO offset_group_number SELECT ?,?,coalesce(max(n),0)+1 FROM offset_group_number WHERE code=?',(ident,batch,batch))
  elif impact:
-  pool.insert(c,sub,period,'Exchange Impact','','','','AED',None,impact,'Offset '+ident,'','open',reco_group=ident)
+  pool.insert(c,sub,period,'Exchange Impact','','','','AED',None,impact,'Offset '+ident,'','open',gl_date=day,reco_group=ident)
  return ident
 
 
@@ -400,7 +406,7 @@ def detail(home,key,page,size):
  page,size=paging(page,size)
  with closing(connect(home)) as c,c:
   c.execute('BEGIN');r,rows=proposal(c,key,load_links(home,c,'p.id=?',(key,)));start=page*size
-  return dict(key=key,sub=r['sub'],doc=r['doc'],difference=r['residual'],tolerance=r['tolerance'],rows=[[x[k] for k in ITEM_KEYS] for x in rows[start:start+size]],total=len(rows),page=page)
+  return dict(key=key,sub=r['sub'],doc=r['doc'],difference=r['residual'],tolerance=r['tolerance'],rows=[[gl_dates.text(x[k],x['period']) if k=='gl_date' else x[k] for k in ITEM_KEYS] for x in rows[start:start+size]],total=len(rows),page=page)
 
 
 def paging(page,size):
@@ -498,7 +504,7 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
     told=shared_tags.sql(c);taken=allocations.sql(c);groups=issue_groups.sql(c);beside=[] if hide is None else [name for _,some in register_values.columns(hide) for _,name,_ in some];order=pool.in_order(sub,period)
     heads=ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Original Document','Next month','Next month coverage','Next month source',related.LINKED_NAME,'Account','Entry','Order code',*more_notes.NAMES,*((shared_tags.NAME,) if told else ()),*((allocations.NAME,) if taken else ()),*((issue_groups.NAME,) if groups else ()))
     b.sheet('Exception Pool',(*heads,*beside),lambda cells:cells.rows(c,
-     (*ITEM_KEYS,'reco_group','line_uid',common_id.sql(),'comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',f"coalesce({related.LINKED.format('item.')},'')",*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),order_codes.SQL.format('item.line_uid'),*more_notes.sql('item.line_uid'),*((told,) if told else ()),*((taken,) if taken else ()),*((groups,) if groups else ())),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
+     (*item_sql(),'reco_group','line_uid',common_id.sql(),'comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',f"coalesce({related.LINKED.format('item.')},'')",*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),order_codes.SQL.format('item.line_uid'),*more_notes.sql('item.line_uid'),*((told,) if told else ()),*((taken,) if taken else ()),*((groups,) if groups else ())),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))
@@ -529,6 +535,6 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
     c.create_function('original_of',1,x.originals(count,(r[0] for r in c.execute(f"SELECT i.doc {lines} AND ? IN ('',i.sub)",(sub,))),f'g_code IN (SELECT {listed})'+theirs if codes else None,[given]))
     join,original=tickets.with_original('doc')
     if codes:order_codes.filed(c,x.lines);more_notes.filed(c,x.lines)
-    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Group ID','Original Document','Order code',*more_notes.NAMES),lambda cells:both(cells,(*('i.'+k for k in ITEM_KEYS),code,'i.line_uid',common_id.sql('i.'),*('i.'+k for k in more),group_ref('i.reco_group'),'original_of(i.doc)',order_codes.SQL.format('i.line_uid'),*more_notes.sql('i.line_uid')),lines,
-     (*("'offset'" if k=='state' else k for k in ITEM_KEYS),'g_code','line_uid',common_id.sql(),*more,"printf('G%03d',g_n)",original,order_codes.FILED.format('closed.line_uid'),*more_notes.in_files('closed.line_uid')),join+' WHERE true',(('i.sub',code,'coalesce(n.n,0)','i.id'),('sub','g_code','g_n','id')),whole=[0]))
+    sheet('Offset Items',ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Group ID','Original Document','Order code',*more_notes.NAMES),lambda cells:both(cells,(*item_sql('i.'),code,'i.line_uid',common_id.sql('i.'),*('i.'+k for k in more),group_ref('i.reco_group'),'original_of(i.doc)',order_codes.SQL.format('i.line_uid'),*more_notes.sql('i.line_uid')),lines,
+     (*("'offset'" if k=='state' else k for k in item_sql()),'g_code','line_uid',common_id.sql(),*more,"printf('G%03d',g_n)",original,order_codes.FILED.format('closed.line_uid'),*more_notes.in_files('closed.line_uid')),join+' WHERE true',(('i.sub',code,'coalesce(n.n,0)','i.id'),('sub','g_code','g_n','id')),whole=[0]))
  return Path(dest).name

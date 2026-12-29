@@ -22,6 +22,7 @@ from pathlib import Path
 import archive
 import closed
 import datastore
+import gl_dates
 import linefiles
 import more_notes
 import order_codes
@@ -361,6 +362,14 @@ def _narrow(kind, f, v, n):
     raise ValueError('Unknown match.')
 
 
+def _alike(field, how, f, v):
+    """(field, value) as SQL that can be compared: a GL date is written as the lines show it, and for a range by year, month and day."""
+    if field != 'gl_date':
+        return f, v
+    ranged = how in ('from', 'to')
+    return (gl_dates.sortable(f) if ranged else f), f'lk_date({v},{int(ranged)})'
+
+
 def _literal(text):
     return "'" + text.replace("'", "''") + "'"
 
@@ -485,6 +494,8 @@ def _fitting(fields, q, data, table):
             if not KINDS[x['how']][1] or not x['input']:
                 continue
             field, values = fields[x['field']], sorted({r[col[x['input']]] for r in data['rows']} - {''})
+            if x['field'] == 'gl_date':
+                values = sorted(map(gl_dates.sought, values))
             kind = numbers.get(field[2:], ('',))[0]
             if x['how'].startswith('amount'):
                 if kind != linefiles.M:  # an amount in a column of texts
@@ -528,6 +539,7 @@ def _connect(home):
         if datastore.exists(home, 'inputs'):
             datastore.attach(c, home, 'inputs', 'feeds', readonly=True)
         c.create_function('lk_cents', 1, _cents, deterministic=True)
+        c.create_function('lk_date', 2, lambda v, ranged: gl_dates.sought(v or '', bool(ranged)), deterministic=True)
         c.create_function('lk_compare', 2, _compare, deterministic=True)
         return c
     except BaseException:
@@ -573,7 +585,7 @@ def run(home, data, raw, dest=None, actor=''):
             for g, rule in enumerate(q['rules'], 1):
                 pairs = [x for x in rule if KINDS[x['how']][1] and x['input']]
                 others = [x for x in rule if x not in pairs]
-                keys = [_key(x['how'], f'ln.c{col[x["input"]]}', x['n']) for x in pairs]
+                keys = [_key(x['how'], _alike(x['field'], x['how'], '', f'ln.c{col[x["input"]]}')[1], x['n']) for x in pairs]
                 t = f'lk_k{g}'
                 c.execute(f'CREATE TEMP TABLE {t} AS SELECT rid, '
                           + ', '.join(f'{k} AS k{j}' for j, k in enumerate(keys)) + ' FROM temp.lk_in ln')
@@ -589,7 +601,7 @@ def run(home, data, raw, dest=None, actor=''):
                         other = f'ln.c{col[x["input"]]}'
                     else:
                         other = _literal(x['value'])
-                    where.append(_narrow(x['how'], fields[x['field']], other, x['n']))
+                    where.append(_narrow(x['how'], *_alike(x['field'], x['how'], fields[x['field']], other), x['n']))
                 select = ', '.join(fields[k] for k in q['columns'])
                 sql = (f'SELECT lk.rid, {source["ident"]}, {select} FROM {source["frm"]} CROSS JOIN temp.{t} lk'
                        + (' JOIN temp.lk_in ln ON ln.rid=lk.rid' if joined else '') + ' WHERE ' + ' AND '.join(where)

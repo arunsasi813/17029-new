@@ -18,6 +18,7 @@ import close_tools
 import compact
 import datastore
 import emd
+import gl_dates
 import linefiles
 import offsets
 import related
@@ -89,6 +90,16 @@ def without_common(found):
                     r.pop(at)
 
 
+def dates_as_now(expected):
+    """The OF GL Date is shown as MM/DD/YY now, and a line without one has the last day of its month (gl_dates.py)."""
+    for view in expected.get('360', {}).values():
+        for s in view['sections']:
+            if 'OF GL Date' in s['headers']:
+                at, period = s['headers'].index('OF GL Date'), s['headers'].index('Period')
+                for r in s['rows']:
+                    r[at] = gl_dates.text(r[at], r[period])
+
+
 def shown(home):
     """What the screens show, in the form testdata/make.py keeps it."""
     def pages(search, *args):
@@ -126,6 +137,7 @@ class Earlier(unittest.TestCase):
         found, expected = shown(home), json.loads(json.dumps(expected))
         with_coupons(found, expected)
         without_common(found)
+        dates_as_now(expected)
         for part, rows in expected.items():
             if part == 'Offsets':  # later versions say when a case was reopened
                 self.assertEqual([r[:11] for r in found[part]], [r[:11] for r in rows], part)

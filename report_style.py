@@ -36,6 +36,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryFile
 from zipfile import ZIP64_LIMIT, ZIP_DEFLATED, ZipFile, ZipInfo
 
+import gl_dates
 import people
 import stopping
 
@@ -94,6 +95,11 @@ def numbers(key):
     if key not in NUMBERS:
         raise ValueError('Choose a listed option.')
     _numbers = key
+
+
+def dates(headers):
+    """The places of the columns with a GL date: its text, as gl_dates gives it, is written as a date of Excel."""
+    return {j for j, h in enumerate(headers) if gl_dates.HEAD.fullmatch(h.strip())}
 
 
 def documents(headers):
@@ -261,8 +267,8 @@ class Cells:
     """Rows for Book.sheet() that the database puts together as the sheet holds them, several times faster than Python does it from
     their values. sheet() makes it for rows that are given as a function of it."""
 
-    def __init__(self, columns, amounts, paid, total, docs=()):
-        self.columns, self.amounts, self.paid, self.total, self.docs = columns, amounts, paid, total if total in paid else None, docs
+    def __init__(self, columns, amounts, paid, total, docs=(), days=()):
+        self.columns, self.amounts, self.paid, self.total, self.docs, self.days = columns, amounts, paid, total if total in paid else None, docs, days
 
     def rows(self, run, columns, rest, args=(), whole=(), keys=(), more=None):
         """The rows of SELECT columns + rest, in its order. run: line files (linefiles.Lines) or a SQLite connection that executes it.
@@ -285,6 +291,8 @@ class Cells:
             value = lambda raw: [int(v) if j in whole and v is not None else v for j, v in enumerate(raw)]
         else:
             first, look = iter(range(SAMPLE)), f'odd_row_{next(_looks)}'  # a name of its own: one in use cannot be given anew
+            if self.days:
+                gl_dates.functions(run)
             run.create_function(look, 2, lambda texts, amounts: next(first, None) is not None or _odd(texts, amounts))
             joined = lambda some: "''" if not some else f"concat_ws('|', {', '.join(some)})" if JOINS else "||'|'||".join(f"coalesce({c}, '')" for c in some)
             # The condition at the end keeps the inner query apart, so that a value it works out is not worked out again for each use.
@@ -331,6 +339,8 @@ class Cells:
             start += self.amounts[j] + '><v>'
             return f"CASE WHEN {c} IS NULL OR {c}='' THEN '' WHEN {c} IN ('0', '0.00') THEN '{start}0</v></c>' ELSE '{start}'||{c}||'</v></c>' END"
         text = f"'{start} t=\"inlineStr\"><is><t>'||{c}||'</t></is></c>'"
+        if j in self.days:
+            return f"coalesce('{start}{self.amounts[j]}><v>'||{gl_dates.number(c, duck)}||'</v></c>', CASE WHEN {c}<>'' THEN {text} ELSE '' END)"
         if j in self.docs:
             return f"CASE WHEN {(WHOLE_DUCK if duck else WHOLE_LITE).format(c)} THEN '{start}{self.amounts[j]}><v>'||{c}||'</v></c>' WHEN {c}<>'' THEN {text} ELSE '' END"
         return f"CASE WHEN {c}<>'' THEN {text} ELSE '' END"
@@ -400,12 +410,12 @@ class Book:
         """
         from xlsxwriter.utility import xl_col_to_name
         headers, money = [str(h) for h in headers], set(money)
-        docs = (documents(headers) | set(docs if _numbers != 'off' else ())) - money
-        kinds = ['0' if j in docs else RATE if RATES.search(h) else MONEY for j, h in enumerate(headers)]
+        docs, days = (documents(headers) | set(docs if _numbers != 'off' else ())) - money, dates(headers) - money - set(text)
+        kinds = ['0' if j in docs else gl_dates.FORMAT if j in days else RATE if RATES.search(h) else MONEY for j, h in enumerate(headers)]
         total = next((i for i, h in enumerate(headers) if TOTAL.match(h)), None)
         who = [i for i, h in enumerate(headers) if people.ACCOUNT_HEAD.match(h)]
         if callable(rows):
-            rows = rows(Cells([xl_col_to_name(j) for j in range(len(headers))], self._row_looks(None, False, kinds, len(headers))[1], money, total, docs))
+            rows = rows(Cells([xl_col_to_name(j) for j in range(len(headers))], self._row_looks(None, False, kinds, len(headers))[1], money, total, docs, days))
         if who:
             rows = _named(rows, who)
         rows, part, count, aed, fils = stopping.checked(rows), 0, 0, Decimal(0), 0
@@ -416,7 +426,7 @@ class Book:
             part += 1
             title = name if part == 1 else f'{name} {part}'
             ws = self.book.add_worksheet(title[:31])
-            self._head(ws, headers, money | figures | docs)
+            self._head(ws, headers, money | figures | docs | days)
             sized, n, row = [0] * len(headers), 0, first
             # Whole rows are put together here, about three times faster than a call of the library (pinned
             # version) for each cell; it does everything else.
@@ -433,7 +443,7 @@ class Book:
                     if len(ready) < KNOWN and len(v) < 200:
                         ready[v] = out
                 return out
-            paid, number_too = [j in money for j in range(len(columns))], [j in docs for j in range(len(columns))]
+            paid, number_too, dated = [j in money for j in range(len(columns))], [j in docs for j in range(len(columns))], [j in days for j in range(len(columns))]
             while row is not None and n < capacity:
                 n += 1
                 if row[0] is READY:
@@ -454,6 +464,11 @@ class Book:
                         continue
                     if v.__class__ is Ready:
                         out.append(v.replace(ROW, str(line)))
+                        continue
+                    if dated[j] and (day := gl_dates.serial(v if v.__class__ is str else str(v))) is not None:
+                        if n <= SAMPLE and j < len(sized):
+                            sized[j] = max(sized[j], 8)
+                        out.append(f'<c r="{columns[j]}{line}"{amounts[j]}><v>{day}</v></c>')
                         continue
                     if v.__class__ is str and n > SAMPLE:  # nearly every cell: the same as below in fewer steps
                         if not paid[j]:

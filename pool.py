@@ -9,6 +9,7 @@ import closed
 import engine as e
 import datastore
 import generation as g
+import gl_dates
 import headings
 import holding
 import manual_items
@@ -214,7 +215,7 @@ def opening_row(n,row):
  except ValueError as err:raise ValueError(f'Opening row {n}, Entered Value: {err}') from err
  try:aed=ow.opening_amount(amount)
  except ValueError as err:raise ValueError(f'Opening row {n}, Accounted Value (AED): {err}') from err
- return doc,inv,ofdoc,ccy,entered,aed,'Receivables' if pending else 'Opening balance' if rest else branch,gl,pending,tag
+ return doc,inv,ofdoc,ccy,entered,aed,'Receivables' if pending else 'Opening balance' if rest else branch,gl_dates.stored(gl),pending,tag
 
 
 def opening_annotations(n,row):
@@ -296,7 +297,7 @@ def export_opening(home,sub,revision,path):
   if status['reason']:raise ValueError(status['reason'])
   if revision!=status['revision']:raise ValueError('Opening pool changed. Check the registered opening again.')
   if status['rows']>1048575:raise ValueError('Opening rows exceed the Excel limit. Use a prepared opening CSV for replacement.')
-  rows=c.execute('SELECT doc,inv,ofdoc,ccy,fc,aed,branch,gl_date,tag,comment,remarks,notes FROM item WHERE sub=? ORDER BY id',(sub,))
+  rows=([gl_dates.text(v) if k==7 else v for k,v in enumerate(r)] for r in c.execute('SELECT doc,inv,ofdoc,ccy,fc,aed,branch,gl_date,tag,comment,remarks,notes FROM item WHERE sub=? ORDER BY id',(sub,)))
   return ow.save(path,status,rows)
 
 
@@ -380,7 +381,7 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
   if total!=generated or count!=summary[4]: raise ValueError('Stored detail does not tie to the run summary.')
   if residual:
    c.execute('INSERT INTO variance_release(sub,period,run,mode,residual,reason,actor) VALUES(?,?,?,?,?,?,?)',(sub,p,run,mode,str(residual),reason.strip(),getpass.getuser()))
-   if mode=='exchange': insert(c,sub,p,'Exchange Impact','','','','AED',None,residual,'Monthly variance '+run,'','open')
+   if mode=='exchange': insert(c,sub,p,'Exchange Impact','','','','AED',None,residual,'Monthly variance '+run,'','open',gl_date=gl_dates.last_day(p).isoformat())
   c.execute('INSERT INTO release(sub,period,run,net,closing) VALUES(?,?,?,?,?)',(sub,p,run,str(net),str(control)))
   c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
   import allocations,entries,manual_month
@@ -421,7 +422,7 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
   # The IDs of the page first: only those are sorted, not whole lines.
   rr=c.execute(f'SELECT * FROM item WHERE id IN (SELECT id FROM item WHERE {rows}{sql} ORDER BY id LIMIT ? OFFSET ?) ORDER BY id',(*args,size,page*size)).fetchall()
   keys=('id','sub','period','inv','ofdoc','ccy','fc','aed','reason','filename','line','gl_date') if pending else ('id','sub','period','branch','doc','inv','ofdoc','ccy','fc','aed','state','tag','line_uid','comment','remarks','notes','gl_date')
-  rows=[[r[k] for k in keys]+([r['original_ticket']] if include_original and not pending else [])+(['Yes' if r['next_source'] else '',r['next_period'],r['next_source']] if include_next and not pending else []) for r in rr]
+  rows=[[gl_dates.text(r[k],r['period']) if k=='gl_date' else r[k] for k in keys]+([r['original_ticket']] if include_original and not pending else [])+(['Yes' if r['next_source'] else '',r['next_period'],r['next_source']] if include_next and not pending else []) for r in rr]
   out=dict(rows=rows,total=total,page=page)
   if not pending:  # what each line is taken to, its entry, and a transfer from another subnominal
    out['common']=[common_id.of(r['tag'],r['doc']) for r in rr]

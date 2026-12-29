@@ -28,7 +28,7 @@ class OpeningWorkbook(unittest.TestCase):
             self.assertFalse((b._data/'exception_pool.sqlite').exists())
             job=b.call('pool-opening',self.q)['value']['id'];self.assertIn('2 open item',b._jobs[job].result())
             results=pool.list_rows(b._data,'M164',pending=False)['rows']
-            self.assertEqual((results[0][4],results[0][-1]),('0000000123','2026-08-18'))
+            self.assertEqual((results[0][4],results[0][-1]),('0000000123','08/18/26'))
             self.assertEqual(pool.list_rows(b._data)['rows'][0][3],'000042')
             job=b.call('pool-opening',self.q)['value']['id']
             with self.assertRaisesRegex(ValueError,'already registered'):b._jobs[job].result()

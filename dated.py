@@ -27,6 +27,7 @@ from uuid import uuid4
 import closed
 import datastore
 import engine as e
+import gl_dates
 import more_notes
 import offsets
 import pool
@@ -43,6 +44,7 @@ MONEY, TEXT = 'DECIMAL(18,2)', 'VARCHAR'
 COLUMNS = (('uid', TEXT), ('sub', TEXT), ('period', TEXT), ('doc', TEXT), ('inv', TEXT), ('gl', TEXT), ('basis', TEXT), ('basis_is', TEXT), ('bucket', TEXT), ('aed', MONEY),
            ('comment', TEXT), ('remarks', TEXT), ('notes', TEXT), ('later', TEXT), ('later_period', TEXT), ('later_source', TEXT), ('account', TEXT), ('entry', TEXT),
            ('branch', TEXT), ('tag', TEXT), ('ofdoc', TEXT), ('ccy', TEXT), ('fc', MONEY), ('state', TEXT), *((k, TEXT) for k in more_notes.FIELDS))
+SHOWN = ', '.join({'gl': gl_dates.sql(gl='gl'), 'basis': gl_dates.sql(gl='basis', period="''")}.get(k, k) for k, _ in COLUMNS)  # of a saved report, also one an earlier version saved
 LINE_HEAD = (*reports.OPEN_HEAD[:-2], 'Branch', 'Sale / Refund', 'OF DOC', 'Currency', 'Entered Value', 'State', *more_notes.NAMES)
 LIST_HEAD = ('Copy', 'As on', 'Title', 'Subnominal', 'Open lines', 'Open AED', 'Saved', 'By', 'Note')
 VIEWS = ('summary', 'ageing', 'remarks', 'lines')
@@ -254,7 +256,7 @@ def read(home, q, temp):
         total, aed = db.execute(f'SELECT count(*),coalesce(sum(aed),0) FROM {source}{where}', args).fetchone()
         page = min(page, max(0, (total - 1) // size))
         ids = db.execute(f'SELECT uid FROM {source}{where} ORDER BY sub,doc,uid LIMIT {size} OFFSET {page * size}', args).fetchall()  # sorting whole lines takes hundreds of MB
-        rows = db.execute(f"SELECT {', '.join(k for k, _ in COLUMNS)} FROM {source} WHERE uid IN ({','.join(_lit(r[0]) for r in ids)}) ORDER BY sub,doc,uid").fetchall() if ids else []
+        rows = db.execute(f"SELECT {SHOWN} FROM {source} WHERE uid IN ({','.join(_lit(r[0]) for r in ids)}) ORDER BY sub,doc,uid").fetchall() if ids else []
     return dict(out, headers=LINE_HEAD, rows=_plain(rows), total=total, page=page, shown_aed=str(e.round2(aed)))
 
 
@@ -282,8 +284,7 @@ def _tables(r, some):
 
 def _in_order(db, paths, beyond=''):
     """The lines of a copy by subnominal, document and Line ID: each file has them in this order, so they only need merging."""
-    names = ', '.join(k for k, _ in COLUMNS)
-    return merge(*(_stream(db, f'SELECT {names} FROM {_reader([p], db)} WHERE 1=1{beyond}') for p in paths), key=itemgetter(1, 3, 0))
+    return merge(*(_stream(db, f'SELECT {SHOWN} FROM {_reader([p], db)} WHERE 1=1{beyond}') for p in paths), key=itemgetter(1, 3, 0))
 
 
 def _basis(r):

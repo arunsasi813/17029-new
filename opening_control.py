@@ -6,6 +6,7 @@ import json
 
 import closed
 import engine as e
+import gl_dates
 import holding
 import offsets
 import pool
@@ -71,7 +72,7 @@ def template(home,sub,path):
   if not r['active']:raise ValueError('Inactive subnominal is read-only.')
   if len(editable)>1048575:raise ValueError('Editable opening exceeds one workbook.')
   keys=('doc','inv','ofdoc','ccy','fc','aed','branch','gl_date','tag','comment','remarks','notes','line_uid')
-  return ow.save(path,r,([x[k] for k in keys] for x in editable))
+  return ow.save(path,r,([gl_dates.text(x[k]) if k=='gl_date' else x[k] for k in keys] for x in editable))
 
 
 def amend(home,path,actor,apply=False,reason='',expected=None):

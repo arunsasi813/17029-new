@@ -276,8 +276,8 @@ class Lines(App):
                 c.execute('UPDATE item SET gl_date=? WHERE line_uid=?', (gl, uid))
         self.item('', '5', state='pending', branch='SLP', inv='M1')
         r = self.op('ar-pending', size='25')
-        self.assertEqual([x[-1] for x in r['rows']], ['09/18/2026', '2026-08-31', ''])
-        self.assertEqual(self.op('ar-read', uid=r['uids'][0])['gl_date'], '09/18/2026')
+        self.assertEqual([x[-1] for x in r['rows']], ['09/18/26', '08/31/26', '09/30/26'])
+        self.assertEqual(self.op('ar-read', uid=r['uids'][0])['gl_date'], '09/18/26')
         dest = Path(self.home.parent) / f'{self.home.name}-ar.xlsx'
         self.addCleanup(dest.unlink, missing_ok=True)
         self.picks(dest)
@@ -287,7 +287,7 @@ class Lines(App):
             rows = [x for x in w['Pending'].iter_rows(min_row=2, values_only=True) if x[0]]
             self.assertEqual(len(rows), n, q)
             if not q:
-                self.assertEqual([x[4] for x in rows], ['18 Sep 2026', '31 Aug 2026', None])
+                self.assertEqual([x[4].strftime('%m/%d/%y') for x in rows], ['09/18/26', '08/31/26', '09/30/26'])
             w.close()
 
 

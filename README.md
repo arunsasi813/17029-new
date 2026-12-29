@@ -1,3 +1,25 @@
+# OF GL Date: MM/DD/YY, and a date for every line (version 2026.12.17)
+
+**Format.** The OF GL Date is shown as `MM/DD/YY`, for example `09/18/26`, on every screen and in every Excel file: Exception Pool, Offset Pool, Manual Reco, Receivables Pending, drafts, reports (with the age basis date beside it), custom reports, Bulk Lookup and Document 360. In Excel it is a real date in that format, so it sorts and filters by year and month. In lists you fill in (opening, exceptions of a month) it is text, and `09/18/26`, `09/18/2026`, `2026-09-18` and dates of Excel are all read.
+
+**Every line has a date now:**
+
+| Line | OF GL Date |
+|---|---|
+| Exch docs-IT, from the next draft on | The GL Date of the OF line whose **Feeder Ref No.** is EXCFTNNUM and EXCFINYER of the Exchange IT file: `415119` and `26-27` find `4151192627`. When OF has the reference on several days, the last of them |
+| Any line OF gives no date for, also those loaded before | The last day of the accounting month it belongs to |
+| Exchange Impact from a release | The last day of the released month |
+| Exchange Impact from a reconciliation | The date of the reconciliation. For several manual ones posted as one line, the date of the last of them |
+| Exchange Impact from the screen Difference with OF | The last day of the month, or for differences of reconciliations the date of the last of them |
+
+- Leading zeros of EXCFTNNUM do not matter (Excel shortens `010109` to `10109`), and the year can be `26-27`, `26/27`, `2026-27` or `2026-2027`. A file without EXCFINYER is matched by the reference alone.
+- Lines that are in the Exception Pool already need nothing: the last day of their month shows at once, also for closed lines in files and in the archive. Nothing is changed in the stored data.
+- A draft that was generated before this version has to be generated again to get the dates of OF for its Exch docs-IT lines.
+- **Ages stay the same** for lines without a date: they were counted from the end of the month before as well. The report still says *Period end* beside them, and *GL date* where the date comes from OF.
+- An invoice of CCD that OF booked on several days still shows all of them.
+- In Manual Reco the column OF GL Date can be searched by a part (`09/18`, `/26`) or a whole date in any of the forms above. In custom reports and Bulk Lookup, *from* and *to* now go by the calendar.
+
+
 # Issue Groups, attachments, and split lines in Manual Reco (version 2026.12.16)
 
 ## A split line in Manual Reco
@@ -1827,7 +1849,7 @@ An invoice must have one unambiguous pool posting and its signed billed and acco
 
 Run `python -m unittest -v` and `python desktop.py --self-test` from the project folder. Synthetic tests cover common rules across subnominals, Excel export, unapportioned Receivables release, rejection of partial/combined/missing-AED allocations, exact split and repeat protection. The desktop package is local only; it does not yet implement shared permissions, concurrent multiuser operation or production-scale validation. A real-month OF/Append comparison and a Windows WebView2 run are required before operational use. The supplied ZIP is source plus build scripts, not a compiled EXE.
 
-OF GL Date is carried into draft detail, Excel export and released rows when linked to OF. For CCD with more than one contributing OF GL date, all distinct dates are retained; SLP dates are shown on a unique feeder/date match. No source date is substituted for an unknown OF GL Date.
+OF GL Date is carried into draft detail, Excel export and released rows when linked to OF. For CCD with more than one contributing OF GL date, all distinct dates are retained; SLP dates are shown on a unique feeder/date match. Exch docs-IT lines take the date by their Feeder Ref No., and a line OF gives no date for shows the last day of its month (version 2026.12.17).
 
 ## CCD conversion and unresolved OF lines
 

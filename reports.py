@@ -14,6 +14,7 @@ import accounts
 import closed
 import common_id
 import engine as e
+import gl_dates
 import more_notes
 import offsets
 import order_codes
@@ -82,16 +83,8 @@ def shift(d,n):
 
 @lru_cache(maxsize=8192)
 def age_date(gl,period):
- if gl:
-  try:return date.fromisoformat(gl),False
-  except ValueError:pass
-  m=re.fullmatch(r'(\d{1,2})/(\d{1,2})/(\d{4})',gl)
-  if m:
-   try:return date(int(m[3]),int(m[1]),int(m[2])),False
-   except ValueError:pass
- try:
-  d=date.fromisoformat(period+'-01');return d.replace(day=monthrange(d.year,d.month)[1]),True
- except (ValueError,TypeError):return None,False
+ if gl and (day:=gl_dates.parse(gl)):return day,False
+ day=gl_dates.last_day(period);return day,day is not None
 
 
 def age_labels(detailed=False):
@@ -167,7 +160,7 @@ def open_lines(c,sub,today,detailed=False,next_status=False,more='',order=''):
  import sides,tagging
  given=tagging.labels(c,sub);none=('','');only=' AND sub=?' if sub else sides.only(c)
  for r in c.execute(f"SELECT line_uid,sub,period,doc,inv,gl_date,aed,comment,remarks,notes,next_source,next_period{more},{','.join(more_notes.sql('item.line_uid'))} FROM item WHERE state IN ('open','pending')"+only+order,(sub,) if sub else ()):
-  b,d,fb=bucket(r[5],r[2],today,detailed);yield (*tuple(r)[:6],d.isoformat() if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable','Next month' if next_status and r[10] else b,Decimal(r[6]),*tuple(r)[7:10],'Yes' if r[10] else '',r[11],r[10],*given.get(r[0],none),*tuple(r)[12:])
+  b,d,fb=bucket(r[5],r[2],today,detailed);yield (*tuple(r)[:5],gl_dates.text(r[5],r[2]),d.strftime('%m/%d/%y') if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable','Next month' if next_status and r[10] else b,Decimal(r[6]),*tuple(r)[7:10],'Yes' if r[10] else '',r[11],r[10],*given.get(r[0],none),*tuple(r)[12:])
 
 
 def open_cells(c,sub,today,detailed=False,next_status=False):
@@ -176,10 +169,10 @@ def open_cells(c,sub,today,detailed=False,next_status=False):
  given=tagging.labels(c,sub);none=('','')
  @lru_cache(maxsize=65536)
  def aged(gl,period,i):
-  b,d,fb=bucket(gl,period,today,detailed);return (d.isoformat() if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable',b)[i]
+  b,d,fb=bucket(gl,period,today,detailed);return (d.strftime('%m/%d/%y') if d else None,'Period end' if fb else 'GL date' if d else 'Unavailable',b)[i]
  c.create_function('aged',3,aged);c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
  later="CASE WHEN next_source<>'' THEN '{}' ELSE {} END"
- return lambda cells:cells.rows(c,('line_uid','sub','period','doc','inv','gl_date','aged(gl_date,period,0)','aged(gl_date,period,1)',later.format('Next month','aged(gl_date,period,2)') if next_status else 'aged(gl_date,period,2)','aed','comment','remarks','notes',
+ return lambda cells:cells.rows(c,('line_uid','sub','period','doc','inv',gl_dates.sql(),'aged(gl_date,period,0)','aged(gl_date,period,1)',later.format('Next month','aged(gl_date,period,2)') if next_status else 'aged(gl_date,period,2)','aed','comment','remarks','notes',
   later.format('Yes',"''"),'next_period','next_source',*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),*more_notes.sql('item.line_uid')),"FROM item WHERE state IN ('open','pending')"+(' AND sub=?' if sub else sides.only(c))+pool.in_order(sub),(sub,) if sub else ())
 
 

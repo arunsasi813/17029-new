@@ -24,6 +24,7 @@ from decimal import Decimal
 import accounts
 import engine as e
 import generation as g
+import gl_dates
 import offsets
 import operations
 import pool
@@ -209,7 +210,9 @@ def post(home, sub, kinds, reason, actor, allowed=None, admin=False, proof=None)
 def _post(c, sub, period, kind, amount, stands, words, reason, actor):
     uid = ''
     if amount:
-        i = pool.insert(c, sub, period, 'Exchange Impact', '', '', '', 'AED', None, amount, 'Difference with OF', '', 'open', reason, gl_date=date.today().isoformat())
+        # As of the last reconciliation the differences come from, or of the end of the month OF was compared with.
+        day = c.execute('SELECT max(day) FROM offset_group WHERE id IN (SELECT value FROM json_each(?))', (json.dumps(stands),)).fetchone()[0] if kind == 'offset' else gl_dates.last_day(period)
+        i = pool.insert(c, sub, period, 'Exchange Impact', '', '', '', 'AED', None, amount, 'Difference with OF', '', 'open', reason, gl_date=str(day or date.today()))
         uid = c.execute('SELECT line_uid FROM item WHERE id=?', (i,)).fetchone()[0]
         said = {'monthly': f'Monthly differences with OF: {words}', 'offset': f'Differences of reconciliations: {words}', 'unexplained': 'Difference between OF and the pool'}[kind]
         c.execute('UPDATE item SET comment=? WHERE line_uid=?', (said[:1000], uid))

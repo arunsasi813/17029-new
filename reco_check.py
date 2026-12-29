@@ -15,6 +15,7 @@ from pathlib import Path
 
 import datastore
 import engine as e
+import gl_dates
 import holding
 import offsets
 import report_style
@@ -189,7 +190,7 @@ def export(home, kept, dest):
                 for how, n, doc, kind, ident in some:
                     r = found.get(ident)
                     if r is not None:
-                        yield [how, n, doc, kind, r['line_uid'], r['sub'], r['period'], r['doc'], r['tag'], r['branch'], r['inv'], r['ofdoc'], r['ccy'], None if r['fc'] in (None, '') else Decimal(r['fc']), Decimal(r['aed']), r['gl_date'], r['comment'], r['remarks']]
+                        yield [how, n, doc, kind, r['line_uid'], r['sub'], r['period'], r['doc'], r['tag'], r['branch'], r['inv'], r['ofdoc'], r['ccy'], None if r['fc'] in (None, '') else Decimal(r['fc']), Decimal(r['aed']), gl_dates.text(r['gl_date'], r['period']), r['comment'], r['remarks']]
         b.sheet('Lines', LINES, lines(), (13, 14))
         if k.execute('SELECT 1 FROM stay LIMIT 1').fetchone():
             b.sheet('Stays open', LEFT, ([doc, n, fils(up), fils(down), fils(up + down), WHY[why]] for doc, n, up, down, why in k.execute("SELECT doc,lines,up,down,why FROM stay ORDER BY why='one',why='tolerance',why,doc")), (2, 3, 4))

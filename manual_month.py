@@ -21,6 +21,7 @@ import accounts
 import datastore
 import engine as e
 import generation as g
+import gl_dates
 import headings
 import inputs as line_store
 import opening_workbook as ow
@@ -38,7 +39,7 @@ BRANCHES = ('SLP', 'CCD', 'Exch docs-IT', 'Receivables', 'Manual invoice', 'Spre
 TIPS = ('Enter one row per exception. Accounted Value (AED) is signed and all rows must total the net OF movement of the month.',
         'Branch: ' + ', '.join(BRANCHES) + '. Leave it blank for any other line.',
         'Each row needs a Document Number, an Invoice Number or an OF DOC. A Receivables row without a document waits in Pending AR for its breakup.',
-        'Sale / Refund: Sale, Refund, Others or blank. OF GL Date: MM/DD/YYYY or YYYY-MM-DD. Amounts are rounded to 2 decimals.')
+        'Sale / Refund: Sale, Refund, Others or blank. OF GL Date: MM/DD/YY, or a date of Excel. Amounts are rounded to 2 decimals.')
 TYPE = 'Manual upload'
 WORKBOOK = 'workbook.xlsx'  # in the same folder: the workbook as it was uploaded
 KIND = 'Exceptions of a month'
@@ -69,7 +70,7 @@ def _draft(home, run, sub, period):
         raise ValueError('This draft has no lines for the selected subnominal and month.')
     rows = []
     for r in _run_lines(folder, 'detail.jsonl', sub, period):
-        rows.append((r[4], r[6], r[5], r[8], r[9], r[11], r[3], r[15], r[7] if r[7] in ('Sale', 'Refund', 'Others') else '', *(r[19:22] if len(r) > 21 else ('', '', '')), r[12], r[14]))
+        rows.append((r[4], r[6], r[5], r[8], r[9], r[11], r[3], gl_dates.text(r[15]), r[7] if r[7] in ('Sale', 'Refund', 'Others') else '', *(r[19:22] if len(r) > 21 else ('', '', '')), r[12], r[14]))
     invoices = {}
     if not any(r[2] == g.TAKEN_NOTE for r in _run_lines(folder, 'issues.jsonl', sub, period)):
         for r in _run_lines(folder, 'ccd-unmatched.jsonl', sub, period):
@@ -79,7 +80,7 @@ def _draft(home, run, sub, period):
                 if value and value not in one[i]:
                     one[i].append(value)
     for (inv, ccy), (fc, aed, docs, dates, name, line, why) in invoices.items():
-        rows.append(('', inv, ', '.join(docs), ccy, str(fc), str(aed), 'Receivables', ', '.join(dates), '', why, '', '', name, line))
+        rows.append(('', inv, ', '.join(docs), ccy, str(fc), str(aed), 'Receivables', ', '.join(map(gl_dates.text, dates)), '', why, '', '', name, line))
     return found[0][5], rows, list(_run_lines(folder, 'differences.jsonl', sub, period))
 
 
@@ -202,7 +203,7 @@ def _row(n, cells):
         except ValueError as exc:
             raise ValueError(f'{name}: {exc}.') from None
     return dict(n=n, doc=doc, inv=inv.upper(), ofdoc=ofdoc, ccy=ccy.upper(), fc=amounts['Entered Value'], aed=amounts['Accounted Value (AED)'],
-                branch=branch, gl=gl, tag=tag, notes=(comment, remarks, notes), source=source, line=line)
+                branch=branch, gl=gl_dates.stored(gl), tag=tag, notes=(comment, remarks, notes), source=source, line=line)
 
 
 def of_movement(home, sub, period):
