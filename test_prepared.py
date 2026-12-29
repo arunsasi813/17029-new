@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 from contextlib import closing
+from pathlib import Path
 from unittest import mock
 
 import engine as e
@@ -326,6 +327,30 @@ class Apps(Base):
         self.same([T(n) for n in range(1, 60)], True)
         self.assertLess(sum(w.made for w in works), 75)
         self.assertEqual(list((prepared.folder(self.home) / 'claims').iterdir()), [])
+
+    def test_a_file_that_is_open_elsewhere(self):
+        """Windows does not delete or replace a file another app has open, such as a claim that is looked at."""
+        self.item(T(1), '5'); place, real, tried = prepared.place_of(T(1)), prepared.os.unlink, []
+        claim = prepared.folder(self.home) / 'claims' / f'{place}.json'
+
+        def refuse(times):
+            def unlink(path, *a, **k):
+                if str(path).endswith(f'{place}.json') and 'claims' in str(path):
+                    tried.append(path)
+                    if len(tried) <= times:
+                        raise PermissionError(13, 'in use')
+                return real(path, *a, **k)
+            tried.clear(); return mock.patch.object(prepared.os, 'unlink', unlink)
+        with refuse(2):
+            work = self.bring()
+        self.assertEqual((work.made, len(tried), claim.exists()), (1, 3, False))
+        with refuse(99):  # it stays open: the claim runs out by itself, and this app can take it again
+            work.release(place) if work.claim(place) else self.fail()
+        self.assertTrue(claim.exists()); self.assertTrue(work.claim(place)); work.release(place); self.assertFalse(claim.exists())
+        self.assertTrue(work.claim(place)); late = prepared.Work(self.home, 'late'); late.CLAIM = 0.0; self.assertFalse(late.claim(place))
+        with mock.patch.object(Path, 'write_text', side_effect=PermissionError(13, 'in use')):
+            self.assertFalse(late.claim(place))
+        self.assertTrue(late.claim(place)); late.release(place)
 
     def test_an_app_that_was_closed_in_the_middle(self):
         self.item(T(1), '5')

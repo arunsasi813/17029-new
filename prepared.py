@@ -149,7 +149,7 @@ def _write(path, value):
             return len(data)
         except PermissionError:
             if wait is None:
-                tmp.unlink(missing_ok=True)
+                _unlink(tmp)
                 return 0
             time.sleep(wait)
 
@@ -409,12 +409,16 @@ class Work:
                 return False
             if time.monotonic() - when < self.CLAIM:
                 return False
+        try:
+            path.write_text(text, encoding='utf-8')
+        except OSError:  # somebody looks at it, or takes it over as well: with the next round
+            return False
         self.claims.pop(place, None)
-        path.write_text(text, encoding='utf-8')
         return True
 
     def release(self, place):
-        (self.root / 'claims' / f'{place}.json').unlink(missing_ok=True)
+        """Say that this app is done with a place. Another one can read the claim at this moment, and Windows does not delete it then."""
+        _unlink(self.root / 'claims' / f'{place}.json', (.01, .05, .2, .5))
 
     # ---- what is to be done
 
@@ -610,7 +614,7 @@ class Work:
         try:
             data = view360.gather(r, name)
         except ValueError:  # it cannot be answered, such as a number with several originals: the search says so
-            _file(self.root, name, sub).unlink(missing_ok=True)
+            _unlink(_file(self.root, name, sub), (.02, .1))
             return [mark, now, numbers, [], 0, sub]
         used = _used(r, numbers)
         size = _write(_file(self.root, name, sub), dict(name=name, key=mark, uploads=now, numbers=numbers, used=used, data=data))
@@ -874,8 +878,14 @@ def _remove(folders, say=lambda text: None, free=lambda: True):
     return count, True
 
 
-def _unlink(path):
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
+def _unlink(path, waits=()):
+    """Delete a file, if it is there. waits: how long to wait before each further try while somebody has it open. What cannot be deleted stays."""
+    for wait in (*waits, None):
+        try:
+            os.unlink(path)
+            return
+        except PermissionError:
+            if wait is not None:
+                time.sleep(wait)
+        except OSError:
+            return
