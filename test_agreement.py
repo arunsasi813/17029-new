@@ -23,7 +23,7 @@ SUBS = ('M692', 'M164')
 DOCS = tuple(f'28582123{n:02d}' for n in range(10))
 ACCOUNTS = {'RAF': ('21150', 'R01'), 'LG': ('21160', ''), 'EXCHANGE': ('59000', 'Z<CUR>')}
 WHY = 'random step'
-SEEDS, STEPS = (1, 2), 110
+SEEDS, STEPS = (5, 6), 110
 
 
 class Agreement(Home):
@@ -58,6 +58,9 @@ class Agreement(Home):
     # ---- the steps
     def do_arrive(self):
         self.arrives(self.r.choice(SUBS), self.r.choice(DOCS + ('',)), self.money(), ccy=self.r.choice(('AED', 'USD', '')), tag=self.r.choice(('Sale', 'Refund')))
+
+    def do_arrive_without_documents(self):
+        self.arrives(self.r.choice(SUBS), '', self.money(), ccy='AED', tag='', branch='Receivables', state='pending', inv=str(self.r.randint(7000, 7999)))
 
     def do_arrive_pair(self):
         sub, doc, aed = self.r.choice(SUBS), self.r.choice(DOCS), self.money()
@@ -98,7 +101,7 @@ class Agreement(Home):
 
     def do_manual_offset(self):
         sub = self.r.choice(SUBS)
-        rows = self.sql("SELECT line_uid,aed FROM item WHERE sub=? AND state='open' AND branch<>'Exchange Impact' ORDER BY id", sub)
+        rows = self.sql("SELECT line_uid,aed FROM item WHERE sub=? AND state IN ('open','pending') ORDER BY id", sub)  # every line Manual Reco lists
         near = [[a, b] for a, x in rows for b, y in rows if D(x) > 0 > D(y) and abs(D(x) + D(y)) <= 2]
         if not near:
             raise ValueError('no two lines are near enough')

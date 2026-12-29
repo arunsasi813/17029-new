@@ -1,3 +1,22 @@
+# Manual Reco lists every line of the Exception Pool (version 2026.12.15)
+
+Manual Reco left out some lines that the Exception Pool shows. Now both list the same lines of a subnominal. A mark below the Line ID says what is special about one:
+
+| Mark | What it is | When you match it by hand |
+|---|---|---|
+| In entry E4K7P, Kept for E4K7P | The line waits for the posting of an entry. A click opens the entry | It is cleared now, and the check names the entry. When its posting arrives, that finds no line for this document any more |
+| Waits for its documents | A receivable or manual item without its breakup, as under Receivables Pending | It is offset as a whole, without documents |
+| Exchange Impact | A small difference an earlier reconciliation left | It is offset like any other line, for example +0.01 against -0.01 |
+
+- The buttons above the list say how many there are of each: **All lines, Open lines, In an entry, Waiting for documents, Exchange Impact**. Each shows only its lines.
+- **Select all filtered lines** leaves out the lines of an entry, because their posting will clear them. Tick them one by one, or choose **In an entry** first.
+- A line without a document shows its invoice in the column Document, and is found by it there.
+- **Reopening** such a case puts every line back where it was: a line that waited for its documents waits again, under Receivables Pending as well. A case with an Exchange Impact line can be reopened now; before, it could not.
+- The reconciliation and the suggested matches work as before: they leave these lines alone.
+
+With 330,000 open lines, the list opens in 0.3 seconds, half of what it took before.
+
+
 # Document numbers as numbers in Excel (version 2026.12.14)
 
 Excel files the app saves have document numbers as **numbers**, without separators and decimals: `1762858000001`, not text and not `1.76E+12`. So they can be looked up, matched and sorted against other files.
@@ -25,7 +44,7 @@ A download of 300,000 lines takes as long as before (3.5 seconds) and is 1% larg
 
 ## The lines of an entry are kept for it
 
-The lines an entry was generated from stay in the Exception Pool until its posting arrives from OF. Until then the reconciliation, its proposals and the suggested matches leave them alone, and no other entry takes them. **Manual Reco** does not list them; a tick above the list, **Also list … lines kept for the posting of an entry**, shows them when you want to match one by hand all the same.
+The lines an entry was generated from stay in the Exception Pool until its posting arrives from OF. Until then the reconciliation, its proposals and the suggested matches leave them alone, and no other entry takes them. **Manual Reco** lists them with a mark, so that you can match one by hand all the same.
 
 ## Follow an entry
 

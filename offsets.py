@@ -97,6 +97,12 @@ def move(c,sub,doc,rows,net,tol,mode,reason,auto,period,batch=None):
  return ident
 
 
+def take_up(c,rows):
+ """Before move(): lines that wait for their documents are cleared like any other. Their reason stays, by which reopen.py puts them back where they waited."""
+ import manual_items,split
+ c.executemany("UPDATE item SET state='open',reason=CASE WHEN reason=? THEN reason ELSE ? END WHERE id=? AND state='pending'",((split.REST,manual_items.WAITS,r['id']) for r in rows if r['state']=='pending'))
+
+
 BASE36='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
 

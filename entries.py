@@ -634,7 +634,7 @@ def _offset(c, en, period, tol):
         return 0, 0, e.ZERO, len(left), ''
     code, net, count = offsets.next_code(c), e.ZERO, 0
     for ref, rows, residual in groups:
-        c.executemany("UPDATE item SET state='open',reason='' WHERE id=? AND state='pending'", ((r['id'],) for r in rows if r['state'] == 'pending'))
+        offsets.take_up(c, rows)
         offsets.move(c, en['sub'], ref, rows, residual, tol, 'exchange', f'Entry {en["id"]} posted as OF {en["ref"]}', True, period, code)
         net += residual; count += len(rows)
     cleared = accounts.remark(c, 'CLEARED')

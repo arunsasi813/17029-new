@@ -69,12 +69,13 @@ class ByItself(Base):
         self.assertEqual((done['kept'], done['left'], self.kept()), (1, 0, {mine: (done['id'], '11', 'auto')}))
         self.assertEqual(self.list('kept')['rows'][0][:10], [done['id'], A, B, '11', '100.00', 1, '100.00', '-100.00', 'Kept for the entry (kept by the app)', ''])
         self.assertEqual(self.list()['groups'], {'todo': [0, '0.00'], 'kept': [1, '100.00'], 'none': [0, '0.00'], 'done': [0, '0.00']})
-        # Neither the reconciliation, nor the suggestions, nor the dashboard take it. Manual Reco shows it when asked to.
+        # Neither the reconciliation, nor the suggestions, nor the dashboard take it. Manual Reco lists it with a mark, and a selection of all leaves it out.
         self.assertEqual((self.reco()['auto'], self.state(mine)), (0, 'open'))
         found = suggest.find(self.home, B, '0'); self.addCleanup(found.close); self.assertEqual(found.stats['total'], 0)
         self.assertEqual([(x['sub'], x['one'], x['held']) for x in dashboard.ready_list(self.home)['rows'] if x['sub'] == B], [(B, 0, 1)])
-        r = operations.search(self.home, dict(sub=B)); self.assertEqual(([x[0] for x in r['rows']], r['kept']), ([plus], 1))
-        r = operations.search(self.home, dict(sub=B, kept='1')); self.assertEqual((r['total'], r['kept']), (2, 0))
+        r = operations.search(self.home, dict(sub=B)); self.assertEqual(([x[0] for x in r['rows']], r['marks'], r['kinds'], r['every']), ([mine, plus], [('entry', f'Kept for {done["id"]}', done['id']), None], [['free', 'Open lines', 1], ['entry', 'In an entry', 1]], 2))
+        self.assertEqual({k: r[k] for k in ('ids', 'left')} if (r := operations.search(self.home, dict(sub=B, selection='all-filtered'))) else 0, dict(ids=[plus], left=1))
+        self.assertEqual([operations.search(self.home, dict(sub=B, show=k, selection='all-filtered'))['ids'] for k in ('entry', 'free', 'impact')], [[mine], [plus], []])
         self.assertEqual(operations.check(self.home, B, [mine, plus])['entries'], [done['id']])
         with self.assertRaisesRegex(ValueError, 'kept for entry E2A2A of another subnominal'):
             split.split(self.home, mine, [dict(aed='-40'), dict(aed='-60')], 'x', 'ana')

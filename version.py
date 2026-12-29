@@ -6,11 +6,13 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2026.12.14'
+NUMBER = '2026.12.15'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Excel files have document numbers as numbers, without separators and decimals; a line with other characters, such as 395090/26-27, stays text',
-    'Settings > Appearance: document numbers in Excel as numbers, with invoice numbers too, or as text',
+    'Manual Reco lists every line of the Exception Pool: also those in an entry, waiting for documents, and Exchange Impact lines, each with a mark',
+    'Buttons above the list show how many there are of each, and only those',
+    'Such lines can be matched by hand, and a reopened case puts each one back where it was',
+    'A line without a document is found by its invoice',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

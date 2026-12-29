@@ -125,27 +125,48 @@ def _filter(field,column,value,near):
  return part,args
 
 
+# What the list says apart of a line that is not simply open: those the Exception Pool shows are all here, so that nobody has to look for one.
+KINDS={'free':'Open lines','entry':'In an entry','waiting':'Waiting for documents','impact':'Exchange Impact'}
+_KIND="CASE WHEN {} THEN 'entry' WHEN i.state='pending' THEN 'waiting' WHEN i.branch='Exchange Impact' THEN 'impact' ELSE 'free' END"
+
+
+def _marks(c,ids):
+ """[(kind, words, entry)] or None for each of these lines, by their numbers."""
+ out={}
+ for n,uid,state,branch in c.execute(f"SELECT id,line_uid,state,branch FROM item WHERE id IN ({','.join(map(str,ids)) or 'NULL'})").fetchall():
+  ident,kept=holding.of(c,uid)
+  out[n]=('entry',f'Kept for {ident}' if kept else f'In entry {ident}',ident) if ident else ('waiting','Waits for its documents','') if state=='pending' else ('impact','Exchange Impact','') if branch=='Exchange Impact' else None
+ return [out[n] for n in ids]
+
+
 def search(home,q,allowed=None):
- """The open lines Manual Reco can take. Each field of q that is one of KEYS filters by a part of what the column shows."""
- sub=e.normalize_sub(q.get('sub',''));page,size=o.paging(q.get('page',0),q.get('size',25));where="i.sub=? AND i.state='open' AND i.branch<>'Exchange Impact'";args=[sub];kept=0
+ """The lines of a subnominal for Manual Reco: every one the Exception Pool lists. Each field of q that is one of KEYS filters by a part of what
+ the column shows. show: only one of KINDS. Lines of an entry are listed, but a selection of all leaves them to its posting unless show asks for them."""
+ sub=e.normalize_sub(q.get('sub',''));page,size=o.paging(q.get('page',0),q.get('size',25));where="i.sub=? AND i.state IN ('open','pending')";args=[sub];show=str(q.get('show') or '')
+ if show and show not in KINDS:raise ValueError('Choose one of the listed kinds of lines.')
  if allowed is not None and sub not in allowed:raise ValueError('Subnominal is outside your assignments.')
  with closing(o.connect(home)) as c,c:
   c.execute('BEGIN');o.active(c,sub);cols=columns(c);held=holding.sql(c,'i.')
   for field in KEYS:
    value=str(q.get(field,'')).strip()
    if len(value)>500:raise ValueError('Filter too long.')
-   if value:found,extra=_filter(field,cols[field],value,field=='doc' and q.get('conjunction')=='1');where+=' AND '+found;args+=extra
-  if held!='0' and q.get('kept')!='1':  # lines that wait for the posting of an entry are listed only when asked for
-   kept=c.execute(f'SELECT count(*) FROM item i WHERE {where} AND {held}',args).fetchone()[0];where+=f' AND NOT {held}'
-  total=c.execute('SELECT count(*) FROM item i WHERE '+where,args).fetchone()[0]
+   if not value:continue
+   near=field=='doc' and q.get('conjunction')=='1';found,extra=_filter(field,cols[field],value,near)
+   if field=='doc' and not near:  # a line without a document shows its invoice there, and is found by it as in the Exception Pool
+    more,also=_filter('inv',cols['inv'],value,False);found=f"({found} OR trim(coalesce(i.doc,''))='' AND {more})";extra=[*extra,*also]
+   where+=' AND '+found;args+=extra
+  kind=_KIND.format(held);counts=dict(c.execute(f'SELECT {kind} AS kind,count(*) FROM item i WHERE {where} GROUP BY 1',args).fetchall())
+  if show:where+=f' AND {kind}=?';args.append(show)
+  total=counts.get(show,0) if show else sum(counts.values())
   page=min(page,max(0,(total-1)//size))
   if q.get('selection')=='all-filtered':
    # Only what the selection needs of each line: with many thousands the rest would take long to hand over.
+   if show!='entry' and counts.get('entry'):where+=f' AND NOT {held}'
    rows=c.execute('SELECT i.line_uid,i.aed FROM item i WHERE '+where+' ORDER BY i.id',args).fetchall()
-   return dict(ids=[r[0] for r in rows],aed=[r[1] for r in rows],total=total)
+   return dict(ids=[r[0] for r in rows],aed=[r[1] for r in rows],total=total,left=total-len(rows))
   ids=[r[0] for r in c.execute('SELECT i.id FROM item i WHERE '+where+' ORDER BY i.id LIMIT ? OFFSET ?',(*args,size,page*size))]
-  rows=[list(r) for r in c.execute(f"SELECT {','.join(cols[k] for k in KEYS)} FROM item i WHERE i.id IN ({','.join(map(str,ids)) or 'NULL'}) ORDER BY i.id")]
- return dict(rows=rows,keys=KEYS,headers=(*HEAD,*MORE.values()),total=total,page=page,limit=str(LIMIT),kept=kept)
+  rows=[list(r) for r in c.execute(f"SELECT {','.join(cols[k] for k in KEYS)} FROM item i WHERE i.id IN ({','.join(map(str,ids)) or 'NULL'}) ORDER BY i.id")];marks=_marks(c,ids)
+ return dict(rows=rows,marks=marks,keys=KEYS,headers=(*HEAD,*MORE.values()),total=total,page=page,limit=str(LIMIT),kinds=[[k,name,counts[k]] for k,name in KINDS.items() if counts.get(k)],every=sum(counts.values()))
 
 def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
  sub=e.normalize_sub(sub)
@@ -155,18 +176,18 @@ def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
   c.execute('BEGIN IMMEDIATE' if token is not None else 'BEGIN');period=o.active(c,sub)
   import sides
   sides.refuse(c,sub,'reco')
-  rows=list(c.execute("SELECT * FROM item WHERE sub=? AND state='open' AND branch<>'Exchange Impact' AND line_uid IN (SELECT value FROM json_each(?)) ORDER BY id",(sub,json.dumps(ids))))
-  if len(rows)!=len(ids):raise ValueError('Some selected lines are no longer open and eligible. Refresh your selection.')
+  rows=list(c.execute("SELECT * FROM item WHERE sub=? AND state IN ('open','pending') AND line_uid IN (SELECT value FROM json_each(?)) ORDER BY id",(sub,json.dumps(ids))))
+  if len(rows)!=len(ids):raise ValueError('Some selected lines are no longer open. Refresh your selection.')
   tol=tolerance(c,tol);net=o.eligible(rows,tol)
   if net is None:raise ValueError(f'Select both positive and negative lines whose net difference is at most AED {tol}.')
   proof=hashlib.sha256(json.dumps([[(r['line_uid'],r['row_token'],r['aed'],r['annotation_version']) for r in rows],str(tol)]).encode()).hexdigest()
   # Lines waiting for the posting of an entry may be matched by hand: they then count as cleared there.
   held=sorted({x for u in ids if (x:=holding.of(c,u)[0])})
-  if token is None:return dict(proof=proof,net=str(net),count=len(rows),limit=str(tol),maximum=str(maximum(c)),entries=held)
+  if token is None:return dict(proof=proof,net=str(net),count=len(rows),limit=str(tol),maximum=str(maximum(c)),entries=held,waiting=sum(r['state']=='pending' for r in rows))
   if token!=proof:raise ValueError('Selection or tolerance changed. Preview again.')
   from intake import reason_text
   reason=reason_text(reason)
-  code=o.next_code(c);o.move(c,sub,'Manual selection',rows,net,tol,'exchange',reason,False,period,code)
+  o.take_up(c,rows);code=o.next_code(c);o.move(c,sub,'Manual selection',rows,net,tol,'exchange',reason,False,period,code)
   # No line per reconciliation: the difference waits to be posted with others as one line.
   o.post_batch(c,code,sub,period,'exchange',net,line=False,note='Exchange Impact waits in the manual reco impact pool' if net else 'See match details')
   if net:c.execute('INSERT INTO manual_impact(code,sub,period,amount,tolerance,lines,actor,reason) VALUES(?,?,?,?,?,?,?,?)',(code,sub,period,str(net),str(tol),len(rows),getpass.getuser(),reason))

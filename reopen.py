@@ -16,10 +16,17 @@ from decimal import Decimal
 import archive
 import closed
 import engine as e
+import manual_items
 import offsets
 import pool
+import split
 
 LIMIT = 200
+# SQL for a line that comes back. A line that waited for its documents waits again: offsets.take_up() left its reason. An Exchange Impact line that
+# was itself offset belongs again to the reconciliation, or the reversal, it was made by.
+WAS = "CASE WHEN trim(coalesce(doc,''))='' AND branch<>'Exchange Impact' AND reason IN (?,?) THEN 'pending' ELSE 'open' END"
+OF = ("CASE WHEN branch<>'Exchange Impact' THEN '' WHEN filename LIKE 'Offset %' THEN substr(filename,8) WHEN filename LIKE 'Manual impact %' THEN substr(filename,15) "
+      "WHEN filename LIKE 'Reversal %' THEN coalesce((SELECT 'REV-'||v.child FROM group_reversal v WHERE v.line_uid=item.line_uid),'') ELSE '' END")
 HEAD = ('Group', 'Subnominal', 'Offset on', 'Document', 'Lines', 'Exchange Impact to take back AED', 'What happens')
 LINES = ('Group', 'Line ID', 'Accounting period', 'Document', 'Invoice', 'Accounted AED')
 
@@ -86,8 +93,6 @@ def _examine(c, g, allowed, chosen, found):
     members = c.execute("SELECT * FROM item WHERE reco_group=? AND sub=? AND state='offset' ORDER BY id", (child, sub)).fetchall()
     if len(members) < 2:
         raise ValueError(f'{link}: the lines of this group are not in the Offset Pool any more.')
-    if any(x['branch'] == 'Exchange Impact' for x in members):
-        raise ValueError(f'{link} has an Exchange Impact line among its lines and needs a separate review.')
     if sum((Decimal(x['aed']) for x in members), e.ZERO) != Decimal(g['residual']):
         raise ValueError(f'{link} no longer ties to its reconciliation.')
     code = g['code']
@@ -148,7 +153,7 @@ def reopen(home, keys, actor, allowed=None, proof=None, reason=''):
                 c.execute("UPDATE manual_impact SET state='cancelled',settled_by=? WHERE code=? AND state='waiting'", ('Reversal ' + x['link'], x['code']))
             c.execute('INSERT INTO group_reversal VALUES (?,?,?,?,?,?,?,?,?)', (child, x['link'], x['sub'], day, actor, reason, str(x['impact']), uid, len(x['members'])))
             c.executemany('INSERT INTO group_reversal_item VALUES (?,?,?)', ((child, m['line_uid'], json.dumps(dict(m))) for m in x['members']))
-            c.execute("UPDATE item SET state='open',reco_group='',next_source='',next_period='' WHERE reco_group=? AND sub=? AND state='offset'", (child, x['sub']))
+            c.execute(f"UPDATE item SET state={WAS},reco_group={OF},next_source='',next_period='' WHERE reco_group=? AND sub=? AND state='offset'", (split.REST, manual_items.WAITS, child, x['sub']))
             # Lines an entry had cleared wait for its posting again.
             c.executemany("UPDATE item SET remarks=(SELECT n.remark FROM item_account a JOIN entry n ON n.id=a.entry WHERE a.line_uid=item.line_uid) WHERE id=? AND remarks=? "
                           "AND EXISTS(SELECT 1 FROM item_account a JOIN entry n ON n.id=a.entry WHERE a.line_uid=item.line_uid AND n.state='waiting')", [(m['id'], cleared) for m in x['members']])

@@ -1459,6 +1459,9 @@ tr[data-taken]>td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
 tr[data-taken=kept]>td:first-child{box-shadow:inset 3px 0 0 var(--good)}
 html[data-density] .page button.taken-mark{min-height:0;padding:2px 9px;border-radius:11px;border-color:transparent;box-shadow:none;background:var(--warn-14);color:var(--warn);font-size:11.6px;font-weight:620;white-space:nowrap}
 html[data-density] .page button.taken-mark[data-kept]{background:var(--good-14);color:var(--good)}
+/* In Manual Reco: what is special about a line, below its ID. */
+.line-mark{display:inline-block;padding:2px 9px;border-radius:11px;background:var(--accent-08,color-mix(in srgb,var(--accent) 8%,transparent));color:var(--sub);font-size:11.6px;font-weight:600;white-space:nowrap}
+#manual-grid td>:is(.line-mark,.taken-mark){display:block;width:fit-content;margin:3px 0 0 23px}
 html[data-density] .page button.taken-mark:hover{filter:brightness(.97);text-decoration:underline}
 .tabs button[data-due]{position:relative}
 .tabs button[data-due]::after{content:"";position:absolute;top:5px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--warn)}

@@ -52,9 +52,9 @@ class Operations(unittest.TestCase):
    add('M164','TARGET',502,state='cleared');add('M164','TARGET',503,branch='Exchange Impact');add('M692','TARGET',504)
   q=dict(sub='M164',doc='target',size=25)
   pages=[op.search(self.home,q|dict(page=i),{'M164'})['rows'] for i in range(2)]
-  self.assertEqual([len(x) for x in pages],[25,7])
+  self.assertEqual([len(x) for x in pages],[25,8])  # the Exchange Impact line as well, not the one that was cleared
   selected=op.search(self.home,q|dict(page=99,selection='all-filtered'),{'M164'})
-  self.assertEqual(selected,dict(total=32,ids=[r[0] for r in pages[0]+pages[1]],aed=[r[9] for r in pages[0]+pages[1]]))
+  self.assertEqual(selected,dict(total=33,ids=[r[0] for r in pages[0]+pages[1]],aed=[r[9] for r in pages[0]+pages[1]],left=0))
   # There is no limit to the number of lines.
   with closing(pool.db(self.home)) as c,c:
    for i in range(900):pool.insert(c,'M692','2026-09','SLP','MANY','','','AED','1','5.00' if i%2 else '-5.00','x',i,'open')

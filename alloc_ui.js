@@ -102,7 +102,7 @@
 
   /* ---- 4. the tab Options ---- */
   const TEXT = {
-    'entry-keep': ['Keep the lines of an entry for its posting', 'The reconciliation, its proposals and the suggested matches leave the lines of an entry alone until its posting clears them. Manual Reco lists them only when you tick it.', 'The lines of an entry can be matched like any other line. Its posting then finds nothing to clear.'],
+    'entry-keep': ['Keep the lines of an entry for its posting', 'The reconciliation, its proposals and the suggested matches leave the lines of an entry alone until its posting clears them. Manual Reco lists them with a mark.', 'The lines of an entry can be matched like any other line. Its posting then finds nothing to clear.'],
     'entry-currency': ['Post Exchange by currency', 'An account that has one line for the whole entry, such as Exchange, gets one line for each currency on both sides. Its reconciliation code is currency, day (MMDDYY) and subnominal, for example USD122926692, and the posting is found by it.', 'The 17029 side has a line for each document, and Exchange one line for all of them.'],
     'entry-allocate': ['Allocation', 'A subnominal that receives a transfer keeps its own lines for it. Its Exception Pool marks the document, and the tab Allocation shows what is still to be chosen.', 'Transfers are only listed. No line of the other subnominal is kept.'],
     'entry-allocate-auto': ['Keep an exact line without asking', 'When one open line of the document has the amount of the entry, or all of them together have it, up to AED 0.10, they are kept at once. Lines that already have an account are asked about.', 'Somebody chooses the lines of every transfer.'],
