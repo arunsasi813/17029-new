@@ -71,6 +71,11 @@
     for (const k of want.filter(k => filterNames.has(k) && !FIELDS.some(f => f[0] === k))) { const x = node('input', { autocomplete: 'off', spellcheck: 'false', maxlength: '200', placeholder: 'Any part', value: kept.get(k) || '', oninput: write }); extra.set(k, x); before.before(node('label', { class: 'more-filter' }, now?.columns.find(c => c[0] === k)?.[1] || filterNames.get(k), x)); }
     write();
   }
+  /* The list was opened from elsewhere with filters of its own: the added ones are emptied, and a filter that counts is there to be seen. */
+  window.poolAsked = () => {
+    for (const x of extra.values()) x.value = ''; form.elements.order.value = ''; write(); const want = now?.filters || FIELDS.map(f => f[0]);
+    for (const [k] of FIELDS) form.elements[k].closest('label').hidden = !want.includes(k) && !form.elements[k].value;
+  };
   async function look() {
     try { const r = await route('layout-list', { kind: 'screen' }); heads = new Map(r.columns); filterNames = new Map(r.filters); now = r.rows.find(x => x.id === r.now)?.spec || null; filters(); } catch (e) { now = null; }
   }

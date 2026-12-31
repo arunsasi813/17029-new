@@ -94,7 +94,7 @@
   function openLines(q) {
     for (const k of ['sub', 'period', 'doc']) poolForm[k].value = q[k] || '';
     for (const k of ['remark', 'account']) { const v = q[k] || ''; if (![...poolForm[k].options].some(o => o.value === v)) poolForm[k].append(new Option(v.startsWith('REVIEW:') ? 'Review comment' : v, v)); poolForm[k].value = v; }
-    localPages.pool = leftAt = 0; navigate('pool'); window.scrollTo(0, 0);
+    window.poolAsked?.(); localPages.pool = leftAt = 0; navigate('pool'); window.scrollTo(0, 0);
   }
   const total = () => { let n = 0n; for (const x of ticks.values()) { if (!x) return null; n += cents(x[2]); } return plain(n); };
   const ticked = () => { const n = total(); return `${some(ticks.size, 'line')} ticked${n === null ? '' : `, AED ${amount(n)}`}`; };

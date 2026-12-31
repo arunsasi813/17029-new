@@ -63,7 +63,7 @@
   for (const b of document.querySelectorAll('.top-tabs [data-tab]')) b.onclick = () => window.openTab(b.dataset.tab);
   /* Open the Exception Pool with a filter: sub, period, doc, remark. */
   window.openLines = go => {
-    const f = el('pool-filter').elements; for (const k of ['sub', 'period', 'doc', 'remark', 'account']) f[k].value = go[k] || '';
+    const f = el('pool-filter').elements; for (const k of ['sub', 'period', 'doc', 'remark', 'account']) f[k].value = go[k] || ''; window.poolAsked?.();
     localPages.pool = leftAt = 0; if (go.case) return window.openCase(go.case); if (go.page === 'manual') return window.manualShow(go.sub, go.issue ? { issue: go.issue } : {}); navigate(go.page === 'ar-manual' ? 'ar' : go.page || 'pool'); if (go.page === 'ar-manual') window.showManual();
   };
   let begun = false;
@@ -269,8 +269,7 @@
   /* Open AED by accounting month: one column a month, with its figures on hover, on focus and in a table. */
   const short = n => { const a = Math.abs(n), [d, u] = a >= 1e9 ? [1e9, 'B'] : a >= 1e6 ? [1e6, 'M'] : a >= 1e4 ? [1e3, 'K'] : [1, '']; return (n / d).toLocaleString('en-GB', { maximumFractionDigits: 1 }) + u; };
   function openPool(sub, period) {
-    const f = el('pool-filter').elements;
-    f.sub.value = sub; f.period.value = period; f.doc.value = f.remark.value = f.account.value = ''; localPages.pool = leftAt = 0; navigate('pool');
+    window.openLines({ sub, period });
   }
   /* The number of things to do, in the menu and on the first card of the Overview. */
   window.todoCount = () => {
