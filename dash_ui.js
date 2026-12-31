@@ -93,6 +93,7 @@
     chipLast.hidden = !bar.classList.contains('tight') && rail.clientHeight > 0; chipLast.replaceChildren(node('button', { type: 'button', title: tip, onclick: open_ }, 'Released to ', node('strong', { text: month(r.month) })));
   }
   /* The financial year, April to March, as twelve marks: released by all, by some, not yet. */
+  window.yearStrip = yearStrip;
   function yearStrip(r, letters = false) {
     const [y, m] = r.month.split('-').map(Number), first = m < 4 ? y - 1 : y, low = r.behind.reduce((x, [, b]) => b < x ? b : x, r.month);
     return node('span', { class: 'year-strip', 'aria-hidden': 'true' }, ...Array.from({ length: 12 }, (_, i) => { const n = (i + 3) % 12, k = `${first + (i > 8)}-${String(n + 1).padStart(2, '0')}`; return node('i', { 'data-is': k <= low ? 'done' : k <= r.month ? 'part' : null, title: month(k) }, letters ? node('em', { text: 'JFMAMJJASOND'[n] }) : null); }));

@@ -638,7 +638,7 @@
     const few = (list, draw) => { list.slice(0, 4).forEach(draw); if (list.length > 4) add(1, `${some(list.length - 4, 'more subnominal')} like this.`, 'See', () => navigate(list === r.gaps ? 'pool-gap' : 'pool-tags')); };
     few(r.gaps, ([sub, aed]) => add(1, `${sub}: OF and the open pool differ by AED ${amount(aed)}.`, 'See why', () => window.openGap(sub), 'bad'));
     few(r.ready, ([sub, n, given]) => given ? add(1, `${sub}: ${some(given, 'reviewed line is', 'reviewed lines are')} ready for an entry${n > given ? `, ${count(n - given)} still without an account` : ''}.`, 'Preview the entry', () => newEntry(sub)) : add(1, `${sub}: ${some(n, 'reviewed line has', 'reviewed lines have')} no account yet.`, 'Give one', () => load().then(() => { ticks.clear(); every = null; openLines({ sub, remark: lists.ready, account: 'NONE' }); })));
-    onMenu(r); box.hidden = !rows.length; box.replaceChildren(node('h2', { id: 'home-todo-title', text: 'To do' }), node('ul', { class: 'todo' }, ...rows));
+    onMenu(r); box.replaceChildren(node('ul', { class: 'todo' }, ...rows)); window.todoCount();
   };
 
   /* ---- opening the screens ---- */

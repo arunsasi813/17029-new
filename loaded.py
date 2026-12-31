@@ -76,6 +76,18 @@ def files(home, off=()):
     return sorted(out, key=lambda f: (f['at'], f['id']), reverse=True)
 
 
+def versions(home):
+    """The sources of which a month has several official files, where one is chosen to count: [dict(role, month, now, files: [[ID, name, lines, when]])].
+    now is None while all of them count. Files with their own months or subnominals are not among them: they are replaced, not chosen."""
+    out = {}
+    with closing(e.db(home)) as c:
+        chosen = {(r['role'], r['period']): r['file'] for r in c.execute('SELECT role,period,file FROM active_generation_input')}
+        for r in c.execute("SELECT f.id,f.role,f.coverage,f.name,f.row_count,f.uploaded FROM files f WHERE f.kind='official' AND f.role<>'SLP' AND NOT EXISTS(SELECT 1 FROM intake i WHERE i.file=f.id) "
+                           'AND NOT EXISTS(SELECT 1 FROM intake_archive a WHERE a.file=f.id) ORDER BY f.coverage DESC,f.role,f.id DESC'):
+            out.setdefault((r['role'], r['coverage']), []).append([r['id'], r['name'], r['row_count'], _minute(r['uploaded'])])
+    return [dict(role=role, month=month, now=chosen.get((role, month)), files=rows) for (role, month), rows in out.items() if len(rows) > 1]
+
+
 def _span(period):
     """The months of '2026-09' or '2026-09 to 2026-11'."""
     first, _, last = str(period or '').partition(' to ')

@@ -154,7 +154,7 @@ TABLES = {'exception': ('pool.view',), 'opening_lines': ('pool.view',), 'all_ite
           'short_over': ('short.view',), 'emd': ('emd.view',), 'rates': ('rates.view',), **dict.fromkeys(('ccd', 'input'), ('inputs.view',)), 'opening_log': ('setup.opening',), 'scope': (), 'release': ()}
 
 # The parts a screen is for: it is offered while one of them is on. The other screens are for everybody, or for administrators.
-PAGES = {'dash': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances',
+PAGES = {'dash': 'home.figures', 'todo': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances',
          'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'compute': 'pool.next|pool.reissue|pool.compute|pool.others', 'pool-split': 'pool.split', 'pool-notes': 'pool.notes|pool.bulk',
          'pool-checks': 'pool.inter|pool.conjunction', 'pool-registers': 'pool.registers', 'pool-share': 'pool.share', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'issues': 'issues.view', 'offsets': 'offsets.view',
          'ar': 'ar.view', 'lg': 'lg.view', 'raf': 'raf.view', 'paid': 'paid.view', 'emd': 'emd.view', 'tickets': 'reissue.view', 'short': 'short.view', 'doc360': 'doc360.search',
@@ -229,7 +229,7 @@ def _document(q):
 # What an operation needs: parts that must all be on; with | between them, one of them is enough. A function works it out from the request.
 OPS = {
     # input files, exchange rates and the registers
-    'dashboard': ['home.figures'], 'dashboard-comments': ['home.figures'], 'dashboard-items': ['home.figures', 'pool.view'], 'dashboard-export': ['home.figures', 'files.save'], 'files': ['inputs.view'], 'files-board': ['inputs.view'], 'originals': ['inputs.original'], 'original-save': ['inputs.original', 'files.save'], 'files-who': ['inputs.load'], 'ccd': ['inputs.view'], 'upload': ['inputs.load'], 'activate': ['inputs.remove'], 'source-remove': ['inputs.remove'],
+    'dashboard': ['home.figures'], 'dashboard-comments': ['home.figures'], 'overview-documents': ['home.figures', 'pool.view'], 'dashboard-items': ['home.figures', 'pool.view'], 'dashboard-export': ['home.figures', 'files.save'], 'files': ['inputs.view'], 'input-versions': ['inputs.view'], 'files-board': ['inputs.view'], 'originals': ['inputs.original'], 'original-save': ['inputs.original', 'files.save'], 'files-who': ['inputs.load'], 'ccd': ['inputs.view'], 'upload': ['inputs.load'], 'activate': ['inputs.remove'], 'source-remove': ['inputs.remove'],
     'files-pick': _picked, 'files-load': _loaded, 'register-files': _role('view'), 'register-month': _role('correct'), 'register-remove': _role('correct'), 'register-export': _role('export'),
     'ccd-diff-list': ['inputs.difference'], 'ccd-diff-pick': ['inputs.difference'], 'ccd-diff-load': ['inputs.difference'], 'ccd-diff-export': ['inputs.difference'],
     **dict.fromkeys(('input-review-files', 'input-review-setup', 'input-review-check', 'input-review-values', 'input-review-changes', 'input-review-run', 'input-review-detail', 'input-review-export'), ['inputs.review']),
@@ -283,7 +283,7 @@ OPS = {
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save', 'review-save', 'switch-save', 'switch-list'), ['setup.accounts']),
 }
 # The app itself, lists that several screens need, a person's own settings, and what only administrators have.
-ALWAYS = set('report-logo report-logo-pick report-logo-save reco-due closing-day closing-day-save prepared-switch prepared-clear update-start update-state update-save service-seen service-detail maintenance-save maintenance-extend maintenance-say maintenance-end maintenance-through release-pick release-own release-publish release-withdraw open-tab sub-parts year-list year-lost year-open year-periods year-follow year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now jobs-all job-stop names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
+ALWAYS = set('look look-save report-logo report-logo-pick report-logo-save reco-due closing-day closing-day-save prepared-switch prepared-clear update-start update-state update-save service-seen service-detail maintenance-save maintenance-extend maintenance-say maintenance-end maintenance-through release-pick release-own release-publish release-withdraw open-tab sub-parts year-list year-lost year-open year-periods year-follow year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now jobs-all job-stop names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
              'coord-status coord-leave coord-request coord-reply coord-force coord-data-share coord-data-copy coord-shared-test coord-shared-save coord-shared-clear '
              'settings-users settings-group-save settings-group-remove settings-user-save settings-user-remove settings-staff-add settings-folder-pick settings-folder-save settings-folder-open settings-history '
              'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean originals-clear restore-pick restore-apply'.split())
@@ -435,12 +435,16 @@ def trim_overview(r, off):
     todo = {k: type(v)() if k in gone - {'tags'} or k == 'tags' and not on(off, 'pool.share') else v for k, v in r['todo'].items()}  # an empty list, or none
     out = dict(r, todo=dict(todo, gaps=todo['gaps'] if on(off, 'pool.gap') else []), registers={k: v for k, v in r['registers'].items() if on(off, dict(ROLES, **{'Short / Over': 'short'})[k] + '.view')})
     if not on(off, 'pool.view'):
-        out.update(open=None, ageing=[], close=[])
+        out.update(open=None, ageing=[], close=[], by_sub={}, amounts=dict(out['amounts'], open=None))
     if not on(off, 'pool.gap'):
         out['close'] = [dict(x, gap=None) for x in out['close']]
     for key, parts in (('pending', 'ar.view'), ('waiting', 'manual.impact')):
         if not on(off, parts):
             out[key] = None
+            if key == 'pending':
+                out['amounts'] = dict(out['amounts'], ar=None, manual=None)
+            else:
+                out['post'] = None
     if all(x in off for x in MATCHES):
         out['proposals'] = None
     if not on(off, 'inputs.view'):

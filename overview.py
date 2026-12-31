@@ -7,6 +7,7 @@ import emd
 import engine as e
 import entries
 import intake
+import movement
 import of_gap
 import offsets
 import operations
@@ -32,22 +33,27 @@ def _inputs(c):
 
 
 def _pool(p):
-    """(by month, by subnominal) of the open and pending lines: count and AED."""
+    """(by subnominal and month, by subnominal, by kind) of the open and pending lines: count and AED. kind: open, ar (invoices that wait) or manual."""
     aed = e.cents('aed')
-    months, subs = {}, {}
-    for sub, period, state, n, net in p.execute(f"SELECT sub,period,state,count(*),sum({aed}) FROM item WHERE state IN ('open','pending'){sides.only(p)} GROUP BY sub,period,state"):
-        m = months.setdefault(period, [0, 0])
+    months, subs, kinds = {}, {}, {k: [0, 0] for k in ('open', 'ar', 'manual')}
+    for sub, period, state, slp, n, net in p.execute(f"SELECT sub,period,state,branch='SLP',count(*),sum({aed}) FROM item WHERE state IN ('open','pending'){sides.only(p)} GROUP BY 1,2,3,4"):
+        m, kind = months.setdefault(sub, {}).setdefault(period, [0, 0]), kinds['open' if state == 'open' else 'manual' if slp else 'ar']
         s = subs.setdefault(sub, dict(open=0, pending=0, net=0, oldest=period))
         s[state] += n
         s['net'] += net
         s['oldest'] = min(s['oldest'], period)
         for i, v in enumerate((n, net)):
             m[i] += v
-    return months, subs
+            kind[i] += v
+    return months, subs, kinds
 
 
-def _ageing(months):
+def _ageing(by_sub):
     """The latest MONTHS months with open lines, and everything before them as one row: [month, lines, AED]."""
+    months = {}
+    for some in by_sub.values():
+        for m, x in some.items():
+            months[m] = [a + b for a, b in zip(months.get(m, (0, 0)), x)]
     latest = sorted(months)[-MONTHS:]
     rows = [[m, *months[m]] for m in latest]
     early = [v for m, v in months.items() if m not in latest]
@@ -74,9 +80,11 @@ def read(home, allowed=None):
     with closing(offsets.connect(home)) as p:
         operations.prepare(p)
         tickets.prepare(p)
-        months, subs_open = _pool(p)
+        months, subs_open, kinds = _pool(p)
         close = _close(p, subs_open)
         waiting = p.execute("SELECT count(*) FROM manual_impact WHERE state='waiting'" + sides.only(p)).fetchone()[0]
+        post = sum(operations.waiting(p).values(), e.ZERO)
+        release = movement.released(p, [r['sub'] for r in close])
         proposals = p.execute("SELECT count(*) FROM offset_proposal WHERE state='pending'" + sides.only(p)).fetchone()[0]
         released, subs = p.execute('SELECT max(period),count(DISTINCT sub) FROM release WHERE 1=1' + sides.only(p)).fetchone()
         kept = lambda lines: f"id NOT IN (SELECT file FROM main.line_archive WHERE tbl='{lines}')"  # files in use
@@ -94,6 +102,18 @@ def read(home, allowed=None):
     register['Reissue'] = reissue
     todo = entries.todo(home, allowed)
     todo['gaps'] = [[r['sub'], r['gap']] for r in close if r['active'] and Decimal(r['gap']) and (allowed is None or r['sub'] in allowed)]
-    return dict(todo=todo, open=sum(s['open'] for s in subs_open.values()), pending=sum(s['pending'] for s in subs_open.values()), ageing=_ageing(months), close=close, proposals=proposals, waiting=waiting,
+    said = lambda x: [x[0], str(e.from_cents(x[1]))]
+    return dict(todo=todo, amounts={k: said(v) for k, v in kinds.items()}, by_sub={s: {m: said(x) for m, x in v.items()} for s, v in sorted(months.items())}, months=MONTHS, post=str(e.round2(post)), release=release, open=sum(s['open'] for s in subs_open.values()), pending=sum(s['pending'] for s in subs_open.values()), ageing=_ageing(months), close=close, proposals=proposals, waiting=waiting,
                 released=released or '', subs=subs, inputs={k: list(v) for k, v in inputs.items()},
                 registers={k: [v[0], v[1] or ''] for k, v in register.items()}, rates=[fx[0], fx[1] or ''])
+
+
+def documents(home):
+    """How many documents the open exceptions of the screen are, from the figures the Dashboard keeps ready: the first time after a change they take a
+    moment, so the Overview asks for it by itself."""
+    import dashboard
+    with closing(offsets.connect(home)) as c, c:
+        c.execute('BEGIN')
+        subs = [r[0] for r in c.execute('SELECT sub FROM scope WHERE 1=1' + sides.only(c))]
+        with dashboard._Open(dashboard._facts(home, c), subs) as here:
+            return dict(documents=here.db.execute(f'SELECT count(*) FROM (SELECT DISTINCT sub,k FROM {here.lines} WHERE NOT pending)').fetchone()[0])

@@ -178,4 +178,8 @@
   window.partList = partList;
   const admin = window.shellOpen;
   window.shellOpen = id => { admin(id); if (id === 'admin') void partList(''); };
+  /* The last month of Generate Exceptions is the first one, until somebody enters another. */
+  const months_ = el('append').elements, until = months_.to_period; let ownEnd = false;
+  months_.from_period.addEventListener('input', () => { if (!ownEnd || !until.value) { until.value = months_.from_period.value; ownEnd = false; } });
+  until.addEventListener('input', () => { ownEnd = !!until.value && until.value !== months_.from_period.value; });
 })();

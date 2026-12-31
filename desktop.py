@@ -6,6 +6,7 @@ from threading import Lock, Timer, local
 from time import perf_counter
 from uuid import uuid4
 import engine
+import look as naming
 import related
 import ticket360
 import short_over
@@ -44,7 +45,7 @@ def valid_size(width,height):
 
 # How the app looks on this PC: preference -> (default, allowed values).
 LOOK={'theme':('system',{'system',*appearance.THEMES}),'shape':('soft',set(appearance.SHAPES)),'motion':('rise',set(appearance.MOTIONS)),'dash_kind':('glance',dashboard.SLIDES),'dash_move':('moved',{'moved','closing'}),'dash_style':('chart',{'chart','table','tiles','both'}),'dash_by':('doc',{'doc','line'}),'dash_group':('review',{'review','remark'}),'manual_columns':('period|doc|tag|branch|remarks|ccy|fc|aed',operations.Shown()),
-      'dash_show':('aed',{'aed','n','both'}),'dash_cards':('1',{'0','1'}),'dash_hide':('',dashboard.Hidden()),'dash_young':('split',set(dashboard.YOUNG)),'dash_asat':('month',{'month','today'}),'dash_off':('',dashboard.Hidden(True)),'dash_age_style':('table',{'table','chart'}),'dash_pct':('10',impact.Percent()),'dash_pcts':('',impact.Percent(True)),'dash_linked':('0',{'0','1'}),'dash_emdpaid':('0',{'0','1'}),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('1',{'0','1'}),'reco_mode':('exchange',{'exchange','no-line'}),'gen_rates':('differ',set(rates.WAYS)),'gen_interim':('0',{'0','1'}),'gen_part':('0',{'0','1'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
+      'dash_show':('aed',{'aed','n','both'}),'dash_cards':('1',{'0','1'}),'dash_hide':('',dashboard.Hidden()),'dash_young':('split',set(dashboard.YOUNG)),'dash_asat':('month',{'month','today'}),'home_chart':('columns',{'columns','line','bars','table'}),'dash_off':('',dashboard.Hidden(True)),'dash_age_style':('table',{'table','chart'}),'dash_pct':('10',impact.Percent()),'dash_pcts':('',impact.Percent(True)),'dash_linked':('0',{'0','1'}),'dash_emdpaid':('0',{'0','1'}),'reco_once':('all',set(offsets.AT_ONCE)),'reco_others':('1',{'0','1'}),'reco_mode':('exchange',{'exchange','no-line'}),'gen_rates':('differ',set(rates.WAYS)),'gen_interim':('0',{'0','1'}),'gen_part':('0',{'0','1'}),'dash_pick':('all',{'all','debit','credit'}),'rail':('0',{'0','1'}),
       'effects':('on',{'on','off'}),'report_style':(report_style.DEFAULT,set(report_style.STYLES)),'document_numbers':('documents',set(report_style.NUMBERS))}
 
 
@@ -539,7 +540,7 @@ class Bridge:
     def _page(self,tab,go=None,year=''):
         """Load the page anew: for a tab, for the lines to open there, for a closed year."""
         if tab not in ('dash','debit','credit'):raise ValueError('Choose Debit or Credit.')
-        html=appearance.dress(self._html or appearance.page(),self._prefs,tab,go,year)
+        html=naming.dress(appearance.dress(self._html or appearance.page(),self._prefs,tab,go,year),naming.current(self._home))
         Timer(.15,lambda:self._window.load_html(html)).start()  # after this answer has reached the page that asks
         return None
 
@@ -719,6 +720,13 @@ class Bridge:
         if op=='sub-overview':return movement.overview(self._data)
         if op=='sub-movement':
             with closing(offsets.connect(self._data)) as c:return dict(movement.table(c,[engine.normalize_sub(q.get('sub',''))]),headers=movement.HEAD,lines=movement.lines(c,[engine.normalize_sub(q.get('sub',''))]))
+        if op=='look':return naming.read(self._data)
+        if op=='look-save':
+            names=naming.save(self._data,q,self._actor)
+            try:self._window.set_title(names['app'])
+            except Exception:logging.exception('The name of the window could not be changed')  # it is there at the next start
+            return names
+        if op=='overview-documents':return overview.documents(self._data)
         if op=='report-logo':return report_logo.info(self._data)
         if op=='report-logo-pick':
             path=self._dialog(slot='Logo')
@@ -1033,6 +1041,7 @@ class Bridge:
             if not path: raise ValueError('Choose an input file first.')
             return self._start(self._upload,path,q)
         if op=='ccd': return self._start(engine.ccd_lookup,self._data,q['invoice'],q['currency'],q['period'],q['expected'])
+        if op=='input-versions':return loaded.versions(self._data)
         if op=='activate':
             with self._lock:
                 if self._busy(('compute',)): raise ValueError('Wait for the current job to finish.')
@@ -1292,7 +1301,7 @@ def main():
                 logging.exception('The storage upgrade failed')
                 window.load_html(message_page('This data folder could not be prepared for this version',f'{exc} Your data was not changed. Close any other window of the app, check the free space on the drive, and start the app again. Details are in desktop.log.'))
                 return
-        window.load_html(appearance.dress(html,b._prefs))
+        names=naming.current(home);window.set_title(names['app']);window.load_html(naming.dress(appearance.dress(html,b._prefs),names))
         for kind,message in messages:
             if message: b._coord._notify(kind,message)
         notices()
@@ -1302,8 +1311,9 @@ def main():
             screen=webview.screens[0]
             w=min(w,max(420,screen.width-40)); h=min(h,max(360,screen.height-75))
         except (IndexError,AttributeError,RuntimeError): pass
-        first=branding.page(*(branding.JOINING if joining else branding.UPGRADING),busy=True) if joining or upgrading else appearance.dress(html,b._prefs)
-        b._window=webview.create_window('Project 17029 | Reconciliation',html=first,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
+        names=naming.current(home)
+        first=branding.page(*(branding.JOINING if joining else branding.UPGRADING),busy=True) if joining or upgrading else naming.dress(appearance.dress(html,b._prefs),names)
+        b._window=webview.create_window(names['app'],html=first,js_api=b,width=w,height=h,min_size=(420,360),text_select=True)
         b._window.events.closing += b._save_size_on_close
         if joining or upgrading: webview.start(opening,b._window,gui='edgechromium', debug=False, http_server=False)
         else:

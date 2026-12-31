@@ -11,9 +11,9 @@
   const note = node('div', { id: 'reco-note', class: 'year-note', role: 'status', hidden: true }); el('year-note').after(note);
   /* It stays on the Overview's list of what waits, also after Later. */
   function toDo() {
-    const box = el('home-todo'); if (!box) return; box.querySelector('#todo-reco')?.remove(); if (!rows.length) return;
-    if (!box.querySelector('ul.todo')) box.replaceChildren(node('h2', { id: 'home-todo-title', text: 'To do' }), node('ul', { class: 'todo' }));
-    box.querySelector('ul.todo').prepend(node('li', { id: 'todo-reco', 'data-tone': 'bad' }, node('span', { text: `New exceptions wait for the reconciliation by document: ${told(rows)}.` }), button('Reconcile', () => toReco(rows[0])))); box.hidden = false;
+    const box = el('home-todo'); if (!box) return; box.querySelector('#todo-reco')?.remove(); if (!rows.length) return window.todoCount();
+    if (!box.querySelector('ul.todo')) box.replaceChildren(node('ul', { class: 'todo' }));
+    box.querySelector('ul.todo').prepend(node('li', { id: 'todo-reco', 'data-tone': 'bad' }, node('span', { text: `New exceptions wait for the reconciliation by document: ${told(rows)}.` }), button('Reconcile', () => toReco(rows[0])))); window.todoCount();
   }
   const others = window.homeTodo; window.homeTodo = r => { others(r); toDo(); };
   let rows = [], looked = 0; const all = (how = '?') => root.dataset.tab === 'dash' ? how + 'whole=1' : '';  // the Dashboard is about both sides
@@ -67,6 +67,7 @@
   };
   const upload = el('upload'), early = node('p', { class: 'confirm', id: 'upload-early', role: 'status', hidden: true }); upload.querySelector('button:not([type=button])').before(early);
   const warn = () => { const f = upload.elements, text = f.kind.value === 'official' ? window.closingSays(f.role.value, f.period.value) : ''; early.hidden = !text; early.textContent = text; };
+  window.uploadShown = async () => { await window.closingLook(); warn(); };
   upload.addEventListener('input', warn); upload.addEventListener('change', warn); el('upload-one').addEventListener('toggle', async () => { await window.closingLook(); warn(); });
 
   const said = line(), monthSaid = line(), history = node('div'), dates = node('div');

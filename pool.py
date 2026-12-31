@@ -120,6 +120,7 @@ def _schema(c):
  from issue_groups import prepare as prepare_issues
  from attachments import prepare as prepare_attachments
  from manual_invoices import prepare as prepare_invoices
+ from look import prepare as prepare_look
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -149,6 +150,7 @@ def _schema(c):
  prepare_parts(c)
  prepare_issues(c)
  prepare_invoices(c)
+ prepare_look(c)
  prepare_attachments(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)

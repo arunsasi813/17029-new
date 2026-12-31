@@ -86,7 +86,7 @@
       b.scrollIntoView({ block: 'nearest' });
     }
     hideThemes();
-    if (id === 'home') overview();
+    if (id === 'home' || id === 'todo') overview();
     if (id === 'doc360') { window.archiveLook?.(); window.aheadShown?.(); }
     if (registers[id] && registers[id].auto) registers[id].load(0);
   };
@@ -94,7 +94,7 @@
   /* ---- what is switched off for this person (features.py): it is refused by the app in any case, and not shown here ----
      A control names its parts in data-part, and is hidden when one of them is off. SHOWS: the controls that are in the page from the start. */
   const SHOWS = {
-    'home.figures': '#home-tiles,#home-todo,#home-chart,#home-close,#home-registers,h2:has(+#home-registers)', 'inputs.load': '#upload-one', 'inputs.remove': 'details:has(>#activate)',
+    'home.figures': '#home-tiles,#home-month,#home-todo,#home-chart,#home-close,#home-registers,h2:has(+#home-registers)', 'inputs.load': '#upload-one', 'inputs.remove': '#input-versions',
     'generate.draft': '#append', 'generate.manual': '#month-panel', 'generate.release': '#release-box', 'pool.export': '#pool-export', 'pool.split': '#line-split-open', 'pool.splits': '#split-many', 'pool.notes': '#page-pool-notes .panel:has(#annotation-lookup)', 'pool.bulk': '#page-pool-notes .panel:has(#notes-box)',
     'entries.accounts': '#pool-ticks,#line-account-open,#annotation-account,#pool-grid .pick', 'reco.approve': '#reco-review,#reco-select-all,#reco-grid .row-detail', 'manual.match': '#manual-find,#manual-selection-bar,#manual-grid,.pager:has(>#manual-prev),#manual-commit', 'manual.impact': '#manual-impact',
     'offsets.export': '#offset-export,#detail-xlsx', 'offsets.reopen': '#reopen-panel,#offsets-grid .pick', 'ar.breakup': '#ar-clear>.actions:has([data-slot]),#ar-clear>p:first-child', 'ar.ccd': '#ar-clear>.actions:has(#ar-ccd),#ar-clear>.actions+p',
@@ -138,7 +138,7 @@
   window.rightsChanged = async now => {
     if (token === null || now === token) return;
     token = now;
-    try { const d = await route('settings-status', {}); if (d.token === undefined && denied) return; window.applyRights(d); window.toast?.('An administrator changed what you can do in this workspace. The menu and the screens show it now.'); if (!el('page-home').hidden) overview(); } catch (e) { /* asked again with the next change */ }
+    try { const d = await route('settings-status', {}); if (d.token === undefined && denied) return; window.applyRights(d); window.toast?.('An administrator changed what you can do in this workspace. The menu and the screens show it now.'); if (!el('page-home').hidden || !el('page-todo').hidden) overview(); } catch (e) { /* asked again with the next change */ }
   };
   window.refreshRights = async () => { try { window.applyRights(await route('settings-status', {})); } catch (e) { /* the next change asks again */ } };
   document.addEventListener('DOMContentLoaded', () => { if (window.rights) window.applyRights(window.rights); });  // the answer came before the page was complete
@@ -223,6 +223,19 @@
       const pen = sheet.getContext('2d'); pen.imageSmoothingQuality = 'high'; pen.drawImage(picture, 0, 0, sheet.width, sheet.height); await keepLogo({ kind: 'own', name: r.name, data: sheet.toDataURL('image/png') }, 'The reports have this picture from now on.');
     } catch (e) { logoSaid.textContent = e.name === 'EncodingError' ? 'This picture cannot be read. Use a PNG or JPG file.' : e.message; }
   }
+  /* The names of the app and the style of its Overview, for everybody (look.py). */
+  const namesSaid = node('p', { role: 'status' }), namesForm = node('form', {}), styleGrid = node('div', { class: 'style-grid', role: 'group', 'aria-label': 'Style of the Overview' }), namesNote = node('p', { class: 'sub' }), namesLog = node('details', { hidden: true });
+  el('appearance').after(node('div', { class: 'close-panel', id: 'app-names' }, node('h2', { text: 'Names and Overview' }), node('p', { text: 'The title and the subtitle at the top left, the name of the window, and the style of the Overview. They count for everybody. The program file, the data folder and the reports keep their names.' }), namesForm, node('h3', { text: 'Style of the Overview' }), styleGrid, namesNote, namesLog, namesSaid));
+  async function appNames(r) {
+    try { r ||= await route('look', {}); } catch (e) { namesSaid.textContent = e.message; return; }
+    const can = window.rights?.level === 'admin' && !root.dataset.year, put = (name, label, most) => { const x = node('input', { name, maxlength: String(most), value: r[name], placeholder: r.usual[name], autocomplete: 'off', disabled: !can }); return node('label', {}, label, x); };
+    namesForm.replaceChildren(node('div', { class: 'forms' }, put('title', 'Display title', 40), put('subtitle', 'Subtitle', 60), put('app', 'App name (window and task bar)', 80)), can ? node('div', { class: 'pager' }, node('button', { class: 'primary', text: 'Save the names' }), node('button', { type: 'button', text: 'As delivered', onclick: () => keepNames({ title: '', subtitle: '', app: '' }, 'The names are as delivered.') })) : '');
+    styleGrid.replaceChildren(...r.styles.map(([k, name, text]) => node('button', { type: 'button', class: 'style-card', 'aria-pressed': String(k === r.overview), disabled: !can && k !== r.overview, onclick: () => can && keepNames({ overview: k }, `The Overview is shown as ${name} from now on.`) }, node('span', { class: 'home-art', 'data-art': k, 'aria-hidden': 'true' }, ...Array.from({ length: 7 }, () => node('i'))), node('span', {}, name, node('small', { text })))));
+    namesNote.textContent = can ? 'Others see a change when they switch between Dashboard, Debit and Credit, or start the app again.' : 'Only an administrator can change these.'; namesLog.hidden = !r.history.length; namesLog.replaceChildren(node('summary', { text: 'Who changed what' }), table(['What', 'Set to', 'By', 'On (UTC)'], r.history.map(h => [h[0], h[1], window.person(h[2]), h[3]])));
+    document.querySelector('.identity strong').textContent = r.title; document.querySelector('.identity span').textContent = r.subtitle; document.title = r.app; root.dataset.overview = r.overview;
+  }
+  async function keepNames(q, text) { namesSaid.textContent = 'Saving…'; try { await appNames(await route('look-save', q)); namesSaid.textContent = text; } catch (e) { namesSaid.textContent = e.message; } }
+  namesForm.onsubmit = e => { e.preventDefault(); void keepNames(formValues(namesForm), 'The names are saved.'); };
   async function appearance() {
     if (!look) look = await route('appearance', {});
     return look;
@@ -244,9 +257,9 @@
   effects.onchange = () => { root.dataset.effects = effects.checked ? 'on' : 'off'; save({ effects: root.dataset.effects }); };
 
   window.shellPreferences = async p => {
-    prefs = p; paint(p.theme || 'system');
+    prefs = p; chart_.form = p.home_chart || 'columns'; paint(p.theme || 'system');
     root.dataset.rail = p.rail; root.dataset.effects = p.effects; if (p.shape) root.dataset.shape = p.shape; if (p.motion) root.dataset.motion = p.motion; effects.checked = p.effects === 'on';
-    try { await appearance(); themeCards(el('theme-grid')); shapeCards(el('shape-grid')); motionRow(); styleCards(); numbersRow(); void logos(); } catch (e) { el('theme-status').textContent = e.message; }
+    try { await appearance(); themeCards(el('theme-grid')); shapeCards(el('shape-grid')); motionRow(); styleCards(); numbersRow(); void logos(); void appNames(); } catch (e) { el('theme-status').textContent = e.message; }
   };
 
   /* ---- overview ---- */
@@ -259,10 +272,47 @@
     const f = el('pool-filter').elements;
     f.sub.value = sub; f.period.value = period; f.doc.value = f.remark.value = f.account.value = ''; localPages.pool = leftAt = 0; navigate('pool');
   }
-  function monthChart(rows) {
-    const box = el('home-chart');
-    box.hidden = rows.length < 2;
-    if (box.hidden) return box.replaceChildren();
+  /* The number of things to do, in the menu and on the first card of the Overview. */
+  window.todoCount = () => {
+    const list = el('home-todo').querySelectorAll('ul.todo>li'), n = list.length, b = document.querySelector('nav button[data-page=todo]'), chip = el('home-todo-count');
+    if (n) b.dataset.count = n > 99 ? '99+' : n; else delete b.dataset.count; b.title = n ? `To do: ${n}` : 'To do';
+    chip.hidden = !n; chip.replaceChildren(node('b', { text: count(n) }), n === 1 ? 'thing to do' : 'things to do'); chip.dataset.tone = el('home-todo').querySelector('li[data-tone=bad]') ? 'bad' : 'wait';
+    const none = el('home-todo').querySelector('.none'); none?.remove(); if (!n) el('home-todo').append(node('p', { class: 'none', text: 'Nothing waits for you.' }));
+  };
+  /* The month that was released last: large, with the months of the financial year below it. */
+  function lastMonth(r) {
+    const box = el('home-month'); box.hidden = !r; if (!r) return;
+    const text = r.opening ? 'Opening balance' : r.behind.length ? `${count(r.n)} of ${count(r.of)} subnominals` : `All ${count(r.of)} subnominals`, [name, year] = month(r.month).split(' ');
+    box.replaceChildren(node('small', { text: 'Last released month' }), node('strong', {}, name, node('span', { text: year })), window.yearStrip?.(r, true) || '', node('p', { 'data-tone': r.behind.length ? 'wait' : 'good', title: r.behind.length ? 'Behind: ' + r.behind.map(([s, m]) => `${s} (${month(m)})`).join(', ') : null, text }));
+  }
+  /* The open balance by month, for all subnominals or some, as columns, a line, bars or a table. */
+  const FORMS = [['columns', 'Columns'], ['line', 'Line'], ['bars', 'Bars'], ['table', 'Table']], chart_ = { subs: new Set(), form: 'columns', r: null };
+  const fils = v => BigInt(String(v).replace('.', '')), dirhams = n => { const a = n < 0n ? -n : n; return (n < 0n ? '-' : '') + a / 100n + '.' + String(a % 100n).padStart(2, '0'); };
+  const plus = (a, b) => dirhams(fils(a) + fils(b));
+  function monthRows() {
+    const sums = new Map(); for (const [sub, months] of Object.entries(chart_.r.by_sub)) if (!chart_.subs.size || chart_.subs.has(sub)) for (const [m, [n, v]] of Object.entries(months)) { const x = sums.get(m) || [0, 0n]; sums.set(m, [x[0] + n, x[1] + fils(v)]); }
+    const all = [...sums].sort(), late = all.slice(-chart_.r.months), early = all.slice(0, -chart_.r.months).map(x => x[1]);
+    return [...(early.length ? [['Earlier', early.reduce((n, x) => n + x[0], 0), dirhams(early.reduce((n, x) => n + x[1], 0n))]] : []), ...late.map(([m, [n, v]]) => [m, n, dirhams(v)])];
+  }
+  function monthChart(r) {
+    const box = el('home-chart'); chart_.r = r; box.hidden = r.ageing.length < 2; if (box.hidden) return box.replaceChildren();
+    const subs = Object.keys(r.by_sub); for (const s of chart_.subs) if (!subs.includes(s)) chart_.subs.delete(s);
+    const rows = monthRows(), total = rows.reduce((n, x) => [n[0] + x[1], n[1] + fils(x[2])], [0, 0n]), again = () => { const at = box.contains(document.activeElement) && document.activeElement.textContent; monthChart(chart_.r); if (at) [...box.querySelectorAll('button')].find(b => b.textContent === at)?.focus(); };
+    const pick = subs.length < 2 ? null : node('div', { class: 'chip-row slicer', role: 'group', 'aria-label': 'Subnominals in the chart' }, node('button', { type: 'button', text: 'All', 'aria-pressed': String(!chart_.subs.size), onclick: () => { chart_.subs.clear(); again(); } }),
+      ...subs.map(s => node('button', { type: 'button', text: s, 'aria-pressed': String(chart_.subs.has(s)), onclick: () => { chart_.subs.has(s) ? chart_.subs.delete(s) : chart_.subs.add(s); if (chart_.subs.size === subs.length) chart_.subs.clear(); again(); } })));
+    const forms = node('div', { class: 'chip-row seg', role: 'group', 'aria-label': 'Show as' }, ...FORMS.map(([k, text]) => node('button', { type: 'button', text, 'aria-pressed': String(k === chart_.form), onclick: () => { chart_.form = k; route('save-appearance', { home_chart: k }).catch(() => { }); again(); } })));
+    const body = !rows.length ? node('p', { text: 'Nothing is open in this choice.' }) : chart_.form === 'table' ? table(['Accounting month', 'Open lines', 'AED'], rows) : chart_.form === 'bars' ? monthBars(rows) : monthPlot(rows, chart_.form === 'line');
+    box.replaceChildren(node('div', { class: 'chart-head' }, node('div', {}, node('h2', { id: 'home-chart-title', text: 'Open balance by month' }), node('p', { text: `${chart_.subs.size ? [...chart_.subs].sort().join(', ') : 'All subnominals'}: AED ${amount(dirhams(total[1]))} in ${count(total[0])} open and pending lines. Select a month to see them.` })), forms), pick || '', body,
+      chart_.form === 'table' ? '' : node('details', { class: 'month-figures' }, node('summary', { text: 'Show the figures' }), table(['Accounting month', 'Open lines', 'AED'], rows)));
+  }
+  const ofMonth = r => r[0] === 'Earlier' ? navigate('reports') : openPool(chart_.subs.size === 1 ? [...chart_.subs][0] : '', r[0]), saidOf = r => `${r[0] === 'Earlier' ? 'Earlier months' : month(r[0])}: ${amount(r[2])} AED, ${count(r[1])} lines. ${r[0] === 'Earlier' ? 'Open the ageing report' : 'Open these lines'}`;
+  const inShort = r => r[0] === 'Earlier' ? r[0] : new Date(r[0] + '-15').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
+  /* Names down, a bar for each month from a common zero. */
+  function monthBars(rows) {
+    const values = rows.map(r => Number(r[2])), high = Math.max(...values, 0), low = Math.min(...values, 0), span = high - low || 1, part = v => (v / span * 100).toFixed(2) + '%';
+    return node('div', { class: 'home-bars' }, ...rows.map((r, i) => node('button', { type: 'button', 'aria-label': saidOf(r), onclick: () => ofMonth(r) }, node('span', { text: inShort(r) }), node('i', {}, node('b', { style: `left:${part(Math.min(values[i], 0) - low)};width:${part(Math.abs(values[i]))}` })), node('em', { text: amount(r[2]) }), node('small', { text: `${count(r[1])} lines` }))));
+  }
+  function monthPlot(rows, line) {
     // One scale with a zero line: a month can have a credit balance.
     const values = rows.map(r => Number(r[2])), high = Math.max(...values, 0), low = Math.min(...values, 0), span = high - low || 1, unit = 10 ** Math.floor(Math.log10(span / 3));
     const step = [1, 2, 2.5, 5, 10].map(x => x * unit).find(x => x * 4 >= span), first = Math.floor(low / step), last = Math.max(first + 1, Math.ceil(high / step));
@@ -276,20 +326,21 @@
     };
     const hide = () => { tip.hidden = true; };
     const bars = rows.map((r, i) => {
-      const early = r[0] === 'Earlier', v = values[i];
-      const bar = node('button', { type: 'button', class: 'month-bar', 'aria-label': `${early ? 'Earlier months' : month(r[0])}: ${amount(r[2])} AED, ${count(r[1])} lines. ${early ? 'Open the ageing report' : 'Open these lines'}`, onclick: () => early ? navigate('reports') : openPool('', r[0]) },
-        v ? node('b', { class: v < 0 ? 'below' : null, style: `${at(Math.min(v, 0))};height:${part(Math.abs(v))}` }) : null);
+      const v = values[i], bar = node('button', { type: 'button', class: 'month-bar', 'aria-label': saidOf(r), onclick: () => ofMonth(r) }, line ? node('u', { style: at(v) }) : v ? node('b', { class: v < 0 ? 'below' : null, style: `${at(Math.min(v, 0))};height:${part(Math.abs(v))}` }) : null);
       bar.addEventListener('pointerenter', () => show(bar, r)); bar.addEventListener('focus', () => show(bar, r));
       bar.addEventListener('pointerleave', hide); bar.addEventListener('blur', hide);
       return bar;
     });
-    const name = r => r[0] === 'Earlier' ? r[0] : new Date(r[0] + '-15').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
+    let path = null;
+    if (line) {
+      const ns = 'http://www.w3.org/2000/svg', x = i => ((i + .5) / rows.length * 100).toFixed(2), y = v => (100 - (v - bottom) / range * 100).toFixed(2), points = values.map((v, i) => `${x(i)},${y(v)}`), make_ = (tag, props) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(props)) e.setAttribute(k, v); return e; };
+      path = make_('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true', class: 'month-line' }); path.append(make_('polygon', { points: `${x(0)},${y(0)} ${points.join(' ')} ${x(rows.length - 1)},${y(0)}` }), make_('polyline', { points: points.join(' ') }));
+    }
     const chart = node('div', { class: 'month-chart' },
       node('div', { class: 'month-axis', 'aria-hidden': 'true' }, ...ticks.map(v => node('span', { style: at(v), text: short(v) }))),
-      node('div', { class: 'month-plot' }, ...ticks.map(v => node('i', { class: v ? null : 'zero', style: at(v) })), ...bars),
-      node('div', { class: 'month-names', 'aria-hidden': 'true' }, ...rows.map(r => node('span', { text: name(r) }))), tip);
-    box.replaceChildren(node('h2', { id: 'home-chart-title', text: 'Open balance by month' }), node('p', { text: 'AED of the open and pending lines, by accounting month. Select a month to see its lines.' }), chart,
-      node('details', { class: 'month-figures' }, node('summary', { text: 'Show the figures' }), table(['Accounting month', 'Open lines', 'AED'], rows)));
+      node('div', { class: 'month-plot' }, ...ticks.map(v => node('i', { class: v ? null : 'zero', style: at(v) })), path || '', ...bars),
+      node('div', { class: 'month-names', 'aria-hidden': 'true' }, ...rows.map(r => node('span', { text: inShort(r) }))), tip);
+    return chart;
   }
   /* Where the close of each subnominal stands. */
   function closeStatus(rows, latest) {
@@ -317,13 +368,16 @@
     try {
       const r = await route('overview', {});
       if (r.hidden) { el('home-line').textContent = 'Choose a screen in the menu.'; return; }
-      el('home-line').textContent = r.released ? `Last released month: ${month(r.released)}, ${count(r.subs)} subnominal${r.subs === 1 ? '' : 's'} in the pool.` : 'No month has been released yet. Load the monthly files to begin.';
-      const shown = (value, ...rest) => value === null ? [] : [tile(rest[0], count(value), ...rest.slice(1))];  // null: switched off for this person
-      el('home-tiles').replaceChildren(
-        ...shown(r.open, 'Open exceptions', 'Lines in the Exception Pool', 'pool'),
-        ...shown(r.pending, 'Receivables pending', 'Invoices and manual items that wait for their documents', 'ar', r.pending ? 'wait' : ''),
-        ...shown(r.proposals, 'Proposals to review', 'Mixed-source matches', 'reco', r.proposals ? 'wait' : ''),
-        ...shown(r.waiting, 'Differences to post', 'Manual reco impact pool', 'manual', r.waiting ? 'wait' : ''));
+      el('home-line').textContent = r.released ? 'Exceptions, reconciliations and registers in one place.' : 'No month has been released yet. Load the monthly files to begin.';
+      el('heading-home').textContent = document.querySelector('.identity span').textContent; lastMonth(r.release);
+      const a = r.amounts, lines = (n, one, more = one + 's') => `${count(n)} ${n === 1 ? one : more}`, aed = x => node('b', {}, node('small', { text: 'AED' }), amount(x[1])), cards = [];
+      if (a.open) { const docs = node('span', { class: 'beside' }), t = tile('Open exceptions', '', lines(a.open[0], 'line'), 'pool'); t.querySelector('b').replaceWith(node('b', {}, node('small', { text: 'AED' }), amount(a.open[1]), docs)); cards.push(t); route('overview-documents', {}).then(x => { docs.textContent = ` (${count(x.documents)})`; docs.title = lines(x.documents, 'document'); }, () => { }); }
+      if (a.ar) { const both = [plus(a.ar[1], a.manual[1])], t = tile('Receivables pending', '', [lines(a.ar[0], 'invoice'), a.manual[0] ? lines(a.manual[0], 'manual item') : ''].filter(Boolean).join(' and '), 'ar', a.ar[0] + a.manual[0] ? 'wait' : ''); t.querySelector('b').replaceWith(aed([0, both[0]])); cards.push(t); }
+      const gaps = r.close.filter(x => x.active && x.gap !== null), differ = gaps.filter(x => Number(x.gap)), post = r.waiting === null ? null : `To post: ${lines(r.waiting, 'difference')}, AED ${amount(r.post)}`;
+      if (gaps.length) { const t = tile('OF minus open pool', '', differ.length ? `${count(differ.length)} of ${lines(gaps.length, 'subnominal')} ${differ.length === 1 ? 'differs' : 'differ'}` : 'Every subnominal agrees with OF', 'pool-gap', differ.length ? 'wait' : ''); t.querySelector('b').replaceWith(aed([0, gaps.map(x => x.gap).reduce(plus, '0.00')])); if (post) t.append(node('small', { class: 'post', text: post })); cards.push(t); }
+      else if (post) cards.push(tile('Differences to post', count(r.waiting), 'Manual reco impact pool', 'manual', r.waiting ? 'wait' : ''));
+      if (r.proposals !== null) cards.push(tile('Proposals to review', count(r.proposals), 'Mixed-source matches', 'reco', r.proposals ? 'wait' : ''));
+      el('home-tiles').replaceChildren(...cards);
       window.homeTodo(r.todo);
       const latest = {};
       for (const [role, [, m]] of Object.entries(r.inputs)) if (m) (latest[m] = latest[m] || []).push(role);
@@ -331,7 +385,7 @@
       const reg = (key, page) => { const v = r.registers[key]; return v ? [tile(key, v[0] ? month(v[1]) : 'Empty', v[0] ? `${count(v[0])} file${v[0] === 1 ? '' : 's'}` : 'No files loaded', page)] : []; };
       el('home-registers').replaceChildren(...reg('LG', 'lg'), ...reg('RAF', 'raf'), ...reg('Paid Seat', 'paid'), ...reg('EMD', 'emd'), ...reg('Reissue', 'tickets'),
         ...reg('Short / Over', 'short'), ...(r.rates ? [tile('Exchange rates', r.rates[1] ? month(r.rates[1]) : 'Empty', r.rates[0] ? `${count(r.rates[0])} currencies` : 'No rates loaded', 'rates')] : []));
-      monthChart(r.ageing);
+      monthChart(r);
       closeStatus(r.close, r.close.filter(x => x.active).map(x => x.last).sort().pop() || '');
       el('home-status').textContent = '';
     } catch (e) { el('home-status').textContent = e.message; }
@@ -527,7 +581,7 @@
       status.textContent = `${done.loaded} loaded` + (done.failed ? `, ${done.failed} not loaded: see the reason under each file.` : '.') + foundEntries(done.entries);
       const loaded = new Set(items.filter((_, i) => done.files[i].ok).map(x => x.role));
       for (const one of loaded) document.dispatchEvent(new CustomEvent('files-loaded', { detail: one }));
-      if (el('page-home').hidden === false) overview();
+      if (!el('page-home').hidden || !el('page-todo').hidden) overview();
     } catch (e) { status.textContent = e.message; }
     finally { busy = false; const said = status.textContent; refresh(); status.textContent = said; }
   };

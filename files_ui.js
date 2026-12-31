@@ -135,4 +135,15 @@
   window.filesShown = show;
   document.addEventListener('files-loaded', () => { if (!own && !el('page-inputs').hidden) void show(); });
   el('files').replaceChildren(gridBox, listBox, rawBox);
+  /* ---- which version of a source counts, when a month has several ---- */
+  const versionSaid = el('version-status');
+  async function versions(text = '') {
+    let list; try { list = await route('input-versions', {}); } catch (e) { versionSaid.textContent = e.message; return; }
+    el('version-list').replaceChildren(...(list.length ? list.map(v => {
+      const pick = options(node('select', { 'aria-label': `Version of ${v.role}, ${month(v.month)}` }), [...(v.now ? [] : [['', 'All of them count']]), ...v.files.map(([id, name, lines, at]) => [id, `${id}: ${name}, ${count(lines)} lines, ${window.ui.when(at)}`])], v.now || '');
+      const use = button('Use this version', () => pick.value && work(use, versionSaid, 'activate', { id: pick.value }, r => versions(r)), { disabled: true }); pick.onchange = () => { use.disabled = !pick.value || Number(pick.value) === v.now; };
+      return node('div', { class: 'version-row' }, field(`${v.role}, ${month(v.month)}`, pick), use);
+    }) : [node('p', { class: 'none', text: 'Every month has one version of each file. Nothing is to choose.' })])); versionSaid.textContent = text;
+  }
+  const shownBefore = window.filesShown; window.filesShown = async (...more) => { const r = await shownBefore?.(...more); void versions(); void window.uploadShown?.(); return r; };
 })();
