@@ -565,16 +565,24 @@
   arForm.before(arView.box); arForm.after(manualBox);
   arAll.onchange = () => { arKind.value = arAll.checked ? 'manual-all' : 'manual'; void loadLocal('ar'); };
   function showAr(kind) {
+    for (const x of arOwn) x.hidden = false; for (const x of Object.values(arMore)) x.hidden = true;
     const manual = !!kind; arKind.value = manual ? arAll.checked ? 'manual-all' : 'manual' : ''; arForm.hidden = manual; manualBox.hidden = !manual; atAr.close(); el('ar-ccd-out').replaceChildren(); el('ar-grid').replaceChildren(); arSaid.textContent = manualSaid.textContent = '';
     arFilter.elements.doc.parentElement.firstChild.data = manual ? 'Reference' : 'Invoice or OF DOC';
     for (const [k, b] of Object.entries(arView.buttons)) b.setAttribute('aria-pressed', String(k === kind));
     void loadLocal('ar');
   }
   window.showManual = () => showAr('manual');
+  /* A further view with a panel of its own (invoice_ui.js): the list and its filter are away while it is open. */
+  const arMore = {}, arOwn = [arForm, manualBox, arFilter, el('ar-prev').parentElement, el('ar-ccd-out'), el('ar-grid')];
+  window.arMore = (key, text, panel, opened) => {
+    arMore[key] = panel; panel.hidden = true; arForm.before(panel);
+    const b = button(text, () => { for (const x of arOwn) x.hidden = true; atAr.close(); for (const [k, x] of Object.entries(arMore)) x.hidden = k !== key; for (const [k, x] of Object.entries(arView.buttons)) x.setAttribute('aria-pressed', String(k === key)); opened(); }, { 'aria-pressed': 'false' });
+    arView.buttons[key] = b; arView.box.append(b); return b;
+  };
   const GL = 'OF GL Date';
   const AR_MAIN = ['Subnominal', 'Period', 'Invoice / Credit Note', 'OF DOC', GL, 'Currency', 'Entered value', 'Accounted AED', 'Pending reason'], SLP_NAME = { 'Invoice / Credit Note': 'Reference', 'OF DOC': 'Other Reference', 'Pending reason': 'Status' };
   window.arTable = (headers, r) => {
-    const manual = arKind.value !== '', n = r.manual[0]; arView.buttons.manual.textContent = 'Manual items' + (n ? ` (${count(n)})` : ''); arView.box.hidden = document.documentElement.dataset.side === 'credit' && !n && !manual;
+    const manual = arKind.value !== '', n = r.manual[0]; arView.buttons.manual.textContent = 'Manual items' + (n ? ` (${count(n)})` : ''); arView.buttons.manual.hidden = document.documentElement.dataset.side === 'credit' && !n && !manual;
     const own = x => manual ? SLP_NAME[x] || x : x, docs = arKind.value === 'manual-all'; headers = headers.map(own);
     let rows = r.rows; const at = headers.indexOf(GL), to = headers.indexOf(own('OF DOC')) + 1;  // the GL date beside the numbers of OF
     if (at >= 0) { const move = list => { const x = [...list], [v] = x.splice(at, 1); x.splice(to, 0, v); return x; }; headers = move(headers); rows = rows.map(move); } const uid = new Map(), waits = new Map();

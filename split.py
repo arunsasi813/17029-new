@@ -89,7 +89,7 @@ def _amount(value, what, n):
         raise ValueError(f'Part {n}: {exc}') from None
 
 
-def check(r, parts, rest=False):
+def check(r, parts, rest=False, most=LIMIT):
     """The parts as [document, invoice, fc, aed, tag, comment], completed and checked against the line. rest: what the parts leave over is
     one more part, without a document, that stays pending."""
     if r['state'] not in ('open', 'pending'):
@@ -98,8 +98,8 @@ def check(r, parts, rest=False):
         raise ValueError('An Exchange Impact line cannot be split.')
     if r['branch'] == 'Opening balance' and not r['doc']:
         raise ValueError('This is an opening without documents. Upload them under Opening & Subnominals, on the tab Opening of the subnominal: they are taken off this line.')
-    if not isinstance(parts, list) or not (1 if rest else 2) <= len(parts) <= LIMIT:
-        raise ValueError(f'Enter {1 if rest else 2} to {LIMIT:,} parts.')
+    if not isinstance(parts, list) or not (1 if rest else 2) <= len(parts) <= most:
+        raise ValueError(f'Enter {1 if rest else 2} to {most:,} parts.')
     out, total = [], Decimal(r['aed'])
     fc_line = None if r['fc'] in (None, '') else Decimal(r['fc'])
     for n, p in enumerate(parts, 1):
@@ -218,6 +218,8 @@ def rejoin(c, r, reason, actor):
     tagging.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
     import attachments
     import issue_groups
+    import manual_invoices
+    manual_invoices.rejoin(c, [p['line_uid'] for p in parts])
     issue_groups.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
     attachments.rejoin(c, parent['line_uid'], [p['line_uid'] for p in parts])
     for table in ('order_code', more_notes.TABLE):

@@ -196,7 +196,7 @@ class Bridge:
             'Balances':('OF balances (*.xlsx;*.xlsm;*.csv;*.txt)',),
             'Closing lines':('Filled template (*.xlsx)',), 'Documents of an opening':('Filled template (*.xlsx;*.csv)',),
             'Opening pool':('Opening pool files (*.xlsx;*.csv)',),
-            'Receivables breakup':('Receivables workbook (*.xlsx)',),
+            'Receivables breakup':('Receivables workbook (*.xlsx)',),'Manual invoices':('Manual invoice file (*.xlsx;*.xlsm)',),
             'CCD':('CCD4009 files (*.dlt)',),
             'OF':('OF data files (*.tsv;*.txt)',),
             'SLP':('SLP3209 text files (*.txt;*.dlt)',),

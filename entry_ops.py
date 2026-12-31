@@ -15,6 +15,7 @@ import emd
 import engine as e
 import entries
 import holding
+import invoice_ops
 import issue_ops
 import lookup
 import note_ops
@@ -318,7 +319,7 @@ OPS = {
     'dated-read': lambda b, q, perms, allowed: dated.read(b._data, _numbers(q), _temp(b)),
     'dated-export': _dated_export,
     'dated-remove': lambda b, q, perms, allowed: dated.remove(b._data, q.get('id'), q.get('reason', ''), b._actor),
-    'dated-compare': _compare, 'dated-changes': _changes, 'dated-changes-export': _changes_export, **note_ops.OPS, **issue_ops.OPS,
+    'dated-compare': _compare, 'dated-changes': _changes, 'dated-changes-export': _changes_export, **note_ops.OPS, **issue_ops.OPS, **invoice_ops.OPS,
 }
 
 

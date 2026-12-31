@@ -105,9 +105,43 @@ def export(home, q, dest):
                 r[4] = gl_dates.text(r[4], r[1])
                 r[6], r[7] = (Decimal(v) if v not in (None, '') else None for v in r[6:8])
                 yield r
-        with report_style.Book(dest, 'Receivables Pending' if not kind else 'Manual items', facts) as b:
-            b.sheet('Pending', PENDING, rows(), (6, 7))
+        if kind:
+            with report_style.Book(dest, 'Manual items', facts) as b:
+                b.sheet('Pending', PENDING, rows(), (6, 7))
+            return Path(dest).name
+        begun = _begun(c, f"SELECT * {where}", args)
+        facts += [('Fully pending', f'{total - len(begun):,}'), ('Part updated', f'{len(begun):,}')]
+        with report_style.Book(dest, 'Receivables Pending', facts) as b:
+            b.sheet('Fully pending', PENDING, (r for r in rows() if r[11] not in begun), (6, 7))
+            b.sheet('Part updated', (*PENDING[:8], *BEGUN, *PENDING[8:]), ([*r[:8], *begun[r[11]]['sums'], *r[8:]] for r in rows() if r[11] in begun), (*range(6, 8), *range(8, 8 + len(BEGUN) - 2)))
+            b.sheet('Documents of part updated', DETAIL, ([x['of'][0], x['of'][1], x['of'][2], *d] for x in sorted(begun.values(), key=lambda x: x['of']) for d in x['docs']), (5, 6))
     return Path(dest).name
+
+
+BEGUN = ('Invoice: entered value', 'Invoice: AED', 'Loaded: entered value', 'Loaded: AED', 'In cleaning: entered value', 'Not found yet: entered value', 'Documents loaded', 'Lines in cleaning')
+DETAIL = ('Subnominal', 'Period', 'Invoice / Credit Note', 'Where', 'Document', 'Entered value', 'Accounted AED', 'Sale / Refund', 'Line ID or file')
+
+
+def _begun(c, sql, args):
+    """{Line ID: dict(of, sums, docs)} of the pending invoices of which some documents are known: loaded to the pool, or kept for cleaning."""
+    import manual_invoices
+    kept, out = manual_invoices.count(c), {}
+    for r in c.execute(sql, args).fetchall():
+        whole = top(c, r) if r['parent'] else r
+        if whole['line_uid'] == r['line_uid'] and r['line_uid'] not in kept:
+            continue
+        docs = []
+        if r['parent']:
+            for x in c.execute('WITH RECURSIVE b(id) AS (VALUES(?) UNION SELECT i.id FROM b CROSS JOIN item i ON i.sub=? AND i.period=? AND i.parent=b.id) '
+                               "SELECT i.doc,i.fc,i.aed,i.tag,i.line_uid,i.state FROM b CROSS JOIN item i ON i.id=b.id WHERE i.doc<>'' AND i.state<>'superseded' ORDER BY i.id", (whole['id'], r['sub'], r['period'])):
+                docs.append(['In the pool, open' if x['state'] == 'open' else 'In the pool, reconciled', x['doc'], *(Decimal(v) if v not in (None, '') else None for v in (x['fc'], x['aed'])), x['tag'], x['line_uid']])
+        for x in c.execute(f"SELECT doc,fc,aed,tag,file FROM {manual_invoices.TABLE} WHERE root=? AND state='kept' ORDER BY id", (whole['line_uid'],)) if whole['line_uid'] in kept else ():
+            docs.append(['In cleaning', x['doc'], *(Decimal(v) if v not in (None, '') else None for v in (x['fc'], x['aed'])), x['tag'], x['file']])
+        fc = lambda x: Decimal(x['fc'] or x['aed'])
+        cleaning = sum((d[2] or e.ZERO for d in docs if d[0] == 'In cleaning'), e.ZERO)
+        out[r['line_uid']] = dict(of=(r['sub'], r['period'], r['inv']), docs=docs, sums=[fc(whole), Decimal(whole['aed']), fc(whole) - fc(r), Decimal(whole['aed']) - Decimal(r['aed']), cleaning, fc(r) - cleaning,
+                                  sum(d[0] != 'In cleaning' for d in docs), sum(d[0] == 'In cleaning' for d in docs)])
+    return out
 
 
 def suggest(home, uid, allowed=None):

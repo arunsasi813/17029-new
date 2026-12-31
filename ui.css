@@ -1620,3 +1620,31 @@ html[data-shape=ledger] nav button[aria-current=page]{border-left-color:var(--ac
 #theme-pop .shape-art{height:40px}
 #theme-pop .theme-grid+h2{margin-top:14px}
 #theme-pop .style-grid{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
+
+/* ---- the manual invoice file and its cleaning area (invoice_ui.js) ---- */
+.mi-sheets{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:10px 0;padding:10px 14px;border:1px solid var(--line);border-radius:var(--r-md,10px);background:var(--panel-2)}
+.mi-file>*+.panel,.mi-editor{margin-top:16px}
+.mi-figures{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+.mi-figures .stat{min-width:180px}
+.mi-figures .stat[data-state=good]{border-color:var(--good)}
+.mi-figures .stat[data-state=good] small:last-child{color:var(--good);font-weight:650}
+.mi-figures .stat[data-state=wait] small:last-child,.mi-figures .stat[data-state=open] small:last-child{color:var(--warn);font-weight:650}
+.mi-gap span{font-weight:600}
+.mi-table{min-width:1560px;table-layout:auto}
+.mi-table input[type=checkbox]{width:17px!important;min-width:17px;height:17px;padding:0}
+.mi-table td input{box-sizing:border-box}
+.mi-table :is(th,td):last-child{position:sticky;right:0;z-index:1;background:var(--solid)}
+.mi-file form>.filters,.mi-clean form>.filters{margin:4px 0 12px}
+.mi-table th:first-child,.mi-table td:first-child{width:34px;min-width:34px;text-align:center}
+.mi-table :is(input[data-k=doc],input[data-k=comment],input[data-k=remarks],input[data-k=notes]){min-width:138px}
+.mi-table tr[data-off="1"] td:not(:first-child){opacity:.5}
+.mi-said{min-width:190px;max-width:280px;font-size:12px}
+.mi-said small{display:block;color:var(--sub);font-size:11px}
+.mi-sub{white-space:nowrap}
+.mi-do{display:flex;gap:6px;width:max-content}
+.mi-table :is(th,td):last-child{box-shadow:-8px 0 8px -8px color-mix(in srgb,var(--ink) 22%,transparent)}
+.mi-table th:last-child{background:var(--panel-2)}
+.mi-do button{padding:4px 9px;font-size:12px}
+.mi-text{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.mi-text input{flex:1 1 260px;max-width:440px}
+.mi-text select{width:auto}

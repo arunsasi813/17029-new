@@ -42,6 +42,7 @@ GLOBAL = {
     'side-save': ('config', 'Debit and credit subnominals'), 'sub-parts-save': ('config', 'Switches of a subnominal'), 'gap-limit-save': ('config', 'Largest monthly difference'), 'prepared-switch': ('config', 'Document 360 in advance'), 'closing-day-save': ('config', 'Closing day of a month'), 'report-logo-save': ('config', 'Logo of the reports'), 'switch-save': ('config', 'Switches of the workspace'), 'notes-remarks': ('config', 'Accounts and final remarks'),
     **dict.fromkeys(('input-review-save', 'input-review-change'), ('config', 'Comparisons of the file review')),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'review-save', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and final remarks')),
+    'mi-word-save': ('config', 'Words for Sale and Refund'),
     'entry-option-save': ('config', 'Options of the entries'),
     **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),
     'settings-folder-save': ('settings', 'Data folder setting'),
@@ -119,6 +120,9 @@ def plan(bridge, op, q):
         entry = bridge._files.get('opening amendment')
         sub = entry[2] if isinstance(entry, tuple) and len(entry) > 2 else ''
         return _subs([sub]), 'Opening amendment', None, False
+    if op in ('mi-take', 'mi-take-all', 'mi-forget'):
+        import invoice_ops
+        return _subs(invoice_ops.subs(bridge, op, q)), 'Manual invoice file', None, False
     if op in ('line-split', 'line-join', 'ar-split'):
         import split
         return _subs([split.sub_of(home, q.get('uid', ''))]), 'Receivables split' if op == 'ar-split' else 'Line split', None, False

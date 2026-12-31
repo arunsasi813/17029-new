@@ -284,7 +284,7 @@ class Lines(App):
         for q, n in ((dict(), 3), (dict(sub='M164'), 2), (dict(doc='395091/26-27'), 1), (dict(kind='manual'), 1), (dict(period='2026-01'), 0)):
             self.op('ar-export', **q)
             w = load_workbook(dest)
-            rows = [x for x in w['Pending'].iter_rows(min_row=2, values_only=True) if x[0]]
+            rows = [x for x in w['Pending' if q.get('kind') else 'Fully pending'].iter_rows(min_row=2, values_only=True) if x[0]]
             self.assertEqual(len(rows), n, q)
             if not q:
                 self.assertEqual([x[4].strftime('%m/%d/%y') for x in rows], ['09/18/26', '08/31/26', '09/30/26'])

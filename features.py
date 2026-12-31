@@ -94,7 +94,8 @@ FEATURES = (
         ('view', 'See the invoices', ''),
         ('breakup', 'Clear them with a breakup workbook', 'ar.view'),
         ('split', 'Split one on the screen, whole or in part', 'ar.view'),
-        ('ccd', 'Break them up from the CCD files', 'ar.view'))),
+        ('ccd', 'Break them up from the CCD files', 'ar.view'),
+        ('invoices', 'Break them up from the manual invoice file, and clean its lines', 'ar.view'))),
     *((key, name, note, (
         ('view', 'See and search the lines', ''),
         ('load', 'Load files', key + '.view'),
@@ -264,6 +265,7 @@ OPS = {
     **dict.fromkeys(('attach-list', 'attach-open', 'attach-save'), ['attach.view']), **dict.fromkeys(('attach-add', 'attach-paste', 'attach-remove'), ['attach.add']),
     # offset lines and receivables
     'reco-offsets': ['offsets.view'], 'reconciled-detail': ['offsets.view'], 'reconciled-export': ['offsets.export'], 'export-offsets': ['offsets.export'], 'reopen-check': ['offsets.reopen'], 'reopen-apply': ['offsets.reopen'],
+    **dict.fromkeys(('mi-file', 'mi-read', 'mi-list', 'mi-invoice', 'mi-words', 'mi-word-save', 'mi-take', 'mi-take-all', 'mi-kept', 'mi-kept-lines', 'mi-forget'), ['ar.invoices']),
     'ar-pending': ['ar.view'], 'ar-export': ['ar.view'], 'ar-clear': ['ar.breakup'], 'ar-ccd': ['ar.ccd'], 'manual-take': ['ar.breakup'],
     # looking things up
     '360-search': _document, 'prepared-state': ['doc360.search'], 'prepared-progress': ['doc360.search'], '360-files': ['doc360.files'], '360-export': ['doc360.export'], '360-pdf': ['doc360.export'],

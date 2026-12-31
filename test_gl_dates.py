@@ -193,7 +193,7 @@ class Everywhere(Home):
 
     def test_what_waits_for_its_documents(self):
         self.item('', '5', state='pending', branch='Receivables', inv='7001', tag='', period='2026-06'); self.save("UPDATE item SET gl_date='' WHERE state='pending'"); r = pool.list_rows(self.home, 'M164', pending=True); self.assertEqual([x[-1] for x in r['rows']], ['06/30/26'])
-        receivables.export(self.home, dict(sub='M164'), self.home / 'x.xlsx'); self.assertEqual(list(self.dates(self.book()['Pending']).values()), ['06/30/26'])
+        receivables.export(self.home, dict(sub='M164'), self.home / 'x.xlsx'); self.assertEqual(list(self.dates(self.book()['Fully pending']).values()), ['06/30/26'])
 
     def test_ages_stay_as_they_were(self):
         for gl, p in (('', '2026-02'), ('09/18/2026', '2026-01'), ('2026-09-18', '2026-01'), ('x', '2026-02'), ('09/18/2026, 09/19/2026', '2026-09')):
