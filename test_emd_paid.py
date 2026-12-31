@@ -155,7 +155,7 @@ class Paid(Files):
         self.assertIn(['EUR', 'Accepted', '8.00'], [list(map(str, x)) for x in report(rows=['ccy', 'refund_status'])])
         with self.assertRaisesRegex(ValueError, 'only within one currency'):
             report(rows=['ticket'])
-        self.picks(out); self.op('export-pool', sub='M164'); heads, *lines = [r for w in load_workbook(out).worksheets for r in w.iter_rows(values_only=True) if len(r) > 20]
+        self.picks(out); self.op('export-pool', sub='M164'); _, heads, *lines = [r for w in load_workbook(out).worksheets for r in w.iter_rows(values_only=True) if len(r) > 20]
         at, doc = heads.index('Paid Seat doc FC'), heads.index('Document'); self.assertEqual({str(r[doc]): r[at] for r in lines if str(r[doc]) in (A, B, C)}, {A: 75.5, B: None, C: 'EUR 8.00'})
 
     def test_a_request_in_several_files_counts_once(self):

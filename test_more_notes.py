@@ -61,7 +61,7 @@ class More(App):
         r = self.op('pool-list', pending='0', sub='', page=0, size=25); self.assertEqual(r['extra'], [['Asked GPS', 'January'], ['', '']])
         away = tempfile.TemporaryDirectory(); self.addCleanup(away.cleanup); dest = Path(away.name) / 'x.xlsx'; self.picks(dest)
         def rows(sheet):
-            w = load_workbook(dest, read_only=True); out = list(w[sheet].iter_rows(values_only=True)); w.close(); at = [out[0].index(h) for h in more_notes.NAMES]; doc = out[0].index('Line ID')
+            w = load_workbook(dest, read_only=True); out = list(w[sheet].iter_rows(values_only=True)); w.close(); out = out[1:] if sheet == 'Exception Pool' else out; at = [out[0].index(h) for h in more_notes.NAMES]; doc = out[0].index('Line ID')
             return {x[doc]: tuple(x[i] or '' for i in at) for x in out[1:] if x[doc] in (self.a, self.b, self.c)}
         self.op('export-pool'); self.assertEqual(rows('Exception Pool'), {self.a: ('Asked GPS', 'January'), self.c: ('', '')})
         self.op('report-export', kind='report', view='ageing'); self.assertEqual(rows('Open Items')[self.a], ('Asked GPS', 'January'))

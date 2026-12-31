@@ -4,6 +4,7 @@ import unittest
 from contextlib import closing
 from decimal import Decimal as D
 
+import closed
 import dashboard
 import issue_groups
 import issue_work
@@ -31,7 +32,7 @@ class Work(Home):
         return offsets.generate(self.home, 'M164', '0.01', 'exchange', 'document')
 
     def states(self):
-        with closing(offsets.connect(self.home)) as c: return {r[0]: r[1] for r in c.execute('SELECT line_uid,state FROM item')}
+        with closing(offsets.connect(self.home)) as c, closed.Closed(self.home, c) as files: files.find(); return {r[0]: r[1] for r in c.execute('SELECT line_uid,state FROM item')}
 
     def test_the_reconciliation_leaves_locked_lines_alone(self):
         for doc in ('2858000007', '2858000008'): self.item(doc, '5.00', period='2026-08'); self.item(doc, '-4.99', period='2026-08')

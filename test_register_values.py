@@ -17,6 +17,7 @@ from openpyxl import Workbook, load_workbook
 
 import emd
 import engine as e
+import layouts
 import offsets
 import other_subs
 import pool
@@ -415,6 +416,7 @@ class Screen(Registers, App):
         self.picks(path)
         self.op(op, **q)
         rows = self.sheet(path, name)
+        rows = rows[1:] if rows[0][0] == layouts.WARNING else rows
         known = {name for _, some in rv.columns() for _, name, _ in some} | {'Entered value'}
         doc, at = rows[0].index('Document'), [i for i, h in enumerate(rows[0]) if h in known]
         self.computed_at = {str(r[doc]): r[rows[0].index(DATE)] for r in rows[1:]} if DATE in rows[0] else {}

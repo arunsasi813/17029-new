@@ -104,7 +104,7 @@ class Orders(App):
         rows = cells('Pool transactions'); at = rows[0].index('Order code')
         self.assertEqual([r[at] for r in rows[1:6]], ['Q1', None, None, 'Q2', None])
         self.assertEqual([r[-3] for r in self.op('period-transactions', period=MONTH)['rows']], ['Q1', '', '', 'Q2', ''])
-        self.op('export-pool'); self.assertIn('Order code', cells('Exception Pool')[0])
+        self.op('export-pool'); self.assertIn('Order code', cells('Exception Pool')[1])
         r = self.op('custom-run', definition=json.dumps(dict(model='offset', rows=['doc', 'order_code'], values=[dict(field='_rows', op='count')], filters=[dict(field='order_code', op='equals', value='Q2')])))
         self.assertEqual([list(x)[:2] for x in r['rows']], [['2858000032', 'Q2']])
         self.op('lookup-paste', text='Code\nQ1\nQ9')

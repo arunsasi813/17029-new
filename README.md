@@ -1,3 +1,83 @@
+# Manual invoice file, layouts, limits, activity log and a new Overview (version 2026.12.18)
+
+## Receivables Pending
+
+**Split.** Enter only the entered value (FC) of each part. The AED follows at the rate the line itself has, and the FC decides whether the breakup is complete. The largest part takes the rounding, so the AED always ties. An AED amount can still be typed; it then stays as typed. A part can go to a document that is **not in the pool yet**: on the screen, and in the Excel or pasted list, where the new number is written under *Part document* or as the document of the row.
+
+**Manual invoice file** (new tab). Load the file and choose the sheet; `17029` and `17029-WP R` are offered first.
+
+| Column | What it is used for |
+|---|---|
+| Invoice/Credit Note | Finds the pending receivables with this invoice number |
+| Billed Amount, Billing Currency | The FC of each part |
+| Document Number, Order code | The breakup |
+| Sale/Refund | *Invoice* is a sale and *Credit Memo* a refund. A word that is not known yet is listed once, and you say whether it means Sale, Refund or Other |
+| All others | Optional. The subnominal of the file is shown but nothing is decided by it |
+
+- When the billed amounts tie to the pending line, the invoice can be taken. When they do not, choose the lines yourself, or accept a **partial** load; the rest stays pending.
+- A **small difference** (up to the maximum of Manual Reco, in AED) can become a line of its own or be shared among all or the chosen lines.
+- Lines that were taken are **remembered**. When the updated file is loaded they are not offered again.
+- Comments, notes and final remarks can be given to the lines before they are loaded.
+- Load them **directly to the Exception Pool**, or keep the invoice **in cleaning**: it stays in Receivables Pending, its lines can be changed and split, and it goes to the pool when you are done.
+
+**Total and Excel.** The amount and the number of invoices stand below the list. The Excel file has the invoices that are fully pending and those with a part of their breakup on separate sheets.
+
+## Overview
+
+- **To do** is an entry of its own in the menu, with the number of things that wait.
+- The first card shows the subtitle and the **last released month** with the months of the year; the name of the project is gone from it.
+- **OF minus open pool** is a card, with the difference still to be posted as a line in it.
+- Open Exceptions shows AED, the number of documents in brackets, and the lines below.
+- **Open balance by month**: columns, line, bars or table, for all or chosen subnominals.
+- The steps of the monthly close come after the cards of the registers.
+- **Three styles**: Cards, Board and Focus. An administrator chooses one for everyone under Settings, *Names and Overview*, where the **app name, title and subtitle** are changed too.
+
+## Dashboard and ageing
+
+- Ages are counted **as on the end of the previous month**. The Dashboard and the ageing report can also show them as on today or any date.
+- **Comments under the final remarks**: each final remark opens to its comments. It is off until an administrator ticks it under Features.
+- **Exchange Impact lines** have no document, so lists show their Line ID. A click opens Document 360 with what is behind the line: the reconciliations with their lines, the released month, the case it takes back, or the difference with OF, and the reconciliation that cleared it since. The Branch in the Exception Pool leads there too, and Document 360 takes any Line ID.
+
+## Input Centre and Generate Exceptions
+
+- Loading the monthly files is the highlighted part of the screen. When a file was loaded more than once, the **active version** is chosen at the top. *Register a source by hand* is highlighted and open.
+- *To accounting period* follows *From* until you change it.
+
+## Limits by the number of lines
+
+Under Administration, Limits, an administrator can add steps, for example AED 1.00 as usual, 5.00 from 50 lines and 20.00 from 500 lines, for Manual Reco and for the difference at release. A step can only raise a limit.
+
+When a case is above its limit, **Ask an administrator** sends exactly this selection, or this draft, with a reason. It appears in To do; once allowed it can be saved **once**. When a line of it changes, the permission no longer fits. An administrator can allow their own at once.
+
+## New lines that total zero
+
+Exception Pool, **New lines**: add two or more lines to a subnominal that net to 0.00, for example to move an amount between documents. The balance with OF does not change. The set can be taken back while its lines are open and unchanged.
+
+## Activity Log
+
+A new screen with who did what and when, with the ID of each action: months, reconciliations, splits, reopened cases, comments, entries, groups, files, limits, layouts and settings. Search by person, kind, subnominal, date or ID, and save it as Excel. A click on an ID opens it.
+
+- An opened reconciliation shows **who offset it** and who reopened it.
+- **Who did what** at a line lists everything done with it.
+- The log reads what was recorded before too. Reconciliations of earlier versions have a date without a time, and months released before have no name.
+
+## Issue groups
+
+- **Lock**: keep the lines of a group from automatic reconciliation, or from manual matching outside the group as well. An entry still clears its own lines.
+- **Reconcile within the group**: match the lines of the group among themselves, by document or as you choose.
+- **Comment on all open lines**: one comment, final remark and notes for all open lines of the group, or for those that are ticked.
+
+## Layouts of the Exception Pool
+
+**Every Excel file of the Exception Pool begins with a highlighted line: *Registers are for information purposes only and should not be used for tagging without review.*** The headings are in the second row. Files loaded back into the app are read as before.
+
+- **Download**: a window asks which lines (any column can be a filter) and which **layout**. A layout has its columns, their order and your own headings, and says where the values of the registers and conjunction tickets go: beside the columns, on a **sheet of their own**, or nowhere.
+- **Columns and filters** does the same for the list on the screen: which columns, in which order, under which heading, and which filters stand above it.
+- A layout is yours. Tick *Everyone can see and use it* to share it. An administrator can make one the **default for everyone**; what you choose yourself counts for you only.
+
+**For everyone who shares a workspace:** the previous version keeps working beside this one, but it does not know locks and layouts. Update all PCs before you rely on locked groups.
+
+
 # OF GL Date: MM/DD/YY, and a date for every line (version 2026.12.17)
 
 **Format.** The OF GL Date is shown as `MM/DD/YY`, for example `09/18/26`, on every screen and in every Excel file: Exception Pool, Offset Pool, Manual Reco, Receivables Pending, drafts, reports (with the age basis date beside it), custom reports, Bulk Lookup and Document 360. In Excel it is a real date in that format, so it sorts and filters by year and month. In lists you fill in (opening, exceptions of a month) it is text, and `09/18/26`, `09/18/2026`, `2026-09-18` and dates of Excel are all read.
