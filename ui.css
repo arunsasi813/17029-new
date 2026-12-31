@@ -1780,3 +1780,6 @@ details.main-upload>summary{font-size:15px;font-weight:680;color:var(--accent-in
 .step-table .amount input{text-align:right}
 .over-limit{margin:6px 0 0;font-size:12.4px}
 .over-limit button{margin-left:4px}
+
+.new-table{min-width:1240px;table-layout:auto}
+.new-table td:nth-child(3) input{min-width:62px}

@@ -22,7 +22,7 @@ SUB = {
     'manual-impact-post': 'Manual reco impact posting', 'manual-suggest-take': 'Suggested matches',
     'reco-generate': 'Reconciliation', 'reco-check': 'Reconciliation', 'reco-all-preview': 'Reconciliation', 'reco-all-approve': 'Reconciliation',
     'subnominal-save': 'Subnominal status',
-    'ar-ccd': 'Breaking up Pending AR',
+    'ar-ccd': 'Breaking up Pending AR', 'new-lines-add': 'New lines',
     'entry-generate': 'Entry', 'gap-post': 'Difference with OF', **dict.fromkeys(('entry-allocate', 'entry-allocation-free', 'entry-allocation-none', 'entry-allocation-clear'), 'Allocation for entries'),
 }
 # Previews that keep the subnominal held while its screen stays open (released on leaving the
@@ -122,6 +122,9 @@ def plan(bridge, op, q):
         entry = bridge._files.get('opening amendment')
         sub = entry[2] if isinstance(entry, tuple) and len(entry) > 2 else ''
         return _subs([sub]), 'Opening amendment', None, False
+    if op == 'new-lines-undo':
+        import new_lines
+        return _subs([new_lines.sub_of(home, q.get('set', ''))]), 'New lines', None, False
     if op in ('mi-take', 'mi-take-all', 'mi-forget'):
         import invoice_ops
         return _subs(invoice_ops.subs(bridge, op, q)), 'Manual invoice file', None, False

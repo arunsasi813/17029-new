@@ -47,6 +47,7 @@ FEATURES = (
         ('bulk', 'Comments and notes for many lines from Excel', 'pool.view'),
         ('split', 'Split a line, or undo a split', 'pool.view'),
         ('splits', 'Split many lines from Excel', 'pool.split'),
+        ('new', 'Add new lines that total zero', 'pool.view'),
         ('remarks', 'Comments from Excel: add a new final remark to the list', 'pool.bulk'),
         ('next', 'Next month tagging', 'pool.view'),
         ('auto', 'Final remarks from the next month tag: check and save them', 'pool.next'),
@@ -155,7 +156,7 @@ TABLES = {'exception': ('pool.view',), 'opening_lines': ('pool.view',), 'all_ite
 
 # The parts a screen is for: it is offered while one of them is on. The other screens are for everybody, or for administrators.
 PAGES = {'dash': 'home.figures', 'todo': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances',
-         'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'compute': 'pool.next|pool.reissue|pool.compute|pool.others', 'pool-split': 'pool.split', 'pool-notes': 'pool.notes|pool.bulk',
+         'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'compute': 'pool.next|pool.reissue|pool.compute|pool.others', 'pool-split': 'pool.split', 'pool-new': 'pool.new', 'pool-notes': 'pool.notes|pool.bulk',
          'pool-checks': 'pool.inter|pool.conjunction', 'pool-registers': 'pool.registers', 'pool-share': 'pool.share', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'issues': 'issues.view', 'offsets': 'offsets.view',
          'ar': 'ar.view', 'lg': 'lg.view', 'raf': 'raf.view', 'paid': 'paid.view', 'emd': 'emd.view', 'tickets': 'reissue.view', 'short': 'short.view', 'doc360': 'doc360.search',
          'reports': '|'.join(k for k in NAMES if k.startswith('reports.') and k != 'reports.export'), 'lookup': 'lookup.run', 'admin': 'setup.opening', 'accounts': 'setup.accounts'}
@@ -245,6 +246,7 @@ OPS = {
     'notes-template': ['pool.bulk'], 'notes-file': ['pool.bulk'], 'notes-paste': ['pool.bulk'], 'notes-check': ['pool.bulk'], 'notes-apply': ['pool.bulk'], 'notes-remarks': ['pool.remarks'],
     'auto-remarks-look': ['pool.auto'], 'auto-remarks-save': ['pool.auto'], **dict.fromkeys(('share-look', 'share-save', 'share-back', 'share-list', 'share-seen'), ['pool.share']),
     **dict.fromkeys(('split-template', 'split-file', 'split-paste', 'split-check', 'split-apply', 'split-back'), ['pool.splits']),
+    **dict.fromkeys(('new-lines', 'new-lines-add', 'new-lines-undo'), ['pool.new']),
     'split-read': ['pool.split'], 'split-list': ['pool.split'], 'line-split': ['pool.split'], 'line-join': ['pool.split|ar.split'], **dict.fromkeys(('ar-read', 'ar-suggest', 'ar-split'), ['ar.split']), 'next-tag': ['pool.next'], 'ticket-recalculate': ['pool.reissue'],
     **dict.fromkeys(('values-options', 'values-summary', 'values-list', 'values-export', 'values-page'), ['pool.registers']), 'values-run': ['pool.compute'], 'emd-coupons': ['pool.compute'],
     **dict.fromkeys(('compute-list', 'compute-stop'), ['pool.next|pool.reissue|pool.compute|pool.others']), 'compute-start': _computes,

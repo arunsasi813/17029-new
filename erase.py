@@ -42,7 +42,7 @@ WHAT = {
 # Tables of the pool by the column sub, for each part; what hangs on them is in _pool().
 BY_SUB = {
     'pools': ('reco_run', 'offset_proposal', 'offset_batch', 'offset_group', 'group_reversal', 'item_split', 'manual_impact', 'manual_impact_post', 'gap_post', 'opening_history', 'opening_part', 'release', 'variance_release',
-              'closed_sum', 'closed_code', 'auto_remark_run', 'next_run', 'next_linked', 'next_linked_run', 'reissue_refresh', 'entry', 'shared_tag', 'shared_tag_seen', 'issue_link', 'attachment', 'manual_invoice_line', 'limit_case', 'scope'),
+              'closed_sum', 'closed_code', 'auto_remark_run', 'next_run', 'next_linked', 'next_linked_run', 'reissue_refresh', 'entry', 'shared_tag', 'shared_tag_seen', 'issue_link', 'attachment', 'manual_invoice_line', 'limit_case', 'zero_set', 'scope'),
     'offsets': ('closed_sum', 'closed_code'),
     'values': ('computed', 'value_set', 'other_set', 'next_run', 'next_linked', 'next_linked_run', 'reissue_refresh'),
     'balances': ('of_balance',),

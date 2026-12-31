@@ -122,6 +122,7 @@ def _schema(c):
  from manual_invoices import prepare as prepare_invoices
  from look import prepare as prepare_look
  from limits import prepare as prepare_limits
+ from new_lines import prepare as prepare_new
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -153,6 +154,7 @@ def _schema(c):
  prepare_invoices(c)
  prepare_look(c)
  prepare_limits(c)
+ prepare_new(c)
  prepare_attachments(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)
