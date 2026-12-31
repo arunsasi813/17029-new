@@ -901,7 +901,7 @@ class Bridge:
         if op in ('reco-check','reco-approve-check','manual-check'):
             def look():
                 kept=(reco_check.run(self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'),q.get('at_once') or 'all',q.get('others')=='1') if op=='reco-check' else
-                      reco_check.manual(self._data,q['sub'],json.loads(q.get('ids') or '[]'),q.get('tolerance'),allowed) if op=='manual-check' else
+                      reco_check.manual(self._data,q['sub'],json.loads(q.get('ids') or '[]'),q.get('tolerance'),allowed,q.get('issue') or 0) if op=='manual-check' else
                       reco_check.approval(self._data,q['mode'],json.loads(q['keys']) if q.get('keys') else None,q.get('sub',''),allowed))
                 with self._lock:old=self._files.get('reco check');self._files['reco check']=kept
                 if old:old.close()
@@ -1006,10 +1006,10 @@ class Bridge:
         if op=='subnominal-save':return self._start(operations.status,self._data,q['sub'],q['active'],q['reason'])
         if op=='source-remove':return self._start(intake.remove,self._data,int(q['id']),q['reason'])
         if op=='manual-search':return operations.search(self._data,q,allowed)
-        if op=='manual-preview':return operations.check(self._data,q['sub'],listed(q.get('ids')),allowed,tol=q.get('tolerance'))
+        if op=='manual-preview':return operations.check(self._data,q['sub'],listed(q.get('ids')),allowed,tol=q.get('tolerance'),issue=q.get('issue') or 0)
         if op=='manual-commit':
             if not q.get('proof'):raise ValueError('Preview selection before committing.')
-            return self._start(operations.check,self._data,q['sub'],listed(q.get('ids')),allowed,q['proof'],q['reason'],q.get('tolerance'))
+            return self._start(operations.check,self._data,q['sub'],listed(q.get('ids')),allowed,q['proof'],q['reason'],q.get('tolerance'),q.get('issue') or 0)
         if op=='manual-impact-list':return operations.impacts(self._data,q.get('sub',''))
         if op=='manual-impact-post':
             codes=None if q.get('codes')=='all' else listed(q.get('codes'))

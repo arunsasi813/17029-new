@@ -122,6 +122,10 @@ def plan(bridge, op, q):
         entry = bridge._files.get('opening amendment')
         sub = entry[2] if isinstance(entry, tuple) and len(entry) > 2 else ''
         return _subs([sub]), 'Opening amendment', None, False
+    if op in ('issue-take', 'issue-text', 'issue-lock'):
+        import issue_work
+        some = json.loads(q.get('sets') or '[]') if op == 'issue-take' else json.loads(q.get('uids') or '[]') if op == 'issue-text' and q.get('all') != '1' else None
+        return _subs(issue_work.subs(home, q.get('id', ''), [u for x in some for u in x] if op == 'issue-take' else some)), 'Issue group', None, False
     if op == 'new-lines-undo':
         import new_lines
         return _subs([new_lines.sub_of(home, q.get('set', ''))]), 'New lines', None, False

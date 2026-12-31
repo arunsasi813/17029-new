@@ -128,15 +128,18 @@ def _filter(field,column,value,near):
 
 
 # What the list says apart of a line that is not simply open: those the Exception Pool shows are all here, so that nobody has to look for one.
-KINDS={'free':'Open lines','entry':'In an entry','waiting':'Waiting for documents','impact':'Exchange Impact'}
-_KIND="CASE WHEN {} THEN 'entry' WHEN i.state='pending' THEN 'waiting' WHEN i.branch='Exchange Impact' THEN 'impact' ELSE 'free' END"
+KINDS={'free':'Open lines','entry':'In an entry','locked':'Locked in an issue group','waiting':'Waiting for documents','impact':'Exchange Impact'}
+_KIND="CASE WHEN {} THEN 'entry' WHEN {} THEN 'locked' WHEN i.state='pending' THEN 'waiting' WHEN i.branch='Exchange Impact' THEN 'impact' ELSE 'free' END"
 
 
-def _marks(c,ids):
+def _marks(c,ids,locked=None):
  """[(kind, words, entry)] or None for each of these lines, by their numbers."""
  out={}
  for n,uid,state,branch in c.execute(f"SELECT id,line_uid,state,branch FROM item WHERE id IN ({','.join(map(str,ids)) or 'NULL'})").fetchall():
   ident,kept=holding.of(c,uid)
+  if not ident and locked and n in locked:
+   import issue_groups
+   where=issue_groups.name(locked[n][0]);out[n]=('locked',f'Locked in {where}',where);continue
   out[n]=('entry',f'Kept for {ident}' if kept else f'In entry {ident}',ident) if ident else ('waiting','Waits for its documents','') if state=='pending' else ('impact','Exchange Impact','') if branch=='Exchange Impact' else None
  return [out[n] for n in ids]
 
@@ -154,6 +157,8 @@ def search(home,q,allowed=None):
  if allowed is not None and sub not in allowed:raise ValueError('Subnominal is outside your assignments.')
  with closing(o.connect(home)) as c,c:
   c.execute('BEGIN');o.active(c,sub);cols=columns(c);held=holding.sql(c,'i.')
+  import issue_work
+  inside=issue_work.number(c,q.get('issue'));locks=issue_work.lines(c,('all',),inside);lock=issue_work.sql(c,'i.',('all',),inside)
   if q.get('issue'):  # only the lines of an issue group
    import issue_groups
    where+=' AND i.id IN (SELECT value FROM json_each(?))';args.append(json.dumps(issue_groups.lines_of(c,q['issue'],sub)))
@@ -166,20 +171,21 @@ def search(home,q,allowed=None):
     more,also=_filter('inv',cols['inv'],value,False);found=f"({found} OR trim(coalesce(i.doc,''))='' AND {more})";extra=[*extra,*also]
    if field=='uid':more,also=_filter(field,'p.line_uid',value,False);found=f'({found} OR {_PART.format(more)})';extra=[*extra,*also]
    where+=' AND '+found;args+=extra
-  kind=_KIND.format(held);counts=dict(c.execute(f'SELECT {kind} AS kind,count(*) FROM item i WHERE {where} GROUP BY 1',args).fetchall())
+  kind=_KIND.format(held,lock);counts=dict(c.execute(f'SELECT {kind} AS kind,count(*) FROM item i WHERE {where} GROUP BY 1',args).fetchall())
   if show:where+=f' AND {kind}=?';args.append(show)
   total=counts.get(show,0) if show else sum(counts.values());newest=c.execute('SELECT coalesce(max(id),0) FROM item WHERE sub=?',(sub,)).fetchone()[0]
   page=min(page,max(0,(total-1)//size))
   if q.get('selection')=='all-filtered':
    # Only what the selection needs of each line: with many thousands the rest would take long to hand over.
    if show!='entry' and counts.get('entry'):where+=f' AND NOT {held}'
+   if show!='locked' and counts.get('locked'):where+=f' AND NOT {lock}'
    rows=c.execute('SELECT i.line_uid,i.aed FROM item i WHERE '+where+' ORDER BY i.id',args).fetchall()
    return dict(ids=[r[0] for r in rows],aed=[r[1] for r in rows],total=total,left=total-len(rows))
   ids=[r[0] for r in c.execute('SELECT i.id FROM item i WHERE '+where+' ORDER BY i.id LIMIT ? OFFSET ?',(*args,size,page*size))]
-  rows=[list(r) for r in c.execute(f"SELECT {','.join(cols[k] for k in KEYS)} FROM item i WHERE i.id IN ({','.join(map(str,ids)) or 'NULL'}) ORDER BY i.id")];marks=_marks(c,ids)
+  rows=[list(r) for r in c.execute(f"SELECT {','.join(cols[k] for k in KEYS)} FROM item i WHERE i.id IN ({','.join(map(str,ids)) or 'NULL'}) ORDER BY i.id")];marks=_marks(c,ids,locks)
  return dict(rows=rows,marks=marks,keys=KEYS,headers=(*HEAD,*MORE.values()),total=total,page=page,limit=str(LIMIT),kinds=[[k,name,counts[k]] for k,name in KINDS.items() if counts.get(k)],every=sum(counts.values()),newest=newest)
 
-def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
+def check(home,sub,ids,allowed=None,token=None,reason='',tol=None,issue=0):
  sub=e.normalize_sub(sub)
  if allowed is not None and sub not in allowed:raise ValueError('Subnominal is outside your assignments.')
  if not isinstance(ids,list) or len(ids)<2 or not all(isinstance(x,str) and 1<=len(x)<=100 for x in ids) or len(set(ids))!=len(ids):raise ValueError('Select at least two distinct lines.')
@@ -189,6 +195,8 @@ def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
   sides.refuse(c,sub,'reco')
   rows=list(c.execute("SELECT * FROM item WHERE sub=? AND state IN ('open','pending') AND line_uid IN (SELECT value FROM json_each(?)) ORDER BY id",(sub,json.dumps(ids))))
   if len(rows)!=len(ids):raise ValueError('Some selected lines are no longer open. Refresh your selection.')
+  import issue_work
+  issue_work.refuse(c,rows,issue_work.number(c,issue))  # issue: the group the selection is made in
   import limits
   amounts=[Decimal(r['aed']) for r in rows];net=sum(amounts,e.ZERO);most=limits.most(c,'manual',len(rows));case=None
   if min(amounts)<0<max(amounts) and abs(net)>most:

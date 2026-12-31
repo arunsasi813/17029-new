@@ -304,7 +304,8 @@ def detail(home, q):
         on_page = some[page * size:(page + 1) * size]
         links = c.execute('SELECT kind,key,sub,actor,at FROM issue_link WHERE issue=? ORDER BY kind,key,sub', (g['id'],)).fetchall()
         clips = attachments.counts(c, [(r['line_uid'], r['doc']) for r, _ in on_page])
-        return dict(id=name(g['id']), title=g['title'], about=g['about'], state=g['state'], owner=g['owner'], by=g['actor'], at=str(g['at'])[:16], closed_by=g['closed_by'] or '', closed_at=str(g['closed_at'] or '')[:16], **_figures(rows), credit=sorted({r['sub'] for r in rows} & sides.credits(c).keys()),
+        import issue_work
+        return dict(id=name(g['id']), lock=issue_work.state(c, g['id']), locks=[[k, v] for k, v in issue_work.LOCKS.items()], title=g['title'], about=g['about'], state=g['state'], owner=g['owner'], by=g['actor'], at=str(g['at'])[:16], closed_by=g['closed_by'] or '', closed_at=str(g['closed_at'] or '')[:16], **_figures(rows), credit=sorted({r['sub'] for r in rows} & sides.credits(c).keys()),
                     headers=LINE_HEAD, rows=[_line(r, how, cases, today) for r, how in on_page], clips=clips, total=len(some), page=page, size=size, show=show,
                     move_headers=MOVE_HEAD, movement=_movement(rows, cases, today), ages=_ages(rows, today), case_headers=CASE_HEAD, cases=_case_rows(rows, cases)[:500],
                     links=[[r['kind'], r['key'], r['sub'], r['actor'], str(r['at'])[:16], counts.get((r['kind'], r['key'], r['sub'] if r['kind'] == 'doc' else ''), 0)] for r in links],

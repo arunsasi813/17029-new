@@ -83,6 +83,7 @@ FEATURES = (
     ('issues', 'Issue groups', 'Lines and documents of one matter, followed together', (
         ('view', 'See the groups', ''),
         ('edit', 'Open and close groups, add and take out lines, comment', 'issues.view'),
+        ('work', 'Lock the lines of a group, reconcile them within it, and comment on them together', 'issues.edit'),
         ('export', 'Save groups to Excel', 'issues.view'))),
     ('attach', 'Attachments', 'Files attached to issue groups, lines and documents', (
         ('view', 'See, open and save them', ''),
@@ -265,7 +266,7 @@ OPS = {
     'entry-export': ['entries.export'], 'entry-list-export': ['entries.export'],
     # issue groups and attachments
     **dict.fromkeys(('issue-list', 'issue-names', 'issue-read'), ['issues.view']), 'issue-about': ['issues.view|attach.view'], 'issue-export': ['issues.export'],
-    **dict.fromkeys(('issue-save', 'issue-state', 'issue-say', 'issue-unsay', 'issue-add', 'issue-drop'), ['issues.edit']),
+    **dict.fromkeys(('issue-save', 'issue-state', 'issue-say', 'issue-unsay', 'issue-add', 'issue-drop'), ['issues.edit']), **dict.fromkeys(('issue-lock', 'issue-sets', 'issue-take', 'issue-text'), ['issues.work']),
     **dict.fromkeys(('attach-list', 'attach-open', 'attach-save'), ['attach.view']), **dict.fromkeys(('attach-add', 'attach-paste', 'attach-remove'), ['attach.add']),
     'actions': ['log.view'], 'actions-export': ['log.view'], 'action-case': ['log.view|offsets.view'], 'action-line': ['log.view|pool.view'],
     # offset lines and receivables

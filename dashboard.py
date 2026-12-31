@@ -19,9 +19,9 @@ from pathlib import Path
 import accounts
 import datastore
 import engine as e
-import holding
 import entries
 import impact
+import issue_work
 import linefiles
 import movement
 import of_gap
@@ -91,7 +91,7 @@ _CELLS = '||char(31)||'.join(('sub', f"replace({DOCUMENT},char(10),' ')", "coale
 def _texts(c, comments):
     """The open lines, many in each text, for DuckDB to take apart."""
     account = "coalesce((SELECT account FROM item_account a WHERE a.line_uid=item.line_uid),'')" if c.execute('SELECT 1 FROM item_account LIMIT 1').fetchone() else "''"
-    held = holding.sql(c)
+    held = issue_work.kept(c)
     linked = f"({related.LINKED.format('item.')} IS NOT NULL)" if c.execute('SELECT 1 FROM next_linked LIMIT 1').fetchone() else '0'
     comment = "replace(replace(trim(coalesce(comment,'')),char(10),' '),char(31),' ')" if comments else "''"
     last = 0
@@ -445,7 +445,7 @@ def _few(rows, go=lambda k: None, most=14):
 
 def _close(c, subs, credit, rows, out):
     import reco_month
-    _, held = overview._pool(c)
+    _, held, _ = overview._pool(c)
     runs = reco_month.listing(c, subs)
     close = [x for x in overview._close(c, held) if x['sub'] in subs]
     for x in close:

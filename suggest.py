@@ -22,7 +22,7 @@ from pathlib import Path
 import closed
 import datastore
 import engine as e
-import holding
+import issue_work
 import limits
 import offsets
 import operations
@@ -175,7 +175,7 @@ def find(home, sub, tolerance=None, kinds=None, allowed=None, say=lambda text: N
             c.execute('CREATE TEMP TABLE sug_line(id INTEGER PRIMARY KEY,key TEXT,kind TEXT,v INTEGER)')
             c.execute('INSERT INTO temp.sug_line SELECT id,key,kind,v FROM temp.scan')
             _drop(c, 'scan', 'kinds', 'ticket', 'named')
-            c.execute(f"CREATE TEMP TABLE sug_all AS SELECT id,{e.cents('aed')} AS v FROM item WHERE sub=? AND state='open' AND branch<>'Exchange Impact' AND NOT {holding.sql(c)}", (sub,))
+            c.execute(f"CREATE TEMP TABLE sug_all AS SELECT id,{e.cents('aed')} AS v FROM item WHERE sub=? AND state='open' AND branch<>'Exchange Impact' AND NOT {issue_work.kept(c)}", (sub,))
             c.execute('CREATE UNIQUE INDEX temp.sug_all_id ON sug_all(id)')
             c.execute('CREATE TEMP TABLE sug(id INTEGER PRIMARY KEY,n INTEGER,kind TEXT,why TEXT,doc TEXT)')
             total = c.execute('SELECT count(*),coalesce(sum(v),0) FROM temp.sug_all').fetchone()
@@ -335,7 +335,7 @@ def take(home, found, q, reason, actor=None, allowed=None):
         sides.refuse(c, sub, 'reco')
         if limit > limits.highest(c, 'manual'):
             raise ValueError('The largest tolerance was lowered since. Look for matches again.')
-        busy = {r[0] for r in c.execute(f"SELECT id FROM item WHERE sub=? AND state='open' AND {holding.sql(c)}", (sub,))}
+        busy = {r[0] for r in c.execute(f"SELECT id FROM item WHERE sub=? AND state='open' AND {issue_work.kept(c)}", (sub,))}
         for at in range(0, len(groups), 500):
             some = groups[at:at + 500]
             have = _lines(c, [i for g in some for i, _ in members[g[0]]])

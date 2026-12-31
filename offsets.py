@@ -213,9 +213,10 @@ def ten(doc):
 
 
 def scan(c,home,sub,basis):
- # temp.scan: the open lines to match, without those that are kept for an entry, with what they are matched by (key), their type and AED in fils. A snapshot, so changing their state does not disturb it.
+ import issue_work
+ # temp.scan: the open lines to match, without those that are kept for an entry or locked in an issue group, with what they are matched by (key), their type and AED in fils. A snapshot, so changing their state does not disturb it.
  c.execute(f"""CREATE TEMP TABLE found AS SELECT id,doc,tag,branch,{e.cents('aed')} AS v FROM item WHERE sub=? AND state='open' AND trim(doc)<>'' AND branch<>'Exchange Impact'
-  AND NOT {holding.sql(c)}""",(sub,))
+  AND NOT {issue_work.kept(c)}""",(sub,))
  c.execute('CREATE TEMP TABLE kinds(tag TEXT,branch TEXT,kind TEXT)')
  c.executemany('INSERT INTO temp.kinds VALUES(?,?,?)',[(r['tag'],r['branch'],category(r)) for r in c.execute('SELECT DISTINCT tag,branch FROM temp.found')])
  # A ticket is the same with and without its airline code, unless the subnominal has it open of two airlines.
@@ -351,6 +352,8 @@ def proposal(c,key,links=None):
   if not item or (item['doc'] not in paired(r['doc']) if paired(r['doc']) else (tickets.resolve(links or c,item['doc'])!=r['doc'] if by_ticket else ten(item['doc'])!=ten(r['doc']))):raise ValueError('Proposal items changed. Regenerate the list before approval.')
   if holding.of(c,item['line_uid'])[0] and c.execute(f'SELECT 1 FROM item WHERE id=? AND {holding.sql(c)}',(ident,)).fetchone():raise ValueError('A line of the proposal is kept for an entry now. Regenerate the list before approval.')
   rows.append(item)
+ import issue_work
+ if (locked:=issue_work.lines(c)) and any(r_['id'] in locked for r_ in rows):raise ValueError('A line of the proposal is locked in an issue group now. Regenerate the list before approval.')
  return r,rows
 
 

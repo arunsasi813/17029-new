@@ -17,6 +17,7 @@ import datastore
 import engine as e
 import gl_dates
 import holding
+import issue_work
 import offsets
 import report_style
 
@@ -119,7 +120,7 @@ def run(home, sub, tolerance, mode, basis='document', at_once='all', others=Fals
             kept.put('stay', _stays(c, others, e.typed_money(tolerance, 'tolerance')))
         kept.put('line', _proposed(c, 'sub=?', (e.normalize_sub(sub),)))
         held = c.execute(f"SELECT count(DISTINCT doc),count(*) FROM item WHERE sub=? AND state='open' AND {holding.sql(c)}", (e.normalize_sub(sub),)).fetchone()
-        return dict(_figures(kept, c, e.normalize_sub(sub), mode, NOW), proof=proof, basis=basis, tolerance=str(tolerance), at_once=at_once, others=others, held=list(held),
+        return dict(_figures(kept, c, e.normalize_sub(sub), mode, NOW), proof=proof, basis=basis, tolerance=str(tolerance), at_once=at_once, others=others, held=list(held), locked=len([1 for r in c.execute(f"SELECT 1 FROM item WHERE sub=? AND state='open' AND {issue_work.sql(c)}", (e.normalize_sub(sub),))]),
                     **{k: str(v) if isinstance(v, Decimal) else v for k, v in out.items() if k in ('entries', 'entry_docs', 'entry_codes', 'mixed', 'left', 'unclassified', 'note')})
     try:
         kept.stats = offsets.generate(home, sub, tolerance, mode, basis, at_once, others, look=look)
@@ -156,10 +157,10 @@ def approval(home, mode, keys=None, sub='', allowed=None):
     return kept
 
 
-def manual(home, sub, ids, tolerance=None, allowed=None):
+def manual(home, sub, ids, tolerance=None, allowed=None, issue=0):
     """Check a manual reconciliation of these lines."""
     import operations
-    checked, kept = operations.check(home, sub, ids, allowed, tol=tolerance), Kept()
+    checked, kept = operations.check(home, sub, ids, allowed, tol=tolerance, issue=issue), Kept()
     with closing(offsets.connect(home)) as c:
         kept.put('line', c.execute(f"SELECT '{NOW}',1,'Manual selection','Manual',id,{e.cents('aed')} FROM item WHERE sub=? AND line_uid IN (SELECT value FROM json_each(?)) ORDER BY id", (e.normalize_sub(sub), json.dumps(ids))))
         kept.stats = dict(_figures(kept, c, e.normalize_sub(sub), 'exchange', NOW), **{k: checked[k] for k in ('proof', 'limit', 'entries')})
