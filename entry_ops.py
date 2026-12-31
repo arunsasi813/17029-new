@@ -7,6 +7,7 @@ import json
 from contextlib import closing
 
 import accounts
+import actions
 import allocations
 import balances
 import datastore
@@ -321,7 +322,7 @@ OPS = {
     'dated-read': lambda b, q, perms, allowed: dated.read(b._data, _numbers(q), _temp(b)),
     'dated-export': _dated_export,
     'dated-remove': lambda b, q, perms, allowed: dated.remove(b._data, q.get('id'), q.get('reason', ''), b._actor),
-    'dated-compare': _compare, 'dated-changes': _changes, 'dated-changes-export': _changes_export, **note_ops.OPS, **issue_ops.OPS, **invoice_ops.OPS, **limit_ops.OPS, **new_lines.OPS,
+    'dated-compare': _compare, 'dated-changes': _changes, 'dated-changes-export': _changes_export, **note_ops.OPS, **issue_ops.OPS, **invoice_ops.OPS, **limit_ops.OPS, **new_lines.OPS, **actions.OPS,
 }
 
 

@@ -87,6 +87,8 @@ FEATURES = (
     ('attach', 'Attachments', 'Files attached to issue groups, lines and documents', (
         ('view', 'See, open and save them', ''),
         ('add', 'Attach files, and take out your own', 'attach.view'))),
+    ('log', 'Activity log', 'Who did what and when', (
+        ('view', 'See and export the log', ''),)),
     ('offsets', 'Offset Pool', 'Completed reconciliations', (
         ('view', 'See reconciliations and their lines', ''),
         ('export', 'Download to Excel', 'offsets.view'),
@@ -155,7 +157,7 @@ TABLES = {'exception': ('pool.view',), 'opening_lines': ('pool.view',), 'all_ite
           'short_over': ('short.view',), 'emd': ('emd.view',), 'rates': ('rates.view',), **dict.fromkeys(('ccd', 'input'), ('inputs.view',)), 'opening_log': ('setup.opening',), 'scope': (), 'release': ()}
 
 # The parts a screen is for: it is offered while one of them is on. The other screens are for everybody, or for administrators.
-PAGES = {'dash': 'home.figures', 'todo': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances',
+PAGES = {'dash': 'home.figures', 'log': 'log.view', 'todo': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances',
          'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'compute': 'pool.next|pool.reissue|pool.compute|pool.others', 'pool-split': 'pool.split', 'pool-new': 'pool.new', 'pool-notes': 'pool.notes|pool.bulk',
          'pool-checks': 'pool.inter|pool.conjunction', 'pool-registers': 'pool.registers', 'pool-share': 'pool.share', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'issues': 'issues.view', 'offsets': 'offsets.view',
          'ar': 'ar.view', 'lg': 'lg.view', 'raf': 'raf.view', 'paid': 'paid.view', 'emd': 'emd.view', 'tickets': 'reissue.view', 'short': 'short.view', 'doc360': 'doc360.search',
@@ -265,6 +267,7 @@ OPS = {
     **dict.fromkeys(('issue-list', 'issue-names', 'issue-read'), ['issues.view']), 'issue-about': ['issues.view|attach.view'], 'issue-export': ['issues.export'],
     **dict.fromkeys(('issue-save', 'issue-state', 'issue-say', 'issue-unsay', 'issue-add', 'issue-drop'), ['issues.edit']),
     **dict.fromkeys(('attach-list', 'attach-open', 'attach-save'), ['attach.view']), **dict.fromkeys(('attach-add', 'attach-paste', 'attach-remove'), ['attach.add']),
+    'actions': ['log.view'], 'actions-export': ['log.view'], 'action-case': ['log.view|offsets.view'], 'action-line': ['log.view|pool.view'],
     # offset lines and receivables
     'reco-offsets': ['offsets.view'], 'reconciled-detail': ['offsets.view'], 'reconciled-export': ['offsets.export'], 'export-offsets': ['offsets.export'], 'reopen-check': ['offsets.reopen'], 'reopen-apply': ['offsets.reopen'],
     **dict.fromkeys(('mi-file', 'mi-read', 'mi-list', 'mi-invoice', 'mi-words', 'mi-word-save', 'mi-take', 'mi-take-all', 'mi-kept', 'mi-kept-lines', 'mi-forget'), ['ar.invoices']),

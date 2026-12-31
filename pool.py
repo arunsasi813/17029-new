@@ -123,6 +123,7 @@ def _schema(c):
  from look import prepare as prepare_look
  from limits import prepare as prepare_limits
  from new_lines import prepare as prepare_new
+ from actions import prepare as prepare_actions
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -155,6 +156,7 @@ def _schema(c):
  prepare_look(c)
  prepare_limits(c)
  prepare_new(c)
+ prepare_actions(c)
  prepare_attachments(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)
@@ -397,6 +399,8 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
    if case is not None:limits.used(c,case,run)
    if mode=='exchange': insert(c,sub,p,'Exchange Impact','','','','AED',None,residual,'Monthly variance '+run,'','open',gl_date=gl_dates.last_day(p).isoformat())
   c.execute('INSERT INTO release(sub,period,run,net,closing) VALUES(?,?,?,?,?)',(sub,p,run,str(net),str(control)))
+  import actions
+  actions.note(c,'months',f'Month added to the pool: {p}',getpass.getuser(),sub,p,run[:8],f'{count:,} lines, closing balance AED {control:,.2f}'+(f', difference with OF {residual:+,.2f}' if residual else ''))
   c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))
   import allocations,entries,manual_month
   entries.tell(c,sub);allocations.settle(c,sub);manual_month.released(c,home,folder,sub,p)
@@ -566,5 +570,8 @@ def clear(home,path,sub='',p=''):
     tagging.inherit(c,parent['line_uid'],[u for u,_ in parts])
   known={inv:{str(r[FIELDS[2]] or '').strip()[-10:]:code(r) for _,r in some if code(r)} for inv,some in groups.items()}
   result['later']=order_codes.later(home,c,{inv:x for inv,x in known.items() if x},sub,p)
+  if result['split']:
+   import actions
+   actions.note(c,'lines',f"Receivables broken up by a workbook: {result['split']} invoice(s)",getpass.getuser(),sub,ref=Path(path).name[:60],detail=f"{result['document_rows']} documents")
   if result['split'] or result['orders'] or result['later']:originals.keep(c,home,path,'Receivables breakup')
  return result

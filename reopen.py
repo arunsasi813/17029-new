@@ -143,6 +143,7 @@ def reopen(home, keys, actor, allowed=None, proof=None, reason=''):
             raise ValueError('The cases changed since they were checked. Check them again.')
         closed.back(c, home, *((x['code'], x['group']['n']) for x in cases))
         import accounts
+        import actions
         day, cleared = date.today().isoformat(), accounts.remark(c, 'CLEARED')
         for x in cases:
             child, uid = x['group']['id'], ''
@@ -152,6 +153,7 @@ def reopen(home, keys, actor, allowed=None, proof=None, reason=''):
             if x['waiting']:
                 c.execute("UPDATE manual_impact SET state='cancelled',settled_by=? WHERE code=? AND state='waiting'", ('Reversal ' + x['link'], x['code']))
             c.execute('INSERT INTO group_reversal VALUES (?,?,?,?,?,?,?,?,?)', (child, x['link'], x['sub'], day, actor, reason, str(x['impact']), uid, len(x['members'])))
+            actions.stamp(c, 'back ' + x['link'])
             c.executemany('INSERT INTO group_reversal_item VALUES (?,?,?)', ((child, m['line_uid'], json.dumps(dict(m))) for m in x['members']))
             c.execute(f"UPDATE item SET state={WAS},reco_group={OF},next_source='',next_period='' WHERE reco_group=? AND sub=? AND state='offset'", (split.REST, manual_items.WAITS, child, x['sub']))
             # Lines an entry had cleared wait for its posting again.

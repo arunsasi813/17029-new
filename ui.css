@@ -1783,3 +1783,5 @@ details.main-upload>summary{font-size:15px;font-weight:680;color:var(--accent-in
 
 .new-table{min-width:1240px;table-layout:auto}
 .new-table td:nth-child(3) input{min-width:62px}
+
+.who-did{margin:6px 0;padding:8px 12px;border-left:3px solid var(--accent);background:var(--accent-06);border-radius:6px;font-size:13px}

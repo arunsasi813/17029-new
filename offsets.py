@@ -127,6 +127,8 @@ def next_code(c):
 def post_batch(c,code,sub,period,mode,net,line=True,note='See match details',groups=None):
  # line=False: Manual Reco keeps the difference waiting in manual_impact instead of a line now. groups: how many, when they are not all in the database.
  if not code:return
+ import actions
+ actions.stamp(c,code)
  impact=net if mode=='exchange' else e.ZERO
  n=c.execute('SELECT count(*) FROM offset_batch_member WHERE code=?',(code,)).fetchone()[0] if groups is None else groups
  c.execute('INSERT INTO offset_batch VALUES(?,?,?,?,?,?,?,?,?,?,?)',(code,sub,f'{n} group(s)',date.today().isoformat(),mode,str(net),str(impact),str(net-impact),'',note,getpass.getuser()))

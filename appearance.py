@@ -10,7 +10,7 @@ FOLDER = Path(__file__).parent
 PAGE, SHEET = 'index.html', 'ui.css'
 # The scripts of the page in their order: each uses what those before it offer. The ID of its element is ui-<name>.
 SCRIPTS = {'shell': 'ui.js', 'cases': 'cases_ui.js', 'entries': 'entry_ui.js', 'alloc': 'alloc_ui.js', 'values': 'values_ui.js', 'files': 'files_ui.js', 'chart': 'chart_ui.js', 'dash': 'dash_ui.js', 'close': 'close_ui.js', 'run': 'run_ui.js',
-           'reco': 'reco_ui.js', 'notes': 'note_ui.js', 'issues': 'issue_ui.js', 'invoices': 'invoice_ui.js', 'limits': 'limit_ui.js', 'lines': 'line_ui.js', 'months': 'month_ui.js', 'subs': 'sub_ui.js', 'service': 'service_ui.js', 'review': 'review_ui.js', 'admin': 'admin_ui.js'}
+           'reco': 'reco_ui.js', 'notes': 'note_ui.js', 'issues': 'issue_ui.js', 'invoices': 'invoice_ui.js', 'limits': 'limit_ui.js', 'lines': 'line_ui.js', 'actions': 'action_ui.js', 'months': 'month_ui.js', 'subs': 'sub_ui.js', 'service': 'service_ui.js', 'review': 'review_ui.js', 'admin': 'admin_ui.js'}
 FILES = (PAGE, SHEET, *SCRIPTS.values(), coord_ops.UI_FILE)  # bundled in the EXE by build_windows.py
 SLOT = '<style id="ui-css"></style>'
 ROOT = '<html lang="en" data-theme="light" data-density="compact">'
