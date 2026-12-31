@@ -82,11 +82,28 @@ class Lists(Home):
             plan, bad, _ = bs._plan(c, dict(headers=['Line ID', 'Part document', 'Part entered value'], rows=[[a, 'X1', '5'], [a, 'X2', '15'], [b, 'Y1', '4'], [b, 'Y2', '6']]), False, None)
         self.assertEqual((bad, [[[p[0], str(p[2]), str(p[3])] for p in x['parts']] for x in plan], [x['flipped'] for x in plan]), ([], [[['X1', '5.00', '18.36'], ['X2', '15.00', '55.09']], [['Y1', '-4.00', '-14.69'], ['Y2', '-6.00', '-22.04']]], [False, True]))
 
+    def test_a_new_document_is_never_called_invalid(self):
+        a, b = self.item('2858000001', '100.00'), self.item('2858000002', '50.00'); one = [[('2859999991', '60.00'), ('2858000001', '40.00')]]
+        def parts(heads, *rows):
+            with closing(offsets.connect(self.home)) as c:
+                plan, bad, _ = bs._plan(c, dict(headers=heads, rows=[list(r) for r in rows]), False, None)
+            return [[(p[0], str(p[3])) for p in x['parts']] for x in plan], [x[2] for x in bad]
+        full = ['Line ID', 'Document', 'Part document', 'Part AED']
+        self.assertEqual(parts(full, [a, '2858000001', '2859999991', '60'], [a, '2858000001', '', '40']), (one, []))   # as it is meant
+        self.assertEqual(parts(full, [a, '2859999991', '', '60'], [a, '2858000001', '', '40']), (one, []))             # written over the document of the line
+        self.assertEqual(parts(full, [a, '2858000001', '', '40'], ['', '', '2859999991', '60'])[0][0][::-1], one[0])     # a row below without anything
+        for row in (['', '2859999991', '', '60'], ['2859999991', '', '', '60']):                                        # or only with the new number
+            self.assertEqual((parts(full, [a, '2858000001', '', '40'], row)[0][0][::-1], parts(full, [a, '2858000001', '', '40'], row)[1]), (one[0], []))
+        got = parts(['Document', 'Part document', 'Part AED'], ['2858000001', '', '40'], ['176-2859999991', '', '60'], ['2858000002', 'AB/1', '20'], ['2858000002', '', '30']); self.assertEqual(got, ([[('2858000001', '40.00'), ('176-2859999991', '60.00')], [('AB/1', '20.00'), ('2858000002', '30.00')]], []))
+        # When that does not add up it is told, and the line is as without that row. A line of the pool is never taken for a new number, and a first row has to name its line.
+        self.assertEqual(parts(full, [a, '', '', '40'], ['', '2859999991', '', '50'])[1], ['Only one part is given. Add a row for each further part, or keep what is left over as an open line.', '2859999991: No open line found. For a new document enter the Line ID of the line that is split, and the number under Part document.'])
+        self.assertRegex(parts(full, [a, '', '', '40'], ['', '2858000002', '', '60'])[1][0], 'Only one part|must total'); self.assertRegex(parts(full, ['', '2859999991', '', '60'])[1][0], 'No open line found'); self.assertTrue(b)
+
     def test_which_line_is_meant(self):
         heads = 'Document\tSubnominal\tPart AED'
         self.item('2858200001', '1.00', sub='M692')
         x = self.look(('2858200001', '', '60'), ('2858200001', '', '40'), ('176-2858200001', 'M164', '60'), ('176-2858200001', 'M164', '40'), ('2858299999', '', '1'), heads=heads)
-        self.assertEqual((x['lines'], x['shown'][0][1], sorted({b[2] for b in x['not_used']})), (1, self.usd, ['2858200001: More than one open line has it: use the Line ID.', '2858299999: No open line found.']))
+        self.assertEqual((x['lines'], x['shown'][0][1], sorted({b[2] for b in x['not_used']})), (1, self.usd, ['2858200001: More than one open line has it: use the Line ID.', '2858299999: No open line found. For a new document enter the Line ID of the line that is split, and the number under Part document.']))
         # A list without the columns of the template: the Line ID says which line, the rest is about its parts.
         self.run_list((self.usd, 'P1', '60'), (self.usd, 'P2', '40'), heads='Line ID\tDocument\tAED')
         self.assertEqual([r[0] for r in self.lines()[-2:]], ['P1', 'P2'])

@@ -17,6 +17,7 @@ from itertools import repeat
 from pathlib import Path
 from uuid import uuid4
 
+import common_id
 import engine as e
 import manual_items
 import notes
@@ -24,6 +25,7 @@ import offsets
 import order_codes
 import originals
 import pool
+import receivables
 import report_style
 import sides
 import split
@@ -110,7 +112,7 @@ def template(home, dest, q):
 HELP = (
     ('One row for each part', 'The rows with the same Line ID are the parts of that line. A line needs at least two of them. For more parts copy a row below and keep its Line ID. Rows without anything in the yellow cells are not read.'),
     ('Part AED', 'The AED amount of the part. The parts have to total the Accounted AED of the line. Empty with a Part entered value: at the rate of the line. The amount of one part can stay empty otherwise: it takes what the others leave over. On a negative line the amounts can be typed without the minus.'),
-    ('Part document, Part invoice', 'Enter them where a part belongs to another document or invoice. Empty: as on the line.'),
+    ('Part document, Part invoice', 'Enter them where a part belongs to another document or invoice. The number can be new: it does not have to be in the pool. Empty: as on the line.'),
     ('Part entered value', 'The amount in the currency of the line, for every part or for none. It is enough by itself: the AED follows at the rate of the line. Empty: shared like the AED.'),
     ('Part Sale / Refund, Part comment, Part order code', 'Empty: as on the line.'),
     (LEFT, 'Counts what is still to be allotted to parts of the line. It has to be zero, or the check on the screen offers to keep what is left over as an open line of its own.'),
@@ -157,10 +159,20 @@ def columns(headers):
 FIND = f"SELECT i.*,s.active,coalesce(nullif(a.entry,''),{tagging.KEPT}) entry FROM item i JOIN scope s ON s.sub=i.sub LEFT JOIN item_account a ON a.line_uid=i.line_uid WHERE "
 
 
+def _new(c, row, keys):
+    """The document a row names in place of a line, when no line of the pool has it: the number of a new part. '' otherwise."""
+    said = next((t for k in ('uid', 'doc') if k in keys and (t := row[keys[k]].strip())), '')
+    if not said or re.fullmatch(r'L[0-9A-Z-]{6,}', said.upper()) or common_id.parse(said):  # a Line ID, also one with a slip
+        return ''
+    ten = receivables.key(said)
+    return '' if c.execute('SELECT 1 FROM item WHERE doc IN (?,?) OR line_uid=? LIMIT 1', (said, ten, said)).fetchone() else said
+
+
 def _wishes(c, data, allowed):
     """({Line ID: dict(rows, parts, line)}, problems, counts) of a list."""
     spot, asked, bad, count, named = columns(data['headers']), {}, [], dict(rows=0, empty=0), {}
     keys = {k: i for k, i in spot.items() if not k.startswith('p_')}
+    above = None  # the line of the row before: a further part can be written below it without its Line ID, or only with the new document
     for n, row in enumerate(data['rows'], 2 if data.get('named', True) else 1):
         part = {k[2:]: row[spot[k]].strip() for k in PARTS if k in spot}
         if not any(part.values()):
@@ -168,7 +180,12 @@ def _wishes(c, data, allowed):
             continue
         count['rows'] += 1
         name = tuple(row[i].strip() for k, i in keys.items() if k != 'whole')
+        if above and not any(row[keys[k]].strip() for k in ('uid', 'common', 'doc', 'inv', 'ofdoc') if k in keys):
+            name = above
         try:
+            if name not in named and above and not part.get('doc') and (new := _new(c, row, keys)):
+                asked[named[above][0]['line_uid']].setdefault('maybe', []).append((n, dict(part, doc=new), new))
+                continue
             if name not in named:
                 where, args, given = notes._where(row, keys)
                 found = c.execute(FIND + where + " AND +i.state IN ('open','pending') ORDER BY i.state='pending' DESC,i.id LIMIT 3", args).fetchall()
@@ -179,6 +196,8 @@ def _wishes(c, data, allowed):
             r, given, why = named[name]
             if r is None:
                 raise ValueError(f'{given}: {why}.')
+            if 'uid' in keys and 'doc' in keys and not part.get('doc') and (doc := row[keys['doc']].strip()) and receivables.key(doc) != receivables.key(r['doc'] or r['inv'] or '') and row[keys['uid']].strip().upper() == r['line_uid']:
+                part['doc'] = doc  # the new number was written over the document of the line
             if 'whole' in keys and row[keys['whole']].strip() and tagging._amount(row[keys['whole']], 'Accounted AED') != Decimal(r['aed']):
                 raise ValueError(f"The line has AED {Decimal(r['aed']):,.2f} now, not {row[keys['whole']].strip()}. Download the template again.")
             for k, what in (('aed', 'Part AED'), ('fc', 'Part entered value')):
@@ -190,10 +209,14 @@ def _wishes(c, data, allowed):
             if uid:  # the whole line is left as it is
                 asked.setdefault(uid, dict(rows=[], parts=[], line=r))['wrong'] = True
             continue
-        x = asked.setdefault(r['line_uid'], dict(rows=[], parts=[], line=r))
+        x, above = asked.setdefault(r['line_uid'], dict(rows=[], parts=[], line=r)), name
         x['rows'].append(n)
         x['parts'].append(part)
     return asked, bad, count
+
+
+def _plain(part):
+    return {k: str(tagging._amount(v, 'Part ' + k)) if k in ('aed', 'fc') and v else v for k, v in part.items()}
 
 
 def _at_rate(r, parts):
@@ -250,6 +273,12 @@ def _plan(c, data, keep, allowed):
     for uid, w in asked.items():
         if w.get('wrong'):
             continue
+        if more := w.get('maybe'):  # rows below with a number no line has: new documents of this line, when it adds up with them
+            try:
+                _parts(w['line'], [*w['parts'], *(_plain(p) for _, p, _ in more)], False)
+                w['parts'], w['rows'] = [*w['parts'], *(_plain(p) for _, p, _ in more)], [*w['rows'], *(n for n, *_ in more)]
+            except ValueError:
+                bad += [[n, new, f'{new}: No open line found. For a new document enter the Line ID of the line that is split, and the number under Part document.'] for n, _, new in more]
         try:
             parts, flipped, rest = _parts(w['line'], w['parts'], keep)
         except ValueError as exc:
