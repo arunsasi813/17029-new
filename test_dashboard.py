@@ -3,7 +3,7 @@ import json
 import random
 from collections import defaultdict
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -70,7 +70,7 @@ class Figures(App):
                (dict(pick='pair', subs='M164'), {'M164', 'M900', 'M901'}), (dict(pick='pair', subs=['M900']), {'M164', 'M900'}), (dict(pick='pair', subs='M902'), {'M902'}))
 
     def test_every_kind_for_every_choice(self):
-        today = date.today()
+        today = date.today().replace(day=1) - timedelta(days=1)
         names = {'RAF': 'RAF', 'LG': 'LG', '': 'No account yet'}
         kinds = dict(subs=lambda r: r['sub'], months=lambda r: r['period'], remarks=lambda r: r['remark'] or '(Blank)', sources=lambda r: r['branch'] or '(Blank)', accounts=lambda r: names[r['account']])
         for q, subs in self.CHOICES:
@@ -114,7 +114,7 @@ class Figures(App):
         self.assertEqual(self.op('pool-list', side='debit', sub=r['rows'][0][2]['sub'], doc=r['rows'][0][2]['doc'], size='25')['aed'], r['table']['rows'][0][5])
 
     def test_ageing_by_final_remark_and_the_items_behind_a_figure(self):
-        today, short = date.today(), dashboard.SHORT
+        today, short = date.today().replace(day=1) - timedelta(days=1), dashboard.SHORT
         for q, subs in self.CHOICES[:4]:
             items = self.items(subs, False)
             for r in items:
@@ -193,7 +193,7 @@ class Figures(App):
         folder = self.home / dashboard.FOLDER
         self.read()
         first = sorted(folder.iterdir())
-        self.assertEqual([p.name.split('-')[0] for p in first], ['docs3', 'open3'])
+        self.assertEqual([p.name.split('-')[0] for p in first], ['docs4', 'open4'])
         self.read(kind='months'); self.op('pool-list', size='25')
         self.assertEqual(sorted(folder.iterdir()), first)
         with closing(pool.db(self.home)) as c, c:

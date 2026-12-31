@@ -11,6 +11,7 @@ NAMES = {
     'auto-remarks': ('Final remarks from the next month tag, after each next month tagging', False),
     'auto-remarks-linked': ('A linked ticket in the next month counts as a next month tag for this', False),
     'shared-tags': ('Tags shared with the other subnominals of a document', True),
+    'dash-comments': ('Comments under each final remark on the Dashboard', False),
     'entry-keep': ('Lines of an entry are kept for its posting', True),
     'entry-currency': ('Exchange is posted by currency, with a reconciliation code of its own', True),
     'entry-allocate': ('Allocation: the other subnominal keeps its lines for a transfer', True),
@@ -39,7 +40,7 @@ def read(home, names=None):
     names = names or [n for n in NAMES if n not in ENTRIES]
     with closing(pool.db(home)) as c:
         history = [[NAMES[n][0], 'On' if a else 'Off', actor, at[:16]] for n, a, actor, at in c.execute(f'SELECT name,active,actor,at FROM {TABLE} ORDER BY id DESC LIMIT 400') if n in names][:20]
-        return dict(on=state(c), history=history)
+        return dict(on=state(c), history=history, names={n: NAMES[n][0] for n in names})
 
 
 def save(home, name, active, actor, names=None):

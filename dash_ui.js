@@ -21,22 +21,25 @@
   let chosen = new Set(), data = null, turnNo = 0, shown = true, hidden = new Set(), kept = new Map(), waiting = false;
   const by = options(node('select', { name: 'by' }), [['doc', 'Documents'], ['line', 'Lines']]), show = options(node('select', { name: 'show' }), [['aed', 'Amount (AED)'], ['n', 'How many'], ['both', 'Amount and how many']]);
   const young = options(node('select', { name: 'young' }), [['split', '0-1, 1-2, 2-3 months'], ['half', '0-1, 1-3 months'], ['whole', '0-3 months as one']]), group = options(node('select', { name: 'group' }), [['review', 'Review comment'], ['remark', 'Final remark']]), pick = options(node('select', { name: 'pick' }), PICKS), which = button('', () => chooseSubs(), { hidden: true, 'aria-haspopup': 'dialog', class: 'dash-which' });
+  const asat = options(node('select', { name: 'asat' }), [['month', 'Previous month end'], ['today', 'Today'], ['date', 'A date…']]), asDate = node('input', { type: 'date', max: new Date().toLocaleDateString('en-CA'), 'aria-label': 'Ages as on this date', hidden: true }), asOn = () => asat.value === 'date' ? asDate.value || 'month' : asat.value;
   const said = line(), out = node('div', { class: 'deck-stage' }), names = node('div', { class: 'deck-names', role: 'group', 'aria-label': 'Slides' }), list = node('select', { name: 'slide', 'aria-label': 'Slide' }), place = node('span', { class: 'deck-place', 'aria-live': 'polite' });
   const prev = button('', () => turn(-1), { class: 'deck-turn', 'aria-label': 'Previous slide', title: 'Previous slide (left arrow key)' }), next = button('', () => turn(1), { class: 'deck-turn', 'aria-label': 'Next slide', title: 'Next slide (right arrow key)' });
   prev.append(svg('M15 5l-7 7 7 7')); next.append(svg('M9 5l7 7-7 7'));
   const last = node('div', { class: 'deck-last' }), rail = node('div', { class: 'deck-rail' }, last, names), chipLast = node('span', { class: 'deck-chip' });
   const grouped = key => ['remark_age', 'remarks'].includes(key), spread = new Set();  // spread: the review comments whose final remarks are shown
   const kindOf = key => key === 'impact_subs' ? 'impact' : key;
-  const wish = () => { const kind = kindOf(at); return { kind, by: by.value, pick: pick.value, subs: ['some', 'pair'].includes(pick.value) ? [...chosen].join(',') : '', young: young.value, ...(grouped(at) ? { group: group.value } : {}), ...(kind === 'impact' ? impactWish() : {}), ...(kind === 'glance' && shown ? {} : { cards: '0' }) }; };
+  const wish = () => { const kind = kindOf(at); return { kind, by: by.value, pick: pick.value, subs: ['some', 'pair'].includes(pick.value) ? [...chosen].join(',') : '', young: young.value, asat: asOn(), ...(grouped(at) ? { group: group.value } : {}), ...(kind === 'impact' ? impactWish() : {}), ...(kind === 'glance' && shown ? {} : { cards: '0' }) }; };
   const excel = button('Excel', () => work(excel, said, 'dashboard-export', wish(), x => { said.textContent = `Saved ${x}.`; }), { 'data-part': 'files.save', title: 'Save this slide to Excel' });
   const pill = (text, x) => node('label', { class: 'pill', title: text }, node('span', { text }), x), mark = (b, d) => { b.prepend(svg(d)); return b; }, groupPill = pill('Show by', group);  // on the slides of the remarks, in their head
-  const bar = node('div', { class: 'deck-bar' }, list, chipLast, pill('Subnominals', pick), which, pill('Values', show), pill('Count by', by), pill('Ages', young), node('div', { class: 'deck-acts' }, said,
+  const bar = node('div', { class: 'deck-bar' }, list, chipLast, pill('Subnominals', pick), which, pill('Values', show), pill('Count by', by), pill('Ages', young), pill('Ages as on', asat), asDate, node('div', { class: 'deck-acts' }, said,
     mark(button('Slides', () => whichSlides(), { 'aria-haspopup': 'dialog', title: 'Which slides and cards are shown' }), 'M4 7h10 M18 7h2 M4 17h2 M10 17h10 M16 5v4 M8 15v4'), mark(excel, 'M12 4v11 M8 11l4 4 4-4 M5 20h14'),
     mark(button('', () => { kept = new Map(); void load(); }, { class: 'only-icon', 'aria-label': 'Refresh', title: 'Work the figures out again' }), 'M20 11a8 8 0 1 0-2.500 6 M20 5v6h-6'), node('span', { class: 'deck-step' }, prev, place, next)));
   const main = node('div', { class: 'deck-main' }, bar, out), deck = node('div', { class: 'deck' }, rail, main); el('dash-box').append(deck);
   const keep = changes => { route('save-appearance', changes).catch(() => { /* only the next start does not know it */ }); };
   by.onchange = () => { keep({ dash_by: by.value }); again(); };
   young.onchange = () => { keep({ dash_young: young.value }); again(); };
+  asat.onchange = () => { asDate.hidden = asat.value !== 'date'; if (asat.value !== 'date') keep({ dash_asat: asat.value }); else if (!asDate.value) { asDate.focus(); return; } again(); };
+  asDate.onchange = () => { if (asDate.value && asDate.validity.valid) again(); };
   group.onchange = () => { keep({ dash_group: group.value }); again(); };
   show.onchange = () => { keep({ dash_show: show.value }); page = 0; draw(); };
   pick.onchange = () => { if (['all', 'debit', 'credit'].includes(pick.value)) { keep({ dash_pick: pick.value }); chosen = new Set(); } else { choose(); chooseSubs(); } again(); };
@@ -80,7 +83,7 @@
     const was = names.contains(document.activeElement); names.replaceChildren(...GROUPS.map(([head, keys]) => [head, keys.filter(k => known.has(k))]).filter(([, keys]) => keys.length).flatMap(([head, keys]) => [node('small', { text: head }), ...keys.map(one)])); options(list, all, at);
     if (was) names.querySelector('[aria-pressed=true]')?.focus();
     prev.disabled = next.disabled = all.length < 2 && pages < 2; place.textContent = i < 0 ? '' : `${i + 1} of ${all.length}`;
-    young.parentElement.hidden = !['glance', 'impact', 'remark_age', 'ageing'].includes(at); by.parentElement.hidden = ['movement', 'close', 'matched'].includes(at); show.parentElement.hidden = at === 'movement'; excel.title = grouped(at) && group.value === 'review' ? 'Save this slide to Excel: a download lists the final remarks, not the review comments' : 'Save this slide to Excel'; impactAsks.hidden = kindOf(at) !== 'impact'; drawLast();
+    asat.parentElement.hidden = !['glance', 'impact', 'remark_age', 'ageing'].includes(at); asDate.hidden = asat.parentElement.hidden || asat.value !== 'date'; young.parentElement.hidden = !['glance', 'impact', 'remark_age', 'ageing'].includes(at); by.parentElement.hidden = ['movement', 'close', 'matched'].includes(at); show.parentElement.hidden = at === 'movement'; excel.title = grouped(at) && group.value === 'review' ? 'Save this slide to Excel: a download lists the final remarks, not the review comments' : 'Save this slide to Excel'; impactAsks.hidden = kindOf(at) !== 'impact'; drawLast();
   }
   /* The month that was released last, on every slide. */
   function drawLast() {
@@ -108,7 +111,7 @@
     const mine = ++turnNo, slow = setTimeout(() => { if (mine === turnNo) { said.textContent = 'Working out the figures…'; out.classList.add('busy'); } }, 250); waiting = true;
     try {
       const r = await get(wish()); if (mine !== turnNo) return;
-      data = r; slides = r.kinds.flatMap(([k, name]) => k === 'impact' ? [[k, name], ['impact_subs', 'Impact by subnominal']] : [[k, name]]); waiting = false; said.textContent = ''; drawBar(); drawWhich(); draw();
+      data = r; talk = new Map(); heard.clear(); slides = r.kinds.flatMap(([k, name]) => k === 'impact' ? [[k, name], ['impact_subs', 'Impact by subnominal']] : [[k, name]]); waiting = false; said.textContent = ''; drawBar(); drawWhich(); draw();
       // The next slide is worked out in the meantime, so that it is there at once.
       const all = live(), after = all[(all.findIndex(([k]) => k === at) + 1) % all.length]; if (after && after[0] !== at) setTimeout(() => { if (mine === turnNo && !el('page-dash').hidden) { const now = at; at = after[0]; const q = wish(); at = now; get(q).catch(() => { /* said when it is opened */ }); } }, 150);
     } catch (e) {
@@ -132,16 +135,32 @@
 
   /* By review comment a row has the final remarks that belong to it as its last item: they follow it while it is spread. */
   const kidsOf = r => { const last_ = r[r.length - 1]; return r[2]?.review || r[4]?.review ? last_ : []; }, kindOfRow = r => r[2]?.review || r[4]?.review;
-  const spreadOut = rows => rows.flatMap(r => { const kids = kidsOf(r); return kids.length && spread.has(kindOfRow(r)) ? [r, ...kids.map(k => Object.assign([...k], { under: kindOfRow(r), among: kids }))] : [r]; });
+  /* A final remark can show the comments of its items below it, when an administrator switched that on. They are asked for when it is opened. */
+  let talk = new Map(); const heard = new Set(), hasTalk = r => data.comments && !kindOfRow(r) && !r.deep && r[0] !== 'All others' && ['remark_age', 'remarks'].includes(at);
+  const deepOf = r => { if (!hasTalk(r) || !heard.has(r[0]) || !talk.has(r[0])) return []; const list = talk.get(r[0]); return list.map(k => Object.assign([...k], { under: r.under || 'none', deep: r[0], among: list, review: r.under })); };
+  const spreadOut = rows => rows.flatMap(r => { const kids = kidsOf(r); return kids.length && spread.has(kindOfRow(r)) ? [r, ...kids.flatMap(k => { const x = Object.assign([...k], { under: kindOfRow(r), among: kids }); return [x, ...deepOf(x)]; })] : [r, ...deepOf(r)]; });
+  async function listen(name) {
+    if (heard.has(name)) { heard.delete(name); return draw(); }
+    try {
+      if (!talk.has(name)) {
+        const mine = talk, r = await route('dashboard-comments', { ...wish(), remark: name }); if (mine !== talk || !data.comments) return;
+        const at_ = r.ages && data.ages.ages.map(([a]) => r.ages.indexOf(a)); talk.set(name, r.ages ? r.rows.map(([n, cells, ...more]) => [n, at_.map(i => i < 0 ? [0, '0.00'] : cells[i]), ...more]) : r.rows);
+      }
+      heard.add(name); draw(); [...out.querySelectorAll('[data-remark-of]')].find(x => x.dataset.remarkOf === name)?.querySelector('.twist')?.focus();
+    } catch (e) { said.textContent = e.message; }
+  }
   /* The button that opens and closes a review comment. */
   function twist(r) {
+    if (hasTalk(r)) { const open = heard.has(r[0]), words = `${open ? 'Hide' : 'Show'} the comments under ${r[0]}`; return node('button', { type: 'button', class: 'twist', 'aria-expanded': String(open), 'aria-label': words, title: words, onclick: e => { e.stopPropagation(); void listen(r[0]); } }, svg('M9 6l6 6-6 6')); }
     const kids = kidsOf(r), kind = kindOfRow(r); if (!kind) return null; if (!kids.length) return node('i', { class: 'twist none', 'aria-hidden': 'true' });
     const open = spread.has(kind); return node('button', { type: 'button', class: 'twist', 'aria-expanded': String(open), 'aria-label': `${open ? 'Hide' : 'Show'} the ${some(kids.length, 'final remark')} of ${r[0]}`, title: open ? 'Hide its final remarks' : `Show its ${some(kids.length, 'final remark')}`, onclick: e => { e.stopPropagation(); open ? spread.delete(kind) : spread.add(kind); draw(); out.querySelector(`[data-kind-of="${kind}"] .twist`)?.focus(); } }, svg('M9 6l6 6-6 6'));
   }
+  const deepAsk = r => ({ remark: r.deep, ...(r.review ? { review: r.review } : {}), comment: r[0], ...(r[0] === 'All others' ? { but: besides(r) } : {}) });
   const besides = r => r.among.map(k => k[0]).filter(x => x !== r[0]);
   /* What a row of data.rows stands for, as a question for what is behind it. */
   function askOf(row) {
     if (row[2]?.review) return { review: row[2].review };
+    if (row.deep) return deepAsk(row);
     if (row.under) return { review: row.under, remark: row[0], ...(row[0] === 'All others' ? { but: besides(row) } : {}) };
     const name = row[0], rest = field_ => ({ [field_]: name, ...(name === 'All others' || name === 'Earlier' ? { but: data.rows.map(r => r[0]).filter(x => x !== name) } : {}) });
     const own = { subs: () => ({ of: name }), months: () => rest('month'), ageing: () => ({ age: name }), remarks: () => rest('remark'), accounts: () => rest('account'), sources: () => rest('source'), close: () => ({ what: 'gap', of: name }), matched: () => ({ what: 'matched', ...rest('month') }), pairs: () => ({ of: row[2]?.sub, partner: '1' }) }[data.kind];
@@ -165,7 +184,7 @@
   const ages_ = () => data.ages.rows, wants = () => { const forms = formsOf(at), want = aged(at) ? ageStyle : style; return forms.includes(want) ? want : forms[0] || ''; };
   function draw(way) {
     if (!data || kindOf(at) !== data.kind) return;
-    const forms = formsOf(at), form = wants(), missing = emptyNote(), [, title] = slides.find(s => s[0] === at) || [], dated = young.parentElement.hidden ? '' : ` Ages on ${dayOf(data.today)}.`;
+    const forms = formsOf(at), form = wants(), missing = emptyNote(), [, title] = slides.find(s => s[0] === at) || [], dated = young.parentElement.hidden ? '' : ` Ages as on ${dayOf(data.today)}.`;
     const switch_ = forms.length ? node('div', { class: 'chip-row seg', role: 'group', 'aria-label': 'Show as' }, ...forms.map(f => button(FORM[f], () => { if (aged(at)) keep({ dash_age_style: ageStyle = f }); else keep({ dash_style: style = f }); page = 0; draw(); }, { 'aria-pressed': String(f === form) }))) : null;
     const note = at === 'impact_subs' ? 'What probably clears the open balance of each subnominal' : data.note, two = !missing && data.sides.length === 2 && !['glance', 'movement', 'impact', 'impact_subs', 'remark_age', 'largest'].includes(at);
     const what = at === 'glance' ? `${some(data.subs.length, 'subnominal')}${data.sides.length === 2 ? ', debit and credit' : data.sides.length ? ', ' + data.sides[0] : ''}.` : `${data.what ? data.what + ', ' : ''}${at === 'movement' ? 'AED' : unitName()}.`;
@@ -315,7 +334,7 @@
       node('div', { class: 'age-legend' }, ...cells.map((x, i) => node(x[0] && may ? 'button' : 'div', { ...(x[0] && may ? { type: 'button', onclick: see(i) } : {}), title: x[0] ? `AED ${amount(x[1])}` : null }, node('i', { 'data-step': step(t.ages[i]), 'aria-hidden': 'true' }), node('span', { text: t.ages[i][0] }), node('b', { text: count(x[0]) }), node('small', { text: pct(x[0], all[0]) })))));
   }
   /* A bar of a review comment has its button before it, and those of its final remarks stand further in. */
-  const nest = (r, row) => { const t = twist(r); return t || r.under ? node('div', { class: 'bar-nest' + (r.under ? ' kid' : ''), 'data-kind-of': kindOfRow(r) || null }, t, row) : row; };
+  const nest = (r, row) => { const t = twist(r); return t || r.under ? node('div', { class: 'bar-nest' + (r.deep ? ' kid deep' : r.under ? ' kid' : ''), 'data-kind-of': kindOfRow(r) || null, 'data-remark-of': hasTalk(r) ? r[0] : null }, t, row) : row; };
   /* The same for each final remark: how long a bar is says how many items it has. */
   function ageBars(t) {
     const most = Math.max(...t.rows.map(r => r[2][0]), 1), as = REMARKS;
@@ -326,8 +345,8 @@
     }));
   }
   /* Names down, ages or classes across. A stronger ground is a larger figure. as: how a row is called and what is behind it. */
-  const REMARKS = { head: 'Final remarks', name: 'Ageing by final remarks', called: r => r[0] === '(Blank)' ? 'No final remark' : r[0], last: 'Oldest', across: a => ({ age: a[0] }),
-    ask: (r, i, t) => ({ ...(r[4]?.review ? { review: r[4].review } : { remark: r[0], ...(r.under ? { review: r.under } : {}), ...(r[4] ? {} : { but: r.under ? besides(r) : t.rows.map(x => x[0]).filter(x => x !== r[0]) }) }), ...(i === null ? {} : { age: t.ages[i][0] }) }) };
+  const REMARKS = { head: 'Final remarks', name: 'Ageing by final remarks', called: r => r[0] === '(Blank)' ? r.deep ? 'No comment' : 'No final remark' : r[0], last: 'Oldest', across: a => ({ age: a[0] }),
+    ask: (r, i, t) => r.deep ? { ...deepAsk(r), ...(i === null ? {} : { age: t.ages[i][0] }) } : ({ ...(r[4]?.review ? { review: r[4].review } : { remark: r[0], ...(r.under ? { review: r.under } : {}), ...(r[4] ? {} : { but: r.under ? besides(r) : t.rows.map(x => x[0]).filter(x => x !== r[0]) }) }), ...(i === null ? {} : { age: t.ages[i][0] }) }) };
   const CLASSES = { head: 'Impact', name: 'Ageing by impact', called: r => r[0], last: 'Oldest', mark: r => r[4], tip: r => r[5], across: a => ({ age: a[0] }), ask: (r, i, t) => ({ cat: r[4], ...(i === null ? {} : { age: t.ages[i][0] }) }) };
   const SUBS = { head: 'Subnominal', name: 'Impact by subnominal', called: r => r[0], kind: 'by-sub', across: a => ({ cat: a[2] }), ask: (r, i, t) => ({ of: r[0], ...(i === null ? {} : { cat: t.ages[i][2] }) }) };
   function heat(t, as = REMARKS) {
@@ -340,7 +359,7 @@
       node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: t.rows[0]?.[4]?.review ? 'Review comment' : as.head }), ...t.ages.map(([a, old]) => node('th', { scope: 'col', class: old ? 'num old' : 'num', title: old && as.last ? 'Older than 6 months' : null, text: a })), node('th', { scope: 'col', class: 'num', text: 'Total' }), as.last ? node('th', { scope: 'col', class: 'num', text: 'Of all' }) : null, as.last ? node('th', { scope: 'col', text: as.last }) : null)),
       node('tbody', {}, ...spreadOut(t.rows).map(r => {
         const [, cells, sum, oldest] = r, ask_ = as.ask(r, null, t), name = as.called(r);
-        return node('tr', { 'data-class': as.mark?.(r) || null, class: r.under ? 'kid' : null, 'data-kind-of': kindOfRow(r) || null }, node('th', { scope: 'row', title: as.tip?.(r) || name }, twist(r), fig(sum[0] ? sum : [0], ask_, name, { kids: [name] })), ...cells.map((x, i) => cell(x, sum, i, r)), node('td', { class: 'num sum' }, fig(sum, ask_, name)),
+        return node('tr', { 'data-class': as.mark?.(r) || null, class: r.deep ? 'kid deep' : r.under ? 'kid' : null, 'data-kind-of': kindOfRow(r) || null, 'data-remark-of': as === REMARKS && hasTalk(r) ? r[0] : null }, node('th', { scope: 'row', title: as.tip?.(r) || name }, twist(r), fig(sum[0] ? sum : [0], ask_, name, { kids: [name] })), ...cells.map((x, i) => cell(x, sum, i, r)), node('td', { class: 'num sum' }, fig(sum, ask_, name)),
           as.last ? node('td', { class: 'num part' }, fig(sum, ask_, name, { kids: [sum[0] ? pct(sum[0], all[0]) : '–'] })) : null, as.last ? node('td', { class: 'part', text: month(oldest) || '–' }) : null);
       })),
       node('tfoot', {}, node('tr', {}, node('th', { scope: 'row', text: 'Total' }), ...t.total[0].map((x, i) => node('td', { class: 'num' }, fig(x, as.across(t.ages[i]), t.ages[i][0]))), node('td', { class: 'num sum' }, fig(all, {}, 'Open balance')), as.last ? node('td', { class: 'num part', text: all[0] ? '100%' : '–' }) : null, as.last ? node('td') : null))));
@@ -414,7 +433,7 @@
   function grid(headers, cells, foot, marks = []) {
     const number = headers.map(h => /AED|lines|documents|waiting|reconciliations|^Lines$|open on both/i.test(h) && !/month/i.test(h)), money = headers.map(h => /AED/.test(h));
     const td = ([v, act], i, of, of_) => { const text = v === '' || v == null ? '–' : money[i] ? amount(v) : typeof v === 'number' ? count(v) : String(v); return node(i ? 'td' : 'th', { class: number[i] ? 'num' : null, ...(i ? {} : { scope: 'row' }), title: i ? null : text }, i ? null : of_, act && can() ? node('button', { type: 'button', class: 'fig', 'aria-label': `${headers[i]}: ${text}${of ? ', ' + of : ''}`, onclick: act }, text) : node('span', { text })); };
-    const line_ = (row, n) => { const r = marks[n]; return node('tr', { class: r?.under ? 'kid' : null, 'data-kind-of': r ? kindOfRow(r) || null : null }, ...row.map((x, i) => td(x, i, row[0][0], r ? twist(r) : null))); };
+    const line_ = (row, n) => { const r = marks[n]; return node('tr', { class: r?.deep ? 'kid deep' : r?.under ? 'kid' : null, 'data-kind-of': r ? kindOfRow(r) || null : null, 'data-remark-of': r && hasTalk(r) ? r[0] : null }, ...row.map((x, i) => td(x, i, row[0][0], r ? twist(r) : null))); };
     return node('div', { class: 'table-wrap' }, node('table', { class: 'keep heat deck-table' }, node('thead', {}, node('tr', {}, ...headers.map((h, i) => node('th', { scope: 'col', class: number[i] ? 'num' : null, text: h })))), node('tbody', {}, ...cells.map(line_)), foot ? node('tfoot', {}, line_(foot, -1)) : null));
   }
   function figures() {
@@ -429,7 +448,7 @@
     const heads = data.sides.flatMap(s => [`${two ? NAME[s] + ' ' : ''}${two ? data.unit : upper(data.unit)}`, ...(data.counts ? [] : [`${two ? NAME[s] + ' ' : ''}AED`])]);
     const sided = (x, ask_, name) => data.sides.flatMap(s => { const v = x[s] || [0, '0.00'], act = ask_ && v[0] ? see(two ? { ...ask_, half: s } : ask_, name + (two ? `, ${NAME[s].toLowerCase()}` : '')) : null; return data.counts ? [[v[0], act]] : [[v[0], act], [v[1], act]]; });
     const shown_ = spreadOut(data.rows), rows = shown_.map(r => { const ask_ = askOf(r), name = called(r[0]); return [[name, ask_ && Object.values(r[1]).some(x => x[0]) ? see(ask_, name) : null], ...sided(r[1], ask_, name)]; });
-    return grid([head, ...heads], rows, rows.length > 1 && !data.partly ? [['Total', null], ...sided(data.total, data.kind === 'matched' ? { what: 'matched' } : {}, data.kind === 'matched' ? 'Reconciliations' : 'Open balance')] : null, data.group === 'review' && data.kind === 'remarks' ? shown_ : []);
+    return grid([head, ...heads], rows, rows.length > 1 && !data.partly ? [['Total', null], ...sided(data.total, data.kind === 'matched' ? { what: 'matched' } : {}, data.kind === 'matched' ? 'Reconciliations' : 'Open balance')] : null, data.kind === 'remarks' && (data.group === 'review' || data.comments) ? shown_ : []);
   }
 
   /* ---- 3. Impact: what probably clears the open balance, by the computed values (impact.py) ---- */
@@ -488,7 +507,7 @@
   window.shellPreferences = async p => {
     if (p.dash_kind) at = p.dash_kind;
     every.value = p.dash_pct || '10'; for (const x of (p.dash_pcts || '').split(',')) { const [k, v] = x.split(':'); if (own[k]) own[k].value = v; } linked.checked = p.dash_linked === '1'; beside.checked = p.dash_emdpaid === '1'; sayOwn();
-    for (const [select, key] of [[by, 'dash_by'], [group, 'dash_group'], [show, 'dash_show'], [young, 'dash_young'], [pick, 'dash_pick']]) if (p[key]) select.value = p[key];
+    for (const [select, key] of [[by, 'dash_by'], [group, 'dash_group'], [show, 'dash_show'], [young, 'dash_young'], [asat, 'dash_asat'], [pick, 'dash_pick']]) if (p[key]) select.value = p[key];
     moveCell = p.dash_move || 'moved'; style = p.dash_style === 'both' ? 'chart' : p.dash_style || 'chart'; ageStyle = p.dash_age_style || 'table'; away = new Set((p.dash_off || '').split('|').filter(Boolean));
     shown = p.dash_cards !== '0'; hidden = new Set((p.dash_hide || '').split('|').filter(Boolean));
     ready = true; start();

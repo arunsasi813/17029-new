@@ -1,5 +1,5 @@
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -67,7 +67,7 @@ class Reports(unittest.TestCase):
   for detailed in (False,True):
    want={}
    for x in lines:
-    label='Next month' if x['next_source'] else r.bucket(x['gl_date'],x['period'],date.today(),detailed)[0];a=want.setdefault(label,[0,Decimal(0),0]);v=Decimal(x['aed']);a[0]+=1;a[1]+=v;a[2]+=not x['gl_date']
+    label='Next month' if x['next_source'] else r.bucket(x['gl_date'],x['period'],(date.today().replace(day=1)-timedelta(days=1)),detailed)[0];a=want.setdefault(label,[0,Decimal(0),0]);v=Decimal(x['aed']);a[0]+=1;a[1]+=v;a[2]+=not x['gl_date']
    got=r.summary(self.home,'M164',detailed,True);self.assertEqual({x[1]:[x[2],Decimal(x[3]),x[4]] for x in got['ageing']},want)
   self.assertEqual((got['summary'][0][2],Decimal(got['summary'][0][3])),(len(lines),sum(Decimal(x['aed']) for x in lines)))
   want={}
@@ -76,7 +76,7 @@ class Reports(unittest.TestCase):
  def test_ageing_chart(self):
   with closing(pool.db(self.home)) as c,c:
    first=c.execute("SELECT id FROM item WHERE state='open'").fetchone()[0];c.execute("UPDATE item SET gl_date='2001-01-01' WHERE id=?",(first,));c.execute("UPDATE item SET gl_date=? WHERE id<>?",(date.today().isoformat(),first))
-  p=self.home/'chart.xlsx';r.export(self.home,'report','M164','',p,view='ageing');w=load_workbook(p);rows=list(w['Ageing Totals'].values);self.assertEqual([x[0] for x in rows[1:]],['Up to 3 months','Over 1 year']);self.assertEqual(len(w['Ageing Totals']._charts),1);w.close()
+  p=self.home/'chart.xlsx';r.export(self.home,'report','M164','',p,view='ageing',at='today');w=load_workbook(p);rows=list(w['Ageing Totals'].values);self.assertEqual([x[0] for x in rows[1:]],['Up to 3 months','Over 1 year']);self.assertEqual(len(w['Ageing Totals']._charts),1);w.close()
  def test_existing_database_migration(self):
   import sqlite3
   home=self.home/'legacy';home.mkdir();c=sqlite3.connect(home/'exception_pool.sqlite')

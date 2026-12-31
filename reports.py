@@ -141,14 +141,14 @@ def snapshot(c,sub,today,detailed=False,next_status=False):
  return summary,ages
 
 
-def _today(c):
+def _today(c,choice=''):
  import years
- return years.as_at(c)
+ return years.age_day(c,choice)
 
 
-def summary(home,sub,detailed=False,next_status=False):
+def summary(home,sub,detailed=False,next_status=False,at=''):
  with closing(offsets.connect(home)) as c,c:
-  c.execute('BEGIN');today=_today(c);s,a=snapshot(c,clip(sub),today,detailed,next_status);m=remarks_month(c,clip(sub))
+  c.execute('BEGIN');today=_today(c,at);s,a=snapshot(c,clip(sub),today,detailed,next_status);m=remarks_month(c,clip(sub))
  return dict(monthly=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in m],day=today.isoformat(),summary=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in s],ageing=[[str(v) if isinstance(v,Decimal) else v for v in r] for r in a])
 
 
@@ -219,10 +219,10 @@ def _by_common(b,c,where,args,empty,name):
  return name
 
 
-def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False,doc='',empty=False,common=False):
+def export(home,kind,sub,period,dest,detailed=False,view='all',next_status=False,doc='',empty=False,common=False,at=''):
  doc=wildcard.clean(doc)
  sub=clip(sub);period=e.period_key(period) if period.strip() else ''
- with closing(offsets.connect(home)) as c:today=_today(c)
+ with closing(offsets.connect(home)) as c:today=_today(c,at)
  titles=dict(template='Comments, final remarks and notes',report={'summary':'Reconciliation Summary','ageing':'Open-item Ageing','remarks':'Monthly by Final remarks'}.get(view,'Reconciliation & Ageing'))
  if kind not in titles:raise ValueError('Unknown export.')
  facts=[('Subnominal',sub or 'All subnominals'),('Period',period),('Ageing date',today.isoformat() if kind=='report' else '')]

@@ -1648,3 +1648,17 @@ html[data-shape=ledger] nav button[aria-current=page]{border-left-color:var(--ac
 .mi-text{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
 .mi-text input{flex:1 1 260px;max-width:440px}
 .mi-text select{width:auto}
+
+/* the comments under a final remark on the Dashboard */
+.bars .bar-nest.kid.deep>.bar-row>span{padding-left:56px;font-weight:450}
+html[data-density] .deck-body .heat tr[data-remark-of]:not(.kid) th{position:relative;padding-left:30px!important}
+html[data-density] .deck-body .heat tr.kid[data-remark-of] th{padding-left:50px!important}
+html[data-density] .deck-body .heat tr.kid[data-remark-of] th>.twist{left:25px}
+html[data-density] .deck-body .heat tr.kid.deep th{padding-left:62px!important}
+.deck-body .heat tr.kid.deep th :is(.fig,span){font-weight:430;color:var(--sub)}
+.deck-body .heat tr.kid.deep :is(th,td){background-color:color-mix(in srgb,var(--accent) 3%,transparent)}
+.bars .bar-nest[data-remark-of]>.twist{left:0}
+.bars .bar-nest.kid[data-remark-of]>.twist{left:16px}
+.deck-bar input[type=date]{width:auto;padding:5px 9px;font-size:12.6px}
+
+.wide-switches{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:10px 22px;margin:6px 0 4px}

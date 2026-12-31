@@ -33,6 +33,7 @@ import replica
 import reports
 import review
 import sides
+import switches
 import years
 
 # kind: (name, what it says, the part of the app a person needs for it)
@@ -84,23 +85,24 @@ SEP, ROWS = '\x1f', 50_000
 KIND = ("CASE WHEN trim(coalesce(doc,''))='' OR branch='Exchange Impact' THEN '-' WHEN lower(trim(coalesce(branch,''))) IN ({0}) OR lower(trim(coalesce(tag,''))) IN ({0}) THEN 'Other' "
         "WHEN lower(trim(coalesce(branch,''))) IN ({1}) AND lower(trim(coalesce(tag,''))) IN ('sale','refund') THEN upper(substr(trim(tag),1,1))||lower(substr(trim(tag),2)) ELSE '' END").format(*(','.join(f"'{x}'" for x in sorted(some)) for some in (offsets.OTHER, offsets.SAFE_BRANCH)))
 _CELLS = '||char(31)||'.join(('sub', f"replace({DOCUMENT},char(10),' ')", "coalesce(period,'')", "coalesce(gl_date,'')", "coalesce(branch,'')", "replace(coalesce(inv,''),char(10),' ')",
-                              "replace(trim(coalesce(remarks,'')),char(10),' ')", '{account}', "(state='pending')", e.cents('aed'), KIND, '{held}', "(coalesce(next_source,'')<>'')", '{linked}'))
+                              "replace(trim(coalesce(remarks,'')),char(10),' ')", '{account}', "(state='pending')", e.cents('aed'), KIND, '{held}', "(coalesce(next_source,'')<>'')", '{linked}', '{comment}'))
 
 
-def _texts(c):
+def _texts(c, comments):
     """The open lines, many in each text, for DuckDB to take apart."""
     account = "coalesce((SELECT account FROM item_account a WHERE a.line_uid=item.line_uid),'')" if c.execute('SELECT 1 FROM item_account LIMIT 1').fetchone() else "''"
     held = holding.sql(c)
     linked = f"({related.LINKED.format('item.')} IS NOT NULL)" if c.execute('SELECT 1 FROM next_linked LIMIT 1').fetchone() else '0'
+    comment = "replace(replace(trim(coalesce(comment,'')),char(10),' '),char(31),' ')" if comments else "''"
     last = 0
     while True:
-        rows, last = c.execute(f'SELECT group_concat(t,char(10)),max(id) FROM (SELECT id,{_CELLS.format(account=account, held=held, linked=linked)} AS t FROM item WHERE id>? AND +{OPEN} ORDER BY id LIMIT {ROWS})', (last,)).fetchone()
+        rows, last = c.execute(f'SELECT group_concat(t,char(10)),max(id) FROM (SELECT id,{_CELLS.format(account=account, held=held, linked=linked, comment=comment)} AS t FROM item WHERE id>? AND +{OPEN} ORDER BY id LIMIT {ROWS})', (last,)).fetchone()
         if rows is None:
             return
         yield rows
 
 
-_DOCS = ('SELECT sub,k,min(period) AS period,arg_min(gl,period) AS gl,max(branch) AS branch,max(inv) AS inv,max(remark) AS remark,max(account) AS account,bool_or(pending) AS pending,bool_or(next) AS next,bool_or(linked) AS linked,'
+_DOCS = ('SELECT sub,k,min(period) AS period,arg_min(gl,period) AS gl,max(branch) AS branch,max(inv) AS inv,max(remark) AS remark,max(comment) AS comment,max(account) AS account,bool_or(pending) AS pending,bool_or(next) AS next,bool_or(linked) AS linked,'
          'CAST(sum(v) AS BIGINT) AS v,count(*) AS n FROM read_parquet({}) GROUP BY sub,k')
 
 
@@ -110,7 +112,9 @@ def _facts(home, c):
     s = replica.state(c)
     key = f'{s["shared"][:12]}-{s["version"]}' if s else datastore.version(home, 'pool')
     folder = Path(home) / FOLDER
-    names = lines, docs = folder / f'open3-{key}.parquet', folder / f'docs3-{key}.parquet'
+    comments = switches.on(c, 'dash-comments')  # they are only in the files when the Dashboard shows them
+    key += '-c' if comments else ''
+    names = lines, docs = folder / f'open4-{key}.parquet', folder / f'docs4-{key}.parquet'
     with _making:
         if docs.is_file() and lines.is_file():
             return names
@@ -118,11 +122,11 @@ def _facts(home, c):
         tmp = folder / f'.{uuid.uuid4().hex}.part'
         save = lambda files, what: files.db.execute(f'COPY ({what}) TO {linefiles.lit(str(tmp))} (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 100000)')
         with linefiles.Lines(home, pool=c) as files:
-            found = files.listed('d', _texts(c))
+            found = files.listed('d', _texts(c, comments))
             source = f"(SELECT string_split(d,'{SEP}') AS p FROM {found})" if found else "(SELECT CAST([] AS VARCHAR[]) AS p WHERE false)"
             files.db.execute('SET threads=2')
             files.db.execute('SET preserve_insertion_order=false')  # nothing is kept to put the lines back in their order
-            save(files, f"SELECT p[1] AS sub,p[2] AS k,p[3] AS period,p[4] AS gl,p[5] AS branch,p[6] AS inv,p[7] AS remark,p[8] AS account,p[9]='1' AS pending,CAST(p[10] AS BIGINT) AS v,p[11] AS kind,p[12]='1' AS held,p[13]='1' AS next,p[14]='1' AS linked FROM {source}")
+            save(files, f"SELECT p[1] AS sub,p[2] AS k,p[3] AS period,p[4] AS gl,p[5] AS branch,p[6] AS inv,p[7] AS remark,p[8] AS account,p[9]='1' AS pending,CAST(p[10] AS BIGINT) AS v,p[11] AS kind,p[12]='1' AS held,p[13]='1' AS next,p[14]='1' AS linked,p[15] AS comment FROM {source}")
             os.replace(tmp, lines)
             save(files, _DOCS.format(linefiles.lit(str(lines))))
             os.replace(tmp, docs)
@@ -247,10 +251,11 @@ def read(home, q, off=()):
         every = [[r[0], 'credit' if r[0] in credit else 'debit', credit.get(r[0], '')] for r in c.execute('SELECT sub FROM scope WHERE 1=1' + sides.only(c) + ' ORDER BY sub')]
         out = dict(kind=kind, kinds=menu, title=KINDS[kind][0], note=KINDS[kind][1], by='doc' if by_doc else 'line', pick=pick, subs=subs, every=every, unlinked=[s for s, d in credit.items() if not d],
                    sides=sorted({'credit' if s in credit else 'debit' for s in subs}, reverse=True), unit='documents' if by_doc else 'lines')
-        rows, today = _Rows(credit), years.as_at(c)
+        rows, today = _Rows(credit), years.age_day(c, q.get('asat'))
         rules = review.Rules(c) if q.get('group') == 'review' else None
         out['group'] = 'review' if rules else 'remark'
-        out['today'] = today.isoformat()
+        out['today'], out['asat'] = today.isoformat(), [years.age_day(c).isoformat(), years.as_at(c).isoformat()]
+        out['comments'] = kind in ('remark_age', 'remarks') and switches.on(c, 'dash-comments')
         out['released'] = movement.released(c, subs)
         facts = _facts(home, c)
         if kind == 'close':
@@ -286,7 +291,7 @@ def read(home, q, off=()):
                     moved = movement.table(c, subs, 12)
                     out['panels']['movement'] = {k: moved[k] for k in ('months', 'total', 'opening', 'closing')}
             elif kind == 'remark_age':
-                out['ages'] = _remark_ages(here, by_doc, today, young, rules)
+                out['ages'] = _remark_ages(here, by_doc, today, young, rules, whole=out['comments'])
                 out['rows'] = _by_remark(here, by_doc, rows, rules)
             elif kind == 'months':
                 out['rows'] = _by_month(here, by_doc, rows)
@@ -295,7 +300,7 @@ def read(home, q, off=()):
                     rows.add(_aged(young, reports.bucket(gl, period, today, True)[0], False), sub, n, v)
                 out['rows'] = rows.out(list(dict.fromkeys(_aged(young, a, False) for a in reports.age_labels(True))))
             elif kind == 'remarks':
-                out['rows'] = _by_remark(here, by_doc, rows, rules)
+                out['rows'] = _by_remark(here, by_doc, rows, rules, whole=out['comments'])
             elif kind == 'sources':
                 for sub, branch, n, v in here.by(by_doc, 'sub', 'branch'):
                     rows.add(branch or '(Blank)', sub, n, v)
@@ -312,6 +317,34 @@ def read(home, q, off=()):
     return out
 
 
+def _with_comments(home, q, off):
+    """[final remark, comment, how many, AED] of the open items, for the Excel file."""
+    _, _, pick, given, by_doc = _asked(q, off)
+    with sides.whole(), closing(offsets.connect(home)) as c, c:
+        c.execute('BEGIN')
+        with _Open(_facts(home, c), _chosen(c, pick, given)[0]) as here:
+            return [[r or BLANK, k or BLANK, n, e.from_cents(v)] for r, k, n, v in sorted(here.by(by_doc, 'remark', 'comment'), key=lambda x: (x[0], -x[2], x[1]))]
+
+
+def comments(home, q, off=()):
+    """The comments of the open items of one final remark, on the slides of the final remarks: rows as those of the final remarks themselves. q: as for
+    read(), with remark. ages: which age each cell is."""
+    _, kind, pick, given, by_doc = _asked(q, off)
+    remark = str(q.get('remark') or '')
+    with sides.whole(), closing(offsets.connect(home)) as c, c:
+        c.execute('BEGIN')
+        if kind not in ('remark_age', 'remarks') or not remark or not switches.on(c, 'dash-comments'):
+            raise ValueError('The comments are not shown on this slide.')
+        subs, credit = _chosen(c, pick, given)
+        with _Open(_facts(home, c), subs) as here:
+            here.db.execute('SET VARIABLE said=?', ['' if remark == BLANK else remark])
+            here.lines, here.docs = (f"(SELECT * FROM {x} WHERE remark=getvariable('said'))" for x in (here.lines, here.docs))
+            if kind == 'remarks':
+                return dict(rows=_by_remark(here, by_doc, _Rows(credit), column='comment'))
+            found = _remark_ages(here, by_doc, years.age_day(c, q.get('asat')), q.get('young') or 'split', column='comment')
+            return dict(rows=found['rows'], ages=[a[0] for a in found['ages']])
+
+
 _in_time = lambda k: '' if k == 'Earlier' else k
 
 
@@ -323,22 +356,23 @@ def _by_month(here, by_doc, rows, most=MOST):
     return rows.out(sorted(rows.by, key=_in_time), lambda k: None if k == 'Earlier' else dict(period=k))
 
 
-def _by_remark(here, by_doc, rows, rules=None):
+def _by_remark(here, by_doc, rows, rules=None, column='remark', whole=False):
     """The open balance by final remark; with rules by review comment, a row then has those that belong to it as its last item."""
     under = defaultdict(lambda: _Rows(rows.credit))
-    for sub, remark, n, v in here.by(by_doc, 'sub', 'remark'):
+    for sub, remark, n, v in here.by(by_doc, 'sub', column):
         (under[rules.of(remark)] if rules else rows).add(remark or BLANK, sub, n, v)
         if rules:
             rows.add(rules.of(remark), sub, n, v)
-    named = lambda x: _few(x, lambda k: dict(remark=k))
+    named = lambda x: _few(x, lambda k: {column: k})
     if not rules:
         return named(rows)
-    return [[review.KINDS[kind], sides_, dict(review=kind), _apart(kind, named(under[kind]))] for kind, sides_, _ in rows.out([k for k in review.KINDS if k in rows.by])]
+    return [[review.KINDS[kind], sides_, dict(review=kind), _apart(kind, named(under[kind]), whole)] for kind, sides_, _ in rows.out([k for k in review.KINDS if k in rows.by])]
 
 
-def _apart(kind, rows):
-    """The final remarks of a review comment, or [] when it is only the review comment itself."""
-    return [] if len(rows) == 1 and review.FIXED.get(review.plain(rows[0][0])) == kind else rows
+def _apart(kind, rows, whole):
+    """The final remarks of a review comment, or [] when it is only the review comment itself. whole: they are always given, since each opens to its
+    comments."""
+    return [] if not whole and len(rows) == 1 and review.FIXED.get(review.plain(rows[0][0])) == kind else rows
 
 
 # ---- how long the open items of each final remark stand ------------------------------------------------
@@ -363,7 +397,7 @@ def _aged(young, age, short=True):
     return YOUNG[young].get(age, (age, SHORT[age]))[short]
 
 
-def _remark_ages(here, by_doc, today, young='split', rules=None):
+def _remark_ages(here, by_doc, today, young='split', rules=None, column='remark', whole=False):
     """dict(ages, rows, total): for each final remark the open items in each age, [how many, AED], most first. rows: [remark, one for each
     age, all of it, oldest month]. The ones after the first REMARKS are one row, REST. An age: [its name, whether that is old, its colour
     from 1 to 6 or 0]. Those without a date are left out when nothing is in them. young: a key of YOUNG. rules: a row is then a review comment,
@@ -372,7 +406,7 @@ def _remark_ages(here, by_doc, today, young='split', rules=None):
     steps = {_aged(young, a): n if n <= 6 else 0 for n, a in enumerate(labels, 1)}  # the last of those that go together counts
     ages, old = list(steps), {_aged(young, a) for a in OLD}
     by, oldest = defaultdict(lambda: {a: [0, 0] for a in ages}), {}
-    for remark, period, gl, n, v in here.by(by_doc, 'remark', 'period', 'gl'):
+    for remark, period, gl, n, v in here.by(by_doc, column, 'period', 'gl'):
         x = by[remark or BLANK][_aged(young, reports.bucket(gl, period, today, True)[0])]
         x[0] += n
         x[1] += v
@@ -386,10 +420,10 @@ def _remark_ages(here, by_doc, today, young='split', rules=None):
     def listed(some):
         order = sorted(some, key=lambda k: (-sum(x[0] for x in by[k].values()), k))
         most = REMARKS if len(order) > REMARKS + 1 else len(order)
-        return [*(row(k, [k], dict(remark=k)) for k in order[:most]), *([row(REST, order[most:], None)] if order[most:] else [])]
+        return [*(row(k, [k], {column: k}) for k in order[:most]), *([row(REST, order[most:], None)] if order[most:] else [])]
     if rules:
         under = {kind: [k for k in by if rules.of('' if k == BLANK else k) == kind] for kind in review.KINDS}
-        rows = [[*row(review.KINDS[kind], some, dict(review=kind)), _apart(kind, listed(some))] for kind, some in under.items() if some]
+        rows = [[*row(review.KINDS[kind], some, dict(review=kind)), _apart(kind, listed(some), whole)] for kind, some in under.items() if some]
     else:
         rows = listed(by)
     return dict(ages=[[a, a in old, steps[a]] for a in ages], rows=rows, total=[[add([x[a] for x in by.values()]) for a in ages], add([y for x in by.values() for y in x.values()])])
@@ -539,7 +573,7 @@ def _impact(home, q, off):
         c.execute('BEGIN')
         subs, _ = _chosen(c, pick, given)
         impact.classify(files, c, i, _facts(home, c), subs, impact.Asked(q, off))
-        yield files, years.as_at(c), q.get('young') or 'split', subs
+        yield files, years.age_day(c, q.get('asat')), q.get('young') or 'split', subs
 
 
 def export(home, q, dest, off=()):
@@ -569,6 +603,8 @@ def export(home, q, dest, off=()):
         heads = ['Name'] + [h for s in d['sides'] for h in (f'{said[s]} {d["unit"]}', *(() if d.get('counts') else (f'{said[s]} AED',)))]
         step = 1 if d.get('counts') else 2
         b.sheet('By subnominal' if d['kind'] == 'glance' else 'By final remark' if d['kind'] == 'remark_age' else d['title'], heads, [[r[0], *(x for s in d['sides'] for x in ((lambda n, v: (n,) if step == 1 else (n, Decimal(v)))(*r[1].get(s, (0, '0.00')))))] for r in d['rows']], [i for i, h in enumerate(heads) if h.endswith('AED')])
+        if d['comments']:
+            b.sheet('By comment', ('Final remarks', 'Comment', d['unit'].capitalize(), 'AED'), _with_comments(home, q, off), (3,))
         if t := d.get('table'):
             at = [i for i, h in enumerate(t['headers']) if 'AED' in h]
             b.sheet('Details', t['headers'], [[Decimal(v) if i in at and v not in (None, '') else v for i, v in enumerate(r)] for r in t['rows']], at)

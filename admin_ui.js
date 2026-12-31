@@ -143,6 +143,15 @@
   }
   function openFeatures(kind, key) { wantedScope = [kind, key]; if (el('page-features').hidden) navigate('features'); else if (leave()) loadFeatures(); window.scrollTo(0, 0); }
   const scopeTabs = tabs([['everyone', 'Everyone'], ['group', 'A group'], ['person', 'A person']], key => { if (key === scope) return; if (!leave()) { for (const [k, b] of Object.entries(scopeTabs.buttons)) b.setAttribute('aria-pressed', String(k === scope)); return; } scope = key; whom = ''; draft.clear(); if (plan) drawFeatures(); });
+  /* What is switched on or off for everyone at once: more than a part that a person may use. */
+  const wide = node('div'), wideSaid = line();
+  async function drawWide(text = '') {
+    try {
+      const r = await route('switch-list', {}), rows = Object.entries(r.names).filter(([k]) => k !== 'auto-remarks-linked');
+      wide.replaceChildren(node('div', { class: 'wide-switches' }, ...rows.map(([k, name]) => { const x = check(k, name, r.on[k]); x.firstChild.onchange = e => work(e.target, wideSaid, 'switch-save', { name: k, active: e.target.checked ? '1' : '0' }, () => drawWide('Saved. It counts for everyone from now on.')); return x; }))); wideSaid.textContent = text;
+    } catch (e) { wideSaid.textContent = e.message; }
+  }
+  el('features-box').append(node('section', { class: 'panel', 'data-write': '' }, node('h2', { text: 'Options for everyone' }), node('p', { class: 'sub', text: 'These are switched on or off for the whole workspace. A tick is saved at once.' }), wide, wideSaid));
   el('features-box').append(node('div', { class: 'panel feature-for' }, node('div', { class: 'tools' }, scopeTabs.bar, whomPick), whomText, node('div', { class: 'tools' }, words, button('Allow everything', () => every(true)), button('Switch everything off', () => every(false)), asGroup)), said, grid, bar, ruled);
 
   /* ---- the archive: months by register ---- */
@@ -227,7 +236,7 @@
   window.shellOpen = id => {
     shell(id);
     if (id === 'staff') loadStaff();
-    if (id === 'features') loadFeatures();
+    if (id === 'features') { loadFeatures(); void drawWide(); }
     if (id === 'archive') loadStore();
     if (id === 'limits') loadTolerance();
   };

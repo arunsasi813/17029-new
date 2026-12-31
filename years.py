@@ -22,7 +22,7 @@ import json
 import os
 import re
 from contextlib import closing, nullcontext
-from datetime import date, datetime
+from datetime import date, timedelta, datetime
 from pathlib import Path
 
 import archive
@@ -162,6 +162,23 @@ def as_at(c):
     if _has(c, CLOSED) and c.execute(f'SELECT 1 FROM main.{CLOSED} LIMIT 1').fetchone() and (year := year_of(c)) is not None:
         return min(date.today(), date(year + 1, 3, 31))
     return date.today()
+
+
+def age_day(c, choice=''):
+    """The day open items are aged at on the Dashboard and in the ageing report. choice: '' or 'month' for the last day of the month before this one,
+    'today', or a day as YYYY-MM-DD. A closed year has its last day unless another one is asked for."""
+    now, choice = as_at(c), str(choice or '').strip()
+    if choice in ('', 'month'):
+        return now if now != date.today() else now.replace(day=1) - timedelta(days=1)
+    if choice == 'today':
+        return now
+    try:
+        day = date.fromisoformat(choice) if len(choice) == 10 else None
+    except ValueError:
+        day = None
+    if day is None or not date(2000, 1, 1) <= day <= date.today():
+        raise ValueError('Choose the end of the previous month, today, or an earlier day for the ages.')
+    return day
 
 
 def carried(c):

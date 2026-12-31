@@ -29,7 +29,7 @@ OPEN_ITEMS = ('Document', 'Subnominal', 'Oldest month', 'Invoice', 'Lines', 'AED
 WHAT = {'waiting': ('ar.view', 'invoices'), 'manual': ('ar.view', 'lines'), 'ready': ('', 'documents'), 'gap': ('pool.gap', 'subnominals'), 'entries': ('entries.view', 'entries'),
         'balances': ('generate.balances', 'subnominals'), 'matched': ('offsets.view', 'reconciliations'), 'proposals': ('', 'proposals'), 'differences': ('', 'differences'), 'runs': ('', 'subnominals'), 'released': ('', 'subnominals'), 'moved': ('', 'months'), 'both': ('', 'documents')}
 READY = {'one': 'One type: Sale or Refund', 'others': 'Among Others', 'pairs': 'With a receivable, for approval'}
-FIELDS = ('review', 'remark', 'month', 'of', 'account', 'source')  # a value of one of them picks the open items that have it; review: a key of review.KINDS
+FIELDS = ('review', 'remark', 'comment', 'month', 'of', 'account', 'source')  # a value of one of them picks the open items that have it; review: a key of review.KINDS
 
 
 def _named(c, field):
@@ -40,7 +40,7 @@ def _named(c, field):
     if field == 'review':
         return 'remark', review.Rules(c).of
     blank = lambda v: v or dashboard.BLANK
-    return {'remark': ('remark', blank), 'source': ('branch', blank), 'month': ('period', str), 'of': ('sub', str)}[field]
+    return {'remark': ('remark', blank), 'comment': ('comment', blank), 'source': ('branch', blank), 'month': ('period', str), 'of': ('sub', str)}[field]
 
 
 def _chosen(c, q, pick, given):
@@ -60,7 +60,7 @@ def _chosen(c, q, pick, given):
 def _open(home, c, q, subs, by_doc, most):
     """The open items. With but, a list of names, those of a field that are called otherwise: what the Dashboard puts together as one row. With
     group='review' each has its review comment beside its final remark."""
-    age, today, young = q.get('age') or '', years.as_at(c), q.get('young') or 'split'
+    age, today, young = q.get('age') or '', years.age_day(c, q.get('asat')), q.get('young') or 'split'
     if age and age not in dashboard.AGES:
         raise ValueError('Choose one of the ages.')
     with dashboard._Open(dashboard._facts(home, c), subs) as here:
@@ -70,7 +70,7 @@ def _open(home, c, q, subs, by_doc, most):
             if not q.get(field) or field == 'of':
                 continue
             column, called = _named(c, field)
-            but = set(q['but']) if isinstance(q.get('but'), list) and field != 'review' else None
+            but = set(q['but']) if isinstance(q.get('but'), list) and field != 'review' and (field == 'comment' or not q.get('comment')) else None
             keys = [v for (v,) in here.ask(f'DISTINCT {column}', by_doc) if (called(v) not in but if but is not None else called(v) == q[field])]
             tail, args = tail + f' AND {column} IN (SELECT unnest(CAST(? AS VARCHAR[])))', [*args, keys]
         if age:
@@ -212,7 +212,7 @@ def export(home, q, dest, off=()):
         at = r['headers'].index('Final remarks')
         found = list(dict.fromkeys(x[at] for x in r['rows']))
         title, of = 'Open items by final remark', '; '.join(found[:20]) + (f' and {len(found) - 20} more' if len(found) > 20 else '')
-    named = (('Figure', title), ('Final remarks', of), ('Month', q.get('month')), ('Subnominal', q.get('of')), ('Account', q.get('account')), ('Source', q.get('source')), ('Side', q.get('half')), ('Age', q.get('age')))
+    named = (('Figure', title), ('Final remarks', of), ('Comment', q.get('comment')), ('Month', q.get('month')), ('Subnominal', q.get('of')), ('Account', q.get('account')), ('Source', q.get('source')), ('Side', q.get('half')), ('Age', q.get('age')))
     facts = [*((name, value) for name, value in named if value), ('Listed', f'{r["total"]:,} {r["unit"]}'), *([('AED', Decimal(r['aed']))] if r['aed'] is not None else [])]
     at = [i for i, h in enumerate(r['headers']) if 'AED' in h or h == 'Entered value']
     number = lambda v: Decimal(v) if v not in (None, '') else None
