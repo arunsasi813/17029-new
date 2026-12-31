@@ -43,6 +43,7 @@ GLOBAL = {
     **dict.fromkeys(('input-review-save', 'input-review-change'), ('config', 'Comparisons of the file review')),
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'review-save', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save'), ('config', 'Accounts and final remarks')),
     'mi-word-save': ('config', 'Words for Sale and Refund'),
+    'limit-steps-save': ('config', 'Limits by the number of lines'),
     'look-save': ('config', 'Names and Overview'),
     'entry-option-save': ('config', 'Options of the entries'),
     **dict.fromkeys(('settings-group-save', 'settings-group-remove', 'settings-user-save', 'settings-user-remove', 'settings-staff-add', 'feature-save'), ('settings', 'Staff and features')),

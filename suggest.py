@@ -23,6 +23,7 @@ import closed
 import datastore
 import engine as e
 import holding
+import limits
 import offsets
 import operations
 import sides
@@ -167,7 +168,7 @@ def find(home, sub, tolerance=None, kinds=None, allowed=None, say=lambda text: N
             c.execute('BEGIN')
             offsets.active(c, sub)
             sides.refuse(c, sub, 'reco')
-            limit = operations.tolerance(c, tolerance)
+            limit = operations.tolerance(c, tolerance, limits.highest(c, 'manual'))
             tol = int(limit * 100)
             say('Reading the open lines')
             offsets.scan(c, home, sub, 'document')
@@ -181,6 +182,7 @@ def find(home, sub, tolerance=None, kinds=None, allowed=None, say=lambda text: N
             # Documents are always worked out, so that a line that belongs to one is not taken for something else.
             say('Whole documents')
             _documents(c, tol)
+            _within(c)
             c.execute('CREATE INDEX temp.sug_line_key ON sug_line(key,v)')
             if 'part' in kinds:
                 say('Parts of documents')
@@ -200,6 +202,7 @@ def find(home, sub, tolerance=None, kinds=None, allowed=None, say=lambda text: N
                 _digits(c)
             if 'doc' not in kinds:
                 c.execute("DELETE FROM temp.sug WHERE kind='doc'")
+            _within(c)
             _keep(c, found)
             c.rollback()
         with closing(found.open()) as k:
@@ -210,6 +213,13 @@ def find(home, sub, tolerance=None, kinds=None, allowed=None, say=lambda text: N
         found.close()
         raise
     return found
+
+
+def _within(c):
+    """Take out what differs by more than its number of lines allows (limits.py)."""
+    if limits.steps(c, 'manual'):
+        by = 'CASE ' + ' '.join(f'WHEN count(*)>={n} THEN {int(v * 100)}' for n, v in reversed(limits.steps(c, 'manual'))) + f" ELSE {int(limits.base(c, 'manual') * 100)} END"
+        c.execute(f'DELETE FROM temp.sug WHERE n IN (SELECT s.n FROM temp.sug s JOIN temp.sug_all a USING(id) GROUP BY s.n HAVING abs(sum(a.v))>{by})')
 
 
 def _keep(c, found):
@@ -323,7 +333,7 @@ def take(home, found, q, reason, actor=None, allowed=None):
         c.execute('BEGIN IMMEDIATE')
         period = offsets.active(c, sub)
         sides.refuse(c, sub, 'reco')
-        if limit > operations.maximum(c):
+        if limit > limits.highest(c, 'manual'):
             raise ValueError('The largest tolerance was lowered since. Look for matches again.')
         busy = {r[0] for r in c.execute(f"SELECT id FROM item WHERE sub=? AND state='open' AND {holding.sql(c)}", (sub,))}
         for at in range(0, len(groups), 500):
@@ -334,7 +344,7 @@ def take(home, found, q, reason, actor=None, allowed=None):
                 if any(r is None or r['state'] != 'open' or r['row_token'] != token or r['id'] in busy for r, (_, token) in zip(rows, members[n])):
                     left += 1
                     continue
-                net = offsets.eligible(rows, limit)
+                net = offsets.eligible(rows, min(limit, limits.most(c, 'manual', len(rows))))
                 if net is None:
                     left += 1
                     continue

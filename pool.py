@@ -121,6 +121,7 @@ def _schema(c):
  from attachments import prepare as prepare_attachments
  from manual_invoices import prepare as prepare_invoices
  from look import prepare as prepare_look
+ from limits import prepare as prepare_limits
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -151,6 +152,7 @@ def _schema(c):
  prepare_issues(c)
  prepare_invoices(c)
  prepare_look(c)
+ prepare_limits(c)
  prepare_attachments(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)
@@ -352,10 +354,15 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
  if len(rr)!=1 or rr[0][9]!=g.PROFILE: raise ValueError('Regenerate this scope with the current rules before release.')
  summary=rr[0];net=Decimal(summary[5]) if summary[5] is not None else None
  if net is None: raise ValueError('No valid OF control.')
- generated=Decimal(summary[6]); residual=net-generated; total=e.ZERO;count=0
+ generated=Decimal(summary[6]); residual=net-generated; total=e.ZERO;count=0;case=None
  if residual:
-  import of_gap
-  with closing(db(home)) as c:most=of_gap.limit(c)
+  import limits
+  with closing(db(home)) as c:
+   most=limits.most(c,'release',summary[4])
+   if abs(residual)>most:
+    case=limits.approved(c,'release',sub,f'{run} {p}')  # an administrator allowed this very difference
+    if case is not None and Decimal(case['amount'])==residual:most=abs(residual)
+    else:case=None
   if summary[2] not in ('VARIANCE REVIEW','BLOCKED') or summary[8]!=1 or abs(residual)>most: raise ValueError(f'Only an isolated OF tie-out difference of up to AED {most:,.2f} (inclusive, either direction) may be accepted. Resolve other blockers first, or ask an administrator to raise the limit under Settings.')
   with datastore.open_text(datastore.run_file(folder,'issues.jsonl'),'utf-8') as f:
    problems=[r for line in f if (r:=json.loads(line))[:2]==[sub,p] and r[2] not in g.NOTES]
@@ -385,6 +392,7 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
   if total!=generated or count!=summary[4]: raise ValueError('Stored detail does not tie to the run summary.')
   if residual:
    c.execute('INSERT INTO variance_release(sub,period,run,mode,residual,reason,actor) VALUES(?,?,?,?,?,?,?)',(sub,p,run,mode,str(residual),reason.strip(),getpass.getuser()))
+   if case is not None:limits.used(c,case,run)
    if mode=='exchange': insert(c,sub,p,'Exchange Impact','','','','AED',None,residual,'Monthly variance '+run,'','open',gl_date=gl_dates.last_day(p).isoformat())
   c.execute('INSERT INTO release(sub,period,run,net,closing) VALUES(?,?,?,?,?)',(sub,p,run,str(net),str(control)))
   c.execute('UPDATE scope SET last=?,balance=? WHERE sub=?',(p,str(control),sub))

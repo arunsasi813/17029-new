@@ -524,7 +524,7 @@ class Bridge:
         """Add months of a draft to the pool one after another, each as a save of its own: what cannot be added does not hold up the others."""
         save=self._sharing.run if self._sharing else (lambda label,fn:fn())
         def work():
-            table={(r['sub'],r['period']):r for r in close_tools.release_table(self._data,json.loads((datastore.area(self._data,'exception-runs')/run/'summary.json').read_text(encoding='utf-8')),None)} if len(scopes)>1 else {}
+            table={(r['sub'],r['period']):r for r in close_tools.release_table(self._data,json.loads((datastore.area(self._data,'exception-runs')/run/'summary.json').read_text(encoding='utf-8')),None,run)} if len(scopes)>1 else {}
             done=[]
             for n,(sub,period) in enumerate(scopes,1):
                 self._say(f'Adding {sub} / {period}, {n} of {len(scopes)}')
@@ -708,7 +708,7 @@ class Bridge:
             if tab not in ('debit','credit') or go is not None and (not isinstance(go,dict) or any(k not in ('page','sub','period','doc','remark','issue','case') or not isinstance(v,str) or len(v)>500 for k,v in go.items())):
                 raise ValueError('Choose Debit or Credit.')
             return self._page(tab,go,q.get('year') or '')
-        if op=='overview':return dict(hidden=True) if 'home.figures' in perms['off'] else features.trim_overview(overview.read(self._data,allowed),perms['off'])
+        if op=='overview':return dict(hidden=True) if 'home.figures' in perms['off'] else features.trim_overview(overview.read(self._data,allowed,(self._actor,perms['level']=='admin')),perms['off'])
         if op=='reco-due':
             # Only for who may run it, and in the year that is worked in.
             rows=reco_month.due(self._data,self._tl.reach if q.get('whole')=='1' else allowed) if self._data==self._home and reco_month.PART not in perms['off'] and perms['level']!='viewer' else []
@@ -1053,7 +1053,7 @@ class Bridge:
             if not perms['release'] and perms['level']!='admin':return []
             path=datastore.area(self._data,'exception-runs')/run/'summary.json'
             if not path.is_file():raise ValueError('Generation run not found.')
-            return close_tools.release_table(self._data,json.loads(path.read_text(encoding='utf-8')),allowed)
+            return close_tools.release_table(self._data,json.loads(path.read_text(encoding='utf-8')),allowed,q['run'].strip())
         if op=='generate':
             periods=close_tools.period_range(q['from_period'],q['to_period']) if 'from_period' in q else q['periods']
             selection=gen.scopes(q['subs'],periods)

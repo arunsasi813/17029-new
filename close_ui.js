@@ -104,7 +104,7 @@
 
   /* ---- 3. months of a draft into the Exception Pool ---- */
   const host = el('release-rows');
-  const READY = { ready: ['Ready', 'good'], variance: ['Small difference with OF', 'wait'], balance: ['OF balance missing', 'wait'], differs: ['Balance differs', 'bad'] };
+  const READY = { ready: ['Ready', 'good'], variance: ['Small difference with OF', 'wait'], over: ['Above the limit', 'bad'], balance: ['OF balance missing', 'wait'], differs: ['Balance differs', 'bad'] };
   window.releaseRows = async run => {
     if (!window.may('generate.release')) return;
     const wrap = el('release-box'); wrap.hidden = false;
@@ -115,8 +115,13 @@
       const can = x => x.state === 'ready' || x.state === 'variance';
       const list = rows.map(x => {
         const box = input('go', { type: 'checkbox', 'aria-label': `Add ${x.sub} ${month(x.period)}`, disabled: !can(x), checked: can(x), onchange: () => { follow(x, box.checked); draw(); } }); ticks.set(x, box);
-        return node('tr', { 'data-state': x.state }, node('td', {}, box), node('td', {}, node('strong', { text: x.sub })), cell(month(x.period)), num(x.before), num(x.net), num(x.expected), num(x.balance), num(x.off), node('td', {}, chip(...READY[x.state]), x.variance ? node('small', { text: `Draft minus OF: ${amount(x.variance)}` }) : null));
+        return node('tr', { 'data-state': x.state }, node('td', {}, box), node('td', {}, node('strong', { text: x.sub })), cell(month(x.period)), num(x.before), num(x.net), num(x.expected), num(x.balance), num(x.off), node('td', {}, chip(...READY[x.state]), x.variance ? node('small', { text: `Draft minus OF: ${amount(x.variance)}` + (x.state === 'over' ? `, limit ${amount(x.limit)}` : '') }) : null, x.case && x.state !== 'over' ? node('small', { text: `Case ${x.case[0]} allows it` }) : null, x.state === 'over' ? over(x) : null));
       });
+      /* A difference above the limit: this month of this draft can be allowed by an administrator. */
+      function over(x) {
+        const box = node('p', { class: 'over-limit' }); if (x.case?.[1] === 'waiting') { box.textContent = `Case ${x.case[0]} waits for an administrator.`; return box; }
+        window.limitAsk({ kind: 'release', run, sub: x.sub, period: x.period }, { net: String(x.variance).startsWith('-') ? x.variance.slice(1) : x.variance === '0.00' ? x.variance : '-' + x.variance, maximum: x.limit, count: x.lines }, box, () => window.releaseRows(run)); if (x.case?.[1] === 'refused') box.prepend(`Case ${x.case[0]} was refused: ${x.case[2]} `); return box;
+      }
       /* A month can only follow the one before it. */
       function follow(x, on) { for (const [y, b] of ticks) if (y.sub === x.sub && can(y) && (on ? y.period < x.period : y.period > x.period)) b.checked = on; }
       const how = options(node('select', { name: 'mode' }), [['exchange', 'Add the difference as an Exchange Impact line'], ['no-line', 'Accept it without a line']]), why = input('reason', { maxlength: '500', placeholder: 'Required for a month with a difference' });
@@ -131,7 +136,7 @@
           if (out.some(x => x[2])) host.append(node('div', { class: 'pager' }, button('Exception Pool', () => navigate('pool'))));
         });
       } }, grid(['', 'Subnominal', 'Month', ['Balance before'], ['Movement in OF'], ['Expected balance'], ['OF balance loaded'], ['Difference'], 'State'], list, { label: 'Months that can be added' }), more,
-        odd.length ? node('p', { class: 'sub', text: `A difference with OF of up to AED ${cap ? amount(cap.maximum) : '10.00'} can be accepted. An administrator sets this limit under Admin panel > Limits.` }) : null,
+        odd.length ? node('p', { class: 'sub', text: `A difference with OF of up to AED ${cap ? amount(cap.maximum) : '10.00'} can be accepted, and more for a month with many lines when an administrator has set steps under Admin panel > Limits.` }) : null,
         node('div', { class: 'pager' }, go, rows.some(x => x.state === 'balance' || x.state === 'differs') ? button('OF Balances', () => navigate('balances')) : null), said);
       host.replaceChildren(node('p', { class: 'sub', text: rows.some(x => x.state === 'balance') ? 'A month needs its OF balance first. Load the balances of all subnominals in one go under OF Balances.' : 'The balance before plus the movement in OF has to be the OF balance loaded.' }), form); draw();
     } catch (e) { if (run === latestRun) host.replaceChildren(node('p', { text: e.message })); }

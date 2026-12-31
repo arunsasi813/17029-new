@@ -283,7 +283,7 @@ OPS = {
     **dict.fromkeys(('account-save', 'account-remove', 'remark-save', 'remark-add', 'remark-remove', 'sub-add', 'sub-remove', 'sub-from-of', 'layout-save', 'review-save', 'switch-save', 'switch-list'), ['setup.accounts']),
 }
 # The app itself, lists that several screens need, a person's own settings, and what only administrators have.
-ALWAYS = set('look look-save report-logo report-logo-pick report-logo-save reco-due closing-day closing-day-save prepared-switch prepared-clear update-start update-state update-save service-seen service-detail maintenance-save maintenance-extend maintenance-say maintenance-end maintenance-through release-pick release-own release-publish release-withdraw open-tab sub-parts year-list year-lost year-open year-periods year-follow year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now jobs-all job-stop names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
+ALWAYS = set('limit-ask limit-steps limit-steps-save limit-cases limit-lines limit-withdraw limit-decide look look-save report-logo report-logo-pick report-logo-save reco-due closing-day closing-day-save prepared-switch prepared-clear update-start update-state update-save service-seen service-detail maintenance-save maintenance-extend maintenance-say maintenance-end maintenance-through release-pick release-own release-publish release-withdraw open-tab sub-parts year-list year-lost year-open year-periods year-follow year-delete year-mend side-list settings-status appearance save-appearance preferences save-preferences job jobs-now jobs-all job-stop names name-save subnominals accounts-lists overview archive-months manual-tolerance gap-limit '
              'coord-status coord-leave coord-request coord-reply coord-force coord-data-share coord-data-copy coord-shared-test coord-shared-save coord-shared-clear '
              'settings-users settings-group-save settings-group-remove settings-user-save settings-user-remove settings-staff-add settings-folder-pick settings-folder-save settings-folder-open settings-history '
              'feature-list feature-save archive-list archive-check archive-put archive-back manual-tolerance-save gap-limit-save workspace-backup storage-status storage-compact storage-clean originals-clear restore-pick restore-apply'.split())
@@ -431,7 +431,7 @@ def trim_overview(r, off):
     """The figures of the Overview without those of features that are off: None stands for what is not shown."""
     if not off:
         return r
-    gone = set() if on(off, 'entries.view') and on(off, 'entries.incoming') else {'new', 'new_rows'} if on(off, 'entries.view') else r['todo'].keys() - {'gaps'}
+    gone = set() if on(off, 'entries.view') and on(off, 'entries.incoming') else {'new', 'new_rows'} if on(off, 'entries.view') else r['todo'].keys() - {'gaps', 'limits'}
     todo = {k: type(v)() if k in gone - {'tags'} or k == 'tags' and not on(off, 'pool.share') else v for k, v in r['todo'].items()}  # an empty list, or none
     out = dict(r, todo=dict(todo, gaps=todo['gaps'] if on(off, 'pool.gap') else []), registers={k: v for k, v in r['registers'].items() if on(off, dict(ROLES, **{'Short / Over': 'short'})[k] + '.view')})
     if not on(off, 'pool.view'):

@@ -7,6 +7,7 @@ import emd
 import engine as e
 import entries
 import intake
+import limits
 import movement
 import of_gap
 import offsets
@@ -75,8 +76,8 @@ def _close(p, months):
     return out
 
 
-def read(home, allowed=None):
-    """allowed: the subnominals of the reader, for the list of what waits for them."""
+def read(home, allowed=None, who=('', False)):
+    """allowed: the subnominals of the reader, for the list of what waits for them. who: (account, whether it is an administrator)."""
     with closing(offsets.connect(home)) as p:
         operations.prepare(p)
         tickets.prepare(p)
@@ -84,6 +85,7 @@ def read(home, allowed=None):
         close = _close(p, subs_open)
         waiting = p.execute("SELECT count(*) FROM manual_impact WHERE state='waiting'" + sides.only(p)).fetchone()[0]
         post = sum(operations.waiting(p).values(), e.ZERO)
+        cases = limits.todo(p, *who)
         release = movement.released(p, [r['sub'] for r in close])
         proposals = p.execute("SELECT count(*) FROM offset_proposal WHERE state='pending'" + sides.only(p)).fetchone()[0]
         released, subs = p.execute('SELECT max(period),count(DISTINCT sub) FROM release WHERE 1=1' + sides.only(p)).fetchone()
@@ -101,6 +103,7 @@ def read(home, allowed=None):
         fx = c.execute('SELECT count(DISTINCT ccy),max(period) FROM fx_rate').fetchone()
     register['Reissue'] = reissue
     todo = entries.todo(home, allowed)
+    todo['limits'] = cases
     todo['gaps'] = [[r['sub'], r['gap']] for r in close if r['active'] and Decimal(r['gap']) and (allowed is None or r['sub'] in allowed)]
     said = lambda x: [x[0], str(e.from_cents(x[1]))]
     return dict(todo=todo, amounts={k: said(v) for k, v in kinds.items()}, by_sub={s: {m: said(x) for m, x in v.items()} for s, v in sorted(months.items())}, months=MONTHS, post=str(e.round2(post)), release=release, open=sum(s['open'] for s in subs_open.values()), pending=sum(s['pending'] for s in subs_open.values()), ageing=_ageing(months), close=close, proposals=proposals, waiting=waiting,

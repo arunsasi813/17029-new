@@ -53,9 +53,9 @@ def maximum(c):
  return Decimal(r[0]) if r else MAXIMUM
 
 
-def tolerance(c,value):
- """The tolerance chosen for one manual reconciliation: at most the administrator's maximum."""
- top=maximum(c)
+def tolerance(c,value,top=None):
+ """The tolerance chosen for one manual reconciliation: at most the administrator's maximum, or top where another one counts (limits.py)."""
+ top=maximum(c) if top is None else top
  tol=min(LIMIT,top) if value in (None,'') else e.typed_money(value,'tolerance')
  if tol<0:raise ValueError('Enter a tolerance of zero or more.')
  if tol>top:raise ValueError(f'The tolerance can be at most AED {top}, the maximum set by an administrator in the Admin panel under Limits.')
@@ -189,18 +189,26 @@ def check(home,sub,ids,allowed=None,token=None,reason='',tol=None):
   sides.refuse(c,sub,'reco')
   rows=list(c.execute("SELECT * FROM item WHERE sub=? AND state IN ('open','pending') AND line_uid IN (SELECT value FROM json_each(?)) ORDER BY id",(sub,json.dumps(ids))))
   if len(rows)!=len(ids):raise ValueError('Some selected lines are no longer open. Refresh your selection.')
-  tol=tolerance(c,tol);net=o.eligible(rows,tol)
+  import limits
+  amounts=[Decimal(r['aed']) for r in rows];net=sum(amounts,e.ZERO);most=limits.most(c,'manual',len(rows));case=None
+  if min(amounts)<0<max(amounts) and abs(net)>most:
+   case=limits.approved(c,'manual',sub,limits.mark(rows))
+   # Above the limit: nothing is offset. The page then offers to ask an administrator for this case.
+   if case is None and token is None:return dict(over=True,net=str(net),count=len(rows),maximum=str(most))
+   if case is None:raise ValueError(f'The difference of AED {net:,.2f} is above the limit of AED {most:,.2f} for {len(rows):,} lines. An administrator can allow this case.')
+  tol=abs(net) if case is not None else tolerance(c,tol,most);net=o.eligible(rows,tol)
   if net is None:raise ValueError(f'Select both positive and negative lines whose net difference is at most AED {tol}.')
   proof=hashlib.sha256(json.dumps([[(r['line_uid'],r['row_token'],r['aed'],r['annotation_version']) for r in rows],str(tol)]).encode()).hexdigest()
   # Lines waiting for the posting of an entry may be matched by hand: they then count as cleared there.
   held=sorted({x for u in ids if (x:=holding.of(c,u)[0])})
-  if token is None:return dict(proof=proof,net=str(net),count=len(rows),limit=str(tol),maximum=str(maximum(c)),entries=held,waiting=sum(r['state']=='pending' for r in rows))
+  if token is None:return dict(proof=proof,net=str(net),count=len(rows),limit=str(tol),maximum=str(max(most,tol)),case=case['id'] if case is not None else None,entries=held,waiting=sum(r['state']=='pending' for r in rows))
   if token!=proof:raise ValueError('Selection or tolerance changed. Preview again.')
   from intake import reason_text
   reason=reason_text(reason)
   o.take_up(c,rows);code=o.next_code(c);o.move(c,sub,'Manual selection',rows,net,tol,'exchange',reason,False,period,code)
   # No line per reconciliation: the difference waits to be posted with others as one line.
   o.post_batch(c,code,sub,period,'exchange',net,line=False,note='Exchange Impact waits in the manual reco impact pool' if net else 'See match details')
+  limits.used(c,case,code)
   if net:c.execute('INSERT INTO manual_impact(code,sub,period,amount,tolerance,lines,actor,reason) VALUES(?,?,?,?,?,?,?,?)',(code,sub,period,str(net),str(tol),len(rows),getpass.getuser(),reason))
   closed.sweep(c,home)
   return dict(code=code,net=str(net),count=len(rows),waiting=bool(net))

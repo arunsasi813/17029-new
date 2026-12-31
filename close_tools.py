@@ -32,11 +32,11 @@ def period_range(start,end):
 
 
 def release_options(home,summary,allowed):
- import of_gap
+ import limits
  with closing(pool.db(home)) as c:
-  states={r['sub']:(r['active'],r['last']) for r in c.execute('SELECT * FROM scope')};most=of_gap.limit(c)
- # A draft whose only problem is a difference with OF can be released within the limit an administrator set.
- summary=[[*r[:2],'VARIANCE REVIEW',*r[3:]] if r[2]=='BLOCKED' and len(r)>8 and r[8]==1 and r[7] and 0<abs(Decimal(r[7]))<=most else r for r in summary]
+  states={r['sub']:(r['active'],r['last']) for r in c.execute('SELECT * FROM scope')}
+  # A draft whose only problem is a difference with OF can be released within the limit an administrator set.
+  summary=[[*r[:2],'VARIANCE REVIEW',*r[3:]] if r[2]=='BLOCKED' and len(r)>8 and r[8]==1 and r[7] and 0<abs(Decimal(r[7]))<=limits.most(c,'release',r[4]) else r for r in summary]
  result=[]
  for sub,period,state,*_ in summary:
   if allowed is not None and sub not in allowed:continue
@@ -46,12 +46,13 @@ def release_options(home,summary,allowed):
   if period==f'{n//12:04}-{n%12+1:02}':result.append([sub,period,state])
  return result
 
-def release_table(home,summary,allowed):
+def release_table(home,summary,allowed,run=''):
  """What can be added to the pool from a draft, in the order it has to be: for each subnominal the next month, then the ones after it. Each with
  the balance before, the movement in OF, what the balance should be, and the balance loaded under OF Balances."""
- import balances,of_gap
+ import balances,limits
  with closing(pool.db(home)) as c:
-  scopes={r['sub']:r for r in c.execute('SELECT * FROM scope')};most=of_gap.limit(c);have=balances.held(c)
+  scopes={r['sub']:r for r in c.execute('SELECT * FROM scope')};have=balances.held(c);tops={(r[0],r[1]):limits.most(c,'release',r[4] or 0) for r in summary}
+  asked={(r['sub'],r['mark'].split(' ')[-1]):r for r in c.execute("SELECT * FROM limit_case WHERE kind='release' AND state IN ('waiting','approved','refused') ORDER BY id") if run and r['mark'].startswith(run)}
  drafts={}
  for r in summary:drafts.setdefault(r[0],{})[r[1]]=r
  result=[]
@@ -60,12 +61,14 @@ def release_table(home,summary,allowed):
   if allowed is not None and sub not in allowed or not scope or not scope['active']:continue
   period,before=pool.next_month(scope['last']),Decimal(scope['balance'])
   while (r:=drafts[sub].get(period)) is not None:
-   gap=Decimal(r[7]) if r[7] else 0;review=r[2]=='VARIANCE REVIEW' or r[2]=='BLOCKED' and len(r)>8 and r[8]==1 and 0<abs(gap)<=most
+   gap=Decimal(r[7]) if r[7] else 0;review=r[2]=='VARIANCE REVIEW' or r[2]=='BLOCKED' and len(r)>8 and r[8]==1 and 0<abs(gap)
+   most,case=tops[sub,period],asked.get((sub,period));over=review and abs(gap)>most and not (case is not None and case['state']=='approved' and abs(Decimal(case['amount']))==abs(gap))
    if r[2]!='TIED TO OF (draft)' and not review or r[5] is None:break
    net=Decimal(r[5]);x=have.get((sub,period));expected=before+net;off=None if x is None else Decimal(x['aed'])-expected
    result.append(dict(sub=sub,period=period,before=str(before),net=str(net),expected=str(expected),balance=None if x is None else x['aed'],off=None if off is None else str(off),variance=str(-gap) if review else '',
-                      state='balance' if x is None else 'differs' if off else 'variance' if review else 'ready'))
-   if off or x is None:break  # the months after it have to wait
+                      state='balance' if x is None else 'differs' if off else 'over' if over else 'variance' if review else 'ready',
+                      lines=r[4],limit=str(most) if review else '',case=None if case is None or not review else [case['id'],case['state'],case['answer']]))
+   if off or x is None or over:break  # the months after it have to wait
    before,period=expected,pool.next_month(period)
  return result
 
