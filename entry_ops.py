@@ -22,6 +22,7 @@ import issue_work
 import layouts
 import limit_ops
 import new_lines
+import origin
 import lookup
 import note_ops
 import of_gap
@@ -324,7 +325,7 @@ OPS = {
     'dated-read': lambda b, q, perms, allowed: dated.read(b._data, _numbers(q), _temp(b)),
     'dated-export': _dated_export,
     'dated-remove': lambda b, q, perms, allowed: dated.remove(b._data, q.get('id'), q.get('reason', ''), b._actor),
-    'dated-compare': _compare, 'dated-changes': _changes, 'dated-changes-export': _changes_export, **note_ops.OPS, **issue_ops.OPS, **issue_work.OPS, **invoice_ops.OPS, **limit_ops.OPS, **new_lines.OPS, **actions.OPS, **layouts.OPS,
+    'dated-compare': _compare, 'dated-changes': _changes, 'dated-changes-export': _changes_export, **note_ops.OPS, **issue_ops.OPS, **issue_work.OPS, **invoice_ops.OPS, **limit_ops.OPS, **new_lines.OPS, **actions.OPS, **layouts.OPS, **origin.OPS,
 }
 
 

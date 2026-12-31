@@ -648,6 +648,11 @@
     const doc = ask.elements.doc.value.trim(), mine = ++turn; if (!doc) return;
     view.hidden = true; view.replaceChildren(); shown = null; besideOf = ['', null]; fromList = list; viewSaid.textContent = 'Searching…';
     try {
+      if (/^L[0-9A-Z]{9}$/i.test(doc)) {  // a Line ID: what stands there for a line without a document, such as Exchange Impact
+        const x = await route('line-origin', { uid: doc }); if (mine !== turn) return;
+        if (!x.doc) { viewSaid.textContent = ''; view.replaceChildren(...window.lineOrigin(x)); view.hidden = false; return; }
+        ask.elements.doc.value = x.doc; return search(list);
+      }
       const got = await route('360-search', { doc, ...(archives.checked ? { archives: '1' } : {}), ...(window.years360?.() ? { years: window.years360() } : {}) }), r = got.sections ? got : await poll(got.id, viewSaid); if (mine !== turn) return;  // a prepared answer is there at once
       if (r.matches) { viewSaid.textContent = r.total ? '' : `No document in the pools and registers fits ${r.searched}.` + (r.archive && !r.archives ? ` The archive was not searched (${r.archive}).` : ''); if (r.total) matches(r); return; }
       if (doc.includes('*')) ask.elements.doc.value = r.searched;  // the only one that fits

@@ -268,7 +268,7 @@ OPS = {
     **dict.fromkeys(('issue-list', 'issue-names', 'issue-read'), ['issues.view']), 'issue-about': ['issues.view|attach.view'], 'issue-export': ['issues.export'],
     **dict.fromkeys(('issue-save', 'issue-state', 'issue-say', 'issue-unsay', 'issue-add', 'issue-drop'), ['issues.edit']), **dict.fromkeys(('issue-lock', 'issue-sets', 'issue-take', 'issue-text'), ['issues.work']),
     **dict.fromkeys(('attach-list', 'attach-open', 'attach-save'), ['attach.view']), **dict.fromkeys(('attach-add', 'attach-paste', 'attach-remove'), ['attach.add']),
-    'actions': ['log.view'], 'actions-export': ['log.view'], 'action-case': ['log.view|offsets.view'], 'action-line': ['log.view|pool.view'],
+    'actions': ['log.view'], 'actions-export': ['log.view'], 'action-case': ['log.view|offsets.view'], 'action-line': ['log.view|pool.view'], 'line-origin': ['doc360.search'], 'line-origin-export': ['doc360.export'],
     # offset lines and receivables
     'reco-offsets': ['offsets.view'], 'reconciled-detail': ['offsets.view'], 'reconciled-export': ['offsets.export'], 'export-offsets': ['offsets.export'], 'reopen-check': ['offsets.reopen'], 'reopen-apply': ['offsets.reopen'],
     **dict.fromkeys(('mi-file', 'mi-read', 'mi-list', 'mi-invoice', 'mi-words', 'mi-word-save', 'mi-take', 'mi-take-all', 'mi-kept', 'mi-kept-lines', 'mi-forget'), ['ar.invoices']),
