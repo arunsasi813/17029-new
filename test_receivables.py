@@ -1,6 +1,7 @@
 """Receivables that wait for their documents, split on the screen: whole, in part, with the rest broken up later, and with duplicates."""
 import json
 from contextlib import closing
+from decimal import Decimal
 
 import operations
 import pool
@@ -55,6 +56,25 @@ class Invoices(Home):
         self.assertEqual(self.rows(), [('2858000001', '20.00', '73.45', 'open'), ('2858000002', '27.23', '100.00', 'open'), ('', '52.77', '193.80', 'pending')])
         self.go(r['rest'], ('2858000003', '93.80', '25.77'))
         self.assertEqual(self.rows('pending'), [('', '27.00', '100.00', 'pending')])
+
+    def test_the_aed_follows_the_entered_value(self):
+        uid = self.pending('367.25', '100.00', 'USD'); r = self.go(uid, ('2858000001', '', '20'), ('2858000002', '', '30.01'), ('2858000003', '5.00', '1.36'))
+        self.assertEqual((self.rows(), r['left']), ([('2858000001', '20.00', '73.45', 'open'), ('2858000002', '30.01', '110.21', 'open'), ('2858000003', '1.36', '5.00', 'open'), ('', '48.63', '178.59', 'pending')], '178.59'))
+        self.go(r['rest'], ('2858000004', '', '16.21'), ('2858000005', '', '32.42')); self.assertEqual([x[1:] for x in self.rows()[3:]], [('16.21', '59.53', 'open'), ('32.42', '119.06', 'open')])
+        # The largest takes what rounding leaves, so a complete invoice is complete in AED as well.
+        other = self.pending('100.00', '3.00', 'KWD'); self.go(other, *((f'285800001{n}', '', '1') for n in range(3))); self.assertEqual([x[2] for x in self.rows()[5:]], ['33.34', '33.33', '33.33'])
+        third = self.pending('0.50', '100.00', 'IRR')
+        for part, why in ((('2858000021', '', '0.50'), 'less than 0.01 AED'), (('2858000021', '', ''), 'or the entered value in IRR')):
+            with self.assertRaisesRegex(ValueError, why):
+                self.go(third, part)
+
+    def test_at_random_the_rate_is_that_of_the_line(self):
+        import random
+        rnd, D = random.Random(5), Decimal
+        for _ in range(60):
+            n, sign = rnd.randint(1, 9), rnd.choice((1, -1)); fcs = [D(rnd.randint(100, 99999)) / 100 * sign for _ in range(n)]; rate = D(rnd.randint(5, 900)) / 100; whole = sum(fcs); aed = split.e.round2(whole * rate) + D(rnd.randint(-3, 3)) / 100
+            got = split.check(dict(aed=str(aed), fc=str(whole), ccy='USD', state='pending', branch='Receivables', doc='', inv='A1', tag=''), [dict(doc=str(2858000000 + k), fc=str(v)) for k, v in enumerate(fcs)], rest=True)
+            self.assertEqual((len(got), sum(p[3] for p in got), sum(p[2] for p in got)), (n, aed, whole)); off = [abs(p[3] - p[2] * aed / whole) for p in got]; self.assertLessEqual(sorted(off)[:-1], [D('0.0051')] * (n - 1))
 
     def test_what_is_refused(self):
         uid = self.pending('367.25', '100.00', 'USD')

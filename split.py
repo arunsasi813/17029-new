@@ -108,10 +108,11 @@ def check(r, parts, rest=False):
         text = {k: str(p.get(k) or '').strip() for k in ('doc', 'inv', 'fc', 'aed', 'tag', 'comment', 'order')}
         if any(len(v) > 200 for k, v in text.items() if k != 'comment') or len(text['comment']) > 2000:
             raise ValueError(f'Part {n}: a text is too long.')
-        if not text['aed']:
-            raise ValueError(f'Part {n}: enter the AED amount.')
-        aed = _amount(text['aed'], 'AED amount', n)
-        if not aed:
+        fc = _amount(text['fc'], 'entered value', n) if text['fc'] else None
+        if not text['aed'] and (fc is None or not fc_line):
+            raise ValueError(f'Part {n}: enter the AED amount{", or the entered value in " + r["ccy"] if fc_line and r["ccy"] != "AED" else ""}.')
+        aed = _amount(text['aed'], 'AED amount', n) if text['aed'] else None  # None: at the rate of the line, see _at_rate()
+        if aed is not None and not aed:
             raise ValueError(f'Part {n}: the AED amount cannot be zero.')
         tag = text['tag'].title() or r['tag'] or ''
         if tag not in ('', 'Sale', 'Refund', 'Others', (r['tag'] or '')):
@@ -119,8 +120,8 @@ def check(r, parts, rest=False):
         doc = text['doc'] or r['doc'] or ''
         if r['state'] == 'pending' and not doc:
             raise ValueError(f'Part {n}: enter the document. This line waits for its documents.')
-        fc = _amount(text['fc'], 'entered value', n) if text['fc'] else None
         out.append([doc, text['inv'].upper() or r['inv'] or '', fc, aed, tag, text['comment'], order_codes.clean(text['order'])])
+    _at_rate(out, fc_line, total)
     gap = total - sum((p[3] for p in out), e.ZERO)
     typed = [p[2] for p in out]
     if gap and rest:
@@ -147,6 +148,19 @@ def check(r, parts, rest=False):
     elif sum((p[2] for p in out), e.ZERO) != fc_line:
         raise ValueError(f'The entered values must total {fc_line:,.2f} {r["ccy"]}.')
     return out
+
+
+def _at_rate(parts, fc_line, total):
+    """Give the parts [document, invoice, fc, aed, ...] without an AED amount theirs, at the rate of the line. When the entered values are complete
+    the largest of them takes what rounding leaves, so that the AED is complete as well."""
+    some = [p for p in parts if p[3] is None]
+    for p in some:
+        p[3] = e.round2(p[2] * total / fc_line)
+    if some and all(p[2] is not None for p in parts) and sum((p[2] for p in parts), e.ZERO) == fc_line:
+        max(some, key=lambda p: abs(p[3]))[3] += total - sum((p[3] for p in parts), e.ZERO)
+    for p in some:
+        if not p[3]:
+            raise ValueError(f'{p[0] or "A part"}: {p[2]:,.2f} is less than 0.01 AED at the rate of the line. Enter its AED amount.')
 
 
 def _apply(c, r, parts, reason, actor, key):

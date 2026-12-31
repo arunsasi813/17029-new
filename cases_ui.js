@@ -223,6 +223,7 @@
   const inPool = { box: splitBox, title: splitTitle, note: splitNote, body: splitBody, foot: splitFoot, close: closeSplit, done: afterSplit };
   function parts(r, at = inPool) {
     const total = cents(r.aed), entered = cents(r.fc), foreign = entered !== null && !(r.ccy === 'AED' && entered === total);  // an AED line has one amount
+    const rate = foreign && entered ? (Number(total) / Number(entered)).toFixed(6).replace(/0+$/, '').replace(/\.$/, '') : '';
     const rows = node('tbody'), status = line(), left = node('strong');
     const reason = input('reason', { maxlength: '500', 'aria-label': 'Reason for the split' }), go = button('Split line', save, { class: 'primary' }), last = button(at.rest ? 'Give the rest to the last document' : 'Put the rest in the last part', rest);
     const COLS = [['doc', 'Document', r.doc], ['inv', 'Invoice', r.inv], ['fc', 'Entered value ' + (r.ccy || ''), ''], ['aed', 'AED', ''], ['tag', 'Sale / Refund', r.tag], ['comment', 'Comment', ''], ['order', 'Order code', '']].filter(c => c[0] === 'fc' ? foreign : c[0] !== 'inv' || !at.rest);
@@ -230,20 +231,32 @@
     function add(v = {}) {
       const cells = COLS.map(([k, label, hint]) => {
         const x = k === 'tag' ? options(node('select', {}), [['', r.tag ? `As the line (${r.tag})` : 'Blank'], ['Sale', 'Sale'], ['Refund', 'Refund'], ['Others', 'Others']]) : input(k, { placeholder: hint || null, inputmode: k === 'fc' || k === 'aed' ? 'decimal' : null, spellcheck: 'false', maxlength: k === 'comment' ? '2000' : '200' });
-        x.dataset.part = k; x.setAttribute('aria-label', label); if (v[k]) x.value = k === 'tag' ? v[k][0].toUpperCase() + v[k].slice(1).toLowerCase() : v[k]; x.oninput = tally;
+        x.dataset.part = k; x.setAttribute('aria-label', label); if (v[k]) x.value = k === 'tag' ? v[k][0].toUpperCase() + v[k].slice(1).toLowerCase() : v[k];
+        x.oninput = () => { if (k === 'aed' && foreign) { if (x.value.trim()) delete tr.dataset.auto; else tr.dataset.auto = '1'; } price(); tally(); };
         return node('td', { class: k === 'fc' || k === 'aed' ? 'amount' : null }, x);
       });
-      const tr = node('tr', {}, ...cells, node('td', {}, button('×', () => { tr.remove(); tally(); }, { class: 'close-x', 'aria-label': 'Remove this part' })));
-      rows.append(tr); return tr;
+      const tr = node('tr', { 'data-auto': foreign && !v.aed ? '1' : null }, ...cells, node('td', {}, button('×', () => { tr.remove(); price(); tally(); }, { class: 'close-x', 'aria-label': 'Remove this part' })));
+      rows.append(tr); price(); return tr;
+    }
+    /* The AED of a part follows its entered value at the rate of the line, until somebody types it. When the entered values are complete the
+       largest part takes what rounding leaves, as split.py does it. */
+    const abs = n => n < 0n ? -n : n, share = fc => { const n = fc * total, d = entered, half = abs(d) / 2n, q = (abs(n) + half) / abs(d); return (n < 0n) === (d < 0n) ? q : -q; };
+    function price() {
+      if (!foreign || !entered) return; const all = [...rows.rows].map(tr => ({ tr, fc: tr.querySelector('[data-part=fc]'), aed: tr.querySelector('[data-part=aed]') })), own = all.filter(x => x.tr.dataset.auto === '1');
+      for (const x of own) { const fc = cents(x.fc.value); x.is = fc === null ? null : share(fc); }
+      const some = own.filter(x => x.is !== null), whole = all.length && all.every(x => cents(x.fc.value) !== null) && all.reduce((n, x) => n + cents(x.fc.value), 0n) === entered;
+      if (whole && some.length) { const big = some.reduce((a, b) => abs(b.is) > abs(a.is) ? b : a); big.is += total - all.reduce((n, x) => n + (x.is ?? cents(x.aed.value) ?? 0n), 0n); }
+      for (const x of own) x.aed.value = x.is === null ? '' : plain(x.is);
     }
     const get = () => [...rows.rows].map(tr => Object.fromEntries([...tr.querySelectorAll('[data-part]')].map(x => [x.dataset.part, x.value.trim()])));
+    const sent = () => [...rows.rows].map((tr, i) => { const p = get()[i]; return tr.dataset.auto === '1' && p.fc ? { ...p, aed: '' } : p; });  // the app works these out again
     const sum = k => get().reduce((n, p) => n + (cents(p[k]) ?? 0n), 0n);
     function tally() {
       if (!twice.hidden) { twice.hidden = true; accept.value = ''; go.textContent = 'Split line'; }
       const gap = total - sum('aed'), typed = get().some(p => p.fc), fc = typed && entered !== null ? entered - sum('fc') : 0n;
       if (at.rest) {
         const any = get().some(p => p.aed), open = gap === 0n && fc !== 0n;
-        left.textContent = open ? `Still to allot: ${r.ccy} ${amount(plain(fc))}` : gap === 0n ? 'The whole line goes to documents.' : `AED ${amount(plain(gap))} stays pending.`;
+        left.textContent = open ? `Still to allot: ${r.ccy} ${amount(plain(fc))}` : gap === 0n ? 'Complete: the whole line goes to documents.' : `${typed ? `${r.ccy} ${amount(plain(fc))}, AED ` : 'AED '}${amount(plain(gap))} stays pending.`;
         left.dataset.tone = open ? 'wait' : 'good'; go.disabled = open || !any; return;
       }
       left.textContent = gap === 0n && fc === 0n ? 'The parts agree with the line.' : 'Still to allot: ' + [gap !== 0n ? `AED ${amount(plain(gap))}` : '', fc !== 0n ? `${r.ccy} ${amount(plain(fc))}` : ''].filter(Boolean).join(' and ');
@@ -251,7 +264,9 @@
     }
     function rest() {
       const cell = (k, of) => { const x = rows.lastElementChild?.querySelector(`[data-part=${k}]`); if (x) x.value = plain(of - sum(k) + (cents(x.value) ?? 0n)); };
-      if (!rows.rows.length) add(); cell('aed', total); if (get().slice(0, -1).some(p => p.fc)) cell('fc', entered); tally();
+      if (!rows.rows.length) add(); const tr = rows.lastElementChild;
+      if (foreign && (get().some(p => p.fc) || !get().some(p => p.aed))) { tr.dataset.auto = '1'; cell('fc', entered); price(); } else cell('aed', total);
+      tally();
     }
     function paste(text) {
       const lines = text.split(/\r?\n/).filter(t => t.trim()).map(t => t.split('\t').map(x => x.trim()));
@@ -259,21 +274,21 @@
       if (!lines.length) return;
       for (const tr of [...rows.rows]) if (![...tr.querySelectorAll('input')].some(x => x.value.trim())) tr.remove();
       // two columns are document and AED, three have the entered value or the invoice between them, more follow the columns above
-      const order = lines[0].length <= 2 ? ['doc', 'aed'] : lines[0].length === 3 ? foreign ? ['doc', 'fc', 'aed'] : at.rest ? ['doc', 'aed', 'comment'] : ['doc', 'inv', 'aed'] : COLS.map(c => c[0]);
+      const order = lines[0].length <= 2 ? ['doc', foreign ? 'fc' : 'aed'] : lines[0].length === 3 ? foreign ? ['doc', 'fc', 'aed'] : at.rest ? ['doc', 'aed', 'comment'] : ['doc', 'inv', 'aed'] : COLS.map(c => c[0]);
       for (const cells of lines.slice(0, 2000)) add(Object.fromEntries(order.map((k, i) => [k, cells[i] || ''])));
       area.value = ''; tally(); status.textContent = `${some(Math.min(lines.length, 2000), 'part')} pasted.`;
     }
-    const area = node('textarea', { rows: '4', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder: `Document, AED\nor ${foreign ? 'Document, Entered value, AED' : at.rest ? 'Document, AED, Comment' : 'Document, Invoice, AED'}\nor all the columns above` });
+    const area = node('textarea', { rows: '4', spellcheck: 'false', 'aria-label': 'Cells copied from Excel', placeholder: `Document, ${foreign ? 'Entered value' : 'AED'}\nor ${foreign ? 'Document, Entered value, AED' : at.rest ? 'Document, AED, Comment' : 'Document, Invoice, AED'}\nor all the columns above` });
     function save() {
       if (!reason.value.trim()) { status.textContent = 'Enter a reason.'; return reason.focus(); }
-      const send = { uid: r.line_uid, parts: JSON.stringify(at.rest ? get().filter(p => p.doc || p.aed) : get()), reason: reason.value };
+      const send = { uid: r.line_uid, parts: JSON.stringify(at.rest ? sent().filter(p => p.doc || p.aed || p.fc) : sent()), reason: reason.value };
       if (at.rest) return work([go, last], status, 'ar-split', { ...send, accept: accept.value }, x => {
         if (!x.duplicates) return at.done(`${some(x.count, 'document')} split off` + (x.left ? `; AED ${amount(x.left)} stays pending as the rest of the line.` : '; nothing of the line is left.') + ' A split can be undone while its lines are open.');
         twice.replaceChildren(node('p', {}, node('strong', { text: r.branch === 'SLP' ? `${some(x.count, 'document is', 'documents are')} in the SLP lines already, with the same amount` : `${some(x.count, 'document is a receivable', 'documents are receivables')} already` }), ', or typed twice. Correct the parts above, or take them all the same and say why.'),
           table(x.headers, x.duplicates, doc360), field('Reason to accept the duplicates', accept));
         twice.hidden = false; go.textContent = 'Split with these duplicates'; accept.focus();
       });
-      work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(get()), reason: reason.value }, x => at.done(`Line ${r.line_uid} is split into ${x.count} parts.`, window.may('manual.match') ? button('Match them in Manual Reco', () => window.manualShow(x.sub, { uid: r.line_uid })) : null));
+      work([go, last], status, 'line-split', { uid: r.line_uid, parts: JSON.stringify(sent()), reason: reason.value }, x => at.done(`Line ${r.line_uid} is split into ${x.count} parts.`, window.may('manual.match') ? button('Match them in Manual Reco', () => window.manualShow(x.sub, { uid: r.line_uid })) : null));
     }
     at.title.textContent = 'Line ' + r.line_uid; at.note.textContent = `${r.sub} · ${month(r.period)} · ${r.doc || r.inv || r.ofdoc || r.line_uid} · AED ${amount(r.aed)}` + (r.fc && r.ccy !== 'AED' ? ` · ${r.ccy} ${amount(r.fc)}` : '') + (r.gl_date ? ` · GL date ${r.gl_date}` : '');
     add(); if (!at.rest) add();
@@ -282,7 +297,7 @@
       rows.replaceChildren(); for (const [doc, fc, aed, tag] of x.parts.slice(0, 2000)) add({ doc, ...(foreign ? { fc } : {}), aed, tag }); tally();
       status.textContent = x.complete ? `The CCD files have the whole of it: ${some(x.parts.length, 'document')}.` : `The CCD files have ${some(x.parts.length, 'document')}, but not for the whole amount. Take out what does not belong.`;
     })) : null;
-    at.body.replaceChildren(window.valuesOf(r), at.rest ? node('p', { class: 'sub', text: `Give the documents their amounts, all of them or only those you know. What is left stays pending as the rest of the ${r.branch === 'SLP' ? 'manual item' : 'invoice'}.${foreign ? ' Leave the entered value blank in every row to share it like the AED.' : ''}${r.done ? ` ${some(r.done, 'document was', 'documents were')} split off before, from AED ${amount(r.whole)}.` : ''}` }) : node('p', { class: 'sub', text: `The parts must total the line. A blank document, invoice or Sale / Refund is taken from the line.${foreign ? ' Leave the entered value blank in every part to share it like the AED.' : ''}` }),
+    at.body.replaceChildren(window.valuesOf(r), at.rest ? node('p', { class: 'sub', text: `Give the documents their amounts, all of them or only those you know. What is left stays pending as the rest of the ${r.branch === 'SLP' ? 'manual item' : 'invoice'}.${foreign ? ` Enter the amount in ${r.ccy}: the AED follows at the rate of the line (${rate}), and you can still change it.` : ''}${r.done ? ` ${some(r.done, 'document was', 'documents were')} split off before, from AED ${amount(r.whole)}.` : ''}` }) : node('p', { class: 'sub', text: `The parts must total the line. A blank document, invoice or Sale / Refund is taken from the line.${foreign ? ` Enter the amount in ${r.ccy}: the AED follows at the rate of the line (${rate}), and you can still change it.` : ''}` }),
       node('div', { class: 'table-wrap' }, node('table', { class: 'keep split-table' }, node('thead', {}, node('tr', {}, ...COLS.map(([k, label]) => node('th', { scope: 'col', class: k === 'fc' || k === 'aed' ? 'amount' : null, text: label })), node('th', { 'aria-label': 'Remove' }))), rows)),
       node('div', { class: 'pager' }, button(at.rest ? 'Add a document' : 'Add a part', () => { add().querySelector('input').focus(); tally(); }), last, fill || '', left),
       node('details', {}, node('summary', { text: 'Paste the parts from Excel' }), area, node('div', { class: 'pager' }, button('Use the pasted cells', () => paste(area.value)))), field('Reason', reason), twice);

@@ -109,9 +109,9 @@ def template(home, dest, q):
 
 HELP = (
     ('One row for each part', 'The rows with the same Line ID are the parts of that line. A line needs at least two of them. For more parts copy a row below and keep its Line ID. Rows without anything in the yellow cells are not read.'),
-    ('Part AED', 'The AED amount of the part. The parts have to total the Accounted AED of the line. The amount of one part can stay empty: it takes what the others leave over. On a negative line the amounts can be typed without the minus.'),
+    ('Part AED', 'The AED amount of the part. The parts have to total the Accounted AED of the line. Empty with a Part entered value: at the rate of the line. The amount of one part can stay empty otherwise: it takes what the others leave over. On a negative line the amounts can be typed without the minus.'),
     ('Part document, Part invoice', 'Enter them where a part belongs to another document or invoice. Empty: as on the line.'),
-    ('Part entered value', 'The amount in the currency of the line, for every part or for none. Empty: shared like the AED.'),
+    ('Part entered value', 'The amount in the currency of the line, for every part or for none. It is enough by itself: the AED follows at the rate of the line. Empty: shared like the AED.'),
     ('Part Sale / Refund, Part comment, Part order code', 'Empty: as on the line.'),
     (LEFT, 'Counts what is still to be allotted to parts of the line. It has to be zero, or the check on the screen offers to keep what is left over as an open line of its own.'),
     ('A list of your own', 'It needs a Line ID and the AED of each part. In place of the Line ID a Document or Invoice (with Subnominal and Period) will do, together with a column Part AED, when only one open line has it.'),
@@ -140,15 +140,15 @@ def columns(headers):
             if i is not None and k not in out:
                 out[k] = i
     take({k: v for k, v in FIELDS.items() if k.startswith('p_')})
-    if 'p_aed' in out:  # the columns of the template: the others say which line it is
+    if 'p_aed' in out or 'p_fc' in out:  # the columns of the template: the others say which line it is
         take({k: v for k, v in FIELDS.items() if not k.startswith('p_')})
     else:
         take({'uid': FIELDS['uid']})
         if 'uid' in out:
             take(PLAIN)
             take({k: FIELDS[k] for k in ('sub', 'period')})
-    if 'p_aed' not in out:
-        raise ValueError('The list has no column Part AED. Download the template, or name the column with the amounts of the parts so.')
+    if 'p_aed' not in out and 'p_fc' not in out:
+        raise ValueError('The list has no column Part AED or Part entered value. Download the template, or name the column with the amounts of the parts so.')
     if not any(k in out for k in ('uid', 'doc', 'inv')):
         raise ValueError('The list has no column that says which line is split: Line ID, Document or Invoice.')
     return out
@@ -196,6 +196,17 @@ def _wishes(c, data, allowed):
     return asked, bad, count
 
 
+def _at_rate(r, parts):
+    """The parts with the AED of those that have only an entered value, at the rate of the line, and whether the minus was added to them."""
+    whole = Decimal(r['fc']) if r['fc'] not in (None, '') else e.ZERO
+    if not whole or not any(p.get('fc') and not p.get('aed') for p in parts):
+        return parts, False
+    turned = whole < 0 and all(p.get('fc') and not p.get('aed') and Decimal(p['fc']) > 0 for p in parts)
+    work = [['', '', Decimal(p['fc']) * (-1 if turned else 1) if p.get('fc') else None, Decimal(p['aed']) if p.get('aed') else None] for p in parts]
+    split._at_rate([w for w in work if w[2] is not None] if any(w[2] is None and w[3] is None for w in work) else work, whole, Decimal(r['aed']))
+    return [{**p, **({'fc': str(w[2])} if w[2] is not None else {}), **({'aed': str(w[3])} if w[3] is not None else {})} for p, w in zip(parts, work)], turned
+
+
 def _parts(r, parts, keep):
     """(the parts of a line as split.check() gives them, whether the minus was added, whether what is left over is a part). keep: what the
     parts leave over becomes one. Of a line that waits for its documents one document is enough, and the rest waits on."""
@@ -203,6 +214,7 @@ def _parts(r, parts, keep):
         raise ValueError('Inactive subnominal is read-only.')
     if r['entry']:
         raise ValueError(f"The line is in entry {r['entry']}. Cancel the entry first.")
+    parts, turned = _at_rate(r, parts)
     whole, blank = Decimal(r['aed']), [p for p in parts if not p.get('aed')]
     if len(blank) > 1:
         raise ValueError('More than one part has no AED amount.')
@@ -225,10 +237,10 @@ def _parts(r, parts, keep):
             parts = parts[:-1]
         elif rest and not blank:
             raise ValueError(f'The documents total AED {sum(given, e.ZERO):,.2f} of {whole:,.2f}.' + (' Tick that the rest is kept, and it waits on.' if (rest > 0) == (whole > 0) and abs(rest) < abs(whole) else ''))
-        return split.check(r, parts, rest=True), flipped, added
+        return split.check(r, parts, rest=True), flipped or turned, added
     if len(parts) == 1:
         raise ValueError('Only one part is given. Add a row for each further part, or keep what is left over as an open line.')
-    return split.check(r, parts), flipped, added
+    return split.check(r, parts), flipped or turned, added
 
 
 def _plan(c, data, keep, allowed):

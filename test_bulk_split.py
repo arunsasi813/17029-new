@@ -76,6 +76,12 @@ class Lists(Home):
         self.run_list((usd, 'X', '1.50', '7', '', ''), heads=heads, keep=True)  # what is left over takes its share of the entered value
         self.assertEqual(self.sql("SELECT doc,fc,aed FROM main.item WHERE parent IS NOT NULL ORDER BY id DESC LIMIT 2"), [('2858200009', '0.50', '3.00'), ('X', '1.50', '7.00')])
 
+    def test_the_entered_value_is_enough(self):
+        a, b = self.item('2858000001', '73.45', ccy='USD', fc='20'), self.item('2858000002', '-36.73', ccy='USD', fc='-10')
+        with closing(offsets.connect(self.home)) as c:
+            plan, bad, _ = bs._plan(c, dict(headers=['Line ID', 'Part document', 'Part entered value'], rows=[[a, 'X1', '5'], [a, 'X2', '15'], [b, 'Y1', '4'], [b, 'Y2', '6']]), False, None)
+        self.assertEqual((bad, [[[p[0], str(p[2]), str(p[3])] for p in x['parts']] for x in plan], [x['flipped'] for x in plan]), ([], [[['X1', '5.00', '18.36'], ['X2', '15.00', '55.09']], [['Y1', '-4.00', '-14.69'], ['Y2', '-6.00', '-22.04']]], [False, True]))
+
     def test_which_line_is_meant(self):
         heads = 'Document\tSubnominal\tPart AED'
         self.item('2858200001', '1.00', sub='M692')
