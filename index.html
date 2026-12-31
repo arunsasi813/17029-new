@@ -370,7 +370,7 @@ recoForm.elements.sub.addEventListener('input',()=>{closeReview();window.recoChe
 el('reco-refresh').onclick=()=>{closeReview();getReco('reco');};
 offsetFilter.addEventListener('submit',ev=>{ev.preventDefault();getReco('offsets');});
 for(const key of ['reco','offsets','detail'])for(const [action,change] of [['prev',-1],['next',1]])el(key+'-'+action).onclick=()=>key==='detail'?loadProposal(recoPages[key]+change):getReco(key,recoPages[key]+change);
-for(const [kind,prefix,form] of [['pool','pool',el('pool-filter')],['offsets','offset',offsetFilter]])el(prefix+'-export').onclick=async()=>{
+for(const [kind,prefix,form] of [['offsets','offset',offsetFilter]])el(prefix+'-export').onclick=async()=>{
  const b=el(prefix+'-export'),status=el(prefix+'-export-status');b.disabled=true;
  try{const j=await route('export-'+kind,formValues(form));if(j)status.textContent='Saved '+await poll(j.id,status);}catch(err){status.textContent=err.message;}finally{b.disabled=false;}
 };

@@ -245,7 +245,7 @@ OPS = {
     **dict.fromkeys(('balance-list', 'balance-template', 'balance-file', 'balance-paste', 'balance-save'), ['generate.balances']),
     'manual-template': ['generate.manual'], 'manual-load': ['generate.manual'], 'manual-add': ['generate.manual'],
     # the open pool
-    'pool-list': ['pool.view'], 'export-pool': ['pool.export'], 'annotation-read': ['pool.notes'], 'annotation-save': ['pool.notes'],
+    'pool-list': ['pool.view'], 'export-pool': ['pool.export'], **dict.fromkeys(('layout-list', 'layout-save', 'layout-use', 'layout-remove'), ['pool.view']), 'annotation-read': ['pool.notes'], 'annotation-save': ['pool.notes'],
     'notes-template': ['pool.bulk'], 'notes-file': ['pool.bulk'], 'notes-paste': ['pool.bulk'], 'notes-check': ['pool.bulk'], 'notes-apply': ['pool.bulk'], 'notes-remarks': ['pool.remarks'],
     'auto-remarks-look': ['pool.auto'], 'auto-remarks-save': ['pool.auto'], **dict.fromkeys(('share-look', 'share-save', 'share-back', 'share-list', 'share-seen'), ['pool.share']),
     **dict.fromkeys(('split-template', 'split-file', 'split-paste', 'split-check', 'split-apply', 'split-back'), ['pool.splits']),

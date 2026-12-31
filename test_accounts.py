@@ -226,9 +226,9 @@ class Give(Home):
             x = look(**q); self.assertEqual((x['total'], x['aed']), (n, aed), q)
             path = self.home / 'pool.xlsx'
             offsets.export_data(self.home, 'pool', 'M692', '', path, **q)
-            wb = load_workbook(path); self.assertEqual((wb['Exception Pool'].max_row - 1, len(wb.sheetnames)), (max(n, 0), len(wb.sheetnames)), q)
+            wb = load_workbook(path); self.assertEqual((wb['Exception Pool'].max_row - 2, len(wb.sheetnames)), (max(n, 0), len(wb.sheetnames)), q)
         offsets.export_data(self.home, 'pool', '', '', path)
-        ws = load_workbook(path)['Exception Pool']; self.assertEqual([[r[16].value, r[26].value, r[27].value] for r in ws.iter_rows(min_row=2)][1], [self.b, 'LG', None])
+        ws = load_workbook(path)['Exception Pool']; self.assertEqual([[r[16].value, r[26].value, r[27].value] for r in ws.iter_rows(min_row=3)][1], [self.b, 'LG', None])
 
     def test_splits_keep_or_give_back_the_account(self):
         tagging.give(self.home, [self.a], dict(account='RAF'), 'tester')

@@ -103,7 +103,7 @@ class Searches(Home):
         def sheets(kind, doc):
             dest = self.home / 'x.xlsx'; offsets.export_data(self.home, kind, '', '', dest, doc)
             w = load_workbook(dest); out = {s.title: s.max_row - 1 for s in w}; w.close(); return out
-        self.assertEqual(sheets('pool', '28582%')['Exception Pool'], 2)
+        self.assertEqual(sheets('pool', '28582%')['Exception Pool'], 3)
         got = sheets('offsets', '0000000003')
         self.assertEqual((got['Reconciliation Batches'], got['Offset Items']), (1, 2))
         self.assertGreater(sheets('offsets', '')['Offset Items'], 2)

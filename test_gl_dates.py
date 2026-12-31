@@ -135,7 +135,7 @@ class Everywhere(Home):
 
     def dates(self, ws, key='Line ID', head='OF GL Date'):
         """{Line ID: date} of a sheet, whose cells are dates of Excel that show MM/DD/YY."""
-        rows = list(ws.values); at, uid = rows[0].index(head), rows[0].index(key); self.assertEqual({c.number_format for c, in ws.iter_rows(min_row=2, min_col=at + 1, max_col=at + 1) if isinstance(c.value, datetime)}, {gd.FORMAT})
+        rows = list(ws.values); rows = rows[1:] if head not in rows[0] else rows; at, uid = rows[0].index(head), rows[0].index(key); self.assertEqual({c.number_format for c, in ws.iter_rows(min_row=2, min_col=at + 1, max_col=at + 1) if isinstance(c.value, datetime)}, {gd.FORMAT})
         return {r[uid]: r[at].strftime('%m/%d/%y') for r in rows[1:] if r[uid]}
 
     def test_the_lists(self):
@@ -157,7 +157,7 @@ class Everywhere(Home):
         with closing(pool.db(self.home)) as c, c:
             for k in range(700):
                 pool.insert(c, 'M164', f'2026-{rnd.randrange(1, 10):02d}', 'SLP', T(100 + k), '', '', 'AED', '1', '1.00', 'x', k, 'open', gl_date=rnd.choice(kinds))
-        offsets.export_data(self.home, 'pool', 'M164', '', self.home / 'x.xlsx'); rows = list(self.book()['Exception Pool'].values); at, uid = rows[0].index('OF GL Date'), rows[0].index('Line ID')
+        offsets.export_data(self.home, 'pool', 'M164', '', self.home / 'x.xlsx'); rows = list(self.book()['Exception Pool'].values)[1:]; at, uid = rows[0].index('OF GL Date'), rows[0].index('Line ID')
         want = {u: gd.text(gl, p) for u, gl, p in self.sql('SELECT line_uid,gl_date,period FROM item')}; self.assertEqual({r[uid]: r[at].strftime('%m/%d/%y') if isinstance(r[at], datetime) else r[at] for r in rows[1:]}, want)
         self.assertEqual({type(r[at]).__name__ for r in rows[1:]}, {'datetime', 'str'}); self.assertEqual({r[at] for r in rows[1:] if isinstance(r[at], str)}, {'09/18/26, 09/19/26', 'unknown', '02/30/26'})
 

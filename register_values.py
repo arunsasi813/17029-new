@@ -559,15 +559,18 @@ def beside(home, p, found, args, hide=(), line=''):
                 yield from batch
 
 
-def ready(home, p, cells, start, found, args, hide=(), line=''):
+def ready(home, p, cells, start, found, args, hide=(), line='', only=None):
     """The same as cells that are ready, for report_style.Cells.rows(more), the first in column start. They are put together in portions, so
-    that very many lines take little memory."""
+    that very many lines take little memory. only: the keys of the columns that are wanted, in their order."""
     with linefiles.Lines(home, pool=p) as files:
         source = _beside(files, p, found, args, line, hide)
         if not source:
             return
         count = files.db.execute('SELECT count(*) FROM beside_line').fetchone()[0]
         heads = _heads(hide)
+        if only is not None:
+            names = dict(heads)
+            heads = [(k, names[k]) for k in only if k in names]
         made, told = cells.made(start, [('x_' + k, False if k in ('at', 'next', 'oth_at', 'oth_in', 'oth_in_o', 'oth_in_r') else None if _emd(k) else True) for k, _ in heads]), ','.join(f'{_told(k)} AS x_{k}' for k, _ in heads)
         for first in range(0, count, CHUNK):
             cur = files.db.execute(f'SELECT {made} FROM (SELECT l.n,{told} FROM {source} WHERE l.n BETWEEN {first} AND {first + CHUNK - 1}) ORDER BY n')

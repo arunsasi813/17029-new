@@ -170,7 +170,7 @@ class Groups(Base):
         rows = list(w['Lines'].values); self.assertEqual((rows[0], rows[1][:4], rows[2][2], rows[2][8:10]), (ig.LINE_HEAD, ('M692', MONTH, '395/26-27', None), int(T(1)), (100, 'Cleared'))); self.assertEqual([r[1:] for r in list(w['Comments'].values)[-1:]], [('ben', 'Comment', 'Two\nlines')]); w.close()
         ig.export(self.home, dict(state='all'), self.home / 'g.xlsx'); w = load_workbook(self.home / 'g.xlsx'); self.assertEqual({r[0] for r in list(w['Lines'].values)[1:]}, {n, other}); self.assertEqual(w['Lines']['A1'].value, 'Group'); w.close()
         # The download of the Exception Pool names the group of a line.
-        offsets.export_data(self.home, 'pool', 'M692', '', self.home / 'p.xlsx'); w = load_workbook(self.home / 'p.xlsx'); rows = list(w['Exception Pool'].values); self.assertEqual([r[rows[0].index(ig.NAME)] for r in rows[1:2]], [n]); w.close()
+        offsets.export_data(self.home, 'pool', 'M692', '', self.home / 'p.xlsx'); w = load_workbook(self.home / 'p.xlsx'); rows = list(w['Exception Pool'].values)[1:]; self.assertEqual([r[rows[0].index(ig.NAME)] for r in rows[1:2]], [n]); w.close()
 
     def test_manual_reco_lists_a_group(self):
         a, b, c = self.item(T(1), '10'), self.item(T(2), '-10'), self.item(T(3), '4'); d = self.item(T(1), '9', 'M692'); n = self.open(); self.add(n, a, b, d); r = operations.search(self.home, dict(sub='M164', issue=n)); self.assertEqual(([x[0] for x in r['rows']], r['every']), ([a, b], 2))

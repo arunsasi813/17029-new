@@ -222,10 +222,10 @@ class Arrival(Base):
         r = pool.list_rows(self.home, B, pending=False); by = {x[12]: t for x, t in zip(r['rows'], r['taken'])}
         self.assertEqual(by, {a: ('kept', ident, A, '100.00', '11'), b: ('take', ident, A, '9.00', '12')})
         from openpyxl import load_workbook
-        offsets.export_data(self.home, 'pool', B, '', self.home / 'p.xlsx'); rows = list(load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True)); at, uid = rows[0].index(allocations.NAME), rows[0].index('Line ID')
+        offsets.export_data(self.home, 'pool', B, '', self.home / 'p.xlsx'); rows = list(load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True))[1:]; at, uid = rows[0].index(allocations.NAME), rows[0].index('Line ID')
         self.assertEqual({x[uid]: x[at] for x in rows[1:]}, {a: f'Kept for {ident} of {A}', b: f'{ident} of {A} takes AED 9.00'})
         came = self.posted(ident, '12', '9'); r = pool.list_rows(self.home, B, pending=False); self.assertIsNone(dict(zip((x[12] for x in r['rows']), r['taken']))[came])
-        offsets.export_data(self.home, 'pool', B, '', self.home / 'p.xlsx'); rows = list(load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True)); self.assertIsNone({x[uid]: x[at] for x in rows[1:]}[came])
+        offsets.export_data(self.home, 'pool', B, '', self.home / 'p.xlsx'); rows = list(load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True))[1:]; self.assertIsNone({x[uid]: x[at] for x in rows[1:]}[came])
         x = entries.detail(self.home, dict(id=ident, view='moved')); self.assertEqual((x['headers'], x['rows']), (entries.MOVED, [[B, '11', '100.00', 'Kept for the entry (kept by the app)', '-100.00', ''], [B, '12', '9.00', 'Choose the lines', '', '']]))
 
 
@@ -302,7 +302,7 @@ class Download(Base):
         ident = self.take(*some)['id']; allocations.leave(self.home, dict(id=ident, sub=B, doc=some[4][0]), 'ben'); came = self.posted(ident, some[3][0], '40')
         with closing(pool.db(self.home)) as c:
             want = {uid: f'Kept for {x[1]} of {x[2]}' if x[0] == 'kept' else f'{x[1]} of {x[2]} takes AED {x[3]}' for uid, x in allocations.marks(c, [tuple(r) for r in c.execute("SELECT line_uid,sub,doc FROM item WHERE sub=? AND state IN ('open','pending')", (B,))]).items()}
-        offsets.export_data(self.home, 'pool', B, '', self.home / 'p.xlsx'); rows = list(load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True)); at, uid = rows[0].index(allocations.NAME), rows[0].index('Line ID')
+        offsets.export_data(self.home, 'pool', B, '', self.home / 'p.xlsx'); rows = list(load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True))[1:]; at, uid = rows[0].index(allocations.NAME), rows[0].index('Line ID')
         self.assertEqual({x[uid]: x[at] for x in rows[1:] if x[at]}, want)
         self.assertEqual(want, {mine[0]: f'Kept for {ident} of {A}', mine[1]: f'{ident} of {A} takes AED 20.00', mine[3]: f'{ident} of {A} takes AED 40.00', mine[4]: f'{ident} of {A} takes AED 40.00'})
         self.assertNotIn(came, want); self.assertNotIn(mine[2], want); self.assertTrue(other)

@@ -6,6 +6,7 @@ from threading import Lock, Timer, local
 from time import perf_counter
 from uuid import uuid4
 import engine
+import layouts
 import look as naming
 import related
 import ticket360
@@ -723,8 +724,7 @@ class Bridge:
         if op=='look':return naming.read(self._data)
         if op=='look-save':
             names=naming.save(self._data,q,self._actor)
-            try:self._window.set_title(names['app'])
-            except Exception:logging.exception('The name of the window could not be changed')  # it is there at the next start
+            _titled(self._window,names['app'])
             return names
         if op=='overview-documents':return overview.documents(self._data)
         if op=='report-logo':return report_logo.info(self._data)
@@ -768,7 +768,7 @@ class Bridge:
             self._write_preferences(page_size=n)
             return {'page_size':n}
         if op in ('pool-list','ar-pending'):
-            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list',q.get('doc',''),q.get('remark',''),q.get('account',''),q.get('order',''),q.get('kind','') if op=='ar-pending' else '')
+            result=pool.list_rows(self._data,q.get('sub',''),q.get('period',''),q.get('page',0),q.get('size',25),op=='ar-pending',op=='pool-list' and q.get('original')=='yes',op=='pool-list',q.get('doc',''),q.get('remark',''),q.get('account',''),q.get('order',''),q.get('kind','') if op=='ar-pending' else '',layouts.asked(q) if op=='pool-list' else None)
             hide=entry_ops.beside(perms) if op=='pool-list' else None
             if hide is not None:result.update(groups=register_values.columns(hide,self._data),values=register_values.standing(self._data,q.get('sub',''),hide))  # their headings; the values follow (values-page)
             return result
@@ -924,8 +924,11 @@ class Bridge:
             if not dest:return None
             if not dest.suffix:dest=dest.with_suffix('.xlsx')
             if dest.suffix.lower()!='.xlsx':raise ValueError('Save the export as .xlsx.')
-            hide=entry_ops.beside(perms) if kind=='pool' else None
-            return self._start(offsets.export_data,self._data,kind,q.get('sub',''),q.get('period',''),dest,q.get('doc',''),q.get('remark',''),q.get('account',''),hide)
+            hide=entry_ops.beside(perms) if kind=='pool' else None;layout=None
+            if kind=='pool':  # layout: its ID, 0 for the columns as delivered, nothing for the one that counts for this person
+                with closing(offsets.connect(self._data)) as c:layout=layouts.chosen(c,'excel',self._actor) if q.get('layout','')=='' else layouts.find(c,'excel',q['layout'],self._actor) if int(q['layout']) else None
+            more=layouts.asked(q) if kind=='pool' else None
+            return self._start(lambda:offsets.export_data(self._data,kind,q.get('sub',''),q.get('period',''),dest,q.get('doc',''),q.get('remark',''),q.get('account',''),hide,layout,more,q.get('order','') if kind=='pool' else ''))
         if op=='opening-dashboard':return self._start(oc.dashboard,self._data)
         if op=='opening-amend-template':
             dest=self._dialog(save=True,filename='17029_Editable_Opening.xlsx')
@@ -1088,12 +1091,19 @@ class Bridge:
 
 
 # Operations open to viewers that still save something, so on a shared workspace they are retried like other saves.
-SHARED_WRITES={'custom-save','relation-save','lookup-save','lookup-delete','name-save'}
+SHARED_WRITES={'layout-save','layout-use','layout-remove','custom-save','relation-save','lookup-save','lookup-delete','name-save'}
 
 
 def message_page(title,text):
     """A plain page for a problem found before the app can open."""
     return branding.page(title,text)
+
+
+def _titled(window,name):
+    """Give the window its name; when it cannot be changed now it has it at the next start."""
+    if window is None or not hasattr(window,'set_title'):return
+    try:window.set_title(name)
+    except Exception:logging.exception('The name of the window could not be changed')
 
 
 def listed(value):
@@ -1301,7 +1311,7 @@ def main():
                 logging.exception('The storage upgrade failed')
                 window.load_html(message_page('This data folder could not be prepared for this version',f'{exc} Your data was not changed. Close any other window of the app, check the free space on the drive, and start the app again. Details are in desktop.log.'))
                 return
-        names=naming.current(home);window.set_title(names['app']);window.load_html(naming.dress(appearance.dress(html,b._prefs),names))
+        names=naming.current(home);_titled(window,names['app']);window.load_html(naming.dress(appearance.dress(html,b._prefs),names))
         for kind,message in messages:
             if message: b._coord._notify(kind,message)
         notices()

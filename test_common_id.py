@@ -53,7 +53,7 @@ class InTheApp(App):
         self.assertEqual([count(x) for x in ('S2858000001', 's&2858000001', 'R2858000001', 'O1762858000001', 'S28580000**', 'S9999999999', '2858000001')], [3, 3, 1, 1, 4, 0, 5])
         self.assertEqual(count('S2858000001', sub='M164'), 2)
         self.picks(self.home / 'p.xlsx'); self.op('export-pool', doc='S2858000001')
-        head, *rows = load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True)
+        _, head, *rows = load_workbook(self.home / 'p.xlsx')['Exception Pool'].iter_rows(values_only=True)
         self.assertEqual({r[head.index('Common Line ID')] for r in rows if r[head.index('Line ID')]}, {'S2858000001'})
         self.assertEqual(len([r for r in rows if r[head.index('Line ID')]]), 3)
         self.assertEqual(self.op('360-search', doc='S2858000001')['kind'] if 'kind' in self.op('360-search', doc='S2858000001') else 'Common Line ID', 'Common Line ID')

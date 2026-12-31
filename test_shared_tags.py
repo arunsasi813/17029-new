@@ -31,7 +31,7 @@ class Tags(App):
         self.assertEqual(self.shared('M205'), ['M164: Entry taken'])
         r = self.op('share-look', uids=self.d, what='text', text='Entry taken'); self.assertEqual(r['same'], 1)
         self.op('share-save', uids=self.d, what='text', text='Entry taken', proof=r['proof']); self.assertEqual(self.sql('SELECT count(*) FROM shared_tag'), [(2,)])
-        dest = self.home / 'p.xlsx'; self.picks(dest); self.op('export-pool', sub='M692'); w = load_workbook(dest); rows = list(w['Exception Pool'].values); w.close()
+        dest = self.home / 'p.xlsx'; self.picks(dest); self.op('export-pool', sub='M692'); w = load_workbook(dest); rows = list(w['Exception Pool'].values)[1:]; w.close()
         at = rows[0].index(shared_tags.NAME); self.assertEqual([x[at] for x in rows[1:]], ['M164: Entry generated, waiting for OF', 'M164: Entry taken'])
         self.assertEqual([x[-1] for x in self.op('manual-search', sub='M692', shared='taken')['rows']], ['M164: Entry taken'])
 

@@ -400,13 +400,14 @@ class Book:
             self.formats[key] = self.book.add_format(props)
         return self.formats[key]
 
-    def sheet(self, name, headers, rows, money=(), colors=None, widths=None, freeze=1, capacity=ROWS, listed=True, text=(), docs=()):
+    def sheet(self, name, headers, rows, money=(), colors=None, widths=None, freeze=1, capacity=ROWS, listed=True, text=(), docs=(), shown=None, banner=''):
         """Write rows below headers, continued on '<name> 2' and so on when a sheet is full.
 
         rows: an iterable, or a function of a Cells that gives one.
         money: columns holding amounts (or rates, by their heading) as text; Decimals are always numbers.
         colors: a function giving the fill of a row, or None.  text: columns formatted as text for typing in.
-        docs: columns with document numbers beside those whose heading says so.
+        docs: columns with document numbers beside those whose heading says so.  shown: other headings to write; headers still say what a column holds.
+        banner: a line that stands out above the headings.
         """
         from xlsxwriter.utility import xl_col_to_name
         headers, money = [str(h) for h in headers], set(money)
@@ -426,11 +427,14 @@ class Book:
             part += 1
             title = name if part == 1 else f'{name} {part}'
             ws = self.book.add_worksheet(title[:31])
-            self._head(ws, headers, money | figures | docs | days)
+            top = 1 if banner else 0
+            if banner:
+                self._banner(ws, banner, len(headers))
+            self._head(ws, shown or headers, money | figures | docs | days, top)
             sized, n, row = [0] * len(headers), 0, first
             # Whole rows are put together here, about three times faster than a call of the library (pinned
             # version) for each cell; it does everything else.
-            ws._write_single_row(1)
+            ws._write_single_row(1 + top)
             packed = _Rows(self.threads)
             self.rows.append(packed)
             put, looks, ready = packed.write, {}, {}
@@ -447,7 +451,7 @@ class Book:
             while row is not None and n < capacity:
                 n += 1
                 if row[0] is READY:
-                    put(f'<row r="{n + 1}">{row[1].replace(ROW, str(n + 1))}</row>')
+                    put(f'<row r="{n + 1 + top}">{row[1].replace(ROW, str(n + 1 + top))}</row>')
                     fils += row[2] or 0
                     count += 1
                     row = next(rows, None)
@@ -457,7 +461,7 @@ class Book:
                 if key not in looks:
                     looks[key] = self._row_looks(*key, kinds, len(columns))
                 plain, amounts = looks[key]
-                line = n + 1
+                line = n + 1 + top
                 out = [f'<row r="{line}">']
                 for j, v in enumerate(row):
                     if v is None or v == '':
@@ -516,8 +520,8 @@ class Book:
             packed.finish()
             ws.row_data_fh.write(packed.mark)
             if n:
-                ws.previous_row, ws.dim_rowmax, ws.dim_colmax = n + 1, n, max(ws.dim_colmax, len(columns) - 1)
-            self._finish(ws, headers, n, sized, widths, freeze, text, bool(colors))
+                ws.previous_row, ws.dim_rowmax, ws.dim_colmax = n + 1 + top, n + top, max(ws.dim_colmax, len(columns) - 1)
+            self._finish(ws, headers, n, sized, widths, freeze, text, bool(colors), top)
         if listed:
             self.sheets.append((name, count, aed + Decimal(fils) / 100 if total is not None and count else None, part))
         return count
@@ -546,28 +550,35 @@ class Book:
         return (mark(self.format(**props)) if props else '',
                 [mark(self.format(num_format=kinds[j] if j < len(kinds) else MONEY, **props)) for j in range(width)])
 
-    def _head(self, ws, headers, money):
+    def _banner(self, ws, words, width):
+        look = self.format(bold=True, font_size=12, font_color='#7A1F12', bg_color='#FFE2A8', valign='vcenter')
+        ws.set_row(0, 24)
+        ws.write_string(0, 0, words, look)
+        for j in range(1, max(width, 8)):  # the text runs on over the empty cells beside it
+            ws.write_blank(0, j, None, look)
+
+    def _head(self, ws, headers, money, top=0):
         props = dict(bold=True, valign='vcenter', text_wrap=True)
         if self.coloured:
             props.update(font_color='#' + self.look['ink'], bg_color='#' + self.look['head'], bottom=2, bottom_color='#' + self.look['line'])
         else:
             props.update(bottom=1)
         lines = max(-(-len(h) // 17) for h in headers)  # headings wrap in columns of about 20 characters
-        ws.set_row(0, max(30 if self.coloured else 15, min(4, lines) * 15))
+        ws.set_row(top, max(30 if self.coloured else 15, min(4, lines) * 15))
         for j, h in enumerate(headers):
-            ws.write_string(0, j, h, self.format(**props, **({'align': 'right'} if j in money else {})))
+            ws.write_string(top, j, h, self.format(**props, **({'align': 'right'} if j in money else {})))
 
-    def _finish(self, ws, headers, n, sized, widths, freeze, text, filled):
+    def _finish(self, ws, headers, n, sized, widths, freeze, text, filled, top=0):
         last = len(headers) - 1
         for j, h in enumerate(headers):
             words = max((len(w) for w in h.split()), default=0)
             width = (widths or {}).get(j) or min(48, max(10, words + 4, min(len(h) + 3, 20), sized[j] + 2))
             ws.set_column(j, j, width, self.format(num_format='@') if j in text else None)
-        ws.freeze_panes(1, freeze if len(headers) > 5 else 0)
-        ws.autofilter(0, 0, max(n, 1), last)
+        ws.freeze_panes(1 + top, freeze if len(headers) > 5 and not top else 0)  # a frozen column would cut the line above
+        ws.autofilter(top, 0, max(n, 1) + top, last)
         ws.set_landscape()
         ws.fit_to_pages(1, 0)
-        ws.repeat_rows(0)
+        ws.repeat_rows(0, top)
         ws.set_footer('&L' + self.title.replace('&', '&&') + '&R&P / &N')
         if not self.coloured:
             return
@@ -579,9 +590,9 @@ class Book:
             if STATUS.match(h):
                 for words, ink in ((('VARIANCE', 'BLOCK', 'DIFFER', 'ERROR', 'Not found'), 'B3261E'), (('TIED', 'Tied', 'Found', 'open'), '0B6B4F'), (('pending', 'Pending'), '96590A')):
                     for word in words:
-                        ws.conditional_format(1, j, n, j, dict(type='text', criteria='begins with', value=word, format=self.format(font_color='#' + ink, bold=True)))
+                        ws.conditional_format(1 + top, j, n + top, j, dict(type='text', criteria='begins with', value=word, format=self.format(font_color='#' + ink, bold=True)))
         if not filled:
-            ws.conditional_format(1, 0, n, last, dict(type='formula', criteria='=MOD(ROW(),2)=1', format=self.format(bg_color='#' + self.look['band'])))
+            ws.conditional_format(1 + top, 0, n + top, last, dict(type='formula', criteria=f'=MOD(ROW(),2)={1 - top}', format=self.format(bg_color='#' + self.look['band'])))
 
     def _cover(self):
         ws, look = self.cover, self.look

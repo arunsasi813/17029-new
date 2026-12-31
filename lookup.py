@@ -23,6 +23,7 @@ import archive
 import closed
 import datastore
 import gl_dates
+import layouts
 import linefiles
 import more_notes
 import order_codes
@@ -195,6 +196,8 @@ def _table(records, header):
         if not rec:
             continue
         if header and head is None:
+            if rec[0] == layouts.WARNING and not any(rec[1:]):
+                continue  # the line above the headings of an Exception Pool file
             head = rec
             continue
         if any(len(x) > MAX_CELL for x in rec):

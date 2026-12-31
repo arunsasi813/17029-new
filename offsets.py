@@ -482,21 +482,26 @@ def in_groups(c,rows):
   found=held.get(r[0],[]);r[2]=', '.join(found[:3])+(', …' if len(found)>3 else '') if found else r[2]
 
 
-def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None):
+def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None,layout=None,filters=None,order_code=''):
  # hide: for the pool, what is left out of the columns with the values of the registers (register_values.columns); None: without these columns.
+ # layout: for the pool, dict(name, spec) of layouts.py, None for the columns as delivered. filters: {column: text}, order_code: further filters of the pool.
  import allocations,issue_groups,other_subs,register_values,related,shared_tags,tagging
  hide=other_subs.hidden(home,hide);doc=wildcard.clean(doc)
  with closing(connect(home)) as c:more,extra=tagging.condition(remark,account,c=c)
  if doc and kind=='pool':part,args=wildcard.pool(doc);more+=' AND '+part;extra+=args
  sub=e.normalize_sub(sub) if sub.strip() else '';period=e.period_key(period) if period.strip() else ''
  if kind not in ('pool','offsets'):raise ValueError('Invalid pool export.')
+ if kind=='pool':
+  import layouts
+  part,args=order_codes.condition(order_code);more+=part;extra+=args
+  with closing(connect(home)) as c:part,args=layouts.where(c,filters);more+=part;extra+=args
  money={'Exception Pool':(9,10),'Offset Items':(9,10),'Offset Groups':(5,6,7,8),'Offset No-Line Differences':(5,6,7,8),'Reconciliation Batches':(5,6,7,8),'Group Reversals':(5,),'Monthly No-Line Variances':(2,)}
  def query(c,sql,clauses,first=()):
   params=[*first]
   for col,value in clauses:
    if value:sql+=' AND '+col+'=?';params.append(value)
   return c.execute(sql+('' if sub else sides.only(c)),params)
- with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Document',doc)] if doc else []),*([('Final remarks',remark if not remark.startswith(tagging.BY_REVIEW) else 'Several, as filtered on the screen')] if more and remark.strip() else []),*([('Archive',archive.notes(home,archive.OFFSETS))] if kind=='offsets' else [('Register values',register_values.told(register_values.standing(home,sub,hide)))] if hide is not None else [])]) as b:
+ with report_style.Book(dest,'Exception Pool' if kind=='pool' else 'Offset Pool',[*([('Important',layouts.WARNING)] if kind=='pool' else []),('Subnominal',sub or 'All subnominals'),('Period',period or 'All periods'),*([('Layout',layout['name'])] if layout else []),*([('Document',doc)] if doc else []),*([('Final remarks',remark if not remark.startswith(tagging.BY_REVIEW) else 'Several, as filtered on the screen')] if more and remark.strip() else []),*([('Archive',archive.notes(home,archive.OFFSETS))] if kind=='offsets' else [('Register values',register_values.told(register_values.standing(home,sub,hide)))] if hide is not None else [])]) as b:
   sheet=lambda name,headers,rows:b.sheet(name,headers,rows,money[name])
   with closing(connect(home)) as c,closed.Closed(home,c) as x,c:
    c.execute('BEGIN')
@@ -506,10 +511,31 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None)
      if value:where+=f' AND {col}=?';params.append(value)
     c.create_function('original_of',1,tickets.among(x.lines,c.execute('SELECT count(*) '+where,params).fetchone()[0],(r[0] for r in c.execute('SELECT doc '+where,params))))
     c.create_function('label_of',2,lambda uid,i:given.get(uid,none)[i])
-    told=shared_tags.sql(c);taken=allocations.sql(c);groups=issue_groups.sql(c);beside=[] if hide is None else [name for _,some in register_values.columns(hide) for _,name,_ in some];order=pool.in_order(sub,period)
-    heads=ITEM_HEAD+('Reconciliation ID','Line ID',common_id.NAME,'Comment','Final remarks','Notes','Original Document','Next month','Next month coverage','Next month source',related.LINKED_NAME,'Account','Entry','Order code',*more_notes.NAMES,*((shared_tags.NAME,) if told else ()),*((allocations.NAME,) if taken else ()),*((issue_groups.NAME,) if groups else ()))
-    b.sheet('Exception Pool',(*heads,*beside),lambda cells:cells.rows(c,
-     (*item_sql(),'reco_group','line_uid',common_id.sql(),'comment','remarks','notes','original_of(doc)',"CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",'next_period','next_source',f"coalesce({related.LINKED.format('item.')},'')",*(('label_of(line_uid,0)','label_of(line_uid,1)') if given else ("''","''")),order_codes.SQL.format('item.line_uid'),*more_notes.sql('item.line_uid'),*((told,) if told else ()),*((taken,) if taken else ()),*((groups,) if groups else ())),where+order,params,whole=[0],more=register_values.ready(home,c,cells,len(heads),where+order,params,hide) if beside else None),(*money['Exception Pool'],*(len(heads)+i for i,name in enumerate(beside) if name.endswith((' AED',' FC')))))
+    told=shared_tags.sql(c);taken=allocations.sql(c);groups=issue_groups.sql(c);tail=where+pool.in_order(sub,period)
+    # Each column by its key in layouts.py: the SQL of what it holds.
+    holds=dict(zip(('id','sub','period','doc','tag','branch','ofdoc','inv','ccy','fc','aed','gl','state','filename','line'),item_sql()),case='reco_group',uid='line_uid',common=common_id.sql(),comment='comment',remarks='remarks',notes='notes',original='original_of(doc)',
+     nextflag="CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",next='next_period',source='next_source',linked=f"coalesce({related.LINKED.format('item.')},'')",account='label_of(line_uid,0)' if given else "''",entry='label_of(line_uid,1)' if given else "''",
+     order=order_codes.SQL.format('item.line_uid'),**dict(zip(('comment2','notes2'),more_notes.sql('item.line_uid'))),shared=told or "''",taken=taken or "''",issue=groups or "''",age='age_of(gl_date,period)')
+    spec=layout['spec'] if layout else dict(columns=[[k,''] for k in layouts.USUAL if k not in layouts.MAYBE or dict(shared=told,taken=taken,issue=groups)[k]],registers='beside',values=None)
+    keys=[k for k,_ in spec['columns']]
+    if 'age' in keys:
+     import reports,years
+     today=years.age_day(c);ages={}
+     def age(gl,p):
+      if (gl,p) not in ages:ages[gl,p]=reports.bucket(gl,p,today,True)[0]
+      return ages[gl,p]
+     c.create_function('age_of',2,age,deterministic=True)
+    names=dict(layouts.registers(hide)) if hide is not None else {};where_to=spec['registers'] if names else 'none'
+    values=[[k,h] for k,h in (spec['values'] if spec['values'] is not None else [[k,''] for k in names]) if k in names];only=[k for k,_ in values]
+    def write(title,keys,shown,beside):
+     # shown: the headings; beside: whether the values of the registers follow
+     heads=[layouts.COLUMNS[k][0] for k in keys]
+     b.sheet(title,[*heads,*(names[k] for k in only)] if beside else heads,lambda cells:cells.rows(c,[holds[k] for k in keys],tail,params,whole=[i for i,k in enumerate(keys) if k=='id'],more=register_values.ready(home,c,cells,len(keys),tail,params,hide,only=only) if beside else None),
+      [*(i for i,k in enumerate(keys) if k in ('fc','aed')),*(len(keys)+i for i,k in enumerate(only) if beside and names[k].endswith((' AED',' FC')))],shown=shown,banner=layouts.WARNING)
+    own=[h or layouts.COLUMNS[k][0] for k,h in spec['columns']];theirs=[h or names[k] for k,h in values]
+    write('Exception Pool',keys,own+theirs if where_to=='beside' and only else own,where_to=='beside' and bool(only))
+    if where_to=='sheet' and only:
+     with_=[('sub','Subnominal'),('doc','Document'),('uid','Line ID'),('aed','Accounted AED')];called=dict(spec['columns']);write('Registers and conjunction',[k for k,_ in with_],[called.get(k) or h for k,h in with_]+theirs,True)
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))

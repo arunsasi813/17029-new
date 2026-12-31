@@ -125,6 +125,7 @@ def _schema(c):
  from new_lines import prepare as prepare_new
  from actions import prepare as prepare_actions
  from issue_work import prepare as prepare_locks
+ from layouts import prepare as prepare_layouts
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -159,6 +160,7 @@ def _schema(c):
  prepare_new(c)
  prepare_actions(c)
  prepare_locks(c)
+ prepare_layouts(c)
  prepare_attachments(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)
@@ -408,7 +410,7 @@ def release(home,run,sub,p,control=None,mode='exact',reason=''):
   entries.tell(c,sub);allocations.settle(c,sub);manual_month.released(c,home,folder,sub,p)
  return f'{sub} / {p}: {count:,} line{"" if count==1 else "s"} added to the Exception Pool.'+(f' Exchange line {residual:+f} AED added.' if residual and mode=='exchange' else f' No line added; generated minus OF: {-residual:+f} AED.' if residual else '')
 
-def _listed(sub,p,pending,doc='',remark='',account='',order='',kind='',c=None):
+def _listed(sub,p,pending,doc='',remark='',account='',order='',kind='',c=None,filters=None):
  """(condition, arguments, subnominal, month, document, whether lines were searched for) of a list of the pool or of what is pending, for the page and its Excel file."""
  import order_codes
  sub=e.normalize_sub(sub) if sub.strip() else '';p=e.period_key(p) if p.strip() else ''
@@ -419,12 +421,15 @@ def _listed(sub,p,pending,doc='',remark='',account='',order='',kind='',c=None):
  if doc: more,extra=wildcard.pool(doc);sql+=' AND '+more;args+=extra
  more,extra=order_codes.condition(order);sql+=more;args+=extra
  searched=bool(doc or remark.strip() or account.strip() or more)
+ if filters:
+  import layouts
+  more,extra=layouts.where(c,filters);sql+=more;args+=extra;searched=searched or bool(more)
  if remark.strip() or account.strip():
   import tagging
   more,extra=tagging.condition(remark,account,c=c);sql+=more;args+=extra
  return sql,args,sub,p,doc,searched
 
-def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account='',order='',kind=''):
+def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=False,include_next=False,doc='',remark='',account='',order='',kind='',filters=None):
  """kind: of the pending lines '' for the receivables, 'manual' for the manual items, 'manual-all' for these with those that have a ticket."""
  import order_codes
  import common_id
@@ -433,7 +438,7 @@ def list_rows(home,sub='',p='',page=0,size=25,pending=True,include_original=Fals
  if size not in (10,25,50,100): raise ValueError('Invalid page size.')
  with closing(db(home)) as c:
   import more_notes,review,shared_tags,sides
-  sql,args,sub,p,doc,searched=_listed(sub,p,pending,doc,remark,account,order,kind,c);listed=sub or p
+  sql,args,sub,p,doc,searched=_listed(sub,p,pending,doc,remark,account,order,kind,c,filters);listed=sub or p
   # A + before the state keeps SQLite from its index: a document is found by its own, and a page of all lines in the order of their IDs.
   count,rows=('+' if doc or searched and not listed and not pending else ''),('+' if doc or not listed and not pending else '')
   summed=f"coalesce(sum({e.cents('aed')}),0)" if searched else 'NULL'

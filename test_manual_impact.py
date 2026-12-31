@@ -48,8 +48,9 @@ class ManualImpact(unittest.TestCase):
         op.save_maximum(self.home, '0.50', 'Policy for small differences', self.actor)
         info = op.tolerance_info(self.home)
         self.assertEqual((info['maximum'], info['history'][0][1:]), ('0.50', ['0.50', self.actor, 'Policy for small differences']))
+        x = op.check(self.home, 'M164', ids, tol='0.60'); self.assertEqual((x['over'], x['maximum'], 'proof' in x), (True, '0.50', False))  # an administrator can allow this case (limits.py)
         with self.assertRaisesRegex(ValueError, 'at most AED 0.50'):
-            op.check(self.home, 'M164', ids, tol='0.60')
+            op.check(self.home, 'M164', [self.uid['C'], self.uid['D']], tol='0.60')
         # A preview with one tolerance cannot be committed with another.
         p = op.check(self.home, 'M164', [self.uid['C'], self.uid['D']], tol='0.25')
         with self.assertRaisesRegex(ValueError, 'Preview again'):

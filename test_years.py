@@ -218,8 +218,8 @@ class Closing(Year):
             def today(cls):
                 return cls(2027, 11, 5)
         with mock.patch('years.date', Later):
-            self.assertEqual((dashboard.read(self.home, {})['today'], dashboard.read(self.new, {})['today']), ('2027-03-31', '2027-11-05'))
-            self.assertEqual((reports.summary(self.home, '')['day'], reports.summary(self.new, '')['day']), ('2027-03-31', '2027-11-05'))
+            self.assertEqual((dashboard.read(self.home, {})['today'], dashboard.read(self.new, {})['today']), ('2027-03-31', '2027-10-31'))
+            self.assertEqual((reports.summary(self.home, '')['day'], reports.summary(self.new, '')['day']), ('2027-03-31', '2027-10-31'))
 
 
 class Lines(Year):

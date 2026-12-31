@@ -153,7 +153,7 @@ class Others(Home):
 
         def heads():
             offsets.export_data(self.home, 'pool', 'M164', '', self.home / 'x.xlsx', hide=set())
-            rows = [r for r in load_workbook(self.home / 'x.xlsx')['Exception Pool'].iter_rows(values_only=True)]
+            rows = [r for r in load_workbook(self.home / 'x.xlsx')['Exception Pool'].iter_rows(values_only=True)][1:]
             top = next(i for i, r in enumerate(rows) if 'Line ID' in r)
             return [dict(zip(rows[top], r)) for r in rows[top + 1:]]
         name = 'Other subnominals document AED'

@@ -37,7 +37,7 @@ class RelatedTests(unittest.TestCase):
   self.assertEqual(reports.summary(self.home,'M164',next_status=True)['ageing'][0][:3],['M164','Next month',3])
   self.assertNotIn('Next month',[r[1] for r in reports.summary(self.home,'M164')['ageing']])
   dest=self.home/'pool.xlsx';offsets.export_data(self.home,'pool','M164','2026-09',dest)
-  w=load_workbook(dest,read_only=True);rows=list(w['Exception Pool'].values);w.close()
+  w=load_workbook(dest,read_only=True);rows=list(w['Exception Pool'].values)[1:];w.close()
   self.assertEqual(rows[0][-9:],('Next month','Next month coverage','Next month source','Next month linked ticket','Account','Entry','Order code','Additional comments','Additional notes'));self.assertEqual(rows[1][-9:-5],('Yes','2026-10','CCD',None))
   dest=self.home/'ageing.xlsx';reports.export(self.home,'report','M164','',dest,view='ageing',next_status=True)
   w=load_workbook(dest,read_only=True);self.assertIn('Next month',[r[8] for r in w['Open Items'].values]);w.close()
@@ -55,7 +55,7 @@ class RelatedTests(unittest.TestCase):
   r=related.tag(self.home,'M164','2026-10',self.actor);self.assertEqual((r['checked'],r['matched'],r['linked'],r['more']),(4,1,1,', 1 more by a linked ticket'))
   out=pool.list_rows(self.home,'M164','2026-09',pending=False,include_next=True);self.assertEqual([ask(d) for d in ('0000000001','0000000002','0000000004')],['','1760000000022 in CCD','1760000000014 in CCD + SLP'])
   self.assertNotIn('linked',pool.list_rows(self.home,'M164','2026-10',pending=False,include_next=True))  # a line of that month is not looked for
-  dest=self.home/'pool.xlsx';offsets.export_data(self.home,'pool','M164','2026-09',dest);w=load_workbook(dest,read_only=True);rows=list(w['Exception Pool'].values);w.close();at=rows[0].index('Next month linked ticket')
+  dest=self.home/'pool.xlsx';offsets.export_data(self.home,'pool','M164','2026-09',dest);w=load_workbook(dest,read_only=True);rows=list(w['Exception Pool'].values)[1:];w.close();at=rows[0].index('Next month linked ticket')
   at_doc=rows[0].index('Document');self.assertEqual({r[at_doc]:r[at] for r in rows[1:4]},{'0000000001':None,'0000000002':'1760000000022 in CCD','0000000004':'1760000000014 in CCD + SLP'})
   got=rb.execute(self.home,json.dumps(dict(model='exception',rows=['doc','next_linked'],filters=[dict(field='next_linked',op='contains',value='SLP')])));self.assertEqual([list(x)[:2] for x in got['rows']],[['0000000004','1760000000014 in CCD + SLP']])
   got=lookup.run(self.home,lookup.read_text('Doc\n0000000002\n',True,'auto'),json.dumps(dict(table='exception',rules=[[dict(field='doc',how='ticket',input='Doc')]],columns=['next_linked'])));self.assertEqual(got['rows'][0][-1],'1760000000022 in CCD')
