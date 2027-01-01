@@ -2,15 +2,15 @@
 
 of_movement  the net movement of each subnominal and month. With the balance of the month before it says what the balance in OF
              should be, which is compared with the independent balance (balances.py) before a month is released.
-of_entry     the document numbers under which OF posted the entries of the app: every entry carries its ID in its description
-             (entries.py), so a posting with that ID in a description names the entry. Nobody has to type the number.
+of_entry     the document numbers under which OF posted the entries of the app. A Spreadsheet posting with the reconciliation code and the amount
+             of an entry is its posting (match()); one that has the ID of the entry in its description is so too. Nobody has to type the number.
 of_entry_code  the same by reconciliation code: what OF posted for each document of an entry, or for each currency.
 
 Files loaded by an earlier version lack them; read() goes through these once when they are asked for.
 """
 import re
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, nullcontext
 from decimal import Decimal
 
 import archive
@@ -186,6 +186,89 @@ def posted(c, ident):
     """[(subnominal, reconciliation code, document number, month, lines, cents, file)] of what the OF files in use have for an entry."""
     used = _used(c)
     return [(r['sub'], r['code'], r['doc'], r['period'], r['lines'], r['cents'], used[r['file']][0]['name']) for r in c.execute('SELECT * FROM of_entry_code WHERE entry=? ORDER BY sub,code,period', (ident,)) if r['file'] in used]
+
+
+def _short(code):
+    """A reconciliation code as it is compared: a ticket without its airline code."""
+    code = str(code or '').strip().upper()
+    return code[-10:] if len(code) >= 13 else code
+
+
+def _spreadsheets(home, f, codes):
+    """The Spreadsheet postings of an OF file with one of these codes: [(subnominal, document number, code, month, cents)]."""
+    import inputs
+    path = datastore.stored(home, 'objects', f['sha'])
+    if not path.is_file():
+        return []
+    out, lines = [], inputs.open_lines(home)
+    with lines or nullcontext():
+        rows = lines.of_codes(path, codes) if lines else None
+        for _, r in e.rows(path, 'OF') if rows is None else rows:
+            if r['Nominal'] == NOMINAL and r['Batch Source'].strip().casefold() == 'spreadsheet' and _short(r['Reconciliation Code']) in codes and r.get('Document Number', '').strip():
+                out.append((r['Sub Nominal'].strip().upper(), r['Document Number'].strip(), r['Reconciliation Code'].strip().upper(), e.period_key(r['Financial Period']), int(e.money(r['Accounted Value']) * 100)))
+    return out
+
+
+def match(home, wanted):
+    """Find the postings of entries by reconciliation code and amount, and keep them in of_entry and of_entry_code.
+
+    wanted: {entry: (when it was generated, [(subnominal, code, cents)])}, the oldest entry first. Only files that were loaded after the entry was
+    generated can have its posting. OF may have an amount as one line or as several lines of one document. A posting is of one entry only, and what
+    is known to be of another one is left to it. An entry takes the document with most of its codes first, then others for what is left.
+    Returns how many entries got something."""
+    if not wanted:
+        return 0
+    with closing(e.db(home)) as c:
+        files = {ident: x[0] for ident, x in _used(c).items()}
+        taken = defaultdict(list)
+        for r in c.execute('SELECT * FROM of_entry_code'):
+            taken[r['file'], r['sub'], r['doc'], _short(r['code'])].append((r['entry'], r['cents']))
+    first = min(at for at, _ in wanted.values())
+    codes = {_short(code) for _, rows in wanted.values() for _, code, _ in rows}
+    there = {}  # (file, document number) -> {(subnominal, code): [(month, cents, code as OF has it)]}
+    for ident, f in files.items():
+        if f['uploaded'] >= first:
+            for sub, doc, code, period, cents in _spreadsheets(home, f, codes):
+                there.setdefault((ident, doc), {}).setdefault((sub, _short(code)), []).append((period, cents, code))
+    for (ident, doc), by in there.items():  # without what other entries have: a line with the amount, or all lines of the code
+        for (sub, code), lines in by.items():
+            for _, cents in taken.get((ident, sub, doc, code), ()):
+                one = next((x for x in lines if x[1] == cents), None)
+                lines[:] = [x for x in lines if x is not one] if one else [] if sum(x[1] for x in lines) == cents else lines
+    found = defaultdict(list)
+    for entry, (at, rows) in wanted.items():
+        left = list(rows)
+        while left:
+            best = None
+            for key, by in there.items():
+                if files[key[0]]['uploaded'] < at:
+                    continue
+                hits = []
+                for row in left:
+                    lines = by.get((row[0], _short(row[1])), ())
+                    one = next((x for x in lines if x[1] == row[2] and all(x is not h[1][0] for h in hits)), None)
+                    some = [one] if one else list(lines) if len(lines) > 1 and sum(x[1] for x in lines) == row[2] else []
+                    if some:
+                        hits.append((row, some))
+                if hits and (best is None or len(hits) > len(best[1])):
+                    best = key, hits
+            if not best:
+                break
+            (ident, doc), hits = best
+            for row, some in hits:
+                left.remove(row)
+                lines = there[ident, doc][row[0], _short(row[1])]
+                lines[:] = [x for x in lines if all(x is not y for y in some)]
+                for period, cents, code in some:
+                    found[entry].append((ident, doc, row[0], code, period, cents))
+    if found:
+        with closing(e.db(home)) as c, c:
+            c.execute('BEGIN IMMEDIATE')
+            for entry, rows in found.items():
+                for ident, doc, sub, code, period, cents in rows:
+                    c.execute('INSERT INTO of_entry VALUES(?,?,?,?,1,?) ON CONFLICT(file,entry,sub,doc) DO UPDATE SET lines=lines+1,cents=cents+excluded.cents', (ident, entry, sub, doc, cents))
+                    c.execute('INSERT INTO of_entry_code VALUES(?,?,?,?,?,?,1,?) ON CONFLICT(file,entry,sub,doc,code,period) DO UPDATE SET lines=lines+1,cents=cents+excluded.cents', (ident, entry, sub, doc, code, period, cents))
+    return len(found)
 
 
 def away(c, period):

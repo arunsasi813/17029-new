@@ -126,6 +126,7 @@ This is the order for one month. Each step has its own guide.
 | I want to | Go to |
 |---|---|
 | know everything about a ticket | [Document 360](#doc360) |
+| decide in which order lines are matched | [Reconciliation](#reco), the tab **In steps** |
 | see why a line has not been cleared | [Reconciliation](#reco), "What stays open, and why" after a check |
 | clear a Sale against a Refund | [Manual Reco](#manual) |
 | clear lines of two different documents | [Manual Reco](#manual) |
@@ -367,6 +368,8 @@ Tick lines, on as many pages as you like. Buttons appear above the list: give th
 
 **Columns and filters** chooses which columns the list shows, in which order and with which headings, and which filters stand above it. Save it under a name. Tick **Everyone can see and use it** to share it. An administrator can make one the default for everyone; what you choose yourself counts only for you.
 
+A layout of the Excel file can also have columns of your own: **Add a fixed text** makes a column with a heading and the same text on every line, for example your team. Leave the text empty for a column that is filled in by hand, such as "Checked by".
+
 ### Download
 
 1. Press **Download Exception Pool (.xlsx)**.
@@ -528,6 +531,10 @@ The open lines of a subnominal should total its closing balance in OF. If not, t
 
 Clears the open lines of a document that net to zero, or within a tolerance. Run it first after every release.
 
+There are two kinds, as tabs at the top. **Standard** decides by itself what belongs together and asks for the rest. **In steps** works through rules in an order that you can see and change.
+
+### Standard
+
 1. Enter the **Subnominal**. Leave **Match by** on Document number for the first run.
 2. Choose the tolerance, and what happens with a small difference that is left.
 3. Press **Check what would be reconciled**. Nothing is changed yet.
@@ -549,6 +556,28 @@ Clears the open lines of a document that net to zero, or within a tolerance. Run
 | Document number | The usual run. Always the first |
 | Original ticket | Also matches a ticket with the one it was reissued from. Needs the reissues under [Computations](#compute) |
 | Conjunction tickets | Proposes a ticket with the next number. Always for approval |
+
+### In steps
+
+1. Open the tab **In steps** and enter the **Subnominal**.
+2. Look at the steps. They run from the top, and what one step takes is gone for the next. Tick what you want, and move a step with the arrows or by dragging it.
+3. Choose the rule of each step: **Within the tolerance**, or **Only at 0.00**.
+4. Press **Check what would be reconciled**. Beside each step you see how many matches it finds. Nothing is offset yet.
+5. Press the button that offsets them. Nothing waits as a proposal here: what was shown is done.
+
+| Step | What it takes of a document |
+|---|---|
+| Sale with Sale, Refund with Refund | All its open Sale lines, or all its Refund lines, when they net |
+| Sale with Others, Refund with Others | These lines together with all its receivable, spreadsheet and manual lines |
+| Others with Others | Its receivable, spreadsheet and manual lines among themselves |
+| The whole document | Everything that is still open of it, also a Sale with a Refund |
+| A part of the lines | The same five again, but only some of the lines have to net: two lines first, then the fewest that do, the oldest first. The others stay open |
+
+- **Save as my order** keeps the order for you. **Back to the order of everyone** drops it again.
+- **Set for everyone** is for administrators, and for those who were given it under [Features](#features).
+- The steps for a part of the lines are off at first. Use them last, and look at the matches before you confirm: equal amounts can be a coincidence.
+
+### Good to know
 
 Lines that are kept for an entry or locked by an issue group are left alone. **Ready to be reconciled** lists the subnominals where a run would find something.
 
@@ -599,20 +628,21 @@ The lines need an account ([Accounts for entries](#pool-tags)) and usually the f
 1. Open the tab **New entry**, choose the subnominal and the remark.
 2. Press **Preview the entry**. Untick a document to leave it out.
 3. Press **Generate the entry**, and save it to Excel.
-4. Post the file in OF. **Leave the entry ID, for example E4K7P, in the description.** The app finds the posting by it.
+4. Post the file in OF as a spreadsheet. **Leave the reconciliation codes and the amounts as they are.** The app finds the posting by them.
 
 ### After the posting
 
-1. When the OF file with the posting is loaded, the entry gets its OF document number by itself.
+1. When the next OF file is loaded, the app looks for spreadsheet postings with the same reconciliation code and the same amount, and takes the OF document number from there. The entry ID is not needed in the description.
 2. When that month is released, the [Reconciliation](#reco) clears the lines against the posting. **Clear** does it from the list.
 
 - Until then the lines stay in the pool and are kept for the entry.
-- **If OF does not show the ID:** enter the number under **Enter OF references by hand**.
+- **If a posting is not found,** for example because it was posted with another amount: enter the number under **Enter OF references by hand**.
+- The preview tells you when a document is open in another subnominal with exactly the opposite amount, although the entry does not take it there. Check first where it belongs.
 - Click an entry to see its lines, what was posted, and whether both agree. **Cancel this entry** is there too.
 
 ### Allocation
 
-Entries of other subnominals that bring an amount to yours. Press **Choose the lines** to say which open lines it is for. When the posting arrives, it clears them.
+Entries of other subnominals that bring an amount to yours. When exactly one line fits, it is kept for the entry without asking. For the others press **Choose the lines** to say which open lines it is for. When the posting arrives, it clears them.
 
 ## Offset Pool {#offsets}
 
@@ -861,6 +891,7 @@ Switch off what somebody does not need. Everything is allowed until you untick i
 
 - What is off for everyone stays off, also for administrators.
 - A tick never gives more than the access level allows.
+- A few rights belong to administrators until you give them to somebody, such as setting the order of the reconciliation steps for everyone. They are not ticked at first: tick them for everyone, a group or a person.
 - **Options for everyone** at the top switches whole functions on or off, such as the comments under each final remark on the Dashboard.
 
 ## Limits {#limits administrators}

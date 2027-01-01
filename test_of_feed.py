@@ -52,10 +52,61 @@ class Feed(App):
     def refs(self):
         return {r[0]: r[1:] for r in self.sql('SELECT id,ref,ref_by FROM entry')}
 
-    def test_the_id_is_in_every_description(self):
-        ident = self.entry()
-        rows = entries.detail(self.home, dict(id=ident, view='rows'))['rows']
-        self.assertTrue(rows and all(ident in r[-1] for r in rows), rows)
+    def test_the_description_is_as_it_was_set_up(self):
+        """The entry ID stands there only where <ENTRY> was written: the posting is found without it."""
+        ident = self.entry(); rows = entries.detail(self.home, dict(id=ident, view='rows'))['rows']
+        self.assertEqual([r[-1] for r in rows], [f'{ident} RAF 11', 'To the airline 11'])
+
+    def load(self, *rows, period='2026-10', name='of.tsv'):
+        """Load an OF file: (subnominal, source, AED, OF document number, reconciliation code[, description])."""
+        rows = [dict(self.of(source, aed, period, sub, doc=doc), **{'Reconciliation Code': code, 'Line Description': more[0] if more else ''}) for sub, source, aed, doc, code, *more in rows]
+        cols, path = sorted(set(e.SPECS['OF'][1]) | set(rows[0])), self.home / name; path.write_text('\n'.join('\t'.join(r) for r in [cols, *[[r.get(k, '') for k in cols] for r in rows]])); self.picks([path]); self.bridge.pick('OF')
+        out = self.op('upload', role='OF', kind='official', period=period, scope_mode='all')[-1]; self.assertNotIn('error', out); return {x[0]: x[1] for x in out.get('entries', [])}
+
+    def test_found_by_reconciliation_code_and_amount(self):
+        a, b, c = self.entry(doc='2858000011'), self.entry(doc='12', aed='-40'), self.entry('M205', doc='13', aed='7')
+        got = self.load(('M164', 'Spreadsheet', '-100', '4501', '2858000011'), ('M164', 'Spreadsheet', '40.01', '4502', '12'), ('M164', 'RAPID', '40', '4503', '12'), ('M205', 'Spreadsheet', '-5', '4504', '13'), ('M205', 'Spreadsheet', '-2', '4504', '13'), ('M164', 'Spreadsheet', '-7', '4505', '13'))
+        self.assertEqual(got, {a: '4501', c: '4504'})  # another amount, another source and another subnominal are no posting of it; two lines of one document are
+        self.assertEqual(self.refs()[b], ('', '')); self.assertEqual(self.load(('M164', 'Spreadsheet', '40', '4600', '12'), period='2026-11', name='of2.tsv'), {b: '4600'}); self.assertEqual(entries.fetch(self.home), [])
+        with closing(e.db(self.home)) as i: self.assertEqual([tuple(r[:3]) + (r[5],) for r in of_feed.posted(i, c)], [('M205', '13', '4504', -700)])
+
+    def test_with_and_without_the_airline_code(self):
+        a = self.entry(doc='1762858000011'); b = self.entry(doc='2858000022', aed='8'); self.assertEqual(self.load(('M164', 'Spreadsheet', '-100', '1', '2858000011'), ('M164', 'Spreadsheet', '-8', '2', '176-2858000022'.replace('-', ''))), {a: '1', b: '2'})
+
+    def test_a_posting_is_of_one_entry(self):
+        """Two entries of the same document and amount: each has a posting of its own, the earlier entry the earlier one. An ID in the description goes before."""
+        a, b = self.entry(doc='11'), self.entry(doc='11'); self.assertEqual(self.load(('M164', 'Spreadsheet', '-100', '71', '11')), {a: '71'}); self.assertEqual(self.load(('M164', 'Spreadsheet', '-100', '72', '11'), period='2026-11', name='b.tsv'), {b: '72'})
+        c, d = self.entry(doc='15'), self.entry(doc='15'); self.assertEqual(self.load(('M164', 'Spreadsheet', '-100', '81', '15', f'{d} by hand'), ('M164', 'Spreadsheet', '-100', '82', '15'), period='2026-12', name='c.tsv'), {c: '82', d: '81'})
+
+    def test_only_what_comes_after_the_entry(self):
+        self.load(('M164', 'Spreadsheet', '-100', '60', '11')); self.save_inputs("UPDATE files SET uploaded='2020-01-01 00:00:00'"); a = self.entry(); self.assertEqual(entries.fetch(self.home), []); self.assertEqual(self.load(('M164', 'Spreadsheet', '-100', '61', '11'), period='2026-11', name='b.tsv'), {a: '61'})
+
+    def save_inputs(self, sql):
+        with closing(e.db(self.home)) as c, c: c.execute(sql)
+
+    def test_the_other_subnominal_of_a_transfer(self):
+        """An entry of M103 takes a document to M164, which has the same document open with the opposite amount: M164 is told at once and keeps its line;
+        the posting of both sides is found by code and amount, and clears both."""
+        import allocations, tagging
+        self.scope('M103'); mine, theirs = self.item('2858000011', '100', 'M103'), self.item('2858000011', '-100', 'M164'); tagging.give(self.home, [mine], dict(account='TRANSFER', to='M164', remark=''), 'ana'); q = dict(sub='M103', month='2026-10'); made = entries.generate(self.home, q, entries.preview(self.home, q)['proof'], 'ana'); a = made['id']
+        self.assertEqual((made['to'], made['kept']), (['M164'], 1)); listed = allocations.listing(self.home, dict(show='all')); self.assertEqual([r[:5] for r in listed['rows']], [[a, 'M103', 'M164', '2858000011', '100.00']]); self.assertEqual(self.sql('SELECT line_uid FROM entry_kept'), [(theirs,)])
+        self.assertEqual(self.load(('M103', 'Spreadsheet', '-100', '91', '2858000011'), ('M164', 'Spreadsheet', '100', '92', '2858000011')), {a: '91, 92'})
+        for sub, aed, of in (('M103', '-100', '91'), ('M164', '100', '92')): self.item('2858000011', aed, sub, branch='Spreadsheet', ofdoc=of, tag='', period='2026-10')  # the month is in the pool
+        import offsets
+        for sub in ('M103', 'M164'): self.assertEqual(offsets.generate(self.home, sub, '0', 'exchange')['entry_docs'], 1, sub)
+        self.assertEqual(self.sql("SELECT count(*) FROM item WHERE state='open'"), [(0,)])
+
+    def test_found_in_the_pool_by_the_reconciliation(self):
+        """The OF file was never searched: the month is in the pool, and the reconciliation knows the posting by code and amount."""
+        import offsets
+        a, b, c = self.entry(doc='2858000011'), self.entry(doc='12', aed='-40'), self.entry(doc='14', aed='9'); put = lambda doc, aed, of, **k: self.item(doc, aed, ofdoc=of, tag='', period='2026-10', **dict(dict(branch='Spreadsheet'), **k))
+        put('1762858000011', '-100', '4501'); put('12', '40.5', '4502'); put('14', '-9', '4503', branch='SLP'); self.assertEqual(offsets.generate(self.home, 'M164', '0', 'exchange')['entry_docs'], 0)  # no month was released after the entries
+        self.save("INSERT INTO release(sub,period,run,net,closing,at) VALUES('M164','2026-10','r','0','0',datetime('now','+1 minute'))"); self.assertEqual(offsets.generate(self.home, 'M164', '0', 'exchange')['entry_docs'], 1); self.assertEqual({k: v[0] for k, v in self.refs().items()}, {a: '4501', b: '', c: ''})
+
+    def test_the_same_document_in_a_subnominal_the_entry_does_not_go_to(self):
+        import tagging
+        self.scope('M103', 'M692'); mine = self.item('2858000011', '100', 'M103'); self.item('1762858000011', '-60', 'M164'); self.item('2858000011', '-40', 'M164'); self.item('2858000011', '-99', 'M205'); tagging.give(self.home, [mine], dict(account='TRANSFER', to='M692', remark=''), 'ana'); q = dict(sub='M103', month='2026-10')
+        self.assertEqual(entries.preview(self.home, q)['elsewhere'], [['2858000011', '100.00', 'M164', 'M692']]); tagging.give(self.home, [mine], dict(account='TRANSFER', to='M164', remark=''), 'ana'); self.assertEqual(entries.preview(self.home, q)['elsewhere'], [])
 
     def test_loading_of_gives_the_number(self):
         a, b, c = self.entry(), self.entry(doc='12'), self.entry('M205', doc='13')

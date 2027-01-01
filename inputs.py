@@ -284,6 +284,16 @@ class Lines:
             yield from self._rows(m, 'OF', 'k_month=? AND k_sub=?', [period, sub])
         return rows()
 
+    def of_codes(self, path, codes):
+        """The Spreadsheet postings of an OF file with one of these reconciliation codes (the last ten signs of a ticket), or None when the original must be read."""
+        m = self._lines('OF', path, _of_records)
+        if m is None:
+            return None
+        at = m['header'].index
+        code = f"upper(trim(c{at('Reconciliation Code')}))"
+        return self._rows(m, 'OF', f"lower(trim(c{at('Batch Source')}))='spreadsheet' AND (CASE WHEN length({code})>=13 THEN right({code},10) ELSE {code} END) IN (SELECT unnest(?))", [sorted(codes)],
+                          ('Nominal', 'Sub Nominal', 'Financial Period', 'Accounted Value', 'Reconciliation Code', 'Batch Source', 'Document Number'))
+
     def slp_rows(self, path, sub):
         m = self._lines('SLP', path, _slp_records)
         if m is None:

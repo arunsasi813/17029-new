@@ -9,9 +9,9 @@
      17029 side has the documents, and the account one line for all of them.
   2. generate() saves exactly what was previewed under a new entry ID. The lines get the comment and
      remark chosen and stay in the Exception Pool; export() writes the Excel file as often as needed.
-  3. The ID stands in the description of every line of the entry. When an OF file with that description is loaded, fetch()
-     takes the document number OF gave the entry from there (of_feed.py). set_ref() keeps a number somebody types, for a
-     posting without the ID.
+  3. When an OF file is loaded, fetch() looks for the postings of the entry: Spreadsheet lines with its reconciliation codes and amounts
+     (of_feed.match()). They give it the document number of OF. set_ref() keeps a number somebody types. The entry ID may stand in the
+     descriptions, and then it is recognised too, but nothing depends on it.
   4. When a later month brings the postings of that OF document into the pool, clear() offsets each
      document of the entry against its posting, with a reconciliation ID like any other.
 
@@ -169,9 +169,7 @@ def _side(a, values, aed):
     """One accounting row: [reconciliation code, nominal, subnominal, cost centre, currency, AED, description, account, to subnominal, 1 for the
     17029 side]. The code is the document, but for what is posted by currency (code_of())."""
     get = lambda k: accounts.fill(a[k], values)
-    ident, text = values['ENTRY'], get('text')
-    if ident not in text[:240]:  # OF gives the entry its document number, and the ID in the description says which entry it is
-        text = f'{ident} {text}'.strip()
+    text = get('text')
     return [values.get('DOC', ''), get('nominal'), get('sub'), get('centre'), values.get('CUR', ''), str(aed), text[:240], values.get('ACCOUNT', ''), values.get('TO', ''), int(a['kind'] == 'own')]
 
 
@@ -250,6 +248,23 @@ def _debit(rows):
     return sum((Decimal(r[5]) for r in rows if Decimal(r[5]) > 0), e.ZERO)
 
 
+def _elsewhere(c, lines, sub):
+    """The documents another subnominal has open with exactly the opposite amount, although the entry does not take them there:
+    [[document, AED of the entry, subnominal, where the entry takes it]]. The two would clear each other."""
+    net, goes = defaultdict(int), defaultdict(set)
+    for r in lines:
+        if not _coded(r) and r['ref']:
+            net[offsets.ten(r['ref'])] += int(Decimal(r['aed']) * 100)
+            goes[offsets.ten(r['ref'])].add(r['to_sub'] or '')
+    c.execute('CREATE TEMP TABLE IF NOT EXISTS entry_doc(doc TEXT PRIMARY KEY) WITHOUT ROWID')
+    c.execute('DELETE FROM temp.entry_doc')
+    c.executemany('INSERT INTO temp.entry_doc VALUES(?)', ((k,) for k, v in net.items() if v))
+    ways = ('i.doc=d.doc', "substr(i.doc,-10)=d.doc AND length(i.doc)>=13 AND length(d.doc)=10")
+    found = c.execute('SELECT doc,sub,sum(v) AS v FROM (' + ' UNION '.join(f"SELECT d.doc AS doc,i.sub AS sub,i.id AS id,{e.cents('i.aed')} AS v FROM temp.entry_doc d CROSS JOIN item i ON {way} WHERE +i.state='open' AND +i.sub<>? AND i.sub IN (SELECT sub FROM scope WHERE active=1)" for way in ways)
+                      + ') GROUP BY doc,sub ORDER BY doc,sub', (sub, sub)).fetchall()
+    return [[r['doc'], str(e.from_cents(net[r['doc']])), r['sub'], ', '.join(sorted(x for x in goes[r['doc']] if x))] for r in found if r['v'] == -net[r['doc']] and r['sub'] not in goes[r['doc']]]
+
+
 def preview(home, q, allowed=None):
     """What the entry would be; nothing is saved."""
     page, size = offsets.paging(q.get('page', 0), q.get('size', 25))
@@ -259,7 +274,7 @@ def preview(home, q, allowed=None):
         want = x['want']
         total = len(x['docs'])  # the reconciliation codes; documents: how many documents they are for
         page = min(page, max(0, (total - 1) // size))
-        return dict(sub=want['sub'], month=want['month'], month_text=accounts.month_text(want['month']), remark=want['remark'], after=want['after'], comment=_said(want, want['comment'], 'E……'),
+        return dict(elsewhere=_elsewhere(c, x['lines'], want['sub'])[:SHOW], sub=want['sub'], month=want['month'], month_text=accounts.month_text(want['month']), remark=want['remark'], after=want['after'], comment=_said(want, want['comment'], 'E……'),
                     lines=len(x['lines']), docs=_documents(x['lines']), codes=total, skipped=x['skipped'], filled=0 if want['comment'] else sum(accounts.holds_variables(r['comment']) for r in x['lines']), net=str(sum((Decimal(r['aed']) for r in x['lines']), e.ZERO)), debit=str(_debit(x['rows'])), entry_rows=len(x['rows']),
                     without=[x['bare'][0], str(x['bare'][1])], others=x['others'], problems=x['problems'], proof=x['proof'], by=[[k, n, str(v)] for k, (n, v) in x['by'].items()],
                     headers=ROW_HEAD, rows=_shown(x['rows'][:SHOW], {r['ref'] for r in x['lines'] if _coded(r)}), doc_headers=DOC_HEAD, doc_rows=x['docs'][page * size:(page + 1) * size], total=total, page=page)
@@ -548,6 +563,28 @@ def set_ref(home, text, actor, allowed=None, ident=''):
 BY_FILE = 'OF file '  # ref_by of a number that came from a file
 
 
+def _posts(payload):
+    """What OF will have of an entry in nominal 17029, on its own side and where it transfers to: [(subnominal, reconciliation code, cents)]."""
+    return [(r[2].strip().upper(), r[0].strip().upper(), int(Decimal(r[5]) * 100)) for r in payload['rows'] if r[1].strip() == of_feed.NOMINAL and r[0].strip() and Decimal(r[5])]
+
+
+def _by_code(home, waiting):
+    """Look for the postings of these entries by reconciliation code and amount, for what is not known of them yet."""
+    with closing(e.db(home)) as i:
+        have = {ident: [(r[0], offsets.ten(r[1]), r[5]) for r in of_feed.posted(i, ident)] for ident in waiting}
+    wanted = {}
+    with closing(offsets.connect(home)) as c:
+        for ident, en in sorted(waiting.items(), key=lambda x: (x[1]['at'], x[0])):
+            left = _posts(unpack(c.execute('SELECT payload FROM entry WHERE id=?', (ident,)).fetchone()[0]))
+            known = defaultdict(int)
+            for sub, code, cents in have[ident]:
+                known[sub, code] += cents
+            left = [x for x in left if known.get((x[0], offsets.ten(x[1]))) != x[2]]
+            if left:
+                wanted[ident] = en['at'], left
+    return of_feed.match(home, wanted)
+
+
 def fetch(home, say=lambda text: None):
     """Give the entries the document numbers under which the loaded OF files have them: [[entry, numbers, file]] of those that got one.
 
@@ -556,15 +593,16 @@ def fetch(home, say=lambda text: None):
         waiting = {r['id']: r for r in c.execute(f"SELECT {LISTED} FROM entry WHERE state='waiting' AND (ref='' OR ref_by LIKE ?)", (BY_FILE + '%',))}
     if not waiting:
         return []
+    say('Looking for the entries in OF')
+    _by_code(home, waiting)
     with closing(e.db(home)) as i:
         found = of_feed.postings(i, waiting)
-    say('Looking for the entries in OF')
     given = []
     for ident, files in found.items():
         en, have = waiting[ident], refs_of(waiting[ident]['ref'])
         refs, last = list(have), ''
         for (_, name), rows in sorted(files.items()):
-            own = [r for r in rows if r[0] == en['sub']] or rows
+            own = sorted(rows, key=lambda r: r[0] != en['sub'])  # its own side first; OF can have the side of a transfer under another number
             fresh = [doc for doc in dict.fromkeys(r[1].upper() for r in own) if REF.fullmatch(doc) and doc not in refs]
             if fresh:
                 refs, last = refs + fresh, name
@@ -577,6 +615,41 @@ def fetch(home, say=lambda text: None):
                 c.execute("UPDATE entry SET ref=?,ref_by=?,ref_at=CURRENT_TIMESTAMP WHERE id=? AND state='waiting' AND (ref='' OR ref_by LIKE ?)", (refs, (BY_FILE + name)[:200], ident, BY_FILE + '%'))
                 for (sub,) in c.execute('SELECT DISTINCT sub FROM entry_transfer WHERE entry=?', (ident,)).fetchall():
                     tell(c, sub, ident)
+    return given
+
+
+def from_pool(c, sub):
+    """Within a save: the same for what is in the pool already, before a subnominal is reconciled. Its open Spreadsheet lines of months that were released
+    after an entry was generated, with a code and the amount of the entry, give it their OF document number. Returns how many entries got one."""
+    every = c.execute(f"SELECT {LISTED},payload FROM entry n WHERE state='waiting' AND (sub=? OR EXISTS(SELECT 1 FROM entry_transfer t WHERE t.entry=n.id AND t.sub=?)) ORDER BY at,rowid", (sub, sub)).fetchall()
+    if not every:
+        return 0
+    want = {en['id']: [(offsets.ten(code), cents) for at, code, cents in _posts(unpack(en['payload'])) if at == sub] for en in every}
+    c.execute('CREATE TEMP TABLE IF NOT EXISTS entry_code(code TEXT PRIMARY KEY) WITHOUT ROWID')
+    c.execute('DELETE FROM temp.entry_code')
+    c.executemany('INSERT OR IGNORE INTO temp.entry_code VALUES(?)', ((code,) for rows in want.values() for code, _ in rows))
+    here = defaultdict(list)
+    ways = ('p.doc=d.code', "substr(p.doc,-10)=d.code AND length(p.doc)>=13 AND length(d.code)=10")
+    for r in c.execute(' UNION '.join(f"SELECT d.code AS code,p.id AS id,p.ofdoc AS ofdoc,{e.cents('p.aed')} AS v,r.at AS at FROM temp.entry_code d CROSS JOIN item p ON {way} JOIN release r ON r.sub=p.sub AND r.period=p.period "
+                                      f"WHERE +p.sub=? AND p.branch='Spreadsheet' AND trim(p.ofdoc)<>'' AND {POSTED}" for way in ways) + ' ORDER BY id', (sub, sub)):
+        here[r['code'], r['v']].append(dict(r))
+    used, given = set(), 0
+    for known in (True, False):  # what has its number first, so that two entries do not take the same line
+        for en in every:
+            refs = refs_of(en['ref'])
+            if bool(refs) is not known or refs and not known:
+                continue
+            spelled, fresh = set(_spelled(refs)), []
+            for code, cents in want[en['id']]:
+                line = next((x for x in here.get((code, cents), ()) if x['id'] not in used and x['at'] >= en['at'] and (not known or (x['ofdoc'].strip().upper().lstrip('0') in spelled))), None)
+                if line:
+                    used.add(line['id'])
+                    if not known and REF.fullmatch(line['ofdoc'].strip().upper()):
+                        fresh.append(line['ofdoc'].strip().upper())
+            fresh = list(dict.fromkeys(fresh))
+            if fresh and len(fresh) <= 20:
+                c.execute('UPDATE entry SET ref=?,ref_by=?,ref_at=CURRENT_TIMESTAMP WHERE id=?', (', '.join(fresh), BY_FILE + 'in the Exception Pool', en['id']))
+                given += 1
     return given
 
 

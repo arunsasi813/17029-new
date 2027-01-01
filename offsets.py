@@ -291,7 +291,7 @@ def proof(c,sub,*asked):
 def arrived(c,sub,period,tol):
  """Within a save, before the open lines are matched: lines in an entry wait for its posting. Those whose posting arrived are offset, the others are left alone."""
  import allocations,entries,operations
- allocations.settle(c,sub)
+ allocations.settle(c,sub);entries.from_pool(c,sub)
  done=entries.clear_all(c,sub,period,min(tol,operations.maximum(c)));came=allocations.clear_in(c,sub,period,min(tol,operations.maximum(c)))
  done={k:done[k]+came[k] for k in done}
  return dict(entries=done['entries'],entry_docs=done['docs'],entry_codes=', '.join(done['codes']),entry_lines=done['lines'],entry_difference=done['difference'])
