@@ -256,7 +256,7 @@ def _elsewhere(c, lines, sub):
         if not _coded(r) and r['ref']:
             net[offsets.ten(r['ref'])] += int(Decimal(r['aed']) * 100)
             goes[offsets.ten(r['ref'])].add(r['to_sub'] or '')
-    c.execute('CREATE TEMP TABLE IF NOT EXISTS entry_doc(doc TEXT PRIMARY KEY) WITHOUT ROWID')
+    c.execute('CREATE TEMP TABLE IF NOT EXISTS entry_doc(doc PRIMARY KEY) WITHOUT ROWID')  # without a type, or the index for tickets with an airline code is not used
     c.execute('DELETE FROM temp.entry_doc')
     c.executemany('INSERT INTO temp.entry_doc VALUES(?)', ((k,) for k, v in net.items() if v))
     ways = ('i.doc=d.doc', "substr(i.doc,-10)=d.doc AND length(i.doc)>=13 AND length(d.doc)=10")
@@ -274,7 +274,8 @@ def preview(home, q, allowed=None):
         want = x['want']
         total = len(x['docs'])  # the reconciliation codes; documents: how many documents they are for
         page = min(page, max(0, (total - 1) // size))
-        return dict(elsewhere=_elsewhere(c, x['lines'], want['sub'])[:SHOW], sub=want['sub'], month=want['month'], month_text=accounts.month_text(want['month']), remark=want['remark'], after=want['after'], comment=_said(want, want['comment'], 'E……'),
+        other = _elsewhere(c, x['lines'], want['sub'])
+        return dict(elsewhere=other[:SHOW], elsewhere_all=len(other), sub=want['sub'], month=want['month'], month_text=accounts.month_text(want['month']), remark=want['remark'], after=want['after'], comment=_said(want, want['comment'], 'E……'),
                     lines=len(x['lines']), docs=_documents(x['lines']), codes=total, skipped=x['skipped'], filled=0 if want['comment'] else sum(accounts.holds_variables(r['comment']) for r in x['lines']), net=str(sum((Decimal(r['aed']) for r in x['lines']), e.ZERO)), debit=str(_debit(x['rows'])), entry_rows=len(x['rows']),
                     without=[x['bare'][0], str(x['bare'][1])], others=x['others'], problems=x['problems'], proof=x['proof'], by=[[k, n, str(v)] for k, (n, v) in x['by'].items()],
                     headers=ROW_HEAD, rows=_shown(x['rows'][:SHOW], {r['ref'] for r in x['lines'] if _coded(r)}), doc_headers=DOC_HEAD, doc_rows=x['docs'][page * size:(page + 1) * size], total=total, page=page)
@@ -625,7 +626,7 @@ def from_pool(c, sub):
     if not every:
         return 0
     want = {en['id']: [(offsets.ten(code), cents) for at, code, cents in _posts(unpack(en['payload'])) if at == sub] for en in every}
-    c.execute('CREATE TEMP TABLE IF NOT EXISTS entry_code(code TEXT PRIMARY KEY) WITHOUT ROWID')
+    c.execute('CREATE TEMP TABLE IF NOT EXISTS entry_code(code PRIMARY KEY) WITHOUT ROWID')  # without a type, as in _elsewhere()
     c.execute('DELETE FROM temp.entry_code')
     c.executemany('INSERT OR IGNORE INTO temp.entry_code VALUES(?)', ((code,) for rows in want.values() for code, _ in rows))
     here = defaultdict(list)

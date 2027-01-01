@@ -1,3 +1,43 @@
+# Reconciliation in steps, entries found by code and amount (version 2027.1.2)
+
+## Reconciliation in steps
+
+The reconciliation as it was is the tab **Standard**. Beside it, **In steps** matches the open lines of each document by one rule after another. What one step takes is gone for the next, so the order decides.
+
+| # | Step | At first |
+|---|---|---|
+| 1 | Sale with Sale | on, within the tolerance |
+| 2 | Refund with Refund | on, within the tolerance |
+| 3 | Sale with Others | on, within the tolerance |
+| 4 | Refund with Others | on, within the tolerance |
+| 5 | Others with Others | on, within the tolerance |
+| 6 | The whole document, also a Sale with a Refund | off, only at 0.00 |
+| 7-11 | The first five again with a part of the lines; the others stay open | off, only at 0.00 |
+
+- Tick what should run, move it with the arrows or by dragging, and choose *Within the tolerance* or *Only at 0.00* for each step.
+- **Check what would be reconciled** shows what each step takes, the totals, every document and what stays open with the reason, also as Excel. Only then it is offset. There are no proposals: what was shown is done, and nothing when a line changed in between.
+- **Save as my order** keeps it for you. **Set for everyone** makes it the order of all who have none of their own.
+- A part of the lines: two lines first, then the fewest lines that net, the oldest first. Up to 26 open lines of a document every combination is tried. Above that the largest lines are tried against the largest of the other sign, and the check says for how many documents.
+- A line without a type (its CCD file was never loaded) is matched only by *The whole document*.
+
+**Features** has three new ticks: run it, change one's own order, and set the order for everyone. The last one belongs to administrators until they give it to everyone, a group or a person.
+
+## Entries
+
+- The **OF document number** comes from the OF file by itself: a *Spreadsheet* posting with the same reconciliation code and the same amount is the posting of the entry. This is looked for when an OF file is loaded, and when the subnominal is reconciled, for months that are in the pool already.
+- Only files that were loaded after the entry was generated count. One posting belongs to one entry; with two entries of the same code and amount the earlier entry gets the first one.
+- The amount can be one line or several lines of one OF document. Tickets match with and without the airline code.
+- The **entry ID is no longer put into the descriptions** by itself. Who wants it writes `<ENTRY>` in the description under *Accounts & final remarks*; it stands there in a new workspace and can be taken out.
+- A **transfer to another subnominal** is looked for on both sides, also when OF gave them different document numbers.
+- The preview names documents that are **open in another subnominal with exactly the opposite amount** although the entry does not take them there.
+
+## Exception Pool, Excel layouts
+
+**Add a fixed text** puts a column with your own heading and the same text on every line into a layout, up to 20. Without a text it is an empty column to fill in by hand. It can stand anywhere between the other columns.
+
+**Corrected from 2027.1.1:** the list of columns in the window of a layout had lost its formatting. It worked, but looked plain.
+
+
 # User manual inside the app (version 2027.1.1)
 
 - **The i beside the title of every screen** (or **F1**) opens the guide of that screen at the right. It stays open while you work and follows you from screen to screen. Esc closes it.

@@ -106,7 +106,11 @@ class Feed(App):
     def test_the_same_document_in_a_subnominal_the_entry_does_not_go_to(self):
         import tagging
         self.scope('M103', 'M692'); mine = self.item('2858000011', '100', 'M103'); self.item('1762858000011', '-60', 'M164'); self.item('2858000011', '-40', 'M164'); self.item('2858000011', '-99', 'M205'); tagging.give(self.home, [mine], dict(account='TRANSFER', to='M692', remark=''), 'ana'); q = dict(sub='M103', month='2026-10')
-        self.assertEqual(entries.preview(self.home, q)['elsewhere'], [['2858000011', '100.00', 'M164', 'M692']]); tagging.give(self.home, [mine], dict(account='TRANSFER', to='M164', remark=''), 'ana'); self.assertEqual(entries.preview(self.home, q)['elsewhere'], [])
+        x = entries.preview(self.home, q); self.assertEqual(x['elsewhere'], [['2858000011', '100.00', 'M164', 'M692']])
+        # Only the subnominal the entry goes to has something to allocate; M164 keeps its lines free, also when the tag is shared with it.
+        import allocations
+        made = entries.generate(self.home, dict(q, share='1'), x['proof'], 'ana'); self.assertEqual([r[2] for r in allocations.listing(self.home, dict(show='all'))['rows']], ['M692']); self.assertEqual(self.sql('SELECT count(*) FROM entry_kept'), [(0,)])
+        entries.cancel(self.home, made['id'], 'Wrong subnominal', 'ana'); tagging.give(self.home, [mine], dict(account='TRANSFER', to='M164', remark=''), 'ana'); self.assertEqual(entries.preview(self.home, q)['elsewhere'], [])
 
     def test_loading_of_gives_the_number(self):
         a, b, c = self.entry(), self.entry(doc='12'), self.entry('M205', doc='13')

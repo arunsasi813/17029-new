@@ -31,7 +31,7 @@
       const rule = options(node('select', { 'aria-label': `Rule for ${name}`, disabled: fixed || !x[1], onchange: () => { x[2] = rule.value; draw(); } }), book.rules, x[2]), took = node('span', { class: 'steps-took' }); marks.set(x[0], took);
       const move = by => () => { const to = i + by; [steps[i], steps[to]] = [steps[to], steps[i]]; draw(); list.children[to].querySelector(by < 0 ? '.up' : '.down').focus(); };
       const li = node('li', { 'data-on': x[1] ? '1' : '0', 'data-step': x[0], draggable: fixed ? null : 'true' }, node('b', { class: 'steps-n', text: x[1] ? String(++n) : '–' }), node('label', { class: 'inline-switch' }, tick, node('span', {}, name, node('small', { text }))), took, rule, fixed ? '' : node('span', { class: 'layout-move' }, button('↑', move(-1), { class: 'up', 'aria-label': `${name} up`, disabled: !i }), button('↓', move(1), { class: 'down', 'aria-label': `${name} down`, disabled: i === steps.length - 1 })));
-      li.ondragstart = e => { drag = x; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', x[0]); }; li.ondragover = e => { if (drag && drag !== x) { e.preventDefault(); li.dataset.over = '1'; } }; li.ondragleave = () => { delete li.dataset.over; };
+      li.ondragstart = e => { drag = x; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', x[0]); }; li.ondragover = e => { if (drag && drag !== x) { e.preventDefault(); li.dataset.over = steps.indexOf(drag) > steps.indexOf(x) ? 'above' : 'below'; } }; li.ondragleave = () => { delete li.dataset.over; };
       li.ondrop = e => { e.preventDefault(); if (!drag) return; const at = steps.indexOf(x), from = steps.indexOf(drag); steps.splice(from, 1); steps.splice(at, 0, drag); drag = null; draw(); }; return li;
     }));
   }
@@ -39,7 +39,9 @@
   const run = () => work(go, said, 'reco-steps-check', { sub: sub.value.trim(), tolerance: tolerance.value.trim(), mode: mode.value, basis: basis.value, ...(same(steps, book.steps) ? {} : { steps: JSON.stringify(steps) }) }, r => { window.recoCheck.show(r); window.stepsTook(r.took); });
   /* What each step takes stands beside it until the check is closed. */
   window.stepsTook = took => { for (const x of marks.values()) { x.textContent = ''; delete x.dataset.tone; } for (const [k, docs, lines] of took || []) { const x = marks.get(k); if (x) { x.textContent = docs ? `${some(docs, 'match', 'matches')}, ${some(lines, 'line')}` : 'nothing'; x.dataset.tone = docs ? 'good' : 'none'; } } };
-  window.stepsDone = async r => { said.textContent = r.auto ? `${some(r.auto, 'match', 'matches')} with ${some(r.moved, 'line')} offset under ${r.code}.` + (Number(r.difference) ? ` Difference AED ${amount(r.difference)}.` : '') : 'Nothing was offset.'; window.archiveNote?.(said, r.note); await window.recoCheck.ready(); };
+  window.stepsDone = async r => { show('steps'); said.textContent = r.auto ? `${some(r.auto, 'match', 'matches')} with ${some(r.moved, 'line')} offset under ${r.code}.` + (Number(r.difference) ? ` Difference AED ${amount(r.difference)}.` : '') : 'Nothing was offset.'; window.archiveNote?.(said, r.note); await window.recoCheck.ready(); };
+  /* A check that was started before the page was loaded anew, opened from Jobs. */
+  window.stepsDrawn = async r => { show('steps'); await load(); steps = r.steps.map(x => [...x]); for (const [k, x] of Object.entries({ sub, basis, tolerance, mode })) x.value = r[k]; draw(); window.recoCheck.show(r); window.stepsTook(r.took); };
   old.addEventListener('submit', () => { if (tab !== 'usual') show('usual'); }, true);
   old.elements.sub.addEventListener('change', () => { if (old.elements.sub.value) sub.value = old.elements.sub.value; }); sub.addEventListener('change', () => { old.elements.sub.value = sub.value; old.elements.sub.dispatchEvent(new Event('change', { bubbles: true })); window.recoCheck.close(); });
   /* Whoever may not match in the usual way has the steps alone. */

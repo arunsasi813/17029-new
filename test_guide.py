@@ -25,7 +25,7 @@ def spoken():
     """Everything the app can show, as one text without the codes around it."""
     page = re.sub(r'<[^>]*>', ' ', (HERE / 'index.html').read_text(encoding='utf-8').split('<script')[0])
     text = ' '.join((HERE / f).read_text(encoding='utf-8') for f in ('index.html', *appearance.SCRIPTS.values(), 'coord_ui.js') if f != 'guide_ui.js')
-    names = ' '.join((HERE / f).read_text(encoding='utf-8') for f in ('dashboard.py', 'features.py', 'limits.py', 'computations.py', 'issue_work.py', 'review_rules.py') if (HERE / f).is_file())
+    names = ' '.join((HERE / f).read_text(encoding='utf-8') for f in ('dashboard.py', 'features.py', 'limits.py', 'computations.py', 'issue_work.py', 'review_rules.py', 'reco_steps.py') if (HERE / f).is_file())
     return ' '.join(html.unescape(page + text + names).replace('\\', '').split()).casefold()
 
 

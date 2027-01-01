@@ -6,8 +6,8 @@ import unittest
 from contextlib import closing
 from decimal import Decimal as D
 
+import entries
 import features
-import offsets
 import reco_check
 import reco_steps as rs
 import reopen
@@ -55,9 +55,8 @@ class Steps(Home):
     def groups(self):
         """{document: [(step as it is written, amounts of its lines)]} of what was offset."""
         out = {}
-        with closing(offsets.connect(self.home)) as c:
-            for g in c.execute('SELECT * FROM offset_group ORDER BY rowid').fetchall():
-                out.setdefault(g['doc'], []).append((g['reason'].split(': ')[-1], sorted(D(r[0]) for r in c.execute('SELECT aed FROM item WHERE reco_group=? AND state=\'offset\'', (g['id'],)))))
+        for ident, doc, reason in self.sql('SELECT id,doc,reason FROM offset_group'):
+            out.setdefault(doc, []).append((reason.split(': ')[-1], sorted(D(r[0]) for r in self.sql("SELECT aed FROM item WHERE reco_group=? AND state='offset'", ident))))
         return out
 
     def total(self): return sum((D(r[0]) for r in self.sql("SELECT aed FROM item WHERE state='open'")), D(0))
@@ -95,7 +94,7 @@ class Steps(Home):
 
     def test_by_original_ticket_and_lines_of_an_entry(self):
         self.item('1761234567890', '9', tag='Sale'); self.item('1234567890', '-9', tag='Sale'); self.assertEqual(self.go(on('ss'))['auto'], 1)  # with and without the airline code
-        a = self.put('5', 's4', 's-4'); self.save("INSERT INTO entry(id,sub,month,remark,comment,docs,lines,debit,actor,payload) VALUES('E4K7P','M164','2026-10','','',1,1,'4','x',x'')"); self.save("INSERT INTO item_account(line_uid,account,entry,actor) VALUES(?,'RAF','E4K7P','x')", a[0])
+        a = self.put('5', 's4', 's-4'); self.save("INSERT INTO entry(id,sub,month,remark,comment,docs,lines,debit,actor,payload) VALUES('E4K7P','M164','2026-10','','',1,1,'4','x',?)", entries.pack(dict(rows=[], lines=[]))); self.save("INSERT INTO item_account(line_uid,account,entry,actor) VALUES(?,'RAF','E4K7P','x')", a[0])
         self.assertEqual(self.go(on(*rs.STEPS))['auto'], 0)
 
 

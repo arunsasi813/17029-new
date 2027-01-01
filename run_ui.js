@@ -64,7 +64,7 @@
     if (again) setTimeout(() => { if (mine === looking) void lookJobs(); }, 1000);
   }
   /* Back to the screen of a job. When the page was loaded anew since, its result is asked for and drawn there. */
-  const DRAWN = { generate: 'runDrawn', 'reco-generate': 'recoDrawn', 'reco-check': 'recoCheckDrawn' };  // as the screens name them
+  const DRAWN = { generate: 'runDrawn', 'reco-generate': 'recoDrawn', 'reco-check': 'recoCheckDrawn', 'reco-steps-check': 'stepsDrawn', 'reco-steps-run': 'stepsDone' };  // as the screens name them
   async function result(j) {
     try { const r = await route('job', { id: j.id }); if (r.state !== 'done') return; if (j.op === 'compute-start') void load(); else if (DRAWN[j.op]) window[DRAWN[j.op]](r.result); else window.toast?.(`${j.name}: ${j.step}`); } catch (e) { window.toast?.(`${j.name}: ${e.message}`); }
     void seen(j.id);
