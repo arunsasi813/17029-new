@@ -546,7 +546,7 @@ There are two kinds, as tabs at the top. **Standard** decides by itself what bel
 
 - Sale lines that net among themselves, or Refund lines that do, are offset at once.
 - A Sale or Refund that nets only together with a receivable, spreadsheet or manual line becomes a proposal.
-- A Sale against a Refund is never taken here. Use [Manual Reco](#manual).
+- A Sale against a Refund is never taken by the standard run. Use [Manual Reco](#manual), or the step "The whole document" of **In steps**.
 - **Offset without approval** says how far the app may go by itself.
 
 ### Match by
@@ -558,6 +558,8 @@ There are two kinds, as tabs at the top. **Standard** decides by itself what bel
 | Conjunction tickets | Proposes a ticket with the next number. Always for approval |
 
 ### In steps
+
+![Reconciliation in steps](steps)
 
 1. Open the tab **In steps** and enter the **Subnominal**.
 2. Look at the steps. They run from the top, and what one step takes is gone for the next. Tick what you want, and move a step with the arrows or by dragging it.

@@ -13,7 +13,7 @@
     node('div', { class: 'forms' }, field('Subnominal', sub), field('Match by', basis), field('Absolute tolerance (AED)', tolerance), field('Difference that is left', mode)), whose, list, node('div', { class: 'pager' }, go, mine, back, everyone, plain), said);
   old.before(form);
   /* What belongs to the reconciliation as before is put aside while the steps are shown. */
-  const aside = () => [old, ...page.querySelectorAll('#reco-status, #reco-grid, #reco-review'), el('reco-select-all').closest('.pager'), ...[...page.querySelectorAll('h2')].filter(h => h.textContent === 'Pending proposals')];
+  const aside = () => [old, ...[...page.querySelectorAll('p')].filter(p => p.textContent.includes('waits below as a proposal')), ...page.querySelectorAll('#reco-status, #reco-grid, #reco-review'), el('reco-select-all').closest('.pager'), ...[...page.querySelectorAll('h2')].filter(h => h.textContent === 'Pending proposals')];
   const both = tabs([['usual', 'Standard'], ['steps', 'In steps']], k => show(k)), press = both.buttons; press.steps.dataset.part = 'reco.steps'; form.before(both.bar); el('reco-ready').before(check);  // the figures stand right below what was asked
   function show(k) {
     if (k === tab && book) return; tab = k;  const on = k === 'steps'; window.recoCheck.close(); form.hidden = !on; for (const x of aside()) x.classList.toggle('steps-away', on); for (const n in press) press[n].setAttribute('aria-pressed', String(n === k));
