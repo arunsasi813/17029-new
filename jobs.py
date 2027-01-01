@@ -17,7 +17,7 @@ import stopping
 
 COMPUTE = 'compute-start'
 # op: what it is called. Its result can be shown after the screen was left: the bar says it is ready and leads back to it.
-KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-load': 'Loading files', 'upload': 'Loading a file', 'reco-generate': 'Reconciliation', 'reco-check': 'Checking the reconciliation', 'reco-all-approve': 'Approving proposals',
+KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-load': 'Loading files', 'upload': 'Loading a file', 'reco-generate': 'Reconciliation', 'reco-check': 'Checking the reconciliation', 'reco-steps-run': 'Reconciliation in steps', 'reco-steps-check': 'Checking the reconciliation in steps', 'reco-all-approve': 'Approving proposals',
         'reco-approve': 'Approving proposals', 'pool-release': 'Adding months to the pool', 'ar-clear': 'Clearing receivables', 'ar-ccd': 'Breaking up receivables', 'mi-read': 'Reading the manual invoice file', 'mi-take-all': 'Loading manual invoices', 'manual-take': 'Looking for manual items', 'notes-apply': 'Comments and notes',
         'split-apply': 'Splitting lines', 'tag-apply': 'Accounts on open lines', 'reopen-apply': 'Reopening offset cases', 'part-add': 'Opening lines', 'values-run': 'Computing registers',
         'entry-find': 'Looking for entries in OF', 'dated-save': "Saving today's report", 'workspace-backup': 'Backup', 'period-pack': 'Period files', 'export': 'Excel file of the drafts', 'run-issues': 'Excel file of the issues',
@@ -25,7 +25,7 @@ KEPT = {COMPUTE: 'Computations', 'generate': 'Generating exceptions', 'files-loa
         'release-publish': 'Publishing the new version', 'update-save': 'Saving the new version',
         'manual-suggest': 'Looking for matches', 'manual-suggest-take': 'Offsetting suggested matches', 'manual-suggest-export': 'Excel file of the suggested matches',
         'values-export': 'Excel file of the registers', 'register-export': 'Excel file of the register', 'lookup-export': 'Excel file of the lookup'}
-HEAVY = frozenset(('prepared-clear', 'generate', 'files-load', 'upload', 'reco-generate', 'reco-check', 'reco-all-approve', 'pool-release', 'ar-clear', 'ar-ccd', 'mi-take-all', 'issue-take', 'notes-apply', 'split-apply', 'tag-apply', 'reopen-apply', 'part-add', 'values-run',
+HEAVY = frozenset(('reco-steps-run', 'reco-steps-check', 'prepared-clear', 'generate', 'files-load', 'upload', 'reco-generate', 'reco-check', 'reco-all-approve', 'pool-release', 'ar-clear', 'ar-ccd', 'mi-take-all', 'issue-take', 'notes-apply', 'split-apply', 'tag-apply', 'reopen-apply', 'part-add', 'values-run',
                    'ccd-diff-load', 'entry-find', 'emd-coupons', 'ticket-recalculate', 'next-tag', 'manual-suggest', 'manual-suggest-take', 'auto-remarks-save'))
 ALONE = {'erase-apply': 'Deleting data of a subnominal', 'restore-apply': 'Restoring a backup', 'year-delete': 'Deleting a year', 'year-mend': 'Opening a year again', 'year-follow': 'Opening the current year',
          'storage-compact': 'Compacting the data', 'storage-clean': 'Cleaning up', 'archive-put': 'Archive', 'archive-back': 'Archive', 'settings-folder-save': 'Changing the data folder'}
@@ -82,8 +82,10 @@ def told(op, result):
         return r.get('text', '')
     if op == 'files-load':
         return f"{r.get('loaded', 0)} loaded" + (f", {r['failed']} not loaded" if r.get('failed') else '') + '.'
-    if op == 'reco-check':
+    if op in ('reco-check', 'reco-steps-check'):
         return f"{r['done']['documents']:,} documents to offset, difference AED {r['done']['difference']}. Confirm it."
+    if op == 'reco-steps-run':
+        return f"{r.get('auto', 0):,} groups offset in steps."
     if op == 'reco-generate':
         return f"{r.get('auto', 0):,} groups offset, {r.get('proposed', 0):,} proposals wait for approval."
     if op == 'generate':

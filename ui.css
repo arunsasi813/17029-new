@@ -1859,3 +1859,20 @@ html[data-density] .page .guide-text>h2{margin:0 0 8px;font-size:21px}
 .layout-list li.layout-text{background:var(--accent-12)}
 .layout-fixed{display:flex;align-items:center;gap:8px;min-width:0}
 .layout-fixed .close-x{flex:none;width:24px;min-width:24px;height:24px;min-height:24px;padding:0!important}
+
+/* ---- reconciliation in steps ---- */
+.steps-away{display:none!important}
+.steps-list{list-style:none;margin:10px 0 12px;padding:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel)}
+.steps-list li{display:grid;grid-template-columns:34px minmax(0,1fr) minmax(0,150px) 168px 66px;gap:12px;align-items:center;padding:6px 12px;border-top:1px solid var(--line)}
+.steps-list li:first-child{border-top:0}
+.steps-list li[data-on="1"]{background:var(--accent-06)}
+.steps-list li[data-on="0"]{background:var(--panel)}
+.steps-list li[data-on="0"] .inline-switch span{color:var(--sub)}
+.steps-list li[draggable]{cursor:grab}
+.steps-list li[data-over]{box-shadow:inset 0 2px 0 var(--accent)}
+.steps-list select{width:100%;padding:5px 26px 5px 9px;font-size:12.6px}
+.steps-n{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:var(--accent);color:var(--on-accent,#fff);font-size:12.4px;font-weight:680}
+.steps-list li[data-on="0"] .steps-n{background:var(--soft);color:var(--sub)}
+.steps-took{font-size:12.4px;font-weight:600;text-align:right;color:var(--sub)}
+.steps-took[data-tone=good]{color:var(--good,var(--accent))}
+@media(max-width:900px){.steps-list li{grid-template-columns:34px minmax(0,1fr) 66px}.steps-list li>select,.steps-took{grid-column:2}}

@@ -22,9 +22,9 @@
 
   /* ---- a run ---- */
   function show(r) {
-    const told = line(), d = r.done, later = r.later, pairs = r.basis === 'conjunction', q = { sub: r.sub, tolerance: r.tolerance, mode: r.mode, basis: r.basis, at_once: r.at_once, ...(r.others ? { others: '1' } : {}), proof: r.proof };
+    const told = line(), d = r.done, later = r.later, pairs = r.basis === 'conjunction', q = { sub: r.sub, tolerance: r.tolerance, mode: r.mode, basis: r.basis, ...(r.steps ? { steps: JSON.stringify(r.steps) } : { at_once: r.at_once, ...(r.others ? { others: '1' } : {}) }), proof: r.proof };
     const does = [d.documents ? `Offset ${some(d.documents, 'document')}` + (zero(r.impact) ? '' : ` and post AED ${amount(r.impact)}`) : '', later ? `${d.documents ? 'make' : 'Make'} ${some(later.documents, 'proposal')}` : ''].filter(Boolean).join(', ');
-    const go = does || r.entries ? button(does || 'Clear the entries', () => work([go, drop], told, 'reco-generate', q, async x => { close(); await window.recoDone(x, pairs); }), { class: 'primary' }) : null, drop = button(go ? 'Cancel' : 'Close', close);
+    const go = does || r.entries ? button(does || 'Clear the entries', () => work([go, drop], told, r.steps ? 'reco-steps-run' : 'reco-generate', q, async x => { close(); await (r.steps ? window.stepsDone(x) : window.recoDone(x, pairs)); }), { class: 'primary' }) : null, drop = button(go ? 'Cancel' : 'Close', close);
     checkBox.replaceChildren(node('section', { class: 'panel', 'aria-label': 'What would be reconciled' }, node('h2', { text: `${r.sub}: ${go ? 'confirm the reconciliation' : 'nothing to reconcile'}` }),
       node('p', { class: 'sub', text: go ? 'Nothing is offset yet, and no line is posted. This is what the run would do now.' : 'No open document agrees with these choices. The table says why they stay open.' }),
       r.entries ? node('p', { text: `First ${some(r.entries, 'entry is', 'entries are')} cleared against the posting found in OF: ${some(r.entry_docs, 'document')} (${r.entry_codes}). The figures below are without them.` }) : null,
@@ -34,7 +34,7 @@
       r.why.length || r.held[0] ? node('details', { class: 'run-part', open: !go }, node('summary', { text: 'What stays open, and why' }), r.why.length ? table(r.why_headers, r.why) : null, r.held[0] ? node('p', { class: 'sub', text: `${some(r.held[0], 'document')} with ${some(r.held[1], 'line')} ${r.held[0] === 1 ? 'is' : 'are'} in an entry that waits for its posting in OF. ${r.held[0] === 1 ? 'It is' : 'They are'} cleared from the entry.` }) : null) : null));
     checkBox.scrollIntoView({ block: 'nearest' }); go?.focus({ preventScroll: true });
   }
-  function close() { checkBox.replaceChildren(); }
+  function close() { checkBox.replaceChildren(); window.stepsTook?.(null); }
   window.recoCheckDrawn = r => show(r);
 
   /* ---- approving proposals: choosing the treatment shows the figures, and then they can be accepted ---- */

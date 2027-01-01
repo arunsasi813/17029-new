@@ -29,7 +29,7 @@ class Catalogue(unittest.TestCase):
         self.assertEqual(f.OPS.keys() & f.ALWAYS, set())
 
     def test_parts_exist_and_every_part_does_something(self):
-        q = dict(role='LG', basis='original', kind='inter', files='1', archives='1', years='all', view='summary', items=json.dumps([dict(role='EMD'), dict(role='SLP')]),
+        q = {'for': 'all'} | dict(role='LG', basis='original', kind='inter', files='1', archives='1', years='all', view='summary', items=json.dumps([dict(role='EMD'), dict(role='SLP')]),
                  definition=json.dumps(dict(table='all_items', model='offset', relationship='offset_reissue')))
         used = {'home.figures', *f.SECTIONS.values(), *f.PLACES.values(), *(x for v in f.TABLES.values() for x in v), *(x for v in f.PAGES.values() for x in v.split('|')), *filter(None, f.NEEDS.values())}
         self.assertLessEqual(used, f.NAMES.keys())
@@ -63,9 +63,12 @@ class Catalogue(unittest.TestCase):
         rules = {('group', 'clerks', 'pool.split'): False, ('group', 'clerks', 'pool.next'): False, ('person', 'a', 'pool.next'): True, ('person', 'a', 'pool.gap'): False,
                  ('everyone', '', 'reco.conjunction'): False, ('person', 'a', 'reco.conjunction'): True, ('group', 'clerks', 'entries.view'): False, ('person', 'a', 'entries.generate'): True}
         entries = {k: 'group' for k in f.NAMES if f.NEEDS[k] == 'entries.view'} | {'entries.view': 'group', 'entries.allocate': 'group'}  # what is on that screen goes with it
-        self.assertEqual(f.switched_off(rules, 'Clerks', 'A'), {'pool.split': 'group', 'pool.splits': 'group', 'pool.gap': 'person', 'pool.post': 'person', 'reco.conjunction': 'everyone', **entries})
-        self.assertEqual(f.switched_off(rules, 'Clerks', 'b'), {'pool.split': 'group', 'pool.splits': 'group', 'pool.next': 'group', 'pool.auto': 'group', 'reco.conjunction': 'everyone', **entries})
-        self.assertEqual(f.switched_off(rules, 'Others'), {'reco.conjunction': 'everyone'})
+        self.assertEqual(f.switched_off(rules, 'Clerks', 'A'), {'pool.split': 'group', 'pool.splits': 'group', 'pool.gap': 'person', 'pool.post': 'person', 'reco.conjunction': 'everyone', 'reco.orders': 'given', **entries})
+        self.assertEqual(f.switched_off(rules, 'Clerks', 'b'), {'pool.split': 'group', 'pool.splits': 'group', 'pool.next': 'group', 'pool.auto': 'group', 'reco.conjunction': 'everyone', 'reco.orders': 'given', **entries})
+        self.assertEqual(f.switched_off(rules, 'Others'), {'reco.conjunction': 'everyone', 'reco.orders': 'given'})
+        # What is given: to administrators from the start, to others by everyone, their group or their own tick; one's own tick goes before.
+        has = lambda admin=False, **given: 'reco.orders' not in f.switched_off({(k, '' if k == 'everyone' else 'x', 'reco.orders'): v for k, v in given.items()}, 'X', 'x', admin)
+        self.assertEqual([has(), has(True), has(everyone=True), has(group=True), has(person=True), has(group=True, person=False), has(True, person=False)], [False, True, True, True, True, False, False])
         self.assertEqual(f.pages_off(f.switched_off(rules, 'Clerks', 'b')), ['pool-split', 'entries'])
 
 
@@ -95,7 +98,7 @@ class Access(App):
     def test_everything_is_allowed_at_the_start(self):
         for who in (OWNER, REVIEWER, OPERATOR, VIEWER):
             r = self.by(who).op('settings-status')
-            self.assertEqual((r['off'], r['pages']), ({}, []), who)
+            self.assertEqual((r['off'], r['pages']), ({} if who == OWNER else {'reco.orders': 'given'}, []), who)
         r = self.by(OWNER).op('feature-list')
         self.assertEqual(r['rules'], dict(everyone={}, group={}, person={}))
         self.assertEqual([x['key'] for x in r['features']], [x[0] for x in f.FEATURES])
@@ -257,7 +260,7 @@ class Access(App):
     def test_data_of_an_earlier_version(self):
         with closing(datastore.connect(self.home, 'access')) as c:
             c.execute('DROP TABLE access_feature')
-        self.assertEqual(w.permissions(self.home, OPERATOR)['off'], {})  # before this version prepared it
+        self.assertEqual(w.permissions(self.home, OPERATOR)['off'], {'reco.orders': 'given'})  # before this version prepared it
         self.app(OWNER)
         self.assertEqual(self.switch('group', 'Clerks', pool__view=False)['changed'], 1)
 

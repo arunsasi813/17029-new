@@ -20,15 +20,15 @@ SUB = {
     'next-tag': 'Next month tagging', 'ticket-recalculate': 'Reissue recalculation',
     'manual-preview': 'Manual reconciliation', 'manual-commit': 'Manual reconciliation',
     'manual-impact-post': 'Manual reco impact posting', 'manual-suggest-take': 'Suggested matches',
-    'reco-generate': 'Reconciliation', 'reco-check': 'Reconciliation', 'reco-all-preview': 'Reconciliation', 'reco-all-approve': 'Reconciliation',
+    'reco-generate': 'Reconciliation', 'reco-check': 'Reconciliation', 'reco-steps-check': 'Reconciliation', 'reco-steps-run': 'Reconciliation', 'reco-all-preview': 'Reconciliation', 'reco-all-approve': 'Reconciliation',
     'subnominal-save': 'Subnominal status',
     'ar-ccd': 'Breaking up Pending AR', 'new-lines-add': 'New lines',
     'entry-generate': 'Entry', 'gap-post': 'Difference with OF', **dict.fromkeys(('entry-allocate', 'entry-allocation-free', 'entry-allocation-none', 'entry-allocation-clear'), 'Allocation for entries'),
 }
 # Previews that keep the subnominal held while its screen stays open (released on leaving the
 # screen, after 20 minutes without input, or when the user agrees to a request).
-HOLD = {'manual-preview': 'manual', 'reco-check': 'reco', 'reco-all-preview': 'reco'}
-GROUP = {'manual-commit': 'manual', 'reco-generate': 'reco', 'reco-all-approve': 'reco', 'reco-approve': 'reco'}
+HOLD = {'manual-preview': 'manual', 'reco-check': 'reco', 'reco-steps-check': 'reco', 'reco-all-preview': 'reco'}
+GROUP = {'manual-commit': 'manual', 'reco-generate': 'reco', 'reco-steps-run': 'reco', 'reco-all-approve': 'reco', 'reco-approve': 'reco'}
 # Workspace-wide activities.
 GLOBAL = {
     'upload': ('inputs', 'Input upload'), 'files-who': ('inputs', 'Users of earlier files'), 'activate': ('inputs', 'Input activation'),

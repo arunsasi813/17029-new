@@ -64,7 +64,10 @@ FEATURES = (
         ('document', 'Match by document number', ''),
         ('original', 'Match by original ticket', ''),
         ('conjunction', 'Match conjunction tickets', ''),
-        ('approve', 'Approve proposals', ''))),
+        ('approve', 'Approve proposals', ''),
+        ('steps', 'Reconcile in steps', ''),
+        ('order', 'In steps: change the order and the rules for oneself', 'reco.steps'),
+        ('orders', 'In steps: set the order and the rules for everyone', 'reco.steps'))),
     ('manual', 'Manual Reco', 'Lines selected by hand', (
         ('match', 'Find, select and offset lines', ''),
         ('suggest', 'Suggested matches: look for them and offset many in one go', 'manual.match'),
@@ -144,6 +147,8 @@ SCOPES = ('everyone', 'group', 'person')
 # The feature that the files of a register or source belong to, by the name uploads.py and registers.py give it.
 ROLES = {'LG': 'lg', 'RAF': 'raf', 'Paid Seat': 'paid', 'EMD': 'emd', 'Reissue': 'reissue', 'Exchange rates': 'rates', **dict.fromkeys(('OF', 'SLP', 'CCD', 'Exchange IT'), 'inputs')}
 LOADS = '|'.join(dict.fromkeys(f'{k}.load' for k in ROLES.values()))
+# Parts only administrators have, until they are given to everyone, a group or a person. Every other part is allowed until it is switched off.
+GIVEN = ('reco.orders',)
 MATCHES = ('reco.document', 'reco.original', 'reco.conjunction', 'reco.approve')
 VIEWS = {'summary': 'reports.summary', 'remarks': 'reports.remarks', 'ageing': 'reports.ageing'}  # of the reconciliation report
 
@@ -160,7 +165,7 @@ TABLES = {'exception': ('pool.view',), 'opening_lines': ('pool.view',), 'all_ite
 # The parts a screen is for: it is offered while one of them is on. The other screens are for everybody, or for administrators.
 PAGES = {'dash': 'home.figures', 'log': 'log.view', 'todo': 'home.figures', 'inputs': 'inputs.view', 'ccd-diff': 'inputs.difference', 'input-review': 'inputs.review', 'rates': 'rates.view', 'append': 'generate.draft|generate.manual|generate.release', 'balances': 'generate.balances',
          'pool': 'pool.view', 'pool-tags': 'entries.accounts', 'pool-gap': 'pool.gap', 'compute': 'pool.next|pool.reissue|pool.compute|pool.others', 'pool-split': 'pool.split', 'pool-new': 'pool.new', 'pool-notes': 'pool.notes|pool.bulk',
-         'pool-checks': 'pool.inter|pool.conjunction', 'pool-registers': 'pool.registers', 'pool-share': 'pool.share', 'reco': '|'.join(MATCHES), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'issues': 'issues.view', 'offsets': 'offsets.view',
+         'pool-checks': 'pool.inter|pool.conjunction', 'pool-registers': 'pool.registers', 'pool-share': 'pool.share', 'reco': '|'.join((*MATCHES, 'reco.steps')), 'manual': 'manual.match|manual.impact', 'entries': 'entries.view', 'issues': 'issues.view', 'offsets': 'offsets.view',
          'ar': 'ar.view', 'lg': 'lg.view', 'raf': 'raf.view', 'paid': 'paid.view', 'emd': 'emd.view', 'tickets': 'reissue.view', 'short': 'short.view', 'doc360': 'doc360.search',
          'reports': '|'.join(k for k in NAMES if k.startswith('reports.') and k != 'reports.export'), 'lookup': 'lookup.run', 'admin': 'setup.opening', 'accounts': 'setup.accounts'}
 
@@ -255,7 +260,8 @@ OPS = {
     **dict.fromkeys(('compute-list', 'compute-stop'), ['pool.next|pool.reissue|pool.compute|pool.others']), 'compute-start': _computes,
     'open-check': _checked, 'open-check-export': ['pool.inter|pool.conjunction'], 'gap-list': ['pool.gap'], 'gap-read': ['pool.gap'], 'gap-post': ['pool.post'], 'gap-back': ['pool.post'],
     # matching
-    'reco-generate': _basis, 'reco-check': _basis, 'reco-ready': ['|'.join(MATCHES)], 'reco-check-export': ['|'.join(MATCHES) + '|manual.match'], 'reco-approve-check': ['reco.approve'], 'manual-check': ['manual.match'], 'reco-detail': ['|'.join(MATCHES)], 'reco-proposals': ['|'.join(MATCHES)], 'reco-approve': ['reco.approve'], 'reco-all-preview': ['reco.approve'], 'reco-all-approve': ['reco.approve'],
+    'reco-steps': ['reco.steps'], 'reco-steps-check': ['reco.steps'], 'reco-steps-run': ['reco.steps'], 'reco-steps-save': lambda q: ['reco.orders' if q.get('for') == 'all' else 'reco.order'],
+    'reco-generate': _basis, 'reco-check': _basis, 'reco-ready': ['|'.join((*MATCHES, 'reco.steps'))], 'reco-check-export': ['|'.join((*MATCHES, 'reco.steps')) + '|manual.match'], 'reco-approve-check': ['reco.approve'], 'manual-check': ['manual.match'], 'reco-detail': ['|'.join(MATCHES)], 'reco-proposals': ['|'.join(MATCHES)], 'reco-approve': ['reco.approve'], 'reco-all-preview': ['reco.approve'], 'reco-all-approve': ['reco.approve'],
     **dict.fromkeys(('manual-suggest', 'manual-suggest-page', 'manual-suggest-lines', 'manual-suggest-take', 'manual-suggest-export'), ['manual.suggest']),
     'manual-search': ['manual.match'], 'manual-preview': ['manual.match'], 'manual-commit': ['manual.match'], 'manual-impact-list': ['manual.impact'], 'manual-impact-post': ['manual.impact'],
     # accounts and entries
@@ -318,11 +324,15 @@ def rules(c):
         raise
 
 
-def switched_off(found, group='', person=''):
-    """{part: for whom it is off} for a member of a group, from rules(). A part goes with the screen it is on."""
+def switched_off(found, group='', person='', admin=False):
+    """{part: for whom it is off} for a member of a group, from rules(). A part goes with the screen it is on. 'given': nobody gave it, see GIVEN."""
     out, group, person = {}, group.casefold(), person.casefold()
     for part in NAMES:
         own = found.get(('person', person, part))
+        if part in GIVEN:
+            if own is False or own is None and not (admin or found.get(('group', group, part)) or found.get(('everyone', '', part))):
+                out[part] = 'person' if own is False else 'given'
+            continue
         if found.get(('everyone', '', part)) is False:
             out[part] = 'everyone'
         elif own is False:
@@ -345,7 +355,14 @@ def on(off, parts):
     return not any(part in off for part in ([parts] if isinstance(parts, str) else parts))
 
 
+def orders(p):
+    """Whether a person can change their own order of the reconciliation in steps, and the one for everyone."""
+    return tuple(p['level'] != 'viewer' and on(p.get('off', {}), part) for part in ('reco.order', 'reco.orders'))
+
+
 def refusal(p, part):
+    if p['off'][part] == 'given':
+        return f'{NAMES[part]}: this is for administrators, until one of them gives it to you under Admin panel > Features.'
     whom = {'everyone': 'everyone', 'group': f'the group {p.get("name", "")}', 'person': 'your account'}[p['off'][part]]
     return f'{NAMES[part]} is switched off for {whom}. An administrator can allow it under Admin panel > Features.'
 
@@ -377,7 +394,7 @@ def _all_parts(op):
         return {f'{r}.{x}' for r in ROLES.values() for x in (['view'] if op in ('register-files', 'ref-codes', 'ref-search', 'ref-configure') else ['export'] if op == 'register-export' else ['correct'])} & set(NAMES)
     if op.startswith('files-'):
         return set(LOADS.split('|'))
-    return {'reco-generate': set(MATCHES[:3]), 'reco-check': set(MATCHES[:3]), 'open-check': {'pool.inter', 'pool.conjunction'}, 'report-export': {'pool.bulk', 'reports.export', *VIEWS.values()}, '360-search': {'doc360.search', 'doc360.files', 'doc360.archive'},
+    return {'reco-steps-save': {'reco.order', 'reco.orders'}, 'reco-generate': set(MATCHES[:3]), 'reco-check': set(MATCHES[:3]), 'open-check': {'pool.inter', 'pool.conjunction'}, 'report-export': {'pool.bulk', 'reports.export', *VIEWS.values()}, '360-search': {'doc360.search', 'doc360.files', 'doc360.archive'},
             'compute-start': {'pool.next', 'pool.reissue', 'pool.compute', 'pool.others'},
             'lookup-run': {'lookup.run'}, 'lookup-export': {'lookup.run', 'lookup.export'}, 'custom-run': {'reports.custom'}, 'custom-export': {'reports.custom', 'reports.export'}}[op]
 
@@ -391,7 +408,7 @@ def catalog():
     """The features as the screen shows them."""
     def shown(part, title, need):
         level, look = level_of(part)
-        return dict(key=part, name=title, needs=need, level=level, look=look)
+        return dict(key=part, name=title, needs=need, level=level, look=look, given=part in GIVEN)
     return [dict(key=key, name=name, note=note, parts=[shown(f'{key}.{part}', title, need) for part, title, need in parts]) for key, name, note, parts in FEATURES]
 
 
@@ -415,7 +432,7 @@ def change(c, scope, name, changes):
         if value is None and scope != 'person':
             raise ValueError('Only a person can have what the group has.')
         row = c.execute('SELECT allowed FROM access_feature WHERE scope=? AND name=? AND part=?', (scope, name, part)).fetchone()
-        before, after = bool(row[0]) if row else None, None if value and scope != 'person' else value  # "allowed" is not stored for a group
+        before, after = bool(row[0]) if row else None, None if scope != 'person' and value is not (part in GIVEN) else value  # for a group only what differs is stored
         if before is after:
             continue
         if after is None:

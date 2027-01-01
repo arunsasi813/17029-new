@@ -126,6 +126,7 @@ def _schema(c):
  from actions import prepare as prepare_actions
  from issue_work import prepare as prepare_locks
  from layouts import prepare as prepare_layouts
+ from reco_steps import prepare as prepare_steps
  prepare(c)
  prepare_tags(c)
  prepare_opening_control(c)
@@ -161,6 +162,7 @@ def _schema(c):
  prepare_actions(c)
  prepare_locks(c)
  prepare_layouts(c)
+ prepare_steps(c)
  prepare_attachments(c)
  c.execute('DROP TABLE IF EXISTS register_account')  # of the first form of Compute registers
  closed.prepare(c)

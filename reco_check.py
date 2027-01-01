@@ -29,6 +29,10 @@ WHY = {  # why a document stays open, in the order they are asked
     'others': 'It nets among Others: tick "Also clear Others among themselves"',
     'untyped': 'It nets only with a line whose type is not known: use Manual Reco',
     'tolerance': 'What is left is above the tolerance',
+    # in steps (reco_steps.py)
+    'off': 'It nets, but no step that is switched on takes it',
+    'none': 'No lines of it net within what the steps allow',
+    'many': 'It has too many lines to try every part: use Manual Reco',
 }
 GROUPS = ('Treatment', 'Document', 'Type', 'Lines', 'Debit AED', 'Credit AED', 'Difference AED')
 FIGURES = ('Treatment', 'Type', 'Documents', 'Lines', 'Debit AED', 'Credit AED', 'Difference AED', 'Not at zero')
@@ -124,6 +128,31 @@ def run(home, sub, tolerance, mode, basis='document', at_once='all', others=Fals
                     **{k: str(v) if isinstance(v, Decimal) else v for k, v in out.items() if k in ('entries', 'entry_docs', 'entry_codes', 'mixed', 'left', 'unclassified', 'note')})
     try:
         kept.stats = offsets.generate(home, sub, tolerance, mode, basis, at_once, others, look=look)
+    except BaseException:
+        kept.close()
+        raise
+    return kept
+
+
+def steps(home, sub, tolerance, mode, basis, order):
+    """Check a run of the reconciliation in steps. Returns Kept; stats has the figures by step and the proof."""
+    import reco_steps
+    kept, sub = Kept(), e.normalize_sub(sub)
+    fils = int(e.typed_money(tolerance, 'tolerance') * 100)
+    some = any(on and reco_steps.STEPS[k][2] for k, on, _ in reco_steps.clean(order))
+
+    def stays(c):
+        for doc, n, up, down, many in c.execute('SELECT s.key,count(*),sum(max(s.v,0)),sum(min(s.v,0)),max(s.key IN (SELECT key FROM temp.many)) FROM temp.scan s WHERE NOT EXISTS(SELECT 1 FROM temp.member m WHERE m.id=s.id) '
+                                                'GROUP BY s.key ORDER BY abs(sum(s.v))>?,s.key', (fils,)):
+            yield doc, n, up, down, 'one' if not up or not down else 'off' if abs(up + down) <= fils else 'many' if many else 'none' if some else 'tolerance'
+
+    def look(c, out, proof):
+        kept.put('line', c.execute(f"SELECT '{NOW}',f.n,f.key,f.kind,s.id,s.v FROM temp.fits f JOIN temp.member m ON m.n=f.n JOIN temp.scan s ON s.id=m.id ORDER BY f.n,s.id"))
+        kept.put('stay', stays(c))
+        held = c.execute(f"SELECT count(DISTINCT doc),count(*) FROM item WHERE sub=? AND state='open' AND {holding.sql(c)}", (sub,)).fetchone()
+        return dict(_figures(kept, c, sub, mode, NOW), proof=proof, basis=basis, tolerance=str(tolerance), steps=reco_steps.clean(order), took=out['steps'], held=list(held), **{k: str(v) if isinstance(v, Decimal) else v for k, v in out.items() if k in ('entries', 'entry_docs', 'entry_codes', 'many', 'note')})
+    try:
+        kept.stats = reco_steps.run(home, sub, tolerance, mode, basis, order, look=look)
     except BaseException:
         kept.close()
         raise

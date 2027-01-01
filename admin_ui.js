@@ -70,16 +70,19 @@
   const draft = new Map();  // part -> what it is to be: allowed, not allowed, or null for a person to have what the group has
   const person = () => scope === 'person', groupName = () => person() ? plan.users.find(u => u.account === whom)?.group_name : whom, group = () => plan.groups.find(g => g.name === groupName());
   const saved = () => (scope === 'everyone' ? plan.rules.everyone : plan.rules[scope][whom]) || {};
-  const inherited = part => (plan.rules.group[groupName()] || {})[part] !== false;
+  /* A part that is given: only administrators have it until somebody ticks it. What holds without a tick of one's own. */
+  const GIVEN = new Set(), always = part => (plan.rules.everyone[part] === true && scope !== 'everyone') || scope !== 'everyone' && group()?.level === 'admin';
+  const inherited = part => GIVEN.has(part) ? always(part) || (plan.rules.group[groupName()] || {})[part] === true : (plan.rules.group[groupName()] || {})[part] !== false;
+  const usual = part => GIVEN.has(part) ? always(part) : true;
   const own = part => draft.has(part) ? draft.get(part) : saved()[part] ?? null;
-  const ticked = part => own(part) ?? (person() ? inherited(part) : true);
+  const ticked = part => own(part) ?? (person() ? inherited(part) : usual(part));
   const blocked = part => scope !== 'everyone' && plan.rules.everyone[part] === false;
   const NEEDS = {}, TITLES = {};
   const works = part => !blocked(part) && ticked(part) && (!NEEDS[part] || works(NEEDS[part]));
   const leave = () => !draft.size || confirm(`Leave without saving ${some(draft.size, 'change')}?`);
   function put(part, on) {
     if (blocked(part)) return;
-    const value = person() && on === inherited(part) ? null : on, before = saved()[part] ?? (person() ? null : true);
+    const value = person() && on === inherited(part) ? null : on, before = saved()[part] ?? (person() ? null : usual(part));
     if (value === before) draft.delete(part); else draft.set(part, value);
   }
   /* What the access level of the group leaves out in any case. */
@@ -90,20 +93,20 @@
     return !why ? '' : p.level === 'admin' ? 'For administrators only' : p.look ? `Can look, not change: ${why}` : `Not usable: ${why}`;
   }
   function card(f) {
-    const all = node('input', { type: 'checkbox', 'aria-label': `All of ${f.name}`, onchange: () => { for (const p of f.parts) put(p.key, all.checked); refresh(); } }), state = node('span', { class: 'feature-state' });
+    const all = node('input', { type: 'checkbox', 'aria-label': `All of ${f.name}`, onchange: () => { for (const p of f.parts) if (!p.given) put(p.key, all.checked); refresh(); } }), state = node('span', { class: 'feature-state' });
     const rows = f.parts.map(p => {
       const box = node('input', { type: 'checkbox', onchange: () => { put(p.key, box.checked); refresh(); } }), note = node('small');
       return { p, box, note, row: node('li', {}, node('label', {}, box, node('span', {}, p.name, note))) };
     });
     const body = node('section', { class: 'feature', 'data-key': f.key }, node('header', {}, node('label', {}, all, node('span', {}, node('strong', { text: f.name }), node('small', { text: f.note }))), state), node('ul', {}, ...rows.map(r => r.row)));
     return { f, body, refresh() {
-      const usable = rows.filter(r => works(r.p.key)).length, on = rows.filter(r => ticked(r.p.key) && !blocked(r.p.key)).length;
-      all.checked = on === rows.length; all.indeterminate = on > 0 && on < rows.length; all.disabled = rows.every(r => blocked(r.p.key));
-      state.textContent = usable === rows.length ? 'Allowed' : usable ? `${usable} of ${rows.length} allowed` : 'Off'; state.dataset.tone = usable === rows.length ? 'good' : usable ? 'wait' : 'bad';
+      const plain = rows.filter(r => !r.p.given), usable = plain.filter(r => works(r.p.key)).length, on = plain.filter(r => ticked(r.p.key) && !blocked(r.p.key)).length;
+      all.checked = on === plain.length; all.indeterminate = on > 0 && on < plain.length; all.disabled = rows.every(r => blocked(r.p.key));
+      state.textContent = usable === plain.length ? 'Allowed' : usable ? `${usable} of ${plain.length} allowed` : 'Off'; state.dataset.tone = usable === plain.length ? 'good' : usable ? 'wait' : 'bad';
       for (const r of rows) {
         const key = r.p.key, off = blocked(key), need = NEEDS[key] && !works(NEEDS[key]);
         r.box.checked = !off && ticked(key); r.box.disabled = off; r.row.dataset.off = String(!works(key)); r.row.dataset.changed = String(draft.has(key));
-        r.note.textContent = off ? 'Off for everyone' : [ticked(key) && need ? `Off with "${TITLES[NEEDS[key]]}"` : '', person() && own(key) !== null ? 'Own setting' : '', lacks(r.p)].filter(Boolean).join('. ');
+        r.note.textContent = off ? 'Off for everyone' : [ticked(key) && need ? `Off with "${TITLES[NEEDS[key]]}"` : '', person() && own(key) !== null ? 'Own setting' : '', r.p.given ? scope === 'everyone' ? 'Administrators always have it. Tick it to give it to everyone, or give it to a group or a person' : always(key) ? 'Has it already' : 'Tick it to give it' : '', lacks(r.p)].filter(Boolean).join('. ');
       }
     } };
   }
@@ -114,7 +117,7 @@
     if (person()) asGroup.disabled = !Object.keys(saved()).length && !draft.size;
   }
   function filterCards() { const list = words.value.toLowerCase().split(/\s+/).filter(Boolean); for (const c of cards) c.body.hidden = !list.every(w => `${c.f.name} ${c.f.note} ${c.f.parts.map(p => p.name).join(' ')}`.toLowerCase().includes(w)); }
-  const every = on => { for (const f of plan.features) for (const p of f.parts) put(p.key, on); refresh(); };
+  const every = on => { for (const f of plan.features) for (const p of f.parts) if (!p.given) put(p.key, on); refresh(); };
   const asGroup = button('As the group', () => { for (const f of plan.features) for (const p of f.parts) if (saved()[p.key] === undefined) draft.delete(p.key); else draft.set(p.key, null); refresh(); });
   /* Several parts in words: a feature that is off as a whole by its name alone. */
   const named = parts => plan.features.map(f => { const mine = f.parts.filter(p => parts.includes(p.key)); return !mine.length ? '' : mine.length === f.parts.length ? f.name : `${f.name} (${mine.map(p => p.name).join('; ')})`; }).filter(Boolean).join(', ');
@@ -123,7 +126,7 @@
     add('everyone', '', 'Everyone', plan.rules.everyone);
     for (const [name, set] of Object.entries(plan.rules.group)) add('group', name, `Group ${name}`, set);
     for (const [account, set] of Object.entries(plan.rules.person)) add('person', account, called(plan.users.find(u => u.account === account) || { account }), set);
-    ruled.replaceChildren(node('h2', { text: 'Where something is switched off' }), rows.length ? table(['For', 'Switched off', 'Allowed for this person'], rows, { widths: { For: 210 }, actions: row => [button('Open', () => openFeatures(...keys[rows.indexOf(row)]))], actionsWidth: 90 }) : node('p', { text: 'Nothing. Everybody can use every feature their access level allows.' }));
+    ruled.replaceChildren(node('h2', { text: 'Where something is switched off' }), rows.length ? table(['For', 'Switched off', 'Allowed or given'], rows, { widths: { For: 210 }, actions: row => [button('Open', () => openFeatures(...keys[rows.indexOf(row)]))], actionsWidth: 90 }) : node('p', { text: 'Nothing. Everybody can use every feature their access level allows.' }));
   }
   function drawFeatures() {
     const list = scope === 'group' ? plan.groups.map(g => [g.name, `${g.name} (${LEVELS[g.level]}, ${some(g.members, 'person', 'people')})`]) : person() ? plan.users.map(u => [u.account, `${called(u)}, ${u.group_name}`]) : [];
@@ -131,7 +134,7 @@
     whomText.textContent = scope === 'everyone' ? 'What you untick here nobody can use, administrators included, even when it is allowed for a group or a person.' : person() ? `${groupName()} is the group of this person. Tick or untick what is to be different for this person only.` : 'What you untick here is off for everybody in this group, except for people who have their own setting.';
     asGroup.hidden = !person();
     for (const [k, b] of Object.entries(scopeTabs.buttons)) b.setAttribute('aria-pressed', String(k === scope));
-    if (!cards.length) { for (const f of plan.features) for (const p of f.parts) { NEEDS[p.key] = p.needs; TITLES[p.key] = p.name; } cards = plan.features.map(card); grid.replaceChildren(...cards.map(c => c.body)); }
+    if (!cards.length) { for (const f of plan.features) for (const p of f.parts) { NEEDS[p.key] = p.needs; TITLES[p.key] = p.name; if (p.given) GIVEN.add(p.key); } cards = plan.features.map(card); grid.replaceChildren(...cards.map(c => c.body)); }
     refresh(); drawRules();
   }
   async function loadFeatures(text = '') {

@@ -261,8 +261,8 @@ def plan(c,tol,at_once='all',others=False):
   SELECT r.key,r.kind,f.total AS net FROM found f JOIN rest r ON r.key=f.key WHERE {int(others)} ORDER BY r.key""",fils)
 
 
-def offset(c,home,sub,tol,mode,reason):
- """Within a save, after plan(): offset temp.fits. Returns (reconciliation ID, groups, lines, net AED)."""
+def offset(c,home,sub,tol,mode,reason,members=''):
+ """Within a save, after plan(): offset temp.fits. Returns (reconciliation ID, groups, lines, net AED). members: a table (n, id) with the lines of each; without it they are those of its document and kind."""
  groups,moved,net=c.execute('SELECT count(*),coalesce(sum(lines),0),coalesce(sum(net),0) FROM temp.fits').fetchone()
  if not groups:return '',0,0,e.ZERO
  code=next_code(c);child=f"'AUTO-{code}'||printf('G%03d',f.n)";money="printf('%.2f',f.net/100.0)"
@@ -270,7 +270,7 @@ def offset(c,home,sub,tol,mode,reason):
  c.execute(f"INSERT INTO temp.made SELECT {child},?,f.key,?,?,{money},{money if mode=='exchange' else repr('0')},{repr('0') if mode=='exchange' else f'CASE f.net WHEN 0 THEN 0 ELSE {money} END'},?,?||CASE f.kind WHEN 'Other' THEN 'Others' ELSE f.kind END,?,f.n FROM temp.fits f",
            (sub,date.today().isoformat(),mode,str(tol),reason,getpass.getuser()))
  c.execute('CREATE TEMP TABLE moved(child TEXT,id INTEGER,PRIMARY KEY(child,id)) WITHOUT ROWID')
- c.execute(f'INSERT INTO temp.moved SELECT {child},s.id FROM temp.fits f CROSS JOIN temp.scan s ON s.key=f.key AND s.kind=f.kind')
+ c.execute(f'INSERT INTO temp.moved SELECT {child},m.id FROM temp.fits f JOIN {members} m ON m.n=f.n' if members else f'INSERT INTO temp.moved SELECT {child},s.id FROM temp.fits f CROSS JOIN temp.scan s ON s.key=f.key AND s.kind=f.kind')
  count=closed.keep(c,home,code)  # a large one goes straight to files
  c.execute(f'INSERT INTO offset_group SELECT {",".join(closed.GROUP)} FROM temp.made ORDER BY n')
  c.execute('INSERT INTO offset_batch_member SELECT id,? FROM temp.made ORDER BY n',(code,))
@@ -286,6 +286,15 @@ def proof(c,sub,*asked):
  for r in c.execute("SELECT f.key,f.kind,f.lines,f.net,sum(s.id) FROM temp.fits f CROSS JOIN temp.scan s ON s.key=f.key AND s.kind=f.kind GROUP BY f.n ORDER BY f.n") if asked[2]!='conjunction' else ():digest.update(repr(tuple(r)).encode())
  for r in c.execute("SELECT p.doc,p.residual,sum(json_extract(m.value,'$[0]')) FROM offset_proposal p,json_each(p.members) m WHERE p.sub=? AND p.state='pending' GROUP BY p.id ORDER BY p.doc,p.residual,3",(sub,)):digest.update(repr(tuple(r)).encode())
  return digest.hexdigest()
+
+
+def arrived(c,sub,period,tol):
+ """Within a save, before the open lines are matched: lines in an entry wait for its posting. Those whose posting arrived are offset, the others are left alone."""
+ import allocations,entries,operations
+ allocations.settle(c,sub)
+ done=entries.clear_all(c,sub,period,min(tol,operations.maximum(c)));came=allocations.clear_in(c,sub,period,min(tol,operations.maximum(c)))
+ done={k:done[k]+came[k] for k in done}
+ return dict(entries=done['entries'],entry_docs=done['docs'],entry_codes=', '.join(done['codes']),entry_lines=done['lines'],entry_difference=done['difference'])
 
 
 def generate(home,sub,tolerance,mode,basis='document',at_once='all',others=False,checked=None,look=None):
@@ -304,12 +313,7 @@ def generate(home,sub,tolerance,mode,basis='document',at_once='all',others=False
   c.execute('BEGIN IMMEDIATE');period=active(c,sub);sides.refuse(c,sub,'reco');recover_tags(c,home,sub)
   c.execute('DELETE FROM proposal_ticket WHERE id IN (SELECT id FROM offset_proposal WHERE sub=?)',(sub,))
   c.execute('DELETE FROM offset_proposal WHERE sub=?',(sub,))  # this run makes new ones
-  # Lines in an entry wait for its posting: those that arrived are offset first, the others are left alone.
-  import allocations,entries,operations
-  allocations.settle(c,sub)
-  done=entries.clear_all(c,sub,period,min(tol,operations.maximum(c)));came=allocations.clear_in(c,sub,period,min(tol,operations.maximum(c)))
-  done={k:done[k]+came[k] for k in done}
-  out['entries']=done['entries'];out['entry_docs']=done['docs'];out['entry_codes']=', '.join(done['codes']);out['entry_lines']=done['lines'];out['entry_difference']=done['difference']
+  out.update(arrived(c,sub,period,tol))
   scan(c,home,sub,basis)
   if basis=='conjunction':out['proposed'],out['mixed']=conjunctions(c,sub,tol)
   else:

@@ -33,6 +33,7 @@ import erase, originals, reco_check, restore, sides, dashboard, impact, jobs, co
 import appearance, emd, overview, rates, registers, report_style, storage, uploads
 import datastore
 import features
+import reco_steps
 import service, stopping, updates, version
 import year_ops, years
 from collections import deque
@@ -897,10 +898,16 @@ class Bridge:
             links.saves_itself=True  # a short save at the end
             return self._start(links)
         if op=='reco-generate':return self._start(lambda:offsets.generate(self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'),q.get('at_once') or 'all',q.get('others')=='1',q.get('proof') or None))
+        if op=='reco-steps':return reco_steps.read(self._data,self._actor,features.orders(perms))
+        if op=='reco-steps-save':return reco_steps.save(self._data,q,self._actor,features.orders(perms))
+        if op=='reco-steps-run':
+            order=reco_steps.asked(self._data,q,self._actor,features.orders(perms))
+            return self._start(lambda:reco_steps.run(self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis') or 'document',order,q.get('proof') or ''))
         if op=='reco-ready':return dashboard.ready_list(self._data,self._tl.reach)
-        if op in ('reco-check','reco-approve-check','manual-check'):
+        if op in ('reco-check','reco-steps-check','reco-approve-check','manual-check'):
+            order=reco_steps.asked(self._data,q,self._actor,features.orders(perms)) if op=='reco-steps-check' else None
             def look():
-                kept=(reco_check.run(self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'),q.get('at_once') or 'all',q.get('others')=='1') if op=='reco-check' else
+                kept=(reco_check.steps(self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis') or 'document',order) if op=='reco-steps-check' else reco_check.run(self._data,q['sub'],q['tolerance'],q['mode'],q.get('basis','document'),q.get('at_once') or 'all',q.get('others')=='1') if op=='reco-check' else
                       reco_check.manual(self._data,q['sub'],json.loads(q.get('ids') or '[]'),q.get('tolerance'),allowed,q.get('issue') or 0) if op=='manual-check' else
                       reco_check.approval(self._data,q['mode'],json.loads(q['keys']) if q.get('keys') else None,q.get('sub',''),allowed))
                 with self._lock:old=self._files.get('reco check');self._files['reco check']=kept
