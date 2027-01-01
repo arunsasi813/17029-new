@@ -103,6 +103,14 @@ class Feed(App):
         put('1762858000011', '-100', '4501'); put('12', '40.5', '4502'); put('14', '-9', '4503', branch='SLP'); self.assertEqual(offsets.generate(self.home, 'M164', '0', 'exchange')['entry_docs'], 0)  # no month was released after the entries
         self.save("INSERT INTO release(sub,period,run,net,closing,at) VALUES('M164','2026-10','r','0','0',datetime('now','+1 minute'))"); self.assertEqual(offsets.generate(self.home, 'M164', '0', 'exchange')['entry_docs'], 1); self.assertEqual({k: v[0] for k, v in self.refs().items()}, {a: '4501', b: '', c: ''})
 
+    def test_both_sides_of_a_transfer_found_in_the_pool(self):
+        """OF gave the two sides different numbers, and the files were never searched: each side is found when its subnominal is reconciled."""
+        import offsets, tagging
+        self.scope('M103'); mine = self.item('2858000011', '100', 'M103'); self.item('2858000011', '-100', 'M164'); tagging.give(self.home, [mine], dict(account='TRANSFER', to='M164', remark=''), 'ana'); q = dict(sub='M103', month='2026-10'); a = entries.generate(self.home, q, entries.preview(self.home, q)['proof'], 'ana')['id']
+        for sub, aed, of in (('M103', '-100', '91'), ('M164', '100', '92')): self.item('2858000011', aed, sub, branch='Spreadsheet', ofdoc=of, tag='', period='2026-10'); self.save("INSERT INTO release(sub,period,run,net,closing,at) VALUES(?,'2026-10','r','0','0',datetime('now','+1 minute'))", sub)
+        for sub, ref in (('M103', '91'), ('M164', '91, 92')): self.assertEqual(offsets.generate(self.home, sub, '0', 'exchange')['entry_docs'], 1, sub); self.assertEqual(self.refs()[a][0], ref)
+        self.assertEqual(self.sql("SELECT count(*) FROM item WHERE state='open'"), [(0,)])
+
     def test_the_same_document_in_a_subnominal_the_entry_does_not_go_to(self):
         import tagging
         self.scope('M103', 'M692'); mine = self.item('2858000011', '100', 'M103'); self.item('1762858000011', '-60', 'M164'); self.item('2858000011', '-40', 'M164'); self.item('2858000011', '-99', 'M205'); tagging.give(self.home, [mine], dict(account='TRANSFER', to='M692', remark=''), 'ana'); q = dict(sub='M103', month='2026-10')

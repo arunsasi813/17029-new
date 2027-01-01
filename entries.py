@@ -634,22 +634,24 @@ def from_pool(c, sub):
     for r in c.execute(' UNION '.join(f"SELECT d.code AS code,p.id AS id,p.ofdoc AS ofdoc,{e.cents('p.aed')} AS v,r.at AS at FROM temp.entry_code d CROSS JOIN item p ON {way} JOIN release r ON r.sub=p.sub AND r.period=p.period "
                                       f"WHERE +p.sub=? AND p.branch='Spreadsheet' AND trim(p.ofdoc)<>'' AND {POSTED}" for way in ways) + ' ORDER BY id', (sub, sub)):
         here[r['code'], r['v']].append(dict(r))
-    used, given = set(), 0
+    used, seen, given = set(), set(), 0
     for known in (True, False):  # what has its number first, so that two entries do not take the same line
         for en in every:
             refs = refs_of(en['ref'])
-            if bool(refs) is not known or refs and not known:
+            # The side of a transfer can stand in OF under a number of its own; a number somebody typed is left as it is.
+            if known and not refs or not known and refs and (en['id'] in seen or en['sub'] == sub or not en['ref_by'].startswith(BY_FILE)):
                 continue
             spelled, fresh = set(_spelled(refs)), []
             for code, cents in want[en['id']]:
                 line = next((x for x in here.get((code, cents), ()) if x['id'] not in used and x['at'] >= en['at'] and (not known or (x['ofdoc'].strip().upper().lstrip('0') in spelled))), None)
                 if line:
                     used.add(line['id'])
+                    seen.add(en['id'])
                     if not known and REF.fullmatch(line['ofdoc'].strip().upper()):
                         fresh.append(line['ofdoc'].strip().upper())
-            fresh = list(dict.fromkeys(fresh))
-            if fresh and len(fresh) <= 20:
-                c.execute('UPDATE entry SET ref=?,ref_by=?,ref_at=CURRENT_TIMESTAMP WHERE id=?', (', '.join(fresh), BY_FILE + 'in the Exception Pool', en['id']))
+            fresh = [x for x in dict.fromkeys(fresh) if x not in refs]
+            if fresh and len(refs) + len(fresh) <= 20:
+                c.execute('UPDATE entry SET ref=?,ref_by=?,ref_at=CURRENT_TIMESTAMP WHERE id=?', (', '.join([*refs, *fresh]), BY_FILE + 'of a month in the Exception Pool', en['id']))
                 given += 1
     return given
 
