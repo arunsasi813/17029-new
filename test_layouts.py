@@ -71,9 +71,9 @@ class Files(Home):
 
 class Screen(App):
     def test_through_the_app(self):
-        self.scope('M164'); self.item('1', '5.00', inv='A9'); self.item('2', '6.00'); self.picks(self.home / 'x.xlsx'); n = self.op('layout-save', kind='excel', name='Short', spec=json.dumps(SPEC), use='me')['layout']; head = lambda: [c.value for c in load_workbook(self.home / 'x.xlsx')['Exception Pool'][2]][:3]
+        self.scope('M164'); self.item('1', '5.00', inv='A9'); self.item('2', '6.00'); self.picks(self.home / 'x.xlsx'); n = self.op('pool-layout-save', kind='excel', name='Short', spec=json.dumps(SPEC), use='me')['layout']; head = lambda: [c.value for c in load_workbook(self.home / 'x.xlsx')['Exception Pool'][2]][:3]
         self.op('export-pool'); self.assertEqual(head(), ['Ticket', 'Amount', 'Final remarks']); self.op('export-pool', layout='0'); self.assertEqual(head(), ['Item ID', 'Subnominal', 'Period']); self.op('export-pool', layout=str(n), more=json.dumps(dict(inv='A9'))); self.assertEqual(load_workbook(self.home / 'x.xlsx')['Exception Pool'].max_row, 3)
-        self.assertEqual(self.op('pool-list', more='{"inv":"a9"}')['total'], 1); self.assertEqual(self.op('layout-list', kind='excel')['now'], n); self.op('layout-use', kind='excel', layout='0'); self.assertEqual(self.op('layout-list', kind='excel')['now'], 0); self.op('layout-remove', layout=n)
+        self.assertEqual(self.op('pool-list', more='{"inv":"a9"}')['total'], 1); self.assertEqual(self.op('pool-layout-list', kind='excel')['now'], n); self.op('pool-layout-use', kind='excel', layout='0'); self.assertEqual(self.op('pool-layout-list', kind='excel')['now'], 0); self.op('pool-layout-remove', layout=n)
 
 
 if __name__ == '__main__':

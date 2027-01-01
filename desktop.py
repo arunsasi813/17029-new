@@ -1091,7 +1091,7 @@ class Bridge:
 
 
 # Operations open to viewers that still save something, so on a shared workspace they are retried like other saves.
-SHARED_WRITES={'layout-save','layout-use','layout-remove','custom-save','relation-save','lookup-save','lookup-delete','name-save'}
+SHARED_WRITES={'pool-layout-save','pool-layout-use','pool-layout-remove','custom-save','relation-save','lookup-save','lookup-delete','name-save'}
 
 
 def message_page(title,text):

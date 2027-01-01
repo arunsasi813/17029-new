@@ -235,10 +235,10 @@ def _admin(perms):
 
 
 OPS = {
-    'layout-list': lambda b, q, perms, allowed: listing(b._data, q.get('kind'), b._actor, _hide(perms)),
-    'layout-save': lambda b, q, perms, allowed: save(b._data, q, b._actor, _admin(perms)),
-    'layout-use': lambda b, q, perms, allowed: use(b._data, q, b._actor, _admin(perms)),
-    'layout-remove': lambda b, q, perms, allowed: remove(b._data, q.get('layout'), b._actor, _admin(perms)),
+    'pool-layout-list': lambda b, q, perms, allowed: listing(b._data, q.get('kind'), b._actor, _hide(perms)),
+    'pool-layout-save': lambda b, q, perms, allowed: save(b._data, q, b._actor, _admin(perms)),
+    'pool-layout-use': lambda b, q, perms, allowed: use(b._data, q, b._actor, _admin(perms)),
+    'pool-layout-remove': lambda b, q, perms, allowed: remove(b._data, q.get('layout'), b._actor, _admin(perms)),
 }
 
 
