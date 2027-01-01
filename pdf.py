@@ -71,8 +71,28 @@ def wrap(text, size, room, bold=False, most=3):
     return out + [line] if line or not out else out
 
 
+def _png(png):
+    """A PNG with a palette of 8 bits as an object of the file, as it is packed already."""
+    import struct
+    at, size, palette, data = 8, None, b'', b''
+    while at < len(png):
+        n, kind = struct.unpack('>I4s', png[at:at + 8])
+        part, at = png[at + 8:at + 8 + n], at + 12 + n
+        if kind == b'IHDR':
+            size = struct.unpack('>IIBBBBB', part)
+        elif kind == b'PLTE':
+            palette = part
+        elif kind == b'IDAT':
+            data += part
+    if size is None or size[2:] != (8, 3, 0, 0, 0):
+        raise ValueError('The picture has to be a PNG with a palette.')
+    return (b'<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace [/Indexed /DeviceRGB %d <%s>] /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns %d >> /Length %d >>\nstream\n'
+            % (size[0], size[1], len(palette) // 3 - 1, palette.hex().encode(), size[0], len(data)) + data + b'\nendstream')
+
+
 class Report:
-    """Pages with a title band on the first, a heading line on the others, and the page numbers."""
+    """Pages with a title band on the first, a heading line on the others, and the page numbers. wide, high: their size in points."""
+    wide, high = WIDTH, HEIGHT
 
     def __init__(self, title, subtitle, look, prepared='', logo=None):
         """logo: a PNG for the band of the first page, or None."""
@@ -81,7 +101,8 @@ class Report:
         self.head, self.on_head = look['head'] or '3B4754', look['ink'] or 'FFFFFF'
         self.dark, self.on_dark = look['title'] or 'FFFFFF', look['title_ink'] or INK
         self.accent, self.band = look['line'] or '3B4754', look['band'] or 'F5F6F8'
-        self.pages, self.outline = [], []
+        self.pages, self.outline = [], []  # outline: (text, page, y, level from 0)
+        self.links, self.pictures = [], {}  # links: (page, x, y, width, height, page it goes to, y there); pictures: {name: PNG with a palette}
         self._page(first=True)
 
     # ---- drawing ------------------------------------------------------------------------
@@ -89,21 +110,21 @@ class Report:
         self.ops = []
         self.pages.append(self.ops)
         if first:
-            self.box(0, HEIGHT - 74, WIDTH, 74, self.dark)
-            self.box(0, HEIGHT - 77, WIDTH, 3, self.accent)
-            self.text(LEFT, HEIGHT - 38, self.title, 20, True, self.on_dark)
-            self.text(LEFT, HEIGHT - 58, self.subtitle, 10, False, self.on_dark)
+            self.box(0, self.high - 74, self.wide, 74, self.dark)
+            self.box(0, self.high - 77, self.wide, 3, self.accent)
+            self.text(LEFT, self.high - 38, self.title, 20, True, self.on_dark)
+            self.text(LEFT, self.high - 58, self.subtitle, 10, False, self.on_dark)
             if self.logo:
                 import report_logo
                 w, h = report_logo.fit(self.logo, 170, 42)
-                x, y = WIDTH - RIGHT - w - 8, HEIGHT - 37 - h / 2
-                self.box(x - 8, HEIGHT - 63, w + 16, 52, 'FFFFFF')  # on white, whatever the colour of the band
+                x, y = self.wide - RIGHT - w - 8, self.high - 37 - h / 2
+                self.box(x - 8, self.high - 63, w + 16, 52, 'FFFFFF')  # on white, whatever the colour of the band
                 self.ops.append(f'q {w:.2f} 0 0 {h:.2f} {x:.2f} {y:.2f} cm /Logo Do Q')
-            self.y = HEIGHT - 98
+            self.y = self.high - 98
         else:
-            self.text(LEFT, HEIGHT - 26, f'{self.title}  |  {self.subtitle}'[:150], 8, False, SOFT)
-            self.box(LEFT, HEIGHT - 32, WIDTH - LEFT - RIGHT, .8, self.accent)
-            self.y = HEIGHT - 50
+            self.text(LEFT, self.high - 26, f'{self.title}  |  {self.subtitle}'[:150], 8, False, SOFT)
+            self.box(LEFT, self.high - 32, self.wide - LEFT - RIGHT, .8, self.accent)
+            self.y = self.high - 50
 
     def box(self, x, y, w, h, color):
         self.ops.append(f'{_rgb(color)} rg {x:.2f} {y:.2f} {w:.2f} {h:.2f} re f')
@@ -125,17 +146,17 @@ class Report:
     def heading(self, text, note='', keep=100):
         self.room(keep)
         self.y -= 8
-        self.outline.append((text, len(self.pages) - 1, self.y + 14))
+        self.outline.append((text, len(self.pages) - 1, self.y + 14, 0))
         self.text(LEFT, self.y, text, 12.5, True, self.head if self.head != 'FFFFFF' else INK)
         if note:
-            self.text(WIDTH - RIGHT, self.y, note, 8.5, False, SOFT, right=True)
+            self.text(self.wide - RIGHT, self.y, note, 8.5, False, SOFT, right=True)
         self.y -= 6
-        self.box(LEFT, self.y, WIDTH - LEFT - RIGHT, .6, LINE)
+        self.box(LEFT, self.y, self.wide - LEFT - RIGHT, .6, LINE)
         self.y -= 12
 
     def lines(self, texts, size=9.5):
         for t in texts:
-            for i, part in enumerate(wrap(t, size, WIDTH - LEFT - RIGHT - 14, most=8)):
+            for i, part in enumerate(wrap(t, size, self.wide - LEFT - RIGHT - 14, most=8)):
                 self.room(size + 5)
                 if not i:
                     self.box(LEFT + 1, self.y + 2, 3.5, 3.5, self.accent)
@@ -145,7 +166,7 @@ class Report:
 
     def table(self, headers, rows, money=(), limits=None, size=7.6):
         """A table over the full width; headings are repeated on every page. Returns the rows written."""
-        total = WIDTH - LEFT - RIGHT
+        total = self.wide - LEFT - RIGHT
         shown = [[('' if v is None else str(v)) for v in r] + [''] * (len(headers) - len(r)) for r in rows]
         sample = shown[:200]
         want = [max(max((width(w, size, True) for w in str(h).split()), default=0),
@@ -188,7 +209,7 @@ class Report:
         for n, ops in enumerate(self.pages, 1):
             self.ops = ops
             self.text(LEFT, 20, foot, 7.5, False, SOFT)
-            self.text(WIDTH - RIGHT, 20, f'{n} / {len(self.pages)}', 7.5, False, SOFT, right=True)
+            self.text(self.wide - RIGHT, 20, f'{n} / {len(self.pages)}', 7.5, False, SOFT, right=True)
         objects = [b'', b'', b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
                    b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>']
         kids, picture = [], b''
@@ -198,19 +219,36 @@ class Report:
             data = zlib.compress(colours, 9)
             objects.append(b'<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length %d /Filter /FlateDecode >>\nstream\n' % (w, h, len(data)) + data + b'\nendstream')
             picture = b' /XObject << /Logo %d 0 R >>' % len(objects)
-        for ops in self.pages:
+        held = [f'/Logo {len(objects)} 0 R'] if picture else []
+        for name, png in self.pictures.items():
+            objects.append(_png(png))
+            held.append(f'/{name} {len(objects)} 0 R')
+        picture = f" /XObject << {' '.join(held)} >>".encode() if held else b''
+        first = len(objects) + 2  # the object of the first page: a page comes after what is on it
+        for n, ops in enumerate(self.pages):
             data = zlib.compress('\n'.join(ops).encode('latin-1'), 9)
             objects.append(b'<< /Length %d /Filter /FlateDecode >>\nstream\n' % len(data) + data + b'\nendstream')
-            objects.append(b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>%s >> /Contents %d 0 R >>' % (WIDTH, HEIGHT, picture, len(objects)))
+            goes = b''.join(b'<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [%.1f %.1f %.1f %.1f] /Dest [%d 0 R /XYZ 0 %d 0] >> ' % (x, y, x + w, y + h, first + 2 * to, int(there)) for page, x, y, w, h, to, there in self.links if page == n)
+            objects.append(b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >> >>%s >> /Contents %d 0 R%s >>'
+                           % (self.wide, self.high, picture, len(objects), b' /Annots [' + goes + b']' if goes else b''))
             kids.append(len(objects))
         hold = lambda text: b'(' + encode(text).replace(b'\\', b'\\\\').replace(b'(', b'\\(').replace(b')', b'\\)') + b')'
         top = len(objects) + 1
         objects.append(b'')
-        for i, (text, page, y) in enumerate(self.outline):
-            at = top + 1 + i
-            near = (b' /Prev %d 0 R' % (at - 1) if i else b'') + (b' /Next %d 0 R' % (at + 1) if i + 1 < len(self.outline) else b'')
-            objects.append(b'<< /Title ' + hold(text) + b' /Parent %d 0 R /Dest [%d 0 R /XYZ 0 %d 0]' % (top, kids[page], int(y)) + near + b' >>')
-        objects[top - 1] = b'<< /Type /Outlines /Count %d' % len(self.outline) + (b' /First %d 0 R /Last %d 0 R' % (top + 1, top + len(self.outline)) if self.outline else b'') + b' >>'
+        up, last, under = [], {}, {}  # the entry each one belongs to, the last one of each level so far, and the entries under each
+        for i, entry in enumerate(self.outline):
+            level = min(entry[3], len(last))
+            last = {k: v for k, v in last.items() if k < level} | {level: i}
+            up.append(last.get(level - 1, -1))
+            under.setdefault(up[-1], []).append(i)
+        for i, (text, page, y, _) in enumerate(self.outline):
+            beside, mine = under[up[i]], under.get(i, [])
+            at = beside.index(i)
+            near = (b' /Prev %d 0 R' % (top + 1 + beside[at - 1]) if at else b'') + (b' /Next %d 0 R' % (top + 1 + beside[at + 1]) if at + 1 < len(beside) else b'')
+            more = b' /First %d 0 R /Last %d 0 R /Count %d' % (top + 1 + mine[0], top + 1 + mine[-1], -len(mine)) if mine else b''
+            objects.append(b'<< /Title ' + hold(text) + b' /Parent %d 0 R /Dest [%d 0 R /XYZ 0 %d 0]' % (top + 1 + up[i] if up[i] >= 0 else top, kids[page], int(y)) + near + more + b' >>')
+        outer = under.get(-1, [])
+        objects[top - 1] = b'<< /Type /Outlines /Count %d' % len(outer) + (b' /First %d 0 R /Last %d 0 R' % (top + 1 + outer[0], top + 1 + outer[-1]) if outer else b'') + b' >>'
         info = len(objects) + 1
         objects.append(b'<< /Title ' + hold(f'{self.title} {self.subtitle}') + b' /Producer (Project 17029) /CreationDate (D:' + stamp.strftime('%Y%m%d%H%M%S').encode() + b') >>')
         objects[0] = b'<< /Type /Catalog /Pages 2 0 R /Outlines %d 0 R >>' % top

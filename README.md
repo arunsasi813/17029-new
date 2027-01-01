@@ -1,3 +1,16 @@
+# User manual inside the app (version 2027.1.1)
+
+- **The i beside the title of every screen** (or **F1**) opens the guide of that screen at the right. It stays open while you work and follows you from screen to screen. Esc closes it.
+- **User Manual** in the menu under Setup, and the book at the top right, have the whole manual: what the app does, a first day, the words it uses, the month step by step, a table *How do I ... ?*, what can be undone, what to do when something does not work, and a guide for every screen. It has a search.
+- **Download as PDF** saves all of it, about 25 pages with contents, links and pictures, in the colours of the reports. Everybody can read and save it, viewers too.
+- The text is one file, [USER_MANUAL.md](USER_MANUAL.md). The screen, the guides and the PDF are made from it, so a change there changes all three. A test stops the build when a screen has no guide, or when the manual names a button that is not in the app.
+
+**Corrected from 2026.12.18:**
+
+- The columns of the **entry file** (Accounts & final remarks) could not be saved: the screen answered with an error. Nothing that was saved before was changed.
+- Only administrators could save a **layout** of the Exception Pool. Everybody can again keep their own.
+
+
 # Manual invoice file, layouts, limits, activity log and a new Overview (version 2026.12.18)
 
 ## Receivables Pending

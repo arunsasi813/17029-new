@@ -15,7 +15,7 @@ import version
 
 ROOT = Path(__file__).resolve().parent
 NAME = 'Project_17029_Desktop'
-PAGE_FILES = ('index.html', 'ui.css', 'ui.js', 'cases_ui.js', 'entry_ui.js', 'alloc_ui.js', 'values_ui.js', 'files_ui.js', 'chart_ui.js', 'dash_ui.js', 'close_ui.js', 'run_ui.js', 'reco_ui.js', 'note_ui.js', 'issue_ui.js', 'invoice_ui.js', 'limit_ui.js', 'line_ui.js', 'action_ui.js', 'layout_ui.js', 'origin_ui.js', 'month_ui.js', 'sub_ui.js', 'service_ui.js', 'review_ui.js', 'admin_ui.js', 'coord_ui.js')  # as appearance.FILES (test_appearance.py)
+PAGE_FILES = ('index.html', 'ui.css', 'ui.js', 'cases_ui.js', 'entry_ui.js', 'alloc_ui.js', 'values_ui.js', 'files_ui.js', 'chart_ui.js', 'dash_ui.js', 'close_ui.js', 'run_ui.js', 'reco_ui.js', 'note_ui.js', 'issue_ui.js', 'invoice_ui.js', 'limit_ui.js', 'line_ui.js', 'action_ui.js', 'layout_ui.js', 'origin_ui.js', 'guide_ui.js', 'month_ui.js', 'sub_ui.js', 'service_ui.js', 'review_ui.js', 'admin_ui.js', 'coord_ui.js')  # as appearance.FILES (test_appearance.py)
 
 
 def update(built, base):
@@ -60,6 +60,7 @@ def main():
         subprocess.run([str(python), '-m', 'pip', 'install', 'pyinstaller==6.11.1', 'pywebview==5.4', 'openpyxl==3.1.5', 'xlsxwriter==3.2.9', 'duckdb==1.5.6'], check=True, cwd=ROOT)
         subprocess.run([str(python), '-m', 'PyInstaller', '--onefile', '--windowed', '--noupx', '--collect-all', 'webview', '--hidden-import', 'duckdb', '--collect-submodules', 'duckdb', '--name', NAME,
                         *(part for name in PAGE_FILES for part in ('--add-data', f'{ROOT / name}{os.pathsep}.')),
+                        '--add-data', f'{ROOT / "USER_MANUAL.md"}{os.pathsep}.', '--add-data', f'{ROOT / "guide"}{os.pathsep}guide',  # guide.py
                         '--add-data', f'{ROOT / "assets" / "logo.png"}{os.pathsep}assets', '--icon', str(ROOT / 'assets' / 'app.ico'),
                         '--version-file', str(version.write_resource(base / 'version.txt')),
                         '--distpath', str(base / 'out'),

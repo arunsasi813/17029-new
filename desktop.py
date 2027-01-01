@@ -1133,6 +1133,9 @@ def _check_computations(home):
         good('opening-total',sub='M205',period='2027-03',closing='250.00')
         made=good('part-file',text='Subnominal\tDocument Number\tAccounted Value (AED)\nM205\t2858000001\t100.00')
         good('part-add',proof=made['proof'],reason='Self-test')
+        import guide
+        guide.save(home,home/'manual.pdf');drawn=(home/'manual.pdf').read_bytes().count(b'/Subtype /Image')  # the text and the pictures of the manual are in the EXE
+        if drawn!=len({b['name'] for c in guide.book() for s in c['sections'] for b in s['blocks'] if b['t']=='img'}):raise RuntimeError('The pictures of the user manual are missing.')
         done=good('compute-start',subs='M164,M205',kinds='reissue,registers,others')
         if done['done']!=6 or good('part-list')[0]['left']!='150.00':raise RuntimeError(f'Computation check failure: {done["text"]}')
     finally:b._close()
