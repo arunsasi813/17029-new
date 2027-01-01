@@ -517,7 +517,8 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None,
      nextflag="CASE WHEN next_source<>'' THEN 'Yes' ELSE '' END",next='next_period',source='next_source',linked=f"coalesce({related.LINKED.format('item.')},'')",account='label_of(line_uid,0)' if given else "''",entry='label_of(line_uid,1)' if given else "''",
      order=order_codes.SQL.format('item.line_uid'),**dict(zip(('comment2','notes2'),more_notes.sql('item.line_uid'))),shared=told or "''",taken=taken or "''",issue=groups or "''",age='age_of(gl_date,period)')
     spec=layout['spec'] if layout else dict(columns=[[k,''] for k in layouts.USUAL if k not in layouts.MAYBE or dict(shared=told,taken=taken,issue=groups)[k]],registers='beside',values=None)
-    keys=[k for k,_ in spec['columns']]
+    order=layouts.ordered(spec);keys=[f'{x[0]}{i}' if len(x)==3 else x[0] for i,x in enumerate(order)]  # text3: a fixed text in the fourth column
+    holds.update({k:"'"+x[2].replace("'","''")+"'" for k,x in zip(keys,order) if len(x)==3})
     if 'age' in keys:
      import reports,years
      today=years.age_day(c);ages={}
@@ -529,13 +530,13 @@ def export_data(home,kind,sub,period,dest,doc='',remark='',account='',hide=None,
     values=[[k,h] for k,h in (spec['values'] if spec['values'] is not None else [[k,''] for k in names]) if k in names];only=[k for k,_ in values]
     def write(title,keys,shown,beside):
      # shown: the headings; beside: whether the values of the registers follow
-     heads=[layouts.COLUMNS[k][0] for k in keys]
+     heads=[layouts.COLUMNS[k][0] if k in layouts.COLUMNS else 'Text' for k in keys]  # what a column holds; a fixed text is a text whatever it is called
      b.sheet(title,[*heads,*(names[k] for k in only)] if beside else heads,lambda cells:cells.rows(c,[holds[k] for k in keys],tail,params,whole=[i for i,k in enumerate(keys) if k=='id'],more=register_values.ready(home,c,cells,len(keys),tail,params,hide,only=only) if beside else None),
       [*(i for i,k in enumerate(keys) if k in ('fc','aed')),*(len(keys)+i for i,k in enumerate(only) if beside and names[k].endswith((' AED',' FC')))],shown=shown,banner=layouts.WARNING)
-    own=[h or layouts.COLUMNS[k][0] for k,h in spec['columns']];theirs=[h or names[k] for k,h in values]
+    own=[x[1] or layouts.COLUMNS[x[0]][0] for x in order];theirs=[h or names[k] for k,h in values]
     write('Exception Pool',keys,own+theirs if where_to=='beside' and only else own,where_to=='beside' and bool(only))
     if where_to=='sheet' and only:
-     with_=[('sub','Subnominal'),('doc','Document'),('uid','Line ID'),('aed','Accounted AED')];called=dict(spec['columns']);write('Registers and conjunction',[k for k,_ in with_],[called.get(k) or h for k,h in with_]+theirs,True)
+     with_=[('sub','Subnominal'),('doc','Document'),('uid','Line ID'),('aed','Accounted AED')];called={x[0]:x[1] for x in spec['columns']};write('Registers and conjunction',[k for k,_ in with_],[called.get(k) or h for k,h in with_]+theirs,True)
     if more:return Path(dest).name  # the other sheets are about whole subnominals
     sheet('Monthly No-Line Variances',('Subnominal','Period','OF minus generated AED','Reason','Local account'),query(c,"SELECT sub,period,residual,reason,actor FROM variance_release WHERE mode='no-line'",(('sub',sub),('period',period))))
     sheet('Offset No-Line Differences',GROUP_HEAD,query(c,"SELECT * FROM offset_group WHERE mode='no-line' AND unrepresented<>'0' AND NOT EXISTS (SELECT 1 FROM group_reversal WHERE child=offset_group.id)",(('sub',sub),)))

@@ -20,24 +20,31 @@
     function fill() { options(pick, [[0, 'As delivered'], ...data.rows.map(r => [r.id, `${r.name}${r.mine ? '' : ` (${by(r.owner)})`}${r.all ? ' · default for everyone' : ''}${r.id === data.now ? ' · in use' : ''}`])], at); }
     pick.onchange = () => start(Number(pick.value));
     /* A list of columns: the chosen ones first, in their order. part: columns, or values of the registers. */
-    function columns(part, known, all) {
-      const list = node('ul', { class: 'pool-layout-list' }), chosen = () => spec[part] || [...known.keys()].map(k => [k, '']);
-      const put = next => { spec[part] = next; }, redraw = () => {
-        const on = new Map(chosen()), words = part === 'columns' ? find.value.trim().toLowerCase() : '', fits = k => !words || (known.get(k) + ' ' + (on.get(k) || '')).toLowerCase().includes(words);
-        const item = (k, i) => {
-          const tick = node('input', { type: 'checkbox', 'aria-label': known.get(k), onchange: () => { put(tick.checked ? [...chosen(), [k, '']] : chosen().filter(x => x[0] !== k)); redraw(); } }); tick.checked = on.has(k);
-          const shift = step => () => { const next = [...chosen()], j = next.findIndex(x => x[0] === k), to = j + step; if (to < 0 || to >= next.length) return; [next[j], next[to]] = [next[to], next[j]]; put(next); redraw(); list.querySelector(`[data-key="${k}"] button:${step < 0 ? 'first' : 'last'}-of-type`)?.focus(); };
-          const li = node('li', { 'data-key': k, 'data-on': on.has(k) ? '1' : '0', draggable: on.has(k) ? 'true' : null }, node('label', { class: 'inline-switch' }, tick, node('span', { text: known.get(k) })), on.has(k) ? input('head', { value: on.get(k) || '', placeholder: 'Heading as it is', maxlength: '60', 'aria-label': `Heading of ${known.get(k)}`, oninput: e => { chosen().find(x => x[0] === k)[1] = e.target.value; put(chosen()); } }) : node('span'), on.has(k) ? node('span', { class: 'layout-move' }, button('↑', shift(-1), { 'aria-label': `${known.get(k)} up`, disabled: !i }), button('↓', shift(1), { 'aria-label': `${known.get(k)} down`, disabled: i === on.size - 1 })) : node('span'));
-          li.ondragstart = e => { moved = [part, k]; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', k); }; li.ondragover = e => { if (moved?.[0] === part && on.has(k) && moved[1] !== k) { e.preventDefault(); li.dataset.over = '1'; } }; li.ondragleave = () => { delete li.dataset.over; };
-          li.ondrop = e => { e.preventDefault(); const next = chosen().filter(x => x[0] !== moved[1]), own = chosen().find(x => x[0] === moved[1]); next.splice(next.findIndex(x => x[0] === k), 0, own); put(next); redraw(); }; return li;
-        };
-        list.replaceChildren(...[...on.keys()].filter(k => known.has(k)).filter(fits).map(item), ...[...known.keys()].filter(k => !on.has(k) && fits(k)).map(item));
+    function columns(part, known) {
+      const list = node('ul', { class: 'layout-list' }), own = x => x[0] === 'text', put = next => { spec[part] = next; };  // own: a column with a fixed text, [text, heading, what stands in it]
+      const chosen = () => spec[part] || [...known.keys()].map(k => [k, '']), place = x => chosen().indexOf(x), called = x => own(x) ? 'the fixed text' : known.get(x[0]);
+      const move = (x, step) => () => { const next = [...chosen()], at = next.indexOf(x), to = at + step; if (to < 0 || to >= next.length) return; next.splice(at, 1); next.splice(to, 0, x); put(next); redraw(); list.querySelector('[data-moved] .layout-move button:' + (step < 0 ? 'first' : 'last') + '-of-type')?.focus(); };
+      let last = null; const shift = (x, step) => () => { last = x; move(x, step)(); last = null; };
+      const arrows = x => node('span', { class: 'layout-move' }, button('↑', shift(x, -1), { 'aria-label': `${called(x)} up`, disabled: !place(x) }), button('↓', shift(x, 1), { 'aria-label': `${called(x)} down`, disabled: place(x) === chosen().length - 1 }));
+      const head = (x, hint) => input('head', { value: x[1] || '', placeholder: hint, maxlength: '60', 'aria-label': `Heading of ${called(x)}`, oninput: e => { x[1] = e.target.value; } });
+      /* Dragging puts a column before the one it is dropped on. */
+      const drag = (li, x) => {
+        li.ondragstart = e => { moved = [part, x]; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', x[0]); }; li.ondragover = e => { if (moved?.[0] === part && moved[1] !== x) { e.preventDefault(); li.dataset.over = '1'; } }; li.ondragleave = () => { delete li.dataset.over; };
+        li.ondrop = e => { e.preventDefault(); if (moved?.[0] !== part) return; const next = chosen().filter(y => y !== moved[1]); next.splice(next.indexOf(x), 0, moved[1]); put(next); redraw(); }; return li;
       };
-      if (!spec[part]) spec[part] = chosen(); redraw(); find.oninput = part === 'columns' ? redraw : find.oninput; return list;
+      const taken = x => own(x)
+        ? node('li', { class: 'layout-text', 'data-on': '1', draggable: 'true', 'data-moved': x === last ? '1' : null }, node('span', { class: 'layout-fixed' }, button('×', () => { put(chosen().filter(y => y !== x)); redraw(); }, { class: 'close-x', 'aria-label': 'Take the fixed text out', title: 'Take it out' }), input('text', { value: x[2] || '', placeholder: 'The text, or empty to fill in by hand', maxlength: '250', 'aria-label': 'Fixed text', oninput: e => { x[2] = e.target.value; } })), head(x, 'Heading'), arrows(x))
+        : node('li', { 'data-key': x[0], 'data-on': '1', draggable: 'true', 'data-moved': x === last ? '1' : null }, tick(x[0], true), head(x, 'Heading as it is'), arrows(x));
+      const tick = (k, is) => { const t = node('input', { type: 'checkbox', 'aria-label': known.get(k), onchange: () => { put(t.checked ? [...chosen(), [k, '']] : chosen().filter(x => x[0] !== k)); redraw(); } }); t.checked = is; return node('label', { class: 'inline-switch' }, t, node('span', { text: known.get(k) })); };
+      function redraw() {
+        const words = part === 'columns' ? find.value.trim().toLowerCase() : '', fits = text => !words || text.toLowerCase().includes(words), there = chosen().filter(x => own(x) || known.has(x[0]));
+        list.replaceChildren(...there.filter(x => fits(own(x) ? `${x[1]} ${x[2]}` : `${known.get(x[0])} ${x[1] || ''}`)).map(x => drag(taken(x), x)), ...[...known.keys()].filter(k => !there.some(x => x[0] === k) && fits(known.get(k))).map(k => node('li', { 'data-key': k, 'data-on': '0' }, tick(k, false), node('span'), node('span'))));
+      }
+      if (!spec[part]) spec[part] = chosen(); redraw(); if (part === 'columns') find.oninput = redraw; return list;
     }
     function draw() {
       fill(); const r = row(), own = r?.mine || r && admin(), name = input('name', { value: r?.mine ? r.name : '', maxlength: '60', placeholder: 'Name of the layout' }), shared = node('input', { type: 'checkbox' }); shared.checked = !!r?.shared && r.mine;
-      const parts = [node('div', { class: 'layout-side' }, node('div', { class: 'layout-tools' }, node('h3', { text: 'Columns' }), find, button('All', () => { spec.columns = [...spec.columns, ...[...usual.keys()].filter(k => !spec.columns.some(x => x[0] === k)).map(k => [k, ''])]; draw(); }), button('As delivered', () => { spec = { ...spec, ...delivered() }; draw(); })), columns('columns', usual))];
+      const parts = [node('div', { class: 'layout-side' }, node('div', { class: 'layout-tools' }, node('h3', { text: 'Columns' }), find, button('All', () => { spec.columns = [...spec.columns, ...[...usual.keys()].filter(k => !spec.columns.some(x => x[0] === k)).map(k => [k, ''])]; draw(); }), button('As delivered', () => { spec = { ...spec, ...delivered() }; draw(); }), kind === 'excel' ? button('Add a fixed text', () => { spec.columns = [['text', '', ''], ...spec.columns]; find.value = ''; draw(); body.querySelector('.layout-text [name=head]').focus(); }, { title: 'A column of your own with the same text on every line, or an empty one to fill in by hand' }) : ''), columns('columns', usual))];
       if (kind === 'screen') parts.push(node('div', { class: 'layout-side' }, node('h3', { text: 'Filters above the list' }), node('p', { class: 'sub', text: 'A filter finds a part of what the column shows; % and * work as elsewhere.' }), node('div', { class: 'layout-ticks' }, ...[...FIELDS.map(([k, t]) => [k, t]), ...data.filters.filter(([k]) => !['remarks', 'account', 'order'].includes(k))].map(([k, t]) => { const x = node('input', { type: 'checkbox', onchange: () => { spec.filters = x.checked ? [...spec.filters, k] : spec.filters.filter(f => f !== k); } }); x.checked = spec.filters.includes(k); return node('label', { class: 'inline-switch' }, x, node('span', { text: t })); }))));
       else {
         const values = node('div'), where = options(node('select', { 'aria-label': 'Values of the registers' }), data.registers, spec.registers || 'beside'), show = () => { spec.registers = where.value; values.replaceChildren(...(where.value === 'none' || !names.size ? [] : [columns('values', names)])); }; where.onchange = show;
@@ -45,7 +52,7 @@
       }
       body.replaceChildren(node('div', { class: 'layout-parts' }, ...parts), node('div', { class: 'forms layout-name' }, field('Name', name), node('label', { class: 'inline-switch' }, shared, node('span', {}, 'Everyone can see and use it', node('small', { text: 'Only you can change it' })))));
       const send = (extra, buttons) => work(buttons, status, 'pool-layout-save', { kind, name: name.value, shared: shared.checked ? '1' : '0', spec: JSON.stringify(clean()), ...extra }, async x => { await again(x.layout); done?.(x.layout); });
-      const clean = () => ({ ...spec, columns: spec.columns.map(([k, h]) => [k, (h || '').trim()]), ...(spec.values ? { values: spec.values.length === names.size && spec.values.every(([k, h], i) => !h && [...names.keys()][i] === k) ? null : spec.values.map(([k, h]) => [k, (h || '').trim()]) } : {}) });
+      const clean = () => ({ ...spec, columns: spec.columns.map(([k, h, t]) => k === 'text' ? [k, (h || '').trim(), (t || '').trim()] : [k, (h || '').trim()]), ...(spec.values ? { values: spec.values.length === names.size && spec.values.every(([k, h], i) => !h && [...names.keys()][i] === k) ? null : spec.values.map(([k, h]) => [k, (h || '').trim()]) } : {}) });
       const need = () => { if (name.value.trim()) return true; status.textContent = 'Give the layout a name.'; name.focus(); return false; };
       const useIt = button(at ? 'Use it' : 'Use the columns as delivered', () => work(useIt, status, 'pool-layout-use', { kind, layout: at }, async () => { await again(at); done?.(at); status.textContent = `The ${said[kind]} uses it for you from now on.`; }));
       foot.replaceChildren(status, button('Close', () => box.close()), ...[

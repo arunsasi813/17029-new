@@ -62,6 +62,15 @@ class Files(Home):
         w = self.book(dict(SPEC, columns=[['aed', ''], ['age', ''], ['id', 'No']], registers='beside', values=[['raf', 'RAF value'], ['next', '']])); self.assertEqual([c.value for c in w['Exception Pool'][2]][:5], ['Accounted AED', 'Age', 'No', 'RAF value', 'Conjunction ticket']); self.assertIsInstance(w['Exception Pool']['C3'].value, int); self.assertIn('month', w['Exception Pool']['B3'].value)
         w = self.book(dict(SPEC, registers='sheet')); ws = w['Registers and conjunction']; self.assertEqual(([c.value for c in ws[2]][:4], ws['A1'].value, ws.max_row), (['Subnominal', 'Ticket', 'Line ID', 'Amount'], layouts.WARNING, 5)); self.assertEqual(len([c for c in ws[2] if c.value]), 4 + len(layouts.registers({'others'}))); self.assertNotIn('Registers and conjunction', self.book(SPEC).sheetnames)
 
+    def test_fixed_texts(self):
+        spec = dict(columns=[['text', 'Team', "Ana's desk"], ['doc', ''], ['text', 'Checked by', ''], ['aed', 'Amount'], ['text', 'Amount FC', '0123']], registers='none'); kept = layouts.clean('excel', spec)
+        self.assertEqual((kept['columns'], kept['texts']), ([['doc', ''], ['aed', 'Amount']], [[0, 'Team', "Ana's desk"], [2, 'Checked by', ''], [4, 'Amount FC', '0123']])); self.assertEqual(layouts.ordered(kept), spec['columns'])  # an earlier version reads the columns alone
+        ws = self.book(spec)['Exception Pool']; self.assertEqual([[c.value for c in r] for r in ws.iter_rows(min_row=2, max_row=3, max_col=5)], [['Team', 'Document', 'Checked by', 'Amount', 'Amount FC'], ["Ana's desk", 2858000001, None, 10, '0123']])
+        ident = layouts.save(self.home, dict(kind='excel', name='T', spec=json.dumps(spec)), ANA, False)['layout']; self.assertEqual([x['spec']['columns'] for x in layouts.listing(self.home, 'excel', ANA)['rows'] if x['id'] == ident], [spec['columns']])
+        for bad, why in (([['text', '', 'x'], ['doc', '']], 'needs a heading'), ([['text', 'A', 'x' * 251], ['doc', '']], 'at most 250'), ([['text', 'Document', 'x'], ['doc', '']], 'Two columns'), ([['text', 'A', 'x']], 'at least one'), ([['doc', ''], *([['text', f'T{n}', ''] for n in range(21)])], 'At most 20')):
+            with self.assertRaisesRegex(ValueError, why): layouts.clean('excel', dict(columns=bad))
+        with self.assertRaisesRegex(ValueError, 'Only the Excel'): layouts.clean('screen', dict(columns=[['doc', ''], ['text', 'A', '']]))
+
     def test_filters(self):
         docs = lambda **f: [r[0].value for r in self.book(SPEC, filters=f)['Exception Pool'].iter_rows(min_row=3)]
         self.assertEqual((docs(comment='sent'), docs(comment='sent', tag='refund'), docs(inv='I2'), docs(aed='30'), docs()), ([2858000001, 2858000003], [], [2858000002], [2858000003], [2858000001, 2858000002, 2858000003]))

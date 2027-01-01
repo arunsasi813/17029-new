@@ -4,6 +4,9 @@ A layout belongs to who made it. It can be shown to everyone, who can then use i
 choice; without one the default an administrator set for everyone; without that the columns as delivered. A layout of the screen also says by which
 columns the list can be filtered; one of the Excel file, where the values of the registers go (REGISTERS) and which of them.
 
+A layout of the Excel file can also have columns with a fixed text of one's own (TEXT): a heading, and the same text on every line, or none for a column to fill in by hand.
+They are kept beside the columns, with their place, so that an earlier version of the app leaves them out and reads the rest.
+
 COLUMNS names each column by a key. A layout keeps the keys, and a heading only where somebody changed it, so that a new version can add columns.
 """
 import json
@@ -37,6 +40,7 @@ FILTERS = ('tag', 'branch', 'inv', 'ofdoc', 'ccy', 'fc', 'aed', 'gl', 'uid', 'co
 FIELDS = ('sub', 'period', 'doc', 'remark', 'account', 'order')  # the fields of the screen as delivered
 REGISTERS = {'beside': 'Beside the columns', 'sheet': 'On a sheet of their own', 'none': 'Left out'}
 NAME, HEAD = 60, 60  # letters
+TEXT, TEXTS, LONG = 'text', 20, 250  # the key of a column with a fixed text in the order of a layout: [TEXT, heading, text]; how many; letters of the text
 
 
 def prepare(c):
@@ -75,10 +79,22 @@ def clean(kind, spec):
             out.append([key, '' if head == known[key] else head])
         return out
     known = dict(offered(kind))
-    columns = listed(spec.get('columns'), known, 'columns')
+    order = [x for x in spec.get('columns') or ()] if isinstance(spec.get('columns'), list) else []
+    own = lambda x: isinstance(x, list) and len(x) == 3 and x[0] == TEXT
+    columns, texts = listed([x for x in order if not own(x)], known, 'columns'), []
+    for at, x in enumerate(order):
+        if own(x):
+            head, text = (' '.join(str(v or '').split()) for v in x[1:])
+            if not head or len(head) > HEAD or len(text) > LONG:
+                raise ValueError(f'A column with a fixed text needs a heading of at most {HEAD} characters, and its text has at most {LONG}.')
+            texts.append([at, head, text])
+    if texts and kind != 'excel':
+        raise ValueError('Only the Excel file can have columns with a fixed text.')
+    if len(texts) > TEXTS:
+        raise ValueError(f'At most {TEXTS} columns can have a fixed text.')
     if not columns:
         raise ValueError('Choose at least one column.')
-    heads = [h or known[k] for k, h in columns]
+    heads = [*(h or known[k] for k, h in columns), *(head for _, head, _ in texts)]
     if kind == 'screen':
         filters = [f for f in spec.get('filters') or () if f in FILTERS or f in FIELDS]
         return dict(columns=columns, filters=list(dict.fromkeys(filters)))
@@ -92,7 +108,15 @@ def clean(kind, spec):
     twice = [h for h in heads if [x.casefold() for x in heads].count(h.casefold()) > 1]
     if twice:
         raise ValueError(f'Two columns are called "{twice[0]}". Give each its own heading.')
-    return dict(columns=columns, registers=where, values=values)
+    return dict(columns=columns, registers=where, values=values, **(dict(texts=texts) if texts else {}))
+
+
+def ordered(spec):
+    """The columns of a layout in their order, [key, own heading] and [TEXT, heading, text]."""
+    out = [list(x) for x in spec['columns']]
+    for at, head, text in spec.get('texts') or ():
+        out.insert(at, [TEXT, head, text])
+    return out
 
 
 def _uses(c, kind):
@@ -120,12 +144,17 @@ def find(c, kind, ident, actor):
     return dict(id=r['id'], name=r['name'], spec=json.loads(r['spec']))
 
 
+def _open(spec):
+    """A layout as the screen has it: with the fixed texts among its columns."""
+    return {**{k: v for k, v in spec.items() if k != 'texts'}, 'columns': ordered(spec)}
+
+
 def listing(home, kind, actor, hide=()):
     if kind not in KINDS:
         raise ValueError('Choose a layout of the screen or of the Excel file.')
     with closing(offsets.connect(home)) as c:
         uses, now = _uses(c, kind), chosen(c, kind, actor)
-        rows = [dict(id=r['id'], name=r['name'], owner=r['owner'], shared=bool(r['shared']), mine=_key(r['owner']) == _key(actor), all=uses.get('') == r['id'], spec=json.loads(r['spec']))
+        rows = [dict(id=r['id'], name=r['name'], owner=r['owner'], shared=bool(r['shared']), mine=_key(r['owner']) == _key(actor), all=uses.get('') == r['id'], spec=_open(json.loads(r['spec'])))
                 for r in c.execute('SELECT * FROM pool_layout WHERE kind=? ORDER BY name COLLATE NOCASE,id', (kind,)) if r['shared'] or _key(r['owner']) == _key(actor) or uses.get('') == r['id']]
     out = dict(kind=kind, rows=rows, now=now['id'] if now else 0, own=_key(actor) in uses, everyone=uses.get('', 0), columns=offered(kind))
     if kind == 'excel':
