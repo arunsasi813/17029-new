@@ -64,8 +64,30 @@ class Tags(App):
         accounts.save_account(self.home, dict(key='RAF', nominal='16064', sub='Z', name='RAF'), 'boss')
         self.op('tag-give', uids=f'{self.a},{self.c}', account='RAF')
         q = dict(sub='M164', remark='Reviewed entry to be generated', share='1'); x = self.op('entry-preview', **q); d = self.op('entry-generate', **q, proof=x['proof'])
-        self.assertEqual((d['told'], self.shared('M692')[0]), (1, f'M164: Entry {d["id"]} taken'))
+        self.assertEqual((d['told'], self.shared('M692')[0]), (1, f'M164: Entry {d["id"]} taken (for information)'))
         self.op('entry-cancel', id=d['id'], reason='Wrong'); self.assertIsNone(self.shared('M692'))
+
+    def entry(self, **more):
+        """An entry of M164: document …1 to another nominal, document …3 to M205. M692 has both open, M205 only …3. Returns its ID and how many were told."""
+        import accounts
+        accounts.save_account(self.home, dict(key='RAF', nominal='16064', sub='Z', name='RAF'), 'boss'); self.op('tag-give', uids=self.a, account='RAF'); self.op('tag-give', uids=self.d, account='TRANSFER', to='M205')
+        q = dict(sub='M164', remark='Reviewed entry to be generated', **more); d = self.op('entry-generate', **q, proof=self.op('entry-preview', **q)['proof']); return d['id'], d['told']
+
+    def test_an_entry_speaks_only_to_the_subnominals_chosen_in_it(self):
+        self.item('2858000001', '7.00', 'M205'); ident, told = self.entry(); self.assertEqual(told, 0); self.assertEqual((self.shared('M692'), self.shared('M205'), self.op('entry-todo')['tags']), (None, None, []))
+        self.assertEqual([r[:4] for r in self.op('entry-allocations', show='all')['rows']], [[ident, 'M164', 'M205', '2858000003']])  # M205 has …1 open as well, but only …3 is brought to it
+        r = self.op('pool-list', pending='0', sub='M205', page=0, size=25); self.assertEqual([(x[4], t[2]) for x, t in zip(r['rows'], r['tags'])], [('2858000003', f'From M164 {ident}: 30.00'), ('2858000001', '')])
+
+    def test_tags_of_an_earlier_version_are_for_those_the_entry_goes_to(self):
+        ident, _ = self.entry()
+        for doc in ('2858000001', '2858000003'): self.save("INSERT INTO shared_tag(sub,doc,tag,entry,actor) VALUES('M164',?,?,?,'x')", doc, f'Entry {ident} taken', ident)
+        self.assertEqual((self.shared('M692'), self.shared('M205')), (None, [f'M164: Entry {ident} taken'])); self.assertEqual(self.op('entry-todo')['tags'], [['M205', 1, 'M164']])
+        self.assertEqual([(x[0], x[3]) for x in self.op('share-list', way='in', page=0, size=25)['rows']], [('2858000003', 'M205')]); self.assertEqual([(x[0], x[3]) for x in self.op('share-list', way='out', page=0, size=25)['rows']], [('2858000003', 'M205'), ('2858000001', 'Nobody sees it')])
+        dest = self.home / 'p.xlsx'; self.picks(dest); self.op('export-pool'); w = load_workbook(dest); rows = list(w['Exception Pool'].values)[1:]; w.close(); at, sub = rows[0].index(shared_tags.NAME), rows[0].index('Subnominal'); self.assertEqual([x[sub] for x in rows[1:] if x[at]], ['M205'])
+
+    def test_the_others_are_told_for_information_when_it_is_ticked(self):
+        ident, told = self.entry(share='1'); said = f'M164: Entry {ident} taken (for information)'; self.assertEqual((told, self.shared('M692'), self.shared('M205')), (2, [said, said], None))  # M205 has it under Allocation
+        self.assertEqual(self.op('entry-todo')['tags'], [['M692', 2, 'M164']]); self.op('entry-cancel', id=ident, reason='Wrong'); self.assertEqual((self.shared('M692'), self.op('entry-todo')['tags']), (None, []))
 
     def test_a_person_with_one_subnominal(self):
         with self.assertRaisesRegex(ValueError, 'outside'):

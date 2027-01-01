@@ -2,7 +2,10 @@
 
 Somebody who took the entry of a document, or knows what is done about it, tells the others: the tag stands beside the document in their
 Exception Pool, in a column of its own, as information. No amount and no match depends on it. A subnominal has one tag for a document;
-sharing again takes its place. The final remark, the account with its entry, or a text can be shared, and an entry can tell it by itself.
+sharing again takes its place. The final remark, the account with its entry, or a text can be shared.
+
+An entry speaks only to the subnominals that were chosen in it, and only about the documents they receive: that is the Allocation
+(allocations.py), not a tag. Who generates it can tick that the others with the same documents are told for information (NOTE).
 
 An administrator can switch it off (switches.py): nothing is shown and nothing can be shared then, and the tags stay.
 """
@@ -26,6 +29,7 @@ WHAT = {'remark': 'The final remark of the lines', 'account': 'The account and t
 MOST = 20_000   # documents shared in one go
 SHOW = 200
 LONGEST = 300
+NOTE = ' (for information)'  # ends the tag of an entry that is told to subnominals it does not go to
 LOOK_HEAD = ('Document', 'Subnominal', 'Tag', 'Open in')
 HEADS = {'in': ('Document', 'From', 'Tag', 'For', 'Open lines', 'Open AED', 'Shared on (UTC)', 'By'), 'out': ('Document', 'From', 'Tag', 'Open in', 'Entry', 'Shared on (UTC)', 'By')}
 KEY = offsets.TEN
@@ -54,15 +58,27 @@ def text(value):
 
 # ---- what others shared ------------------------------------------------------------------------------
 
+def _receivers(c, entries):
+    """{(entry, subnominal, document)} these entries take an amount to."""
+    return {(r[0], r[1], key(r[2])) for r in c.execute('SELECT entry,sub,doc FROM entry_transfer WHERE entry IN (SELECT value FROM json_each(?))', (json.dumps(sorted(entries)),))} if entries else set()
+
+
+def _meant(entry, tag, doc, sub, receivers):
+    """Whether a tag is for a subnominal. Versions before 2027.1.3 told every subnominal with the document that an entry was taken, also those
+    it does not go to: such a tag is only for those it goes to. One for information is for the others."""
+    return not entry or ((entry, sub, doc) in receivers) != tag.endswith(NOTE)
+
+
 def beside(c, rows):
     """For pool lines, given as (subnominal, document), what other subnominals shared about each: 'M164: Entry taken'. '' where there is none."""
     docs = {key(doc) for _, doc in rows if doc}
     if not docs or not switches.on(c, SWITCH):
         return [''] * len(rows)
     found = {}
-    for sub, doc, tag in c.execute('SELECT sub,doc,tag FROM shared_tag WHERE doc IN (SELECT value FROM json_each(?)) ORDER BY length(sub),sub', (json.dumps(sorted(docs)),)):
-        found.setdefault(doc, []).append((sub, tag))
-    return ['; '.join(f'{s}: {tag}' for s, tag in found.get(key(doc), ()) if s != sub) if doc else '' for sub, doc in rows]
+    for sub, doc, tag, entry in c.execute('SELECT sub,doc,tag,entry FROM shared_tag WHERE doc IN (SELECT value FROM json_each(?)) ORDER BY length(sub),sub', (json.dumps(sorted(docs)),)):
+        found.setdefault(doc, []).append((sub, tag, entry))
+    to = _receivers(c, {x[2] for some in found.values() for x in some if x[2]})
+    return ['; '.join(f'{s}: {tag}' for s, tag, entry in found.get(key(doc), ()) if s != sub and _meant(entry, tag, key(doc), sub, to)) if doc else '' for sub, doc in rows]
 
 
 def sql(c, line='item.'):
@@ -70,9 +86,10 @@ def sql(c, line='item.'):
     if not switches.on(c, SWITCH) or not c.execute('SELECT 1 FROM shared_tag LIMIT 1').fetchone():
         return ''
     known = {}
-    for sub, doc, tag in c.execute('SELECT sub,doc,tag FROM shared_tag ORDER BY length(sub),sub'):
-        known.setdefault(doc, []).append((sub, tag))
-    c.create_function('tag_beside', 2, lambda sub, doc: '; '.join(f'{s}: {tag}' for s, tag in known.get(key(doc), ()) if s != sub) if doc else '')
+    for sub, doc, tag, entry in c.execute('SELECT sub,doc,tag,entry FROM shared_tag ORDER BY length(sub),sub'):
+        known.setdefault(doc, []).append((sub, tag, entry))
+    to = _receivers(c, {x[2] for some in known.values() for x in some if x[2]})
+    c.create_function('tag_beside', 2, lambda sub, doc: '; '.join(f'{s}: {tag}' for s, tag, entry in known.get(key(doc), ()) if s != sub and _meant(entry, tag, key(doc), sub, to)) if doc else '')
     return f'tag_beside({line}sub,{line}doc)'
 
 
@@ -179,12 +196,13 @@ def share(home, q, actor, allowed=None):
 
 
 def by_entry(c, sub, ident, docs, actor):
-    """Within a save: an entry was generated for these documents of a subnominal. Returns how many of them the others are told about."""
+    """Within a save: an entry was generated for these documents of a subnominal, and the others that have them open are told for information, without
+    those it goes to: they have it under Allocation. Returns how many documents they are told about."""
     if not switches.on(c, SWITCH):
         return 0
     docs = {key(d) for d in docs if d}
-    found = _elsewhere(c, docs)
-    tags = {(sub, d): f'Entry {ident} taken' for d in docs if set(found.get(d, ())) - {sub}}
+    found, to = _elsewhere(c, docs), _receivers(c, {ident})
+    tags = {(sub, d): f'Entry {ident} taken{NOTE}' for d in docs if any(s != sub and (ident, s, d) not in to for s in found.get(d, ()))}
     _put(c, tags, actor, ident)
     return len(tags)
 
@@ -225,6 +243,9 @@ def _here(c, allowed, sub=''):
     c.execute(f"""CREATE TEMP TABLE tag_in AS SELECT id,to_sub,count(*) AS lines,sum(v) AS v FROM (
         SELECT t.id AS id,i.sub AS to_sub,{v} AS v FROM main.shared_tag t CROSS JOIN main.item i ON i.doc=t.doc WHERE i.sub<>t.sub AND +i.{OPEN}{mine}
         UNION ALL SELECT t.id,i.sub,{v} FROM main.shared_tag t CROSS JOIN main.item i ON substr(i.doc,-10)=t.doc AND length(i.doc)>=13 WHERE i.sub<>t.sub AND +i.{OPEN} AND {KEY.format('i.doc')}=t.doc{mine}) GROUP BY id,to_sub""", (*args, *args))
+    told = c.execute("SELECT n.rowid,t.entry,t.tag,t.doc,n.to_sub FROM temp.tag_in n JOIN main.shared_tag t ON t.id=n.id WHERE t.entry<>''").fetchall()
+    to = _receivers(c, {r[1] for r in told})
+    c.executemany('DELETE FROM temp.tag_in WHERE rowid=?', ((r[0],) for r in told if not _meant(r[1], r[2], r[3], r[4], to)))
 
 
 UNSEEN = 'n.id>coalesce((SELECT s.upto FROM main.shared_tag_seen s WHERE s.sub=n.to_sub),0)'
@@ -255,8 +276,9 @@ def listing(home, q, allowed=None):
             total = c.execute(f'SELECT count(*) FROM shared_tag{where}', args).fetchone()[0]
             page = min(page, max(0, (total - 1) // size))
             found = c.execute(f'SELECT doc,sub,tag,entry,substr(at,1,16),actor FROM shared_tag{where} ORDER BY id DESC LIMIT ? OFFSET ?', (*args, size, page * size)).fetchall()
-            open_ = _elsewhere(c, {r[0] for r in found})
-            out = dict(rows=[[r[0], r[1], r[2], ', '.join(s for s in sorted(open_.get(r[0], ())) if s != r[1]) or 'Nowhere any more', *r[3:]] for r in found], new=0)
+            open_, to = _elsewhere(c, {r[0] for r in found}), _receivers(c, {r[3] for r in found if r[3]})
+            where_ = lambda r: [s for s in sorted(open_.get(r[0], ())) if s != r[1]]
+            out = dict(rows=[[r[0], r[1], r[2], ', '.join(s for s in where_(r) if _meant(r[3], r[2], r[0], s, to)) or ('Nobody sees it' if where_(r) else 'Nowhere any more'), *r[3:]] for r in found], new=0)
         c.rollback()
     return dict(out, on=True, headers=HEADS[way], total=total, page=page)
 

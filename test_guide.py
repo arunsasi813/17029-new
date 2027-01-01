@@ -17,7 +17,7 @@ HERE = Path(__file__).parent
 OWN = {'subnominal', 'open line', 'Load', 'Generate', 'Release', 'Reconcile', 'Follow up', 'the open lines of a subnominal total its closing balance in OF', 'i', 'F1', 'Ctrl K', 'Lists', 'Dates', 'Amounts', 'Searching a document',
        'A document number', 'A Line ID', 'A Reconciliation ID', 'Administrators', 'Only one person at a time can change a subnominal', 'If the shared folder cannot be reached', 'Updates', 'Load the files', 'Compare the files', 'Enter the closing balances',
        'Generate the exceptions', 'Release the month', 'Reconcile by document number', 'Run the computations', 'Match by hand', 'Break up the receivables', 'Write final remarks', 'Generate the entries', 'Check the result', 'Ageing by final remarks', 'Ageing by impact',
-       'First card', 'Interim files', 'A CCD file was issued again', 'Run for ... subnominals', 'Who did what...', 'If a posting is not found', 'Leave the reconciliation codes and the amounts as they are', 'Lock', 'Debit or credit',
+       'First card', 'Interim files', 'A CCD file was issued again', 'Run for ... subnominals', 'Who did what...', 'If a posting is not found', 'Who is told about it', 'Leave the reconciliation codes and the amounts as they are', 'Lock', 'Debit or credit',
        'Enter the nominals before the first entry', 'where it stands', 'Hand out a new version'}
 
 

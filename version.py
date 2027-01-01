@@ -6,13 +6,11 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2027.1.2'
+NUMBER = '2027.1.3'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Reconciliation in steps: choose the steps, their order and their rules, for yourself or for everyone, also with a part of the lines',
-    'Entries get their OF document number from the spreadsheet posting with the same reconciliation code and amount; the entry ID is not needed',
-    'The preview of an entry names documents that another subnominal has open with the opposite amount',
-    'Excel layouts of the Exception Pool can have columns with a fixed text',
+    'Corrected: an entry is shown only to the subnominals chosen in it, and only for the documents they receive',
+    'Others with the same documents are told only when that is ticked, and then for information',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 

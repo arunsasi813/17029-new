@@ -282,7 +282,7 @@ def preview(home, q, allowed=None):
 
 
 def generate(home, q, proof, actor, allowed=None):
-    """Save the previewed entry; returns its ID. share='1' in q: the other subnominals that have a document of it open get a tag (shared_tags.py)."""
+    """Save the previewed entry; returns its ID. share='1' in q: subnominals it does not go to, but that have a document of it open, get a tag for information (shared_tags.py)."""
     with closing(offsets.connect(home)) as c, c:
         c.execute('BEGIN IMMEDIATE')
         x = _build(c, q, allowed)

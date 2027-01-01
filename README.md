@@ -1,3 +1,16 @@
+# An entry speaks only to the subnominals chosen in it (version 2027.1.3)
+
+**Corrected.** M103 took documents to another nominal. M164 had the same documents open and was told *Entry ... taken*, in its Exception Pool and in its To do, although it was not chosen in the entry.
+
+- An entry is shown only to the subnominals that were chosen on its lines, and only for the documents they receive. They have it under **Entries > Allocation**, as before.
+- This goes document by document: when one entry takes a document to M164 and another to a nominal, M164 is told about the first only.
+- Tags that earlier versions showed to the wrong subnominals **disappear by themselves**. Nothing has to be taken back, and no line, amount or entry changes.
+- The tick on a new entry is now called **Also tell subnominals this entry does not go to**, and it is **off**. Who ticks it shows the others *Entry ... taken (for information)*. They have nothing to allocate.
+- Tags that somebody shares on purpose with **Share a tag** are as before.
+
+A PC that still runs an earlier version on the same shared folder shows the old tags until it is updated.
+
+
 # Reconciliation in steps, entries found by code and amount (version 2027.1.2)
 
 ## Reconciliation in steps

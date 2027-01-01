@@ -640,11 +640,12 @@ The lines need an account ([Accounts for entries](#pool-tags)) and usually the f
 - Until then the lines stay in the pool and are kept for the entry.
 - **If a posting is not found,** for example because it was posted with another amount: enter the number under **Enter OF references by hand**.
 - The preview tells you when a document is open in another subnominal with exactly the opposite amount, although the entry does not take it there. Check first where it belongs.
+- **Who is told about it:** only the subnominals you chose on the lines, and only about the documents they receive. They find them under Allocation. To tell others with the same documents too, tick **Also tell subnominals this entry does not go to**. They see it for information and have nothing to allocate.
 - Click an entry to see its lines, what was posted, and whether both agree. **Cancel this entry** is there too.
 
 ### Allocation
 
-Entries of other subnominals that bring an amount to yours. When exactly one line fits, it is kept for the entry without asking. For the others press **Choose the lines** to say which open lines it is for. When the posting arrives, it clears them.
+Entries of other subnominals that bring an amount to yours. A document that was given to another nominal is not listed, also when you have the same document open. When exactly one line fits, it is kept for the entry without asking. For the others press **Choose the lines** to say which open lines it is for. When the posting arrives, it clears them.
 
 ## Offset Pool {#offsets}
 
