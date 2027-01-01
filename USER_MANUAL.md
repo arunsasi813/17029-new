@@ -150,6 +150,7 @@ This is the order for one month. Each step has its own guide.
 | New lines that total zero | [New lines](#pool-new), while they are open and unchanged |
 | A comment or final remark | Write it again. The [Activity Log](#log) shows who changed it and when |
 | An entry | [Entries](#entries): **Cancel this entry**, before it is cleared |
+| A line added for a difference with OF | [Difference with OF](#pool-gap), in the list of what was done before |
 | A shared tag | [Shared tags](#pool-share): **Take the ticked back** |
 | A wrong file | [Input Centre](#inputs): **Remove**, as long as no run has used it. Registers: **Remove** in the list of loaded files |
 | A released month | It cannot be taken back. Correct its lines, or ask an administrator, who can restore a backup or start the subnominal again |
@@ -740,7 +741,7 @@ Everything the app holds about one ticket, document or invoice: open and cleared
 - Write `*` for a character you do not know, at most two: `28582123*5`.
 - **A Line ID** works too. For an Exchange Impact line it shows the reconciliations, the released month or the reopened case behind it.
 - Tick **Also look inside the uploaded OF, SLP, CCD and Exchange IT files** to see the source lines. This takes longer.
-- Old months may be in the archive. Tick the archive there to search them as well.
+- Old months may be in the archive. Tick **Look in the archive too** to search them as well.
 
 ## Reports {#reports}
 
@@ -753,7 +754,7 @@ Everything the app holds about one ticket, document or invoice: open and cleared
 | Period transactions and files | The lines and files of one accounting month |
 | Saved as on a date | Keeps the state of today, so that you can open it later or compare two dates |
 | Custom reports | Build your own table from fields, filters and totals |
-| Relationships | The links custom reports use, for administrators of reports |
+| Relationships | The links between tables that custom reports use. Administrators can change them |
 
 > Save a report as on a date at each month end. It is the easiest way to show later what the position was.
 
