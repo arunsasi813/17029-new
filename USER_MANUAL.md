@@ -559,13 +559,22 @@ There are two kinds, as tabs at the top. **Standard** decides by itself what bel
 
 ### In steps
 
-![Reconciliation in steps](steps)
-
 1. Open the tab **In steps** and enter the **Subnominal**.
-2. Look at the steps. They run from the top, and what one step takes is gone for the next. Tick what you want, and move a step with the arrows or by dragging it.
+2. Look at **Steps that run, in this order**. They run from the left, and what one step takes is gone for the next.
+3. Press **Check what would be reconciled**. Beside each step you see how many matches it finds. Nothing is offset yet.
+4. Press the button that offsets them. Nothing waits as a proposal here: what was shown is done.
+
+### Change the steps
+
+![The steps, opened at the right](steps)
+
+The steps are in a slim bar at the right of the screen. The number on it says how many run. A usual run does not need it.
+
+1. Click the bar, or **Change the steps**. The list opens beside your work.
+2. Tick what you want, and move a step with the arrows or by dragging it.
 3. Choose the rule of each step: **Within the tolerance**, or **Only at 0.00**.
-4. Press **Check what would be reconciled**. Beside each step you see how many matches it finds. Nothing is offset yet.
-5. Press the button that offsets them. Nothing waits as a proposal here: what was shown is done.
+4. Check again. A change closes what was checked before, because it is not true any more.
+5. **Hide** or Esc closes the list. An order that is not saved counts until the app is closed, and the screen says so.
 
 | Step | What it takes of a document |
 |---|---|

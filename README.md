@@ -1,3 +1,15 @@
+# The steps in a sidebar (version 2027.1.4)
+
+**Reconciliation > In steps** shows the form and the result in the full width. The steps are in a slim bar at the right.
+
+- The bar has the number of steps that run. A click on it, or **Change the steps**, opens the list beside the work: ticks, order, rules, and the buttons to save an order for oneself or for everyone. **Hide** or Esc closes it. It is closed whenever the screen is opened.
+- **Steps that run, in this order** stands under the form as one line. After a check it says how many matches each step takes, so the list is not needed for a usual run.
+- An order that was changed and not saved is marked there and on the bar. A change closes the figures that were checked before.
+- In a narrow window the list opens over the screen.
+
+Nothing changed in what the steps do.
+
+
 # An entry speaks only to the subnominals chosen in it (version 2027.1.3)
 
 **Corrected.** M103 took documents to another nominal. M164 had the same documents open and was told *Entry ... taken*, in its Exception Pool and in its To do, although it was not chosen in the entry.

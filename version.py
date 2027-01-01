@@ -6,11 +6,11 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-NUMBER = '2027.1.3'
+NUMBER = '2027.1.4'
 PRODUCT = 'Project 17029'
 NOTES = (
-    'Corrected: an entry is shown only to the subnominals chosen in it, and only for the documents they receive',
-    'Others with the same documents are told only when that is ticked, and then for information',
+    'Reconciliation in steps: the steps are in a slim sidebar at the right that opens when they are changed',
+    'The screen says in one line which steps run, and after a check how many matches each of them takes',
 )
 LOOK = 16 * 1024 * 1024  # the start of an EXE, where its resources are; what is packed into it comes after them
 
